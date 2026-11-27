@@ -1,0 +1,780 @@
+{
+  "id": "nodejs-what-node-is",
+  "title": "يعني إيه Node.js؟ — معمارية V8 و libuv",
+  "subtitle": "المستوى 1 — نود جي إس مش لغة برمجة ولا إطار عمل! تشريح بيئة التشغيل وعمال الـ Thread Pool بالعامية المصرية",
+  "accent": "#15808D",
+  "theme": "js",
+  "lang": "js",
+  "summary": [
+    "Node.js هي بيئة تشغيل (Runtime) مكتوبة بـ C++ بتدمج محرك V8 لتشغيل JavaScript مع مكتبة libuv لإدارة الـ Non-Blocking I/O.",
+    "حلت مشكلة C10K بإنها تستخدم خيط رئيسي واحد خفيف (Single Thread) يخدم آلاف الطلبات بدل حجز 2MB رام لكل اتصال زي السيرفرات التقليدية.",
+    "عمليات الشبكة (HTTP/Sockets) بتتفوض مباشرة لنظام التشغيل (epoll/kqueue)، بينما عمليات الملفات (fs) والتشفير (crypto) بتتفوض لـ 4 عمال في الـ libuv Thread Pool.",
+    "تجنب دوال *Sync زي fs.readFileSync جوا مسارات السيرفر عشان متجمدش الـ Main Thread، واستخدم node:fs/promises دايماً.",
+    "لاستغلال كل أنوية المعالج (Multi-Core) في الإنتاج، بنستخدم Cluster Module أو PM2 في وضع Cluster أو حاويات Docker و Kubernetes قدام Load Balancer."
+  ],
+  "levels": [
+    {
+      "id": "lvl-1",
+      "num": 1,
+      "title": "يعني إيه Node.js أصلاً؟",
+      "en": "V8 Engine, libuv & The C10K Problem",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "تشبيه المدير وعمال المخزن",
+          "heading": "Node.js = محرك V8 + مكتبة libuv",
+          "body": [
+            "أكبر غلطة عند المبتدئين إنهم يفتكروا <bdi>Node.js</bdi> لغة برمجة أو <bdi>Framework</bdi>! الحقيقة إنها بيئة تشغيل (<bdi>Runtime Environment</bdi>) مكتوبة بلغة <bdi>C++</bdi> بتخليك تشغّل <bdi>JavaScript</bdi> على السيرفر بره المتصفح.",
+            "سر قوتها إن فيها جزئين أساسيين: محرك <bdi>V8</bdi> من جوجل اللي بيترجم كود <bdi>JS</bdi> لـ <bdi>Machine Code</bdi> بسرعة صاروخية، ومكتبة <bdi>libuv</bdi> اللي بتدير الـ <bdi>Event Loop</bdi> وعمليات الإدخال والإخراج غير المتزامنة (<bdi>Non-Blocking I/O</bdi>)."
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "تشبيه المدير الذكي وعمال المخزن الأقوياء",
+            "text": "تخيل إنك مدير شركة شحن ذكي جداً لكنك ضعيف جسدياً (<bdi>JS Main Thread</bdi>). بوليصة أو حساب بسيط تخلصه في ثانية على مكتبك (<bdi>V8</bdi>). لكن طرد 500 كيلو (<bdi>File System</bdi> أو <bdi>Crypto</bdi>) مش هتشيله بنفسك وتشل الطابور! بتنادي واحد من 4 عمال أقوياء في المخزن (<bdi>libuv Thread Pool</bdi>) تقوله: شيله ولما تخلص رنلي الجرس، وترجع تخدم باقي العملاء فوراً!"
+          },
+          "cards": [
+            {
+              "title": "محرك V8",
+              "code": "C++ Engine",
+              "desc": "بيترجم كود <bdi>JavaScript</bdi> مباشرة لـ <bdi>Machine Code</bdi> وينفذ الكود المتزامن."
+            },
+            {
+              "title": "مكتبة libuv",
+              "code": "Async I/O",
+              "desc": "بتدير الـ <bdi>Event Loop</bdi> والـ <bdi>Thread Pool</bdi> والتواصل غير المتزامن مع نظام التشغيل."
+            }
+          ],
+          "filename": "runtime-check.mjs",
+          "code": "import os from [[0|'node:os']];\n\nconsole.log('Node:', [[1|process.versions.node]]);\nconsole.log('V8:', [[2|process.versions.v8]]);\nconsole.log('libuv:', [[3|process.versions.uv]]);\nconsole.log('CPU Cores:', os.cpus().length);",
+          "spots": [
+            {
+              "title": "البادئة node:",
+              "say": "في Node.js الحديثة بنكتب البادئة node: عشان نضمن استيراد الوحدة المدمجة الرسمية مش باكدج خارجية."
+            },
+            {
+              "title": "إصدار Node.js",
+              "say": "الكائن process متاح عالمياً وبيديك معلومات عن بيئة التشغيل الحالية زي إصدار Node.js 24 LTS."
+            },
+            {
+              "title": "محرك V8 المدمج",
+              "say": "بيعرضلك إصدار محرك V8 من جوجل اللي شغال تحت الغطاء وبيترجم كود الجافاسكربت."
+            },
+            {
+              "title": "مكتبة libuv المدمجة",
+              "say": "بيعرض إصدار مكتبة libuv المسؤولة عن الـ Event Loop وعمال الـ Thread Pool."
+            }
+          ],
+          "console": [
+            "Node: 24.0.0",
+            "V8: 13.6.233.10-node.18",
+            "libuv: 1.50.0",
+            "CPU Cores: 8"
+          ]
+        },
+        {
+          "tab": "مشكلة C10K وحل Ryan Dahl",
+          "heading": "ليه Node.js غيرت عالم السيرفرات؟",
+          "body": [
+            "زمان في السيرفرات التقليدية زي <bdi>Apache</bdi> مع <bdi>PHP</bdi>، كل مستخدم جديد يدخل الموقع كان السيرفر ينشئ له <bdi>OS Thread</bdi> منفصل ويحجزله حوالي <bdi>2MB</bdi> رام. لو دخل 10 آلاف مستخدم في نفس اللحظة، السيرفر محتاج <bdi>20GB</bdi> رام لمجرد فتح الخيوط — ودي كانت كارثة اسمها <bdi>C10K Problem</bdi>!",
+            "جه <bdi>Ryan Dahl</bdi> سنة 2009 وابتكر <bdi>Node.js</bdi> بمعمارية <bdi>Event-Driven Non-Blocking</bdi>: خيط رئيسي واحد خفيف يخدم آلاف المستخدمين بالتوازي عبر تفويض الانتظار لـ <bdi>libuv</bdi> ونظام التشغيل، فوفّر حوالي 90% من استهلاك السيرفرات."
+          ],
+          "table": {
+            "headers": ["المقارنة", "السيرفرات التقليدية (Thread/Req)", "معمارية Node.js"],
+            "rows": [
+              ["عدد الخيوط لـ 10K اتصال", "10,000 <bdi>OS Threads</bdi>", "خيط واحد + <bdi>Event Loop</bdi>"],
+              ["الرام المحجوزة للخيوط", "حوالي <bdi>20GB RAM</bdi>", "استهلاك ثابت <bdi>O(1)</bdi> خفيف جداً"],
+              ["أثناء انتظار I/O", "الخيط متجمد ومستني", "الخيط فاضي يخدم عملاء تانيين"]
+            ]
+          },
+          "tip": "فكّر في <bdi>Non-Blocking I/O</bdi> إنه بيبدأ العملية الطويلة ويكمل شغله فوراً بدل ما يقف متسمر يستناها تخلص.",
+          "filename": "server-hello.mjs",
+          "code": "import http from 'node:http';\n\nconst server = http.createServer((req, res) => {\n  res.writeHead(200, { 'Content-Type': 'text/plain' });\n  res.end('Served without blocking!');\n});\n\nserver.listen(3000, () => {\n  console.log('Listening on port 3000');\n});",
+          "console": [
+            "Listening on port 3000",
+            "10,000 concurrent sockets handled on 1 main thread!"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "n1-s1",
+          "type": "explore",
+          "prompt": "اكشف مكونات بيئة Node.js من الكود ده بالضغط على الأجزاء المتعلمة.",
+          "coach": "دوس على كل جزء متلون عشان تشوف كل مكون في بيئة Node.js بيعمل إيه بالظبط.",
+          "hint": "دوس على التلات أجزاء المتعلمة جوا الكود عشان تكمل الاستكشاف.",
+          "code": "import fs from [[0|'node:fs/promises']];\n\nasync function loadConfig() {\n  const data = await [[1|fs.readFile]]('./config.json', 'utf-8');\n  return [[2|JSON.parse]](data);\n}",
+          "spots": [
+            {
+              "title": "حزمة node:fs/promises",
+              "say": "الحزمة الرسمية الحديثة اللي بتخليك تتعامل مع الملفات بـ Promises و async/await بدل الـ Callbacks القديمة."
+            },
+            {
+              "title": "تفويض لـ libuv Thread Pool",
+              "say": "دالة readFile بتفوض القراءة لعامل في الـ Thread Pool فوراً، فتسيب الخيط الرئيسي فاضي لباقي المستخدمين."
+            },
+            {
+              "title": "تنفيذ متزامن في V8",
+              "say": "أول ما النص يرجع، محرك V8 بينفذ JSON.parse بسرعة على الخيط الرئيسي ويحوله لكائن JS."
+            }
+          ]
+        },
+        {
+          "id": "n1-s2",
+          "type": "choice",
+          "prompt": "إيه السبب الحقيقي إن السيرفرات التقليدية (Thread لكل طلب) كانت بتنهار في مشكلة C10K؟",
+          "coach": "احسبها بالورقة والقلم: 10 آلاف مستخدم × 2MB رام لكل خيط!",
+          "hint": "كل OS Thread بيحجز مساحة ثابتة من الرام حتى لو واقف مستني I/O.",
+          "options": [
+            {
+              "t": "لأن كل اتصال بيحجز OS Thread بحوالي 2MB رام، فـ 10 آلاف اتصال يبلعوا 20GB رام",
+              "why": "برافو عليك! حجز Thread لكل مستخدم بياكل الرام ويعمل Context Switching تقيل، وده اللي حلته Node.js."
+            },
+            {
+              "t": "لأن لغة PHP مكنتش بتدعم قراءة الملفات من القرص الصلب",
+              "why": "لأ، PHP بتقرأ ملفات عادي، المشكلة كانت في نموذج Thread-per-Connection واستهلاك الرام."
+            },
+            {
+              "t": "لأن محرك V8 مكنش موجود في المتصفحات وقتها",
+              "why": "مش ده السبب! مشكلة C10K هي مشكلة معمارية في السيرفرات التقليدية بسبب تكلفة الخيوط الكتيرة."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "n1-s3",
+          "type": "match",
+          "prompt": "وصّل كل مصطلح من معمارية Node.js بدوره الحقيقي تحت الغطاء.",
+          "coach": "افتكر تشبيه المدير وعمال المخزن عشان توصلهم في ثانية.",
+          "hint": "V8 بيترجم الجافاسكربت، و libuv هي اللي بتدير الـ Async I/O.",
+          "pairs": [
+            ["V8 Engine", "ترجمة كود JS إلى Machine Code وتنفيذ العمليات المتزامنة"],
+            ["libuv", "مكتبة C++ لإدارة الـ Event Loop والـ Thread Pool"],
+            ["Non-Blocking I/O", "بدء عملية طويلة والمتابعة فوراً بدون تجميد الخيط"],
+            ["C10K Problem", "انهيار السيرفرات التقليدية عند 10 آلاف اتصال متزامن"]
+          ]
+        }
+      ]
+    },
+    {
+      "id": "lvl-2",
+      "num": 2,
+      "title": "رحلة الطلب والتفويض",
+      "en": "Step-by-Step Mechanics & OS vs Thread Pool",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "خطوات معالجة الطلب",
+          "heading": "إزاي الطلب بيمشي من V8 لحد الـ Callback؟",
+          "body": [
+            "لما كودك يطلب عملية غير متزامنة زي قراءة ملف أو استعلام شبكة، الرحلة بتمشي في خطوات منظمة جداً عشان الـ <bdi>Main Thread</bdi> ميتوقفش لحظة واحدة.",
+            "أولاً <bdi>V8</bdi> يستقبل الاستدعاء في الـ <bdi>Call Stack</bdi>، ثانياً يمرره عبر <bdi>C++ Bindings</bdi> لمكتبة <bdi>libuv</bdi>، ثالثاً <bdi>libuv</bdi> تسند المهمة إما لنظام التشغيل أو لعامل في الـ <bdi>Thread Pool</bdi>، رابعاً أول ما تخلص النتيجة ترجع لطابور الـ <bdi>Event Loop</bdi> عشان ينفذ الـ <bdi>Callback</bdi> بتاعك."
+          ],
+          "callout": {
+            "kind": "tip",
+            "title": "قاعدة دهبية في كواليس Node.js",
+            "text": "الـ <bdi>JavaScript</bdi> بتاعك بس هو اللي شغال على خيط واحد؛ إنما <bdi>Node.js</bdi> ككل فيها خيوط في الخلفية (<bdi>libuv Thread Pool</bdi>) ونظام التشغيل شغال معاها بالتوازي!"
+          },
+          "filename": "async-flow.mjs",
+          "code": "import fs from 'node:fs/promises';\n\nconsole.log('1. V8 starts request');\n\n[[0|fs.readFile('./users.json', 'utf-8')]]\n  .then((data) => {\n    console.log([[1|'3. Callback runs on Main Thread']]);\n  });\n\nconsole.log([[2|'2. Main Thread is free for other users!']]);",
+          "spots": [
+            {
+              "title": "التفويض الفوري",
+              "say": "الطلب بيتبعت فوراً عبر C++ Bindings لعامل في الـ Thread Pool عشان يقرأ القرص في الخلفية."
+            },
+            {
+              "title": "عودة النتيجة",
+              "say": "بعد ما العامل يخلص قراءة، Event Loop بتستدعي دالة then على الخيط الرئيسي."
+            },
+            {
+              "title": "الخيط الرئيسي حر",
+              "say": "السطر ده بيتنفذ فوراً قبل ما القراءة تخلص، وده جوهر الـ Non-Blocking I/O."
+            }
+          ],
+          "console": [
+            "1. V8 starts request",
+            "2. Main Thread is free for other users!",
+            "3. Callback runs on Main Thread"
+          ]
+        },
+        {
+          "tab": "OS Kernel ولا Thread Pool؟",
+          "heading": "مين بيشيل الشغل التقيل؟ نظام التشغيل ولا العمال؟",
+          "body": [
+            "مش كل العمليات غير المتزامنة بتروح للـ <bdi>Thread Pool</bdi>! مكتبة <bdi>libuv</bdi> ذكية جداً: أي عملية شبكة زي <bdi>HTTP</bdi> و <bdi>TCP Sockets</bdi> بتتفوض مباشرة لنواة نظام التشغيل (<bdi>epoll</bdi> على لينكس، <bdi>kqueue</bdi> على ماك، <bdi>IOCP</bdi> على ويندوز) لأن أنظمة التشغيل بتدعمها بشكل غير متزامن أصلي.",
+            "أما العمليات اللي أنظمة التشغيل مبتوفرش ليها واجهة غير متزامنة موحدة وسريعة، زي قراءة الملفات (<bdi>fs</bdi>)، التشفير (<bdi>crypto</bdi>)، الضغط (<bdi>zlib</bdi>)، و <bdi>dns.lookup</bdi>، فدي <bdi>libuv</bdi> بتديها لعمال الـ <bdi>Thread Pool</bdi>."
+          ],
+          "table": {
+            "headers": ["نوع العملية", "الجهة المنفذة", "أمثلة"],
+            "rows": [
+              ["عمليات الشبكة", "نظام التشغيل (<bdi>epoll / kqueue / IOCP</bdi>)", "<bdi>HTTP</bdi>، <bdi>TCP/UDP Sockets</bdi>"],
+              ["عمليات القرص والتشفير", "<bdi>libuv Thread Pool</bdi> (4 عمال افتراضياً)", "<bdi>fs.readFile</bdi>، <bdi>crypto.pbkdf2</bdi>، <bdi>zlib</bdi>"],
+              ["الحسابات المباشرة", "محرك <bdi>V8</bdi> على الـ <bdi>Main Thread</bdi>", "<bdi>JSON.parse</bdi>، جمع وحلقات <bdi>JS</bdi>"]
+            ]
+          },
+          "filename": "offload-map.mjs",
+          "code": "import http from 'node:http';\nimport fs from 'node:fs/promises';\nimport crypto from 'node:crypto';\n\n// Network -> OS Kernel (epoll/kqueue)\nhttp.get('https://example.com', () => {});\n\n// Disk & Crypto -> libuv Thread Pool\nfs.readFile('./config.json', 'utf-8');\ncrypto.pbkdf2('pw', 'salt', 100000, 64, 'sha512', () => {});",
+          "console": [
+            "http.get -> OS Kernel async notification",
+            "fs.readFile -> libuv Worker #1",
+            "crypto.pbkdf2 -> libuv Worker #2"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "n2-s1",
+          "type": "order",
+          "prompt": "رتّب خطوات معالجة طلب قراءة ملف (fs.readFile) في Node.js من البداية للنهاية.",
+          "coach": "امشي مع الطلب خطوة بخطوة: مين بيستلمه الأول، ومين بيشيله، وإزاي بيرجع؟",
+          "hint": "البداية دايماً من V8 Call Stack، والنهاية رجوع النتيجة للـ Main Thread.",
+          "items": [
+            "استدعاء fs.readFile داخل V8 Call Stack",
+            "تمرير الطلب عبر C++ Bindings إلى مكتبة libuv",
+            "إسناد قراءة القرص لعامل متاح في الـ Thread Pool",
+            "وضع الإشعار في Event Loop وتشغيل الـ Callback على Main Thread"
+          ],
+          "why": "دي بالظبط دورة حياة التفويض: V8 يسلم لـ C++ Bindings، و libuv تديها لعامل في الخلفية، ولما يخلص يرجع الإشعار للـ Event Loop."
+        },
+        {
+          "id": "n2-s2",
+          "type": "buckets",
+          "layout": "columns",
+          "prompt": "وزّع كل عملية على المكان الصح اللي libuv بتفوّضها ليه.",
+          "coach": "افتكر: الشبكة بتروح لنظام التشغيل مباشرة، والملفات والتشفير للعمال!",
+          "hint": "HTTP و TCP بيتعملوا في OS Kernel (epoll/kqueue)، والباقي في Thread Pool.",
+          "buckets": [
+            { "id": "os", "label": "نظام التشغيل (epoll / kqueue)" },
+            { "id": "pool", "label": "عمال libuv Thread Pool" }
+          ],
+          "items": [
+            {
+              "t": "استقبال طلبات HTTP عبر Socket",
+              "b": "os",
+              "why": "عمليات الشبكة والـ Sockets بتتفوض مباشرة لنواة نظام التشغيل عبر epoll/kqueue."
+            },
+            {
+              "t": "قراءة ملف بـ fs.readFile",
+              "b": "pool",
+              "why": "عمليات نظام الملفات (File System) بتتنفذ على عمال الـ libuv Thread Pool."
+            },
+            {
+              "t": "تشفير باسورد بـ crypto.pbkdf2",
+              "b": "pool",
+              "why": "دوال التشفير الثقيلة في crypto بتتفوض للـ Thread Pool عشان متجمدش الـ Main Thread."
+            },
+            {
+              "t": "فتح اتصال TCP لقاعدة بيانات",
+              "b": "os",
+              "why": "اتصالات الـ TCP هي Network I/O بيتولاها نظام التشغيل مباشرة بكفاءة عالية."
+            },
+            {
+              "t": "ضغط ملف باستخدام zlib.gzip",
+              "b": "pool",
+              "why": "عمليات الضغط في zlib بتشتغل في الخلفية على عمال الـ Thread Pool."
+            }
+          ]
+        },
+        {
+          "id": "n2-s3",
+          "type": "slot",
+          "prompt": "كمّل دالة قراءة ملف الإعدادات بالطريقة غير المتزامنة الحديثة في Node.js.",
+          "coach": "اسحب أو اضغط على الكلمات الصح عشان تبني دالة loadConfig بدون حظر للخيط الرئيسي.",
+          "hint": "بنستورد node:fs/promises ونستخدم await مع fs.readFile.",
+          "code": "import fs from [[0]];\n\n[[1]] function loadConfig() {\n  const data = [[2]] fs.readFile('./config.json', 'utf-8');\n  return JSON.parse(data);\n}",
+          "tokens": ["'node:fs/promises'", "async", "await", "'node:fs'", "sync"],
+          "answer": ["'node:fs/promises'", "async", "await"],
+          "why": "حزمة node:fs/promises مع async/await بتفوض القراءة لـ libuv وتخلي الكود نضيف وغير حاجز."
+        }
+      ]
+    },
+    {
+      "id": "lvl-3",
+      "num": 3,
+      "title": "عمال الـ Thread Pool ولغز الـ 8 عمليات",
+      "en": "UV_THREADPOOL_SIZE & Async Timing",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "لغز الـ 8 عمليات تشفير",
+          "heading": "ليه العملية الخامسة بتاخد ضعف الوقت؟",
+          "body": [
+            "مكتبة <bdi>libuv</bdi> بتبدأ افتراضياً بـ <strong>4 عمال فقط</strong> في الـ <bdi>Thread Pool</bdi> (القيمة الافتراضية لمتغير البيئة <bdi>UV_THREADPOOL_SIZE=4</bdi>).",
+            "لو شغلت 4 عمليات <bdi>crypto.pbkdf2</bdi> مع بعض على جهاز 4 أنوية، وكل عملية بتاخد <bdi>1000ms</bdi>، الأربعة هيخلصوا سوا بعد ثانية واحدة. لكن لو شغلت 8 عمليات في نفس اللحظة، أول 4 هيشغلوا العمال الأربعة، والعملية رقم 5 لحد 8 هيستنوا في الطابور لحد ما أول دفعة تخلص — فهتاخد حوالي <bdi>2000ms</bdi>!"
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "4 شبابيك في مصلحة حكومية",
+            "text": "لو فيه 4 شبابيك بس ووقف قدامهم 8 مواطنين، وكل معاملة بتاخد دقيقة: أول 4 هيخلصوا بعد دقيقة، والمواطن رقم 5 هيستنى دقيقة في الطابور ويقعد دقيقة على الشباك، يعني إجمالي دقيقتين!"
+          },
+          "tip": "تقدر تزوّد عدد عمال الـ <bdi>Thread Pool</bdi> لحد 1024 عبر <bdi>UV_THREADPOOL_SIZE</bdi>، لكن متزودوش عن عدد أنوية المعالج الحقيقية وإلا هيحصل <bdi>Context Switching</bdi> يبطّأ الأداء.",
+          "filename": "pool-bench.mjs",
+          "code": "import crypto from 'node:crypto';\n\nconst start = Date.now();\nfor (let i = 1; i <= 6; i++) {\n  crypto.pbkdf2('pass', 'salt', 100000, 64, 'sha512', () => {\n    console.log('Task', i, Date.now() - start, 'ms');\n  });\n}",
+          "console": [
+            "Task 1 980 ms",
+            "Task 2 995 ms",
+            "Task 3 1004 ms",
+            "Task 4 1012 ms",
+            "Task 5 1985 ms",
+            "Task 6 2002 ms"
+          ]
+        },
+        {
+          "tab": "قياس الوقت غير المتزامن",
+          "heading": "إزاي نراقب سرعة التنفيذ والـ Main Thread؟",
+          "body": [
+            "أداة <bdi>performance.now()</bdi> بتديك قياس دقيق جداً للوقت بالملي ثانية وجزء منها عشان تقيس زمن استجابة المهام.",
+            "لاحظ في الكود إن السطر الأخير <bdi>Main thread stays free!</bdi> بيطبع قبل نتيجة الـ <bdi>setTimeout</bdi> لأن الـ <bdi>Main Thread</bdi> مش بيستنى انتهاء التايمر وبيكمل شغله فوراً."
+          ],
+          "filename": "perf-check.mjs",
+          "code": "console.log('1. Starting task...');\nconst start = [[0|performance.now()]];\n\n[[1|setTimeout]](() => {\n  const ms = (performance.now() - start).toFixed(2);\n  console.log('2. Completed in:', ms, 'ms');\n}, 50);\n\nconsole.log([[2|'3. Main thread stays free!']]);",
+          "spots": [
+            {
+              "title": "ساعة عالية الدقة",
+              "say": "performance.now() بتديك توقيت دقيق لقياس مدة العمليات بدون ما تتأثر بتغيير ساعة النظام."
+            },
+            {
+              "title": "مؤقت غير متزامن",
+              "say": "setTimeout بيسجل المهمة ويسيب الـ Main Thread يكمل بقية الكود فوراً."
+            },
+            {
+              "title": "دليل عدم التجميد",
+              "say": "الرسالة دي هتطبع تاني سطر في الكونسول قبل ما الـ 50ms تخلص."
+            }
+          ],
+          "console": [
+            "1. Starting task...",
+            "3. Main thread stays free!",
+            "2. Completed in: 51.40 ms"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "n3-s1",
+          "type": "choice",
+          "prompt": "شغّلت 8 عمليات crypto.pbkdf2 في نفس اللحظة على جهاز 4-Cores (كل عملية تاخد 1000ms) بالإعداد الافتراضي لـ Node.js. العملية رقم 5 هتاخد وقت قد إيه تقريباً؟",
+          "coach": "افتكر عدد عمال الـ libuv Thread Pool الافتراضي قبل ما تختار!",
+          "hint": "القيمة الافتراضية لـ UV_THREADPOOL_SIZE هي 4 عمال بس.",
+          "options": [
+            {
+              "t": "حوالي 1000ms زي أول 4 عمليات",
+              "why": "لأ، الـ Thread Pool الافتراضي فيه 4 عمال بس، فمفيش عامل فاضي يشيل العملية الخامسة من أول لحظة."
+            },
+            {
+              "t": "حوالي 2000ms (ضعف الوقت)",
+              "why": "عاش! أول 4 عمليات شغلوا العمال الأربعة (1000ms)، والخامسة استنت في الطابور وبعدها اشتغلت 1000ms كمان."
+            },
+            {
+              "t": "حوالي 5000ms لأنهم بيشتغلوا واحدة ورا التانية",
+              "why": "مش واحدة ورا التانية! فيه 4 عمال شغالين بالتوازي، فكل دفعة بتخلص 4 عمليات مع بعض."
+            }
+          ],
+          "answer": 1
+        },
+        {
+          "id": "n3-s2",
+          "type": "explore",
+          "prompt": "افحص كود قياس وقت عملية غير متزامنة واكشف دور كل جزء متعلم.",
+          "coach": "دوس على الأجزاء المتلونة عشان تفهم ترتيب الطباعة ودور performance.now().",
+          "hint": "اضغط على التلات علامات عشان تفتح الخطوة الجاية.",
+          "code": "const t0 = [[0|performance.now()]];\n[[1|setTimeout]](() => {\n  const diff = (performance.now() - t0).toFixed(1);\n  console.log('Done in', diff, 'ms');\n}, 50);\nconsole.log([[2|'Main thread free']]);",
+          "spots": [
+            {
+              "title": "تسجيل لحظة البداية",
+              "say": "بنحفظ التوقيت الدقيق قبل ما نبدأ العملية عشان نحسب الفرق لما تخلص."
+            },
+            {
+              "title": "جدولة المؤقت",
+              "say": "الـ callback بيتسجل ويتأجل 50ms من غير ما يوقف السطر اللي بعده."
+            },
+            {
+              "title": "تنفيذ فوري",
+              "say": "السطر ده بيطبع الأول دايماً لأن الخيط الرئيسي فاضي ومش محجوز."
+            }
+          ]
+        },
+        {
+          "id": "n3-s3",
+          "type": "slot",
+          "prompt": "كمّل إعداد متغير البيئة وكود قياس وقت التشفير غير المتزامن.",
+          "coach": "اختار اسم متغير حجم الـ Thread Pool والدالة الصح للتشفير غير المتزامن.",
+          "hint": "المتغير اسمه UV_THREADPOOL_SIZE وبنستخدم crypto.pbkdf2 مش pbkdf2Sync.",
+          "code": "process.env.[[0]] = '8';\nconst start = [[1]]();\ncrypto.[[2]]('pw', 'salt', 100000, 64, 'sha512', () => {\n  console.log(Date.now() - start);\n});",
+          "tokens": ["UV_THREADPOOL_SIZE", "Date.now", "pbkdf2", "pbkdf2Sync", "V8_POOL_SIZE"],
+          "answer": ["UV_THREADPOOL_SIZE", "Date.now", "pbkdf2"],
+          "why": "متغير UV_THREADPOOL_SIZE بيتحكم في عدد عمال libuv، ودالة crypto.pbkdf2 غير متزامنة وبتتفوض للعمال."
+        }
+      ]
+    },
+    {
+      "id": "lvl-4",
+      "num": 4,
+      "title": "فخ الـ Sync APIs وعمليات الـ CPU",
+      "en": "Blocking Pitfalls & CPU-Bound Tasks",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "كارثة الدوال المتزامنة (*Sync)",
+          "heading": "ليه fs.readFileSync جوا السيرفر ممنوعة؟",
+          "body": [
+            "أكبر فخ بيقع فيه المطورين إنهم يستخدموا <bdi>fs.readFileSync</bdi> أو <bdi>crypto.pbkdf2Sync</bdi> جوا مسار سيرفر (<bdi>Route Handler</bdi>). أي دالة آخرها <bdi>Sync</bdi> بتجبر محرك <bdi>V8</bdi> يقف متجمد لحد ما الهارد يخلص القراءة!",
+            "لما الـ <bdi>Main Thread</bdi> يتجمد عشان مستخدم واحد، كل المستخدمين التانيين على السيرفر بيقفوا في طابور مشلول لحد ما الملف يخلص. الاستثناء الوحيد المقبول للدوال المتزامنة هو وقت تشغيل السيرفر في البداية بس (<bdi>Startup</bdi>) قبل استقبال أي طلبات."
+          ],
+          "warning": "استخدام <bdi>fs.readFileSync</bdi> جوا <bdi>app.get</bdi> بيحوّل سيرفر <bdi>Node.js</bdi> الخارق لسيرفر بطيء بيخدم عميل واحد في المرة!",
+          "filename": "route-fix.mjs",
+          "code": "// ❌ Bad: blocks V8 for every user\napp.get('/bad', (req, res) => {\n  const file = fs.readFileSync('big.json', 'utf-8');\n  res.send(file);\n});\n\n// ✅ Good: offloaded to libuv Thread Pool\napp.get('/good', async (req, res) => {\n  const file = await fs.readFile('big.json', 'utf-8');\n  res.send(file);\n});",
+          "console": [
+            "/bad  -> blocks Main Thread for 120ms (all users wait!)",
+            "/good -> Main Thread free in 0.2ms (serves 1000s in parallel)"
+          ]
+        },
+        {
+          "tab": "كفاءة I/O ضد ضعف CPU-Bound",
+          "heading": "إمتى Node.js بتلمع وإمتى بتحتاج Worker Threads؟",
+          "body": [
+            "في مهام الـ <bdi>I/O-Bound</bdi> (زي APIs، الشات، قواعد البيانات، البروكسي)، <bdi>Node.js</bdi> بتحقق كفاءة ذاكرة ثابتة <bdi>O(1) Thread Overhead</bdi> وبتخدم آلاف الاتصالات بسهولة.",
+            "لكن نقطة الضعف القاتلة هي المهام الـ <bdi>CPU-Bound</bdi> التقيلة (زي معالجة الفيديوهات، ضغط الصور، نماذج الذكاء الاصطناعي، أو حسابات رياضية ضخمة). لو شغلتها على الخيط الرئيسي هتجمد السيرفر كله، والحل إنك تنقلها لـ <bdi>Worker Threads</bdi> أو خدمة منفصلة."
+          ],
+          "cards": [
+            {
+              "title": "I/O-Bound (نقطة قوة)",
+              "code": "O(1) Overhead",
+              "desc": "طلبات <bdi>API</bdi>، استعلامات <bdi>DB</bdi>، وشات <bdi>WebSocket</bdi> بتتفوض بسهولة لـ <bdi>libuv</bdi>."
+            },
+            {
+              "title": "CPU-Bound (نقطة ضعف)",
+              "code": "Worker Threads",
+              "desc": "معالجة الصور والـ <bdi>AI</bdi> بتجمد <bdi>V8</bdi> ولازم تروح لـ <bdi>node:worker_threads</bdi>."
+            }
+          ],
+          "filename": "worker-offload.mjs",
+          "code": "import { Worker } from 'node:worker_threads';\n\nexport function runHeavyMath(payload) {\n  return new Promise((resolve, reject) => {\n    const w = new Worker('./math-worker.mjs', { workerData: payload });\n    w.on('message', resolve);\n    w.on('error', reject);\n  });\n}",
+          "console": [
+            "Main Thread delegates heavy math to Worker Thread",
+            "HTTP requests stay responsive at 2ms latency"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "n4-s1",
+          "type": "bughunt",
+          "prompt": "اصطاد الخطأين اللي هيجمدوا السيرفر في مسار Express ده!",
+          "coach": "بص كويس على دالة قراءة الملف وتشفير الباسورد جوا الـ route.",
+          "hint": "أي دالة آخرها Sync جوا route بتجمد الـ Main Thread لكل المستخدمين.",
+          "code": "[[ok|app.get('/report', (req, res) => {]]\n  const data = [[0|fs.readFileSync('big.json', 'utf-8')]];\n  const hash = [[1|crypto.pbkdf2Sync(data, 's', 1e5, 64, 'sha512')]];\n  [[ok|res.json({ ok: true, hash: hash.toString('hex') });]]\n});",
+          "bugs": [
+            {
+              "why": "fs.readFileSync بتوقف محرك V8 تماماً لحد ما الملف يتقرأ، لازم تستخدم await fs.readFile!"
+            },
+            {
+              "why": "crypto.pbkdf2Sync بتجمد الـ Main Thread أثناء التشفير، لازم النسخة غير المتزامنة عشان تتفوض للـ Thread Pool."
+            }
+          ]
+        },
+        {
+          "id": "n4-s2",
+          "type": "buckets",
+          "layout": "columns",
+          "prompt": "صنّف كل مهمة: هل هي آمنة ومثالية لـ Node.js Main Thread + libuv، ولا CPU-Bound محتاجة Worker Threads؟",
+          "coach": "اسأل نفسك: العملية دي انتظار شبكة/ملف (I/O) ولا طحن معالج (CPU)؟",
+          "hint": "تعديل الفيديوهات والذكاء الاصطناعي والفرز الضخم كلها CPU-Bound.",
+          "buckets": [
+            { "id": "io", "label": "مثالية للـ Event Loop (I/O)" },
+            { "id": "cpu", "label": "تجمد السيرفر (تحتاج Worker)" }
+          ],
+          "items": [
+            {
+              "t": "استعلام بيانات من MongoDB",
+              "b": "io",
+              "why": "استعلام قاعدة البيانات عملية شبكة (Network I/O) مش بتشغل الـ CPU في Node."
+            },
+            {
+              "t": "تعديل حجم 50 صورة عالية الدقة",
+              "b": "cpu",
+              "why": "معالجة الصور بتطحن المعالج وتجمد الـ Main Thread، فلازم تروح لـ Worker Thread."
+            },
+            {
+              "t": "توجيه رسائل شات عبر WebSocket",
+              "b": "io",
+              "why": "الـ WebSockets بتشتغل بكفاءة رهيبة عبر epoll/kqueue على خيط واحد."
+            },
+            {
+              "t": "تشغيل نموذج ذكاء اصطناعي محلياً",
+              "b": "cpu",
+              "why": "حسابات الذكاء الاصطناعي CPU-Bound ثقيلة وهتوقف استجابة كل العملاء لو على الخيط الرئيسي."
+            }
+          ]
+        },
+        {
+          "id": "n4-s3",
+          "type": "patch",
+          "lang": "js",
+          "prompt": "حوّل مسار السيرفر ده من قراءة متزامنة بتجمد السيرفر لقراءة غير متزامنة باستخدام async و await و fs.readFile.",
+          "coach": "استخدم الشيبس السريعة أو عدّل الكود بنفسك عشان تشيل Sync وتضيف async/await.",
+          "hint": "خلّي الـ callback يبقى async (req, res) واستبدل readFileSync بـ await fs.readFile.",
+          "start": "app.get('/data', (req, res) => {\n  const file = fs.readFileSync('big.json', 'utf-8');\n  res.send(file);\n});",
+          "chips": ["async (req, res)", "await fs.readFile('big.json', 'utf-8')"],
+          "checks": [
+            {
+              "label": "إزالة readFileSync المتزامنة",
+              "notRegex": "readFileSync",
+              "fail": "لسه فيه readFileSync في الكود! شيلها عشان السيرفر ميتجمدش."
+            },
+            {
+              "label": "إضافة async للدالة",
+              "regex": "async\\s*\\(",
+              "fail": "لازم تكتب async قبل (req, res) عشان تقدر تستخدم await جواها."
+            },
+            {
+              "label": "استخدام await fs.readFile",
+              "regex": "await\\s+fs\\.readFile\\s*\\(",
+              "fail": "استخدم await fs.readFile عشان تفوض القراءة للـ libuv Thread Pool."
+            }
+          ],
+          "solution": "app.get('/data', async (req, res) => {\n  const file = await fs.readFile('big.json', 'utf-8');\n  res.send(file);\n});",
+          "why": "كده المسار بقى Non-Blocking بالكامل، ومفيش مستخدم هيستنى التاني."
+        }
+      ]
+    },
+    {
+      "id": "lvl-5",
+      "num": 5,
+      "title": "استغلال كل أنوية المعالج في الإنتاج",
+      "en": "Multi-Core Scaling: Cluster, PM2 & Containers",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "وحدة Cluster المدمجة",
+          "heading": "إزاي تشغّل Node.js على كل أنوية السيرفر؟",
+          "body": [
+            "سؤال مقابلات شهير جداً: لو اشتريت سيرفر فيه 8 أنوية (<bdi>8-Core CPU</bdi>) وشغلت عليه <bdi>node app.js</bdi>، تطبيقك هيستغل نواة واحدة بس ويسيب 7 أنوية نايمين!",
+            "الحل المدمج في <bdi>Node.js</bdi> هو وحدة <bdi>node:cluster</bdi>: العملية الرئيسية (<bdi>Primary</bdi>) بتعمل <bdi>fork</bdi> لنسخ فرعية (<bdi>Worker Processes</bdi>) بعدد أنوية المعالج، وكلهم بيتشاركوا نفس الـ <bdi>Port</bdi> وتوزيع الطلبات بيحصل تلقائياً."
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "فروع متعددة لنفس المطعم",
+            "text": "بدل ما شيف واحد يقف في المطبخ، بنفتح 8 مطابخ متطابقة على نفس رقم التليفون (<bdi>Port 3000</bdi>) والسنترال يوزّع الأوردرات عليهم بالتساوي!"
+          },
+          "filename": "cluster-server.mjs",
+          "code": "import cluster from 'node:cluster';\nimport os from 'node:os';\nimport http from 'node:http';\n\nif ([[0|cluster.isPrimary]]) {\n  const cores = os.availableParallelism();\n  for (let i = 0; i < cores; i++) [[1|cluster.fork()]];\n} else {\n  http.createServer((req, res) => res.end('OK')).listen(3000);\n}",
+          "spots": [
+            {
+              "title": "العملية الرئيسية (Primary)",
+              "say": "بتتأكد هل الكود شغال دلوقتي في المنسّق الرئيسي عشان تعمل fork للعمال ومش تفتح سيرفر بنفسها."
+            },
+            {
+              "title": "إنشاء نسخة Worker",
+              "say": "cluster.fork() بتنشئ Process مستقلة لكل نواة معالج، وكلهم يشتغلوا على نفس المنفذ 3000."
+            }
+          ],
+          "console": [
+            "Primary spawned 8 Worker Processes",
+            "All 8 workers listening on port 3000"
+          ]
+        },
+        {
+          "tab": "الإنتاج: PM2 و Docker و K8s",
+          "heading": "إزاي الشركات بتعمل Scaling في الإنتاج الحقيقي؟",
+          "body": [
+            "في الإنتاج الفعلي، غالباً مش بنكتب كود <bdi>cluster</bdi> بإيدينا من الصفر؛ بنستخدم مدير عمليات زي <bdi>PM2</bdi> في وضع الـ <bdi>Cluster</bdi> بأمر واحد: <bdi>pm2 start app.js -i max</bdi>، وهو بيشغّل نسخة لكل نواة ويعمل إعادة تشغيل تلقائية لو حصل Crash.",
+            "وفي البنية السحابية الحديثة، بنحط تطبيق <bdi>Node.js</bdi> في حاويات <bdi>Docker</bdi> وندير نسخ متعددة عبر <bdi>Kubernetes</bdi> ورا <bdi>Load Balancer</bdi> زي <bdi>Nginx</bdi> أو <bdi>AWS ALB</bdi>."
+          ],
+          "table": {
+            "headers": ["الأداة", "وظيفتها في الإنتاج", "متى نستخدمها؟"],
+            "rows": [
+              ["<bdi>node:cluster</bdi>", "توزيع الطلبات على أنوية نفس السيرفر", "لما عايز حل مدمج بدون أدوات خارجية"],
+              ["<bdi>PM2 (-i max)</bdi>", "إدارة <bdi>Cluster</bdi> + إعادة تشغيل تلقائية", "سيرفرات <bdi>VPS / Linux</bdi> التقليدية"],
+              ["<bdi>Docker + K8s + Nginx</bdi>", "حاويات متعددة عبر عدة سيرفرات", "الأنظمة الكبيرة والـ <bdi>Cloud</bdi>"]
+            ]
+          },
+          "filename": "deploy-cmds.sh",
+          "code": "# Run 1 worker per CPU core with PM2\npm2 start app.js -i max\n\n# Zero-downtime reload after deploy\npm2 reload all",
+          "console": [
+            "[PM2] Spawning 8 instances in cluster mode",
+            "[PM2] Zero-downtime reload complete"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "n5-s1",
+          "type": "match",
+          "prompt": "وصّل كل أداة Scaling بدورها الصح في بيئة الإنتاج.",
+          "coach": "فرّق كويس بين تعدد العمليات (Processes) وتعدد الخيوط (Worker Threads) والـ Load Balancer.",
+          "hint": "Worker Threads للحسابات التقيلة جوا نفس العملية، و PM2 و Cluster لتشغيل نسخ على كل الأنوية.",
+          "pairs": [
+            ["PM2 (-i max)", "تشغيل نسخة Node.js لكل نواة مع إعادة تشغيل تلقائية"],
+            ["node:cluster", "وحدة مدمجة لتفريع Worker Processes على نفس المنفذ"],
+            ["Worker Threads", "نقل مهمة CPU تقيلة لخيط منفصل جوا نفس العملية"],
+            ["Nginx / AWS ALB", "Load Balancer يوزع الترافيك على عدة حاويات Docker"]
+          ]
+        },
+        {
+          "id": "n5-s2",
+          "type": "choice",
+          "prompt": "سؤال إنترفيو: عندك سيرفر Linux بـ 8 أنوية وشغّلت عليه node server.js عادي، إزاي تستغل الـ 8 أنوية بأسرع وأنظف طريقة في الإنتاج؟",
+          "coach": "اختار الحل الإنتاجي القياسي اللي بيستغل كل الأنوية.",
+          "hint": "أمر PM2 في وضع Cluster أو Cluster Module أو حاويات قدام Load Balancer.",
+          "options": [
+            {
+              "t": "تشغيل التطبيق عبر PM2 بوضع Cluster (pm2 start app.js -i max) أو حاويات قدام Load Balancer",
+              "why": "ممتاز! كده بتشغّل Process لكل نواة وتستغل 100% من قوة المعالج مع استقرار عالي."
+            },
+            {
+              "t": "رفع UV_THREADPOOL_SIZE إلى 8 عشان كود JavaScript يشتغل على 8 أنوية",
+              "why": "فخ شهير! UV_THREADPOOL_SIZE بيزود عمال الـ I/O والتشفير بس، لكن الـ JS Main Thread بيفضل على نواة واحدة."
+            },
+            {
+              "t": "تحويل كل دوال fs.readFile إلى fs.readFileSync عشان تخلص أسرع",
+              "why": "كارثة! ده هيجمد السيرفر ومش هيستغل أي أنوية إضافية."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "n5-s3",
+          "type": "patch",
+          "lang": "js",
+          "prompt": "كمّل كود الـ Cluster بحيث العملية الرئيسية (cluster.isPrimary) تعمل cluster.fork() لكل نواة معالج.",
+          "coach": "اتأكد إنك بتفحص cluster.isPrimary وتنادي cluster.fork() جوا اللوب.",
+          "hint": "اكتب if (cluster.isPrimary) وجوا اللوب cluster.fork();",
+          "start": "import cluster from 'node:cluster';\nimport os from 'node:os';\n\nif (/* check primary */) {\n  const cores = os.availableParallelism();\n  for (let i = 0; i < cores; i++) {\n    // spawn worker here\n  }\n}",
+          "chips": ["cluster.isPrimary", "cluster.fork();"],
+          "checks": [
+            {
+              "label": "فحص cluster.isPrimary",
+              "regex": "cluster\\.isPrimary",
+              "fail": "لازم تفحص cluster.isPrimary عشان العملية الرئيسية بس هي اللي تعمل fork."
+            },
+            {
+              "label": "استدعاء cluster.fork()",
+              "regex": "cluster\\.fork\\s*\\(\\s*\\)",
+              "fail": "نادي cluster.fork() جوا الـ for loop عشان تنشئ Worker لكل نواة."
+            }
+          ],
+          "solution": "import cluster from 'node:cluster';\nimport os from 'node:os';\n\nif (cluster.isPrimary) {\n  const cores = os.availableParallelism();\n  for (let i = 0; i < cores; i++) {\n    cluster.fork();\n  }\n}",
+          "why": "كده كل نواة في المعالج بقى ليها Worker Process مستقل يخدم الطلبات بالتوازي."
+        }
+      ]
+    },
+    {
+      "id": "lvl-6",
+      "num": 6,
+      "title": "امتحان الوحش: معمارية Node.js",
+      "en": "Boss Fight: V8, libuv & Production Scaling",
+      "boss": true,
+      "stages": [
+        {
+          "id": "boss-1",
+          "type": "choice",
+          "prompt": "إيه الوصف الهندسي الأدق لـ Node.js تحت الغطاء؟",
+          "coach": "ده سؤال الإتقان الأساسي — ركّز في المكونين الأساسيين!",
+          "hint": "بيئة تشغيل C++ بتجمع محرك JS مع مكتبة Async I/O.",
+          "options": [
+            {
+              "t": "إطار عمل JavaScript بيترجم الكود إلى Java Bytecode",
+              "why": "لأ، Node.js مش Framework ومفيش أي علاقة بـ Java Bytecode."
+            },
+            {
+              "t": "بيئة تشغيل C++ بتدمج محرك V8 من جوجل مع مكتبة libuv للـ Non-Blocking I/O",
+              "why": "صح 100%! ده التعريف الهندسي الدقيق لمعمارية Node.js."
+            },
+            {
+              "t": "قاعدة بيانات علائقية متعددة الخيوط",
+              "why": "لأ خالص، Node.js بيئة تشغيل لـ JavaScript مش قاعدة بيانات."
+            }
+          ],
+          "answer": 1
+        },
+        {
+          "id": "boss-2",
+          "type": "choice",
+          "prompt": "أي عملية من دول بتتفوض مباشرة لنواة نظام التشغيل (epoll/kqueue) مش لعمال الـ libuv Thread Pool؟",
+          "coach": "فرّق بين الشبكة (Sockets) وبين الملفات والتشفير.",
+          "hint": "طلبات الـ HTTP والشبكة بتروح لنظام التشغيل مباشرة.",
+          "options": [
+            {
+              "t": "قراءة ملف كبير بـ fs.readFile",
+              "why": "عمليات الملفات (fs) بتتفوض لعمال الـ libuv Thread Pool مش لـ epoll."
+            },
+            {
+              "t": "استقبال طلبات HTTP على TCP Socket",
+              "why": "مظبوط! الـ Network I/O بيتفوض مباشرة لـ epoll/kqueue/IOCP في نظام التشغيل."
+            },
+            {
+              "t": "تشفير كلمة مرور بـ crypto.pbkdf2",
+              "why": "التشفير بـ pbkdf2 بيتفوض لعمال الـ Thread Pool."
+            }
+          ],
+          "answer": 1
+        },
+        {
+          "id": "boss-3",
+          "type": "bughunt",
+          "prompt": "لقيت الكود ده في Production والسيرفر بيهنج كل ما مستخدم يطلب /export. اصطاد السبب!",
+          "coach": "دور على السطر اللي بيوقف الـ Main Thread.",
+          "hint": "بص على دالة قراءة الملف.",
+          "code": "[[ok|app.get('/export', (req, res) => {]]\n  const csv = [[0|fs.readFileSync('./sales-2026.csv', 'utf-8')]];\n  [[ok|res.type('text/csv').send(csv);]]\n});",
+          "bugs": [
+            {
+              "why": "fs.readFileSync بتجمد الـ Main Thread بالكامل لحد ما الملف الضخم يتقرأ! لازم await fs.readFile أو Stream."
+            }
+          ]
+        },
+        {
+          "id": "boss-4",
+          "type": "choice",
+          "prompt": "الـ Event Loop في سيرفر Node.js بيتجمد لما مستخدم يرفع صورة ويعملها Resize تقيل. إيه الحل المعماري الصح؟",
+          "coach": "تعديل الصور عملية CPU-Bound مش I/O-Bound.",
+          "hint": "نقل الحسابات التقيلة برا الـ Main Thread.",
+          "options": [
+            {
+              "t": "نقل معالجة الصور إلى Worker Threads أو خدمة خلفية منفصلة",
+              "why": "برافو! كده الـ Main Thread يفضل خفيف ويخدم باقي الطلبات بدون أي تأخير."
+            },
+            {
+              "t": "استخدام fs.readFileSync عشان الصورة تتقرأ أسرع",
+              "why": "ده هيزود التجميد مش هيحله!"
+            },
+            {
+              "t": "تبديل HTTP إلى HTTPS",
+              "why": "بروتوكول النقل ملوش علاقة بحسابات الـ CPU التقيلة على الخيط الرئيسي."
+            }
+          ],
+          "answer": 0
+        }
+      ]
+    }
+  ],
+  "recall": [
+    {
+      "q": "مما تتكون بيئة تشغيل Node.js تحت الغطاء؟",
+      "a": "هي بيئة تشغيل مكتوبة بـ C++ تدمج محرك V8 (لترجمة JS لـ Machine Code) مع مكتبة libuv (لإدارة الـ Event Loop والـ Thread Pool والـ Non-Blocking I/O)."
+    },
+    {
+      "q": "إيه هي مشكلة C10K وإزاي Node.js حلتها؟",
+      "a": "السيرفرات التقليدية كانت تحجز OS Thread بحوالي 2MB رام لكل اتصال (20GB لـ 10 آلاف مستخدم). Node.js استخدمت خيط واحد خفيف غير حاجز فوفّرت ~90% من الرام."
+    },
+    {
+      "q": "ما هو العدد الافتراضي لعمال الـ libuv Thread Pool؟",
+      "a": "4 عمال افتراضياً (UV_THREADPOOL_SIZE=4)، وأي مهام إضافية بتنتظر في الطابور لحد ما عامل يفضى."
+    },
+    {
+      "q": "إيه الفرق بين المهام اللي بتروح لـ OS Kernel واللي بتروح لـ Thread Pool؟",
+      "a": "عمليات الشبكة (HTTP/TCP Sockets) بتروح مباشرة لـ OS Kernel (epoll/kqueue/IOCP)، بينما الملفات (fs) والتشفير (crypto) والضغط (zlib) بتروح لـ libuv Thread Pool."
+    },
+    {
+      "q": "ليه استخدام fs.readFileSync جوا مسار سيرفر يعتبر خطأ فادح؟",
+      "a": "لأنه بيجمد محرك V8 والـ Main Thread تماماً لحد ما القرص يخلص، فباقي المستخدمين يقفوا في طابور مشلول."
+    },
+    {
+      "q": "إزاي نتعامل مع المهام الـ CPU-Bound التقيلة في Node.js؟",
+      "a": "بننقلها برا الخيط الرئيسي باستخدام Worker Threads (node:worker_threads) أو Queue/Worker Processes منفصلة."
+    },
+    {
+      "q": "إزاي نستغل كل أنوية المعالج (Multi-Core CPU) في سيرفر Node.js؟",
+      "a": "باستخدام node:cluster المدمج، أو PM2 في وضع Cluster (pm2 start app.js -i max)، أو تشغيل حاويات Docker/Kubernetes قدام Load Balancer زي Nginx."
+    }
+  ]
+}

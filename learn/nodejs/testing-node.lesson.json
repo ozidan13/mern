@@ -1,0 +1,892 @@
+{
+  "id": "nodejs-testing-node",
+  "title": "الاختبارات الآلية في Node.js — Automated Testing & Jest",
+  "subtitle": "هرم الاختبارات، Jest 29+ و node:test، الـ Mocks & Spies، و Supertest في Node.js 24",
+  "accent": "#15808D",
+  "theme": "js",
+  "lang": "js",
+  "summary": [
+    "اعتمد على هرم الاختبارات: قاعدة كبيرة من Unit Tests السريعة، فوقها Integration Tests للـ APIs والداتا بيز، وقمة صغيرة من E2E للرحلات الحساسة.",
+    "نضّم كل اختبار بنمط AAA (Arrange - Act - Assert) عشان أي مبرمج يفهم هدف الاختبار في 5 ثواني.",
+    "استخدم Node.js 24 المدمج (node:test + node:assert/strict) للاختبارات الخفيفة بدون Dependencies، أو Jest 29+ للمنظومة الكاملة والـ Snapshots.",
+    "فرّق بوضوح بين Stub (يرجع قيمة جاهزة) و Spy (يراقب الاستدعاءات) و Mock (يستبدل السلوك ويتحقق من التفاعل)، ودايماً نظّفهم بـ restoreAllMocks.",
+    "افصل تعريف app عن server.listen() عشان Supertest يختبر الـ Routes على Ephemeral Port بدون تعارض بورتات في الـ CI."
+  ],
+  "levels": [
+    {
+      "id": "lvl-1",
+      "num": 1,
+      "title": "هرم الاختبارات ونمط AAA",
+      "en": "Testing Pyramid & AAA Pattern",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "هرم الاختبارات",
+          "heading": "مش كل اختبار بيتكتب بنفس الطريقة ولا بنفس التكلفة",
+          "body": [
+            "الـ <strong><bdi>Testing Pyramid</bdi></strong> هو الخريطة اللي بتخليك تبني ثقة عالية في الكود من غير ما الـ <bdi>CI Pipeline</bdi> ياخد نص ساعة على كل <bdi>Commit</bdi>.",
+            "قاعدة الهرم هي <strong><bdi>Unit Tests</bdi></strong> (سريعة بالملي ثانية وتختبر دالة واحدة معزولة)، في النص <strong><bdi>Integration Tests</bdi></strong> (تختبر تفاعل الـ <bdi>Route</bdi> مع الـ <bdi>Controller</bdi> والـ <bdi>DB</bdi>)، وعلى القمة <strong><bdi>E2E Tests</bdi></strong> (تحاكي يوزر حقيقي من أول المتصفح لحد الداتا بيز)."
+          ],
+          "table": {
+            "headers": ["النوع", "النطاق", "السرعة والتكلفة", "مثال عملي"],
+            "rows": [
+              ["<strong><bdi>Unit</bdi></strong>", "دالة أو كلاس واحد معزول", "سريع جداً (ms) ورخيص", "اختبار دالة حساب الخصم"],
+              ["<strong><bdi>Integration</bdi></strong>", "أكتر من طبقة شغالين سوا", "متوسط السرعة وثقة عالية", "اختبار <code>POST /orders</code> بـ <bdi>Supertest</bdi>"],
+              ["<strong><bdi>E2E</bdi></strong>", "النظام كله من المتصفح للـ DB", "بطيء ومكلف في الصيانة", "رحلة تسجيل ودفع كاملة بـ <bdi>Playwright</bdi>"]
+            ]
+          },
+          "callout": {
+            "kind": "analogy",
+            "title": "زي فحص عربية قبل السفر 🚗",
+            "text": "الـ <bdi>Unit Test</bdi> زي إنك تجرب البطارية لوحدها، الـ <bdi>Integration</bdi> زي إنك تدور الموتور وتجرب الفتيس سوا، والـ <bdi>E2E</bdi> زي إنك تطلع بيها على الطريق الدائري. لو طلعت على الدائري مع كل مسمار بتربطه عمرك ما هتخلص!"
+          },
+          "filename": "discount.js",
+          "code": "// دالة Pure سهلة جداً في الـ Unit Testing\nexport function calcTotal(price, discountPct) {\n  [[0|if (discountPct < 0 || discountPct > 100)]] {\n    throw new RangeError('Invalid discount');\n  }\n  [[1|return Number((price * (1 - discountPct / 100)).toFixed(2))]];\n}",
+          "spots": [
+            {
+              "title": "حالات الحافة (Edge Cases)",
+              "say": "الـ Unit Tests بتلمع هنا: تقدر تختبر قيم سالبة أو أكبر من 100 في أقل من ملي ثانية."
+            },
+            {
+              "title": "منطق نقي (Pure Logic)",
+              "say": "الدالة مش معتمدة على DB ولا شبكة ولا ساعة الجهاز، فاختبارها سريع وثابت 100%."
+            }
+          ],
+          "console": [
+            "PASS  discount.test.js (3 ms)",
+            "  ✓ applies 20% discount (1 ms)",
+            "  ✓ throws on negative discount (1 ms)"
+          ]
+        },
+        {
+          "tab": "نمط AAA النظيف",
+          "heading": "Arrange — Act — Assert: سر الاختبار اللي يتقري زي القصة",
+          "body": [
+            "أكتر حاجة بتخلّي الاختبارات تتحول لكابوس هي إنك تلخبط تجهيز البيانات مع التنفيذ مع الفحص. الحل المعياري هو نمط <strong><bdi>AAA</bdi></strong>: قسم كل اختبار لـ 3 فقرات واضحة بينها سطر فاضي.",
+            "<strong><bdi>Arrange</bdi></strong>: جهّز المدخلات والبيانات. <strong><bdi>Act</bdi></strong>: نفّذ الدالة أو الطلب اللي بتختبره. <strong><bdi>Assert</bdi></strong>: اتأكد إن النتيجة طلعت زي المتوقع بالظبط."
+          ],
+          "tip": "اختبر سلوك واحد واضح في كل <code>test()</code>، وخلّي اسم الاختبار يشرح القاعدة زي: <code>applies 20% discount for VIP users</code> بدل <code>test 1</code>.",
+          "filename": "discount.test.js",
+          "code": "test('applies 20% discount to order total', () => {\n  // 1. Arrange: جهّز المدخلات\n  [[0|const price = 250;]]\n  const discount = 20;\n\n  // 2. Act: نفّذ الدالة محل الاختبار\n  [[1|const total = calcTotal(price, discount);]]\n\n  // 3. Assert: تحقّق من النتيجة\n  [[2|expect(total).toBe(200);]]\n});",
+          "spots": [
+            {
+              "title": "مرحلة Arrange",
+              "say": "بنجهّز كل القيم والـ Mocks المطلوبة قبل ما نشغّل الكود اللي بنختبره."
+            },
+            {
+              "title": "مرحلة Act",
+              "say": "خطوة واحدة واضحة بتستدعي الدالة أو الـ Endpoint محل الاختبار."
+            },
+            {
+              "title": "مرحلة Assert",
+              "say": "بنتحقق من المخرجات الفعلية مقابل القيمة المتوقعة باستخدام Assertion صريحة."
+            }
+          ],
+          "console": [
+            "✓ applies 20% discount to order total (2 ms)"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s1-buckets",
+          "type": "buckets",
+          "layout": "columns",
+          "prompt": "صنّف كل اختبار من دول في مكانه الصح داخل هرم الاختبارات: Unit ولا Integration ولا E2E؟",
+          "coach": "فكّر في عدد الطبقات اللي شغالة فعلياً وقت الاختبار.",
+          "hint": "دالة لوحدها = Unit، API مع DB/Router = Integration، متصفح كامل يشتري منتج = E2E.",
+          "buckets": [
+            { "id": "unit", "label": "Unit Test" },
+            { "id": "int", "label": "Integration Test" },
+            { "id": "e2e", "label": "E2E Test" }
+          ],
+          "items": [
+            {
+              "t": "اختبار دالة formatCurrency(1500) بدون أي DB",
+              "b": "unit",
+              "why": "دالة Pure معزولة تماماً بتاخد رقم وترجع نص — ده Unit Test نموذجي."
+            },
+            {
+              "t": "إرسال POST /api/orders بـ Supertest والتأكد من الحفظ في DB تجريبية",
+              "b": "int",
+              "why": "هنا بنختبر تكامل الـ Router والـ Validation والـ Service والـ DB مع بعض (Integration)."
+            },
+            {
+              "t": "فتح المتصفح بـ Playwright: تسجيل دخول + إضافة للسلة + دفع حقيقي",
+              "b": "e2e",
+              "why": "رحلة مستخدم كاملة من أول الواجهة لحد الباك إند والداتا بيز (End-to-End)."
+            },
+            {
+              "t": "اختبار دالة حساب ضريبة القيمة المضافة مع خصم الكوبون",
+              "b": "unit",
+              "why": "منطق حسابي معزول بيتنفذ في أجزاء من الملي ثانية (Unit Test)."
+            },
+            {
+              "t": "اختبار Express Auth Middleware مع JWT حقيقي و Route محمي",
+              "b": "int",
+              "why": "بيختبر تعاون الـ Middleware مع الـ Express pipeline والـ Route (Integration)."
+            },
+            {
+              "t": "محاكاة مستخدم يغيّر باسورده ويدخل بالباسورد الجديد من الواجهة",
+              "b": "e2e",
+              "why": "اختبار سيناريو كامل من وجهة نظر المستخدم عبر التطبيق كله (E2E)."
+            }
+          ]
+        },
+        {
+          "id": "s1-order",
+          "type": "order",
+          "prompt": "رتّب خطوات كتابة اختبار احترافي بنمط AAA من البداية للنهاية.",
+          "coach": "افتكر تسلسل القصة: الاسم الوصفي -> التجهيز -> التنفيذ -> التحقق.",
+          "hint": "بتبدأ بتسمية الاختبار، ثم Arrange، ثم Act، وأخيراً Assert.",
+          "items": [
+            "اكتب اسم اختبار واضح يشرح السلوك المتوقع",
+            "Arrange: جهّز بيانات الإدخال والـ Mocks المطلوبة",
+            "Act: نفّذ الدالة أو الطلب محل الاختبار",
+            "Assert: اتأكد إن النتيجة تطابق المتوقع"
+          ],
+          "why": "الالتزام بتسلسل AAA بيخلي أي اختبار سهل القراءة وسريع في اكتشاف سبب الفشل."
+        },
+        {
+          "id": "s1-explore",
+          "type": "explore",
+          "prompt": "افحص الاختبار ده واضغط على الـ 3 نقاط عشان تشوف أجزاء AAA على أرض الواقع.",
+          "coach": "لاحظ قد إيه الفصل البصري بين الأجزاء التلاتة بيخلي الكود يتقري في لحظة.",
+          "hint": "اضغط على كل جزء تحته خط في الكود.",
+          "code": "test('rejects expired coupon code', () => {\n  [[0|const coupon = { code: 'SAVE10', expired: true };]]\n\n  [[1|const result = applyCoupon(100, coupon);]]\n\n  [[2|expect(result).toEqual({ ok: false, total: 100 });]]\n});",
+          "spots": [
+            {
+              "title": "Arrange (تجهيز السيناريو)",
+              "say": "جهّزنا كوبون منتهي الصلاحية عشان نختبر حالة الرفض بالتحديد."
+            },
+            {
+              "title": "Act (التنفيذ)",
+              "say": "استدعينا الدالة applyCoupon مرة واحدة بالمدخلات اللي جهّزناها."
+            },
+            {
+              "title": "Assert (التحقق العميق)",
+              "say": "استخدمنا toEqual عشان نقارن محتوى الـ Object مش عنوانه في الذاكرة."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "lvl-2",
+      "num": 2,
+      "title": "Jest 29+ ضد Node.js 24 Test Runner",
+      "en": "Jest 29+ & node:test + node:assert/strict",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "Jest 29+ الأساسي",
+          "heading": "أشهر Matchers في Jest والفخاخ اللي بتوقع المبتدئين",
+          "body": [
+            "مكتبة <strong><bdi>Jest 29+</bdi></strong> بتديك كل حاجة في حزمة واحدة: Test Runner، و Assertions بـ <code>expect()</code>، و Mocking مدمج، و Code Coverage.",
+            "أشهر فخ في <bdi>Jest</bdi> هو الفرق بين <code>toBe()</code> و <code>toEqual()</code>: الأولى بتقارن بـ <code>Object.is</code> (مرجع الذاكرة للـ Objects)، والتانية بتقارن القيم بعمق (<bdi>Deep Equality</bdi>). وللأخطاء الـ Async لازم تكتب <code>await expect(fn()).rejects.toThrow()</code>!"
+          ],
+          "cards": [
+            {
+              "title": "toBe vs toEqual",
+              "code": "expect({a:1}).toEqual({a:1})",
+              "desc": "<code>toBe</code> للأرقام والنصوص والـ Booleans؛ أما <code>toEqual</code> فللـ <bdi>Objects</bdi> والـ <bdi>Arrays</bdi>."
+            },
+            {
+              "title": "Async Rejections",
+              "code": "await expect(p).rejects.toThrow()",
+              "desc": "لو نسيت <code>await</code>، الاختبار هيعدي أخضر كدب قبل ما الـ <bdi>Promise</bdi> يخلص!"
+            }
+          ],
+          "filename": "user.jest.test.js",
+          "code": "describe('UserService (Jest 29+)', () => {\n  test('creates user object with role', () => {\n    const user = createUser('Sara');\n    [[0|expect(user).toEqual({ name: 'Sara', role: 'member' })]];\n  });\n\n  test('rejects empty name', async () => {\n    [[1|await expect(saveUser('')).rejects.toThrow('Name required')]];\n  });\n});",
+          "spots": [
+            {
+              "title": "toEqual للمقارنة العميقة",
+              "say": "لأن createUser بترجّع Object جديد في الذاكرة، لازم نستخدم toEqual مش toBe."
+            },
+            {
+              "title": "await مع rejects.toThrow",
+              "say": "بدون await، دالة الاختبار هتخلص قبل ما saveUser يترفض ومش هتكتشف لو الدالة منمتش خطأ أصلاً!"
+            }
+          ],
+          "console": [
+            "PASS  user.jest.test.js",
+            "  ✓ creates user object with role (2 ms)",
+            "  ✓ rejects empty name (3 ms)"
+          ]
+        },
+        {
+          "tab": "Node.js 24 المدمج",
+          "heading": "اختبارات سريعة بدون ولا مكتبة خارجية مع node:test",
+          "body": [
+            "في <strong><bdi>Node.js 24</bdi></strong>، الـ Test Runner المدمج (<code>node:test</code>) بقى مستقر وسريع جداً ومش محتاج <code>npm install</code> ولا <bdi>Babel</bdi>! بتشغله مباشرة بالأمر <code>node --test</code>.",
+            "وبدل <code>expect()</code> بتستخدم <strong><code>node:assert/strict</code></strong> اللي بيديك <code>assert.strictEqual</code> و <code>assert.deepStrictEqual</code> و <code>await assert.rejects()</code> بشكل قياسي وسريع."
+          ],
+          "callout": {
+            "kind": "tip",
+            "title": "إمتى تختار node:test وإمتى Jest؟",
+            "text": "لو بتبني <bdi>Backend API</bdi> أو مكتبة <bdi>Node.js 24</bdi> نضيفة وعايز سرعة تشغيل رهيبة و Zero Config، ابدأ بـ <code>node:test</code>. لو المشروع <bdi>Monorepo</bdi> ضخم فيه React + Snapshots + Ecosystem قديم، <bdi>Jest</bdi> أو <bdi>Vitest</bdi> هيكونوا اختيار ممتاز."
+          },
+          "filename": "user.node.test.js",
+          "code": "import { describe, it } from 'node:test';\nimport assert from 'node:assert/strict';\nimport { createUser, saveUser } from './user.js';\n\ndescribe('UserService (node:test)', () => {\n  it('returns default role', () => {\n    const user = createUser('Ali');\n    [[0|assert.deepStrictEqual(user, { name: 'Ali', role: 'member' })]];\n  });\n\n  it('rejects empty name', async () => {\n    [[1|await assert.rejects(() => saveUser(''), /Name required/)]];\n  });\n});",
+          "spots": [
+            {
+              "title": "assert.deepStrictEqual",
+              "say": "بديل toEqual في node:assert/strict — بيقارن الخصائص والقيم بأنواعها الصارمة (===)."
+            },
+            {
+              "title": "await assert.rejects",
+              "say": "بيستنى الـ async function تترفض ويتأكد إن رسالة الخطأ بتطابق الـ Regex المطلوب."
+            }
+          ],
+          "console": [
+            "▶ UserService (node:test)",
+            "  ✔ returns default role (0.4ms)",
+            "  ✔ rejects empty name (0.6ms)"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s2-slot",
+          "type": "slot",
+          "prompt": "كمّل اختبار Node.js 24 المدمج باستخدام node:test و node:assert/strict.",
+          "coach": "اختار أسماء الموديولات والـ Assertions الصح لمقارنة Object و Promise مرفوض.",
+          "hint": "نستخدم node:assert/strict، ولمقارنة الـ Object نستخدم deepStrictEqual، وللـ Promise المرفوض rejects.",
+          "code": "import { it } from '[[0]]';\nimport assert from '[[1]]';\n\nit('checks user and rejection', async () => {\n  assert.[[2]]({ id: 1 }, { id: 1 });\n  await assert.[[3]](() => failAsync(), /boom/);\n});",
+          "tokens": [
+            "node:test",
+            "node:assert/strict",
+            "deepStrictEqual",
+            "rejects",
+            "strictEqual",
+            "throws"
+          ],
+          "answer": [
+            "node:test",
+            "node:assert/strict",
+            "deepStrictEqual",
+            "rejects"
+          ],
+          "why": "في Node.js 24 بنستورد it من node:test و assert من node:assert/strict، ونقارن الـ Objects بـ deepStrictEqual والـ Async Errors بـ await assert.rejects."
+        },
+        {
+          "id": "s2-choice",
+          "type": "choice",
+          "prompt": "إيه نتيجة السطر ده في Jest 29+: expect({ id: 5 }).toBe({ id: 5 })؟",
+          "coach": "افتكر الفرق بين المقارنة بالمرجع (Reference) والمقارنة بالقيمة (Deep Equality).",
+          "hint": "كل { id: 5 } هو Object جديد في مكان مختلف في الذاكرة.",
+          "options": [
+            {
+              "t": "الاختبار هيفشل لأن toBe بتقارن مرجع الذاكرة والـ Objects مختلفين",
+              "why": "مظبوط! toBe بتستخدم Object.is فهتلاقيهم اتنين Objects منفصلين في الذاكرة؛ الصح هنا toEqual."
+            },
+            {
+              "t": "الاختبار هينجح لأن نفس الخاصية id موجودة بقيمة 5",
+              "why": "ده كان هيحصل لو استخدمنا toEqual، لكن toBe مش بتقارن محتوى الـ Object."
+            },
+            {
+              "t": "Jest هيرمي SyntaxError قبل ما يشغّل الاختبار",
+              "why": "الكود سليم كـ Syntax تماماً، بس الـ Assertion نفسها هتفشل وقت التشغيل."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "s2-bughunt",
+          "type": "bughunt",
+          "prompt": "في الاختبارين دول في Jest غلطتين مشهورين جداً! اصطادهم.",
+          "coach": "بص على نوع الـ Matcher للـ Object وعلى الـ Async Assertion.",
+          "hint": "الـ Object محتاج toEqual مش toBe، و rejects.toThrow محتاج await قبله.",
+          "code": "test('builds profile', () => {\n  const p = buildProfile('Nour');\n  [[0|expect(p).toBe({ name: 'Nour' });]]\n});\n\ntest('fails on bad token', async () => {\n  [[1|expect(verifyToken('bad')).rejects.toThrow('Invalid');]]\n  [[ok|expect(typeof verifyToken).toBe('function');]]\n});",
+          "bugs": [
+            {
+              "why": "استخدام toBe مع Object هيفشل دايماً لأنهم مراجع مختلفة في الذاكرة — الصح expect(p).toEqual({ name: 'Nour' })."
+            },
+            {
+              "why": "نسيان await قبل expect(...).rejects.toThrow() بيخلي الاختبار يخلص قبل ما الـ Promise يترفض وممكن يعدي أخضر كدب!"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "lvl-3",
+      "num": 3,
+      "title": "الـ Test Doubles: Mocks و Spies و Stubs",
+      "en": "Mocks, Spies & Stubs",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "Stub vs Spy vs Mock",
+          "heading": "إمتى تستبدل الدالة وإمتى تراقبها بس؟",
+          "body": [
+            "لما تختبر دالة بتبعت إيميل أو بتخصم من فيزا، أكيد مش هتخصم من كارتك في كل مرة تشغّل <code>npm test</code>! هنا بنستخدم <strong><bdi>Test Doubles</bdi></strong> عشان نعزل الكود عن العالم الخارجي.",
+            "الفرق ببساطة: الـ <strong><bdi>Stub</bdi></strong> دالة مزيفة بترجّع رد جاهز (زي <code>{ ok: true }</code>). الـ <strong><bdi>Spy</bdi></strong> بيراقب دالة حقيقية ويسجل اتنادت كام مرة وبإيه. والـ <strong><bdi>Mock</bdi></strong> بيستبدل السلوك + بتعمل عليه Assertions تتأكد إنه اتنادى بالطريقة الصح."
+          ],
+          "table": {
+            "headers": ["النوع", "وظيفته الأساسية", "مثاله في Jest / node:test"],
+            "rows": [
+              ["<strong><bdi>Stub</bdi></strong>", "يرجّع قيمة ثابتة جاهزة بدون منطق حقيقي", "<code>jest.fn().mockResolvedValue(user)</code>"],
+              ["<strong><bdi>Spy</bdi></strong>", "يراقب دالة موجودة ويسجل عدد ومحتوى الاستدعاءات", "<code>jest.spyOn(logger, 'info')</code>"],
+              ["<strong><bdi>Mock</bdi></strong>", "يستبدل الاعتمادية + يتحقق من التفاعل معها", "<code>expect(mailer.send).toHaveBeenCalledWith(...)</code>"]
+            ]
+          },
+          "filename": "checkout.test.js",
+          "code": "test('sends receipt email after checkout', async () => {\n  // Spy + Stub: نراقب send ونمنع إرسال إيميل حقيقي\n  [[0|const sendSpy = jest.spyOn(mailer, 'send')]]\n    .[[1|mockResolvedValue({ queued: true })]];\n\n  await checkout({ email: 'a@b.com', amount: 120 });\n\n  // Mock verification: نتأكد من التفاعل\n  [[2|expect(sendSpy).toHaveBeenCalledWith('a@b.com', 120)]];\n  sendSpy.mockRestore();\n});",
+          "spots": [
+            {
+              "title": "jest.spyOn",
+              "say": "بيركّب مراقب على دالة send جوا كائن mailer عشان يسجّل كل استدعاءاتها."
+            },
+            {
+              "title": "mockResolvedValue",
+              "say": "بيحوّل الـ Spy لـ Stub يرجّع Promise محلول فوراً بدل ما يتصل بسيرفر SMTP حقيقي."
+            },
+            {
+              "title": "toHaveBeenCalledWith",
+              "say": "بيتحقق إن checkout نادى send بالإيميل والمبلغ الصح بالظبط."
+            }
+          ],
+          "console": [
+            "✓ sends receipt email after checkout (4 ms)"
+          ]
+        },
+        {
+          "tab": "تنظيف الـ Mocks",
+          "heading": "الفرق بين clear و reset و restore (سؤال إنترفيو!)",
+          "body": [
+            "لو سيبت <bdi>Spy</bdi> أو <bdi>Mock</bdi> من غير تنظيف بعد الاختبار، هيتسرّب للاختبار اللي بعده ويخلي النتايج تضرب بشكل غريب! عشان كده لازم تعرف الفرق بين الـ 3 دوال دول في <code>afterEach</code>.",
+            "<code>clearAllMocks()</code> بتمسح سجل الاستدعاءات بس. <code>resetAllMocks()</code> بتمسح السجل + بتمسح الـ implementation المزيف. أما <strong><code>restoreAllMocks()</code></strong> فهي الأقوى لأنها بترجّع الدالة الأصلية اللي اتعمل عليها <code>spyOn</code> زي ما كانت!"
+          ],
+          "cards": [
+            {
+              "title": "clearAllMocks()",
+              "code": "mock.calls = []",
+              "desc": "تمسح عداد الاستدعاءات بس وتسيب الـ <code>mockReturnValue</code> شغال."
+            },
+            {
+              "title": "restoreAllMocks()",
+              "code": "afterEach(() => jest.restoreAllMocks())",
+              "desc": "تمسح السجل وترجّع الدوال الأصلية اللي عملتلها <code>jest.spyOn</code> — الأأمن دايماً!"
+            }
+          ],
+          "warning": "في <code>node:test</code> بتقدر تستخدم <code>t.mock.method(obj, 'fn')</code> جوا كل اختبار، والميزة الجبارة إن Node بينضّف الـ mock أوتوماتيك لما الاختبار يخلص!",
+          "filename": "cleanup.test.js",
+          "code": "afterEach(() => {\n  // الأأمن: يرجّع كل spyOn لأصله بعد كل اختبار\n  [[0|jest.restoreAllMocks()]];\n});\n\n// وفي Node.js 24 المدمج (تنظيف تلقائي بعد الاختبار):\nit('mocks with node:test', (t) => {\n  [[1|t.mock.method(mailer, 'send', async () => ({ ok: true }))]];\n  assert.equal(mailer.send.mock.callCount(), 0);\n});",
+          "spots": [
+            {
+              "title": "jest.restoreAllMocks()",
+              "say": "بتمنع تسرب أي spyOn من اختبار لاختبار تاني وتحافظ على استقلالية الاختبارات."
+            },
+            {
+              "title": "t.mock.method في Node 24",
+              "say": "سياق الاختبار t بينضّف أي mock اتعمل بـ t.mock تلقائياً بمجرد انتهاء الاختبار."
+            }
+          ],
+          "console": [
+            "✓ mocks with node:test (0.5 ms)"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s3-match",
+          "type": "match",
+          "prompt": "اربط كل مفهوم في عالم الـ Test Doubles بوصفه الدقيق.",
+          "coach": "التفرقة دي من أكتر الأسئلة اللي بتتكرر في مقابلات الباك إند.",
+          "hint": "الـ Stub بيرجّع بيانات جاهزة، والـ Spy بيراقب، و restoreAllMocks بترجّع الدالة الأصلية.",
+          "pairs": [
+            [
+              "Stub",
+              "دالة بديلة ترجّع قيمة ثابتة جاهزة بدون تنفيذ حقيقي"
+            ],
+            [
+              "Spy",
+              "يراقب دالة موجودة ويسجّل عدد مرات استدعائها ومعاملاتها"
+            ],
+            [
+              "jest.clearAllMocks()",
+              "يمسح سجل الاستدعاءات فقط ويبقي السلوك المزيف كما هو"
+            ],
+            [
+              "jest.restoreAllMocks()",
+              "يرجّع الدوال الأصلية التي تم تغليفها بـ jest.spyOn"
+            ]
+          ]
+        },
+        {
+          "id": "s3-explore",
+          "type": "explore",
+          "prompt": "افحص اختبار الـ Spy ده واضغط على العلامات عشان تفهم كل خطوة بتعمل إيه.",
+          "coach": "شوف إزاي عزلنا بوابة الدفع وتأكدنا من القيمة ونضّفنا الـ Spy في الآخر.",
+          "hint": "اضغط على الـ 3 أجزاء المظللة في الكود.",
+          "code": "test('charges gateway once', async () => {\n  const spy = [[0|jest.spyOn(gateway, 'charge')]]\n    .[[1|mockResolvedValue({ status: 'paid' })]];\n\n  await payOrder('ord-1', 300);\n\n  expect(spy).toHaveBeenCalledTimes(1);\n  [[2|spy.mockRestore()]];\n});",
+          "spots": [
+            {
+              "title": "إنشاء Spy على gateway.charge",
+              "say": "بيراقب استدعاءات charge على كائن gateway بدون ما نعدّل كود الإنتاج."
+            },
+            {
+              "title": "تعطيل الشبكة بـ Stub",
+              "say": "mockResolvedValue بيخليها ترجع نجاح فوري بدل ما تضرب API الدفع الحقيقي."
+            },
+            {
+              "title": "استعادة الدالة الأصلية",
+              "say": "mockRestore() بتشيل الـ Spy وترجّع gateway.charge لحالتها الأصلية للاختبارات الجاية."
+            }
+          ]
+        },
+        {
+          "id": "s3-patch",
+          "type": "patch",
+          "lang": "js",
+          "prompt": "عدّل الاختبار عشان يعمل spyOn على mailer.send، ويرجّع Promise محلول بـ mockResolvedValue، ويتأكد إنها اتنادت مرة واحدة.",
+          "coach": "استخدم الـ Chips أو اكتب الكود بإيدك لحد ما كل الـ Checks تنوّر أخضر.",
+          "hint": "استخدم jest.spyOn(mailer, 'send').mockResolvedValue(true) و expect(spy).toHaveBeenCalledTimes(1).",
+          "start": "test('notifies user', async () => {\n  const spy = jest.spyOn(mailer, 'send');\n  await notifyUser('hi@test.com');\n});",
+          "chips": [
+            ".mockResolvedValue(true);",
+            "expect(spy).toHaveBeenCalledTimes(1);"
+          ],
+          "checks": [
+            {
+              "label": "استخدام jest.spyOn على mailer.send",
+              "regex": "jest\\.spyOn\\s*\\(\\s*mailer\\s*,\\s*['\"]send['\"]\\s*\\)",
+              "fail": "لازم تحافظ على jest.spyOn(mailer, 'send')."
+            },
+            {
+              "label": "عزل التنفيذ بـ mockResolvedValue",
+              "regex": "mockResolvedValue\\s*\\(",
+              "fail": "لازم تضيف .mockResolvedValue(...) عشان متبعتش إيميل حقيقي."
+            },
+            {
+              "label": "التحقق إن الدالة اتنادت مرة واحدة",
+              "regex": "toHaveBeenCalledTimes\\s*\\(\\s*1\\s*\\)",
+              "fail": "أضف expect(spy).toHaveBeenCalledTimes(1) في مرحلة Assert."
+            }
+          ],
+          "solution": "test('notifies user', async () => {\n  const spy = jest.spyOn(mailer, 'send').mockResolvedValue(true);\n  await notifyUser('hi@test.com');\n  expect(spy).toHaveBeenCalledTimes(1);\n});",
+          "why": "كده عزلنا الإرسال الحقيقي بالـ Stub وتأكدنا من التفاعل بالـ Assertion من غير أي Side Effects."
+        }
+      ]
+    },
+    {
+      "id": "lvl-4",
+      "num": 4,
+      "title": "اختبارات HTTP بـ Supertest بدون بورتات",
+      "en": "Supertest HTTP Integration Testing",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "فصل app عن listen",
+          "heading": "أهم قاعدة معمارية عشان تختبر الـ Express API صح",
+          "body": [
+            "غلطة كلاسيكية بتوقع ناس كتير: تحط <code>app.listen(3000)</code> في نفس ملف <code>app.js</code>! لما تيجي تستورد <code>app</code> في ملفين اختبار شغالين بالتوازي في <bdi>Jest</bdi> أو <bdi>node:test</bdi>، هيضربوا في بعض بخطأ <strong><bdi>EADDRINUSE</bdi></strong> (البورت مشغول) والـ Test Runner هيفضل معلّق (<bdi>Open Handle</bdi>)!",
+            "الحل الاحترافي: افصل ملف <strong><code>app.js</code></strong> (بيبني الـ <bdi>Express app</bdi> ويعملله <code>export</code> بس) عن ملف <strong><code>server.js</code></strong> (هو الوحيد اللي بينادي <code>app.listen()</code>)."
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "فكّر فيها زي مطبخ وشباك تسليم 🏪",
+            "text": "ملف <code>app.js</code> هو المطبخ بالوصفات بتاعته، و <code>server.js</code> هو فتح الباب للشارع على بورت 3000. <strong><bdi>Supertest</bdi></strong> بيدخل المطبخ مباشرة ويفتح بورت مؤقت عشوائي (<bdi>Ephemeral Port 0</bdi>) ويقفله فوراً بعد كل طلب!"
+          },
+          "filename": "app.js",
+          "code": "// app.js — بدون app.listen() خالص!\nimport express from 'express';\n\nexport const app = express();\napp.use(express.json());\n\n[[0|app.get('/health', (req, res) => {]]\n  res.status(200).json({ status: 'ok' });\n});\n\n// server.js (ملف منفصل للتشغيل فقط):\n// app.listen(process.env.PORT || 3000);",
+          "spots": [
+            {
+              "title": "تصدير app بدون فتح بورت",
+              "say": "لما نصدر app من غير app.listen()، نقدر نختبره بالتوازي في 10 ملفات من غير أي EADDRINUSE."
+            }
+          ],
+          "console": [
+            "Exported Express app cleanly (no open sockets)"
+          ]
+        },
+        {
+          "tab": "كتابة اختبار Supertest",
+          "heading": "اختبر الـ Status والـ Headers والـ JSON Body في سطور قليلة",
+          "body": [
+            "مكتبة <strong><bdi>Supertest</bdi></strong> بتاخد <code>app</code> مباشرة (من غير ما تفتح بورت ثابت)، وتبعت عليه طلبات HTTP حقيقية بتعدّي على كل الـ <bdi>Middlewares</bdi> والـ <bdi>Validation</bdi> والـ <bdi>Error Handler</bdi>.",
+            "تقدر تتحقق من <code>Content-Type</code> و <code>statusCode</code> و <code>res.body</code>، وتبعت <bdi>Auth Headers</bdi> بـ <code>.set('Authorization', ...)</code> — بس اوعى تنسى <strong><code>await</code></strong> قبل <code>request(app)</code>!"
+          ],
+          "filename": "health.int.test.js",
+          "code": "import request from 'supertest';\nimport { app } from './app.js';\n\ntest('POST /tasks creates a task', async () => {\n  [[0|const res = await request(app)]]\n    .post('/tasks')\n    .[[1|set('Authorization', 'Bearer test-jwt')]]\n    .send({ title: 'Write tests' })\n    .[[2|expect('Content-Type', /json/)]]\n    .expect(201);\n\n  expect(res.body.title).toBe('Write tests');\n});",
+          "spots": [
+            {
+              "title": "await request(app)",
+              "say": "Supertest بياخد Express app ويشغله على بورت مؤقت (0) ويقفله أوتوماتيك بعد الرد."
+            },
+            {
+              "title": "إرسال Headers مخصصة",
+              "say": "الدالة .set() بتبعت أي HTTP Header زي Authorization أو Cookie لاختبار المسارات المحمية."
+            },
+            {
+              "title": "فحص الـ Header والـ Status",
+              "say": "تقدر تسلسل أكتر من .expect() للتأكد من Content-Type وكود الاستجابة 201 قبل فحص res.body."
+            }
+          ],
+          "console": [
+            "PASS  health.int.test.js",
+            "  ✓ POST /tasks creates a task (18 ms)"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s4-slot",
+          "type": "slot",
+          "prompt": "كمّل اختبار Supertest ده عشان يبعت طلب POST بـ JSON ويتحقق من Status 201.",
+          "coach": "اسحب الدوال الصح لـ Supertest بالترتيب الطبيعي للطلب.",
+          "hint": "نبدأ بـ request(app)، ثم .post()، ثم .send() للجسم، وأخيراً .expect(201).",
+          "code": "const res = await [[0]](app)\n  .[[1]]('/api/users')\n  .[[2]]({ name: 'Mona' })\n  .[[3]](201);\n\nexpect(res.body.name).toBe('Mona');",
+          "tokens": [
+            "request",
+            "post",
+            "send",
+            "expect",
+            "listen",
+            "json"
+          ],
+          "answer": [
+            "request",
+            "post",
+            "send",
+            "expect"
+          ],
+          "why": "في Supertest نمرر app لـ request(app)، ونحدد الميثود .post()، ونبعت الـ body بـ .send()، ونتحقق من الكود بـ .expect(201)."
+        },
+        {
+          "id": "s4-bughunt",
+          "type": "bughunt",
+          "prompt": "في الكود ده غلطتين هيخلو اختبارات Supertest تضرب بـ EADDRINUSE أو تعدّي من غير ما تستنى الرد! اصطادهم.",
+          "coach": "بص على ملف app.js وبص على استدعاء request(app) جوا الاختبار.",
+          "hint": "ممنوع app.listen(3000) جوا app.js، ولازم await قبل request(app).",
+          "code": "// app.js\nexport const app = express();\n[[0|app.listen(3000);]]\n\n// app.test.js\ntest('returns 200 on /health', async () => {\n  [[ok|const path = '/health';]]\n  [[1|request(app).get(path).expect(200);]]\n});",
+          "bugs": [
+            {
+              "why": "وجود app.listen(3000) جوا app.js بيفتح بورت ثابت مع كل import، فيسبب EADDRINUSE و Open Handles! الصح فصله في server.js."
+            },
+            {
+              "why": "نسيان await (أو return) قبل request(app) بيخلي الاختبار ينتهي قبل ما السيرفر يرد، فممكن يعدّي أخضر حتى لو الـ Route رجّع 500!"
+            }
+          ]
+        },
+        {
+          "id": "s4-choice",
+          "type": "choice",
+          "prompt": "ليه تمرير Express app مباشرة لـ Supertest (request(app)) أفضل بكتير من تشغيل السيرفر على localhost:3000 في الـ CI؟",
+          "coach": "فكّر إيه اللي بيحصل لما 4 Workers يشغّلوا ملفات الاختبار في نفس الثانية.",
+          "hint": "Supertest بيستخدم Ephemeral Port (بورت 0) لكل طلب ويقفله أوتوماتيك.",
+          "options": [
+            {
+              "t": "لأن Supertest بيشغّل الـ app على بورت عشوائي مؤقت ويقفله فوراً، فمفيش تعارض بورتات في التشغيل المتوازي",
+              "why": "ممتاز! ده بيخلي الاختبارات تشتغل Parallel بسرعة ومن غير EADDRINUSE أو Sockets مفتوحة."
+            },
+            {
+              "t": "لأن Supertest بيلغي كل الـ Express Middlewares عشان الاختبار يبقى أسرع",
+              "why": "لأ خالص! Supertest بيمرّر الطلب على كل الـ Middlewares والـ Routers الحقيقية، ودي أصلاً قيمته في الـ Integration Testing."
+            },
+            {
+              "t": "لأن Node.js 24 بيمنع استخدام localhost:3000 وقت الاختبارات",
+              "why": "Node.js مبيمنعش بورت 3000، المشكلة إن البورت الثابت بيعمل تصادم لما أكتر من ملف اختبار يشتغل سوا."
+            }
+          ],
+          "answer": 0
+        }
+      ]
+    },
+    {
+      "id": "lvl-5",
+      "num": 5,
+      "title": "الـ Flaky Tests وأسرار الـ Senior Interviews",
+      "en": "Flaky Tests & Senior Testing Insights",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "عدو الفرق: Flaky Tests",
+          "heading": "ليه اختبار بينجح على جهازك ويفشل في الـ CI؟",
+          "body": [
+            "الـ <strong><bdi>Flaky Test</bdi></strong> هو اختبار ساعات ينجح وساعات يفشل من غير ما تغيّر سطر كود! ده أخطر عدو للثقة في الاختبارات، لأن الفريق بيبدأ يتجاهل أي فشل في الـ <bdi>CI</bdi> ويقول «أكيد Flaky، اعمل Rerun».",
+            "أشهر 4 أسباب للـ <bdi>Flakiness</bdi>: (1) الاعتماد على الساعة الحقيقية (<code>Date.now()</code>) أو <code>setTimeout</code>، (2) حالة مشتركة (<bdi>Shared State</bdi>) بين الاختبارات، (3) استدعاء API خارجي حقيقي على الإنترنت، (4) ترتيب عشوائي للـ <bdi>Async Operations</bdi>."
+          ],
+          "cards": [
+            {
+              "title": "Fake Timers",
+              "code": "jest.useFakeTimers()",
+              "desc": "تحكّم في الوقت بالمللي ثانية بـ <code>setSystemTime</code> و <code>advanceTimersByTime</code> بدل الانتظار الحقيقي."
+            },
+            {
+              "title": "Test Isolation",
+              "code": "beforeEach(() => resetState())",
+              "desc": "كل اختبار لازم يبدأ بـ <bdi>State</bdi> نضيفة ومستقلة، ويشتغل لوحده أو مع غيره بأي ترتيب."
+            }
+          ],
+          "filename": "token-expiry.test.js",
+          "code": "test('expires token after 60 seconds', () => {\n  [[0|jest.useFakeTimers()]];\n  [[1|jest.setSystemTime(new Date('2026-01-01T10:00:00Z'))]];\n\n  const token = issueToken({ ttlSec: 60 });\n  expect(isExpired(token)).toBe(false);\n\n  // قدّم الزمن 61 ثانية في 0 ملي ثانية!\n  [[2|jest.advanceTimersByTime(61_000)]];\n  expect(isExpired(token)).toBe(true);\n\n  jest.useRealTimers();\n});",
+          "spots": [
+            {
+              "title": "تفعيل Fake Timers",
+              "say": "بيستبدل ساعة الجهاز و setTimeout بساعة وهمية تحت سيطرتك الكاملة جوا الاختبار."
+            },
+            {
+              "title": "تثبيت الوقت بـ setSystemTime",
+              "say": "بيضمن إن الاختبار يدّي نفس النتيجة الصبح وبالليل وفي أي Timezone على سيرفر الـ CI."
+            },
+            {
+              "title": "تقديم الزمن فورياً",
+              "say": "بدل ما تستنى 61 ثانية حقيقية، بتقدّم الساعة الافتراضية في أقل من ملي ثانية!"
+            }
+          ],
+          "console": [
+            "✓ expires token after 60 seconds (1 ms)"
+          ]
+        },
+        {
+          "tab": "أسرار الـ Senior Interviews",
+          "heading": "اختبر السلوك مش التفاصيل — وفخ الـ 100% Coverage!",
+          "body": [
+            "في مقابلات الـ <bdi>Senior</bdi>، هتتسأل: <em>«هل 100% Code Coverage معناها إن الكود مفهوش باجز؟»</em> الإجابة القاطعة: <strong>لأ!</strong> الـ <bdi>Coverage</bdi> بيقيس بس هل السطر اتنفذ ولا لأ، مش هل الـ <bdi>Assertions</bdi> بتختبر الحالات الحرجة ولا لأ.",
+            "كمان قاعدة ذهبية: <strong><bdi>Test Behavior, Not Implementation</bdi></strong>. يعني اختبر إن الطلب رجّع <code>201</code> وحفظ الطلب، مش إن الدالة نادت <code>_privateHelper()</code> بالتحديد — عشان لما تعمل <bdi>Refactor</bdi> للكود الداخلي اختباراتك متتكسرش على الفاضي!"
+          ],
+          "callout": {
+            "kind": "warn",
+            "title": "اختبار بدون Assertion = وهم أمان!",
+            "text": "لو كتبت اختبار بينادي <code>calcTax(100)</code> من غير <code>expect()</code>، هيديك <strong>100% Line Coverage</strong> حتى لو الدالة بتحسب الضريبة غلط بمليون جنيه!"
+          },
+          "filename": "behavior.test.js",
+          "code": "// ❌ Brittle (هش): بيختبر تفاصيل داخلية\n// expect(orderSvc._formatRow).toHaveBeenCalled();\n\n// ✅ Behavior-focused: بيختبر النتيجة اللي تهم العميل\ntest('applies bulk discount for 10+ items', () => {\n  [[0|const invoice = createInvoice({ qty: 10, unitPrice: 50 })]];\n  [[1|expect(invoice.total).toBe(450)]];\n});",
+          "spots": [
+            {
+              "title": "اختبار الـ Public API",
+              "say": "بنستدعي الدالة العامة createInvoice بس، فلو غيّرنا الدوال المساعدة جواها الاختبار هيفضل سليم."
+            },
+            {
+              "title": "Assertion على المخرجات",
+              "say": "بنفحص السلوك النهائي (الخصم 10% على 500 = 450) مش خطوات الحساب الداخلية."
+            }
+          ],
+          "console": [
+            "✓ applies bulk discount for 10+ items (1 ms)"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s5-buckets",
+          "type": "buckets",
+          "layout": "columns",
+          "prompt": "صنّف كل ممارسة من دول: هل بتنتج اختبار ثابت وموثوق (Reliable) ولا اختبار Flaky/هش؟",
+          "coach": "دور على الاعتماد على الوقت الحقيقي أو الحالة المشتركة أو التفاصيل الداخلية.",
+          "hint": "الـ Fake Timers والـ Isolation واختبار السلوك = Reliable؛ والباقي Flaky أو Brittle.",
+          "buckets": [
+            { "id": "good", "label": "Reliable Test (ثابت)" },
+            { "id": "flaky", "label": "Flaky / Brittle (هش)" }
+          ],
+          "items": [
+            {
+              "t": "استخدام jest.useFakeTimers() و setSystemTime() لاختبار انتهاء صلاحية التوكن",
+              "b": "good",
+              "why": "تثبيت الزمن بيخلي الاختبار يدّي نفس النتيجة في أي وقت وأي Timezone."
+            },
+            {
+              "t": "استخدام setTimeout(..., 200) للانتظار لحد ما عملية Async تخلص",
+              "b": "flaky",
+              "why": "الانتظار العشوائي بـ setTimeout بيخلي الاختبار يفشل على سيرفر CI بطيء (Flaky بامتياز)."
+            },
+            {
+              "t": "اختبار يعتمد على مستخدم أنشأه الاختبار اللي قبله في نفس الملف",
+              "b": "flaky",
+              "why": "مشاركة الحالة (Shared State) بتكسر الاختبارات أول ما تشغلها بالتوازي أو تغيّر ترتيبها."
+            },
+            {
+              "t": "إعادة تهيئة البيانات في beforeEach عشان كل اختبار يبدأ نضيف",
+              "b": "good",
+              "why": "عزل كل اختبار بـ beforeEach بيضمن استقلالية وثبات النتايج."
+            },
+            {
+              "t": "التحقق من إن دالة داخلية _parseInternal اتنادت مرتين بالظبط",
+              "b": "flaky",
+              "why": "ده اختبار للتفاصيل الداخلية (Brittle) وهيتكسر مع أي Refactor نضيف للكود."
+            },
+            {
+              "t": "اختبار المخرجات العامة للـ Endpoint عبر Supertest مع Stub لبوابة الدفع",
+              "b": "good",
+              "why": "اختبار السلوك الحقيقي مع عزل الشبكة الخارجية بيديك أعلى ثقة وأقل Flakiness."
+            }
+          ]
+        },
+        {
+          "id": "s5-patch",
+          "type": "patch",
+          "lang": "js",
+          "prompt": "حوّل الاختبار ده من Flaky لاختبار ثابت باستخدام jest.useFakeTimers() و jest.advanceTimersByTime(5000).",
+          "coach": "فعّل الـ Fake Timers في الأول، وقدّم الزمن 5000ms، ومتنساش ترجّع useRealTimers في الآخر.",
+          "hint": "أضف jest.useFakeTimers() قبل تشغيل الدالة، و jest.advanceTimersByTime(5000) قبل expect.",
+          "start": "test('runs callback after 5s', () => {\n  const fn = jest.fn();\n  scheduleJob(fn, 5000);\n  expect(fn).toHaveBeenCalledTimes(1);\n});",
+          "chips": [
+            "jest.useFakeTimers();",
+            "jest.advanceTimersByTime(5000);",
+            "jest.useRealTimers();"
+          ],
+          "checks": [
+            {
+              "label": "تفعيل jest.useFakeTimers()",
+              "regex": "jest\\.useFakeTimers\\s*\\(\\s*\\)",
+              "fail": "لازم تفعّل jest.useFakeTimers() عشان تتحكم في التايمر."
+            },
+            {
+              "label": "تقديم الزمن 5000ms بـ advanceTimersByTime",
+              "regex": "jest\\.advanceTimersByTime\\s*\\(\\s*5000\\s*\\)",
+              "fail": "لازم تنادي jest.advanceTimersByTime(5000) عشان تشغّل التايمر فوراً."
+            },
+            {
+              "label": "استعادة التايمر الحقيقي بـ useRealTimers()",
+              "regex": "jest\\.useRealTimers\\s*\\(\\s*\\)",
+              "fail": "رجّع التايمر الحقيقي بـ jest.useRealTimers() عشان متأثرش على باقي الاختبارات."
+            }
+          ],
+          "solution": "test('runs callback after 5s', () => {\n  jest.useFakeTimers();\n  const fn = jest.fn();\n  scheduleJob(fn, 5000);\n  jest.advanceTimersByTime(5000);\n  expect(fn).toHaveBeenCalledTimes(1);\n  jest.useRealTimers();\n});",
+          "why": "كده الاختبار بيتحقق من تايمر 5 ثواني في أقل من ملي ثانية من غير أي Flakiness."
+        },
+        {
+          "id": "s5-choice",
+          "type": "choice",
+          "prompt": "في إنترفيو Senior، سألوك: لو مشروع فيه 100% Line Coverage، هل ده يضمن إن مفيش باجز في الـ Production؟",
+          "coach": "فكّر الـ Coverage بيقيس إيه بالظبط وإيه اللي مش بيشوفه.",
+          "hint": "هل تنفيذ السطر معناه إننا اختبرنا كل الـ Edge Cases وبـ Assertions قوية؟",
+          "options": [
+            {
+              "t": "أيوه، 100% معناها كل سطر اتختبر واستحالة يطلع باج",
+              "why": "لأ! ممكن كل سطر يتنفذ في اختبار من غير Assertion حقيقية أو من غير اختبار الـ Edge Cases."
+            },
+            {
+              "t": "لأ، لأن الـ Coverage بيقيس تنفيذ السطور بس، مش جودة الـ Assertions ولا الـ Edge Cases وتكامل النظام",
+              "why": "إجابة Senior نموذجية! الـ Coverage مؤشر مفيد للـ Dead Spots، لكنه مش شهادة خلو من الباجز."
+            },
+            {
+              "t": "أيوه، بس لو شغالين بـ Jest مش بـ node:test",
+              "why": "المبدأ ده هندسي عام ومالوش علاقة بنوع الـ Test Runner خالص."
+            }
+          ],
+          "answer": 1
+        }
+      ]
+    },
+    {
+      "id": "lvl-6",
+      "num": 6,
+      "title": "امتحان الوحش: مهندس الجودة الـ Senior",
+      "en": "Boss Fight: Production Testing Mastery",
+      "boss": true,
+      "stages": [
+        {
+          "id": "boss-1",
+          "type": "choice",
+          "prompt": "في Node.js 24 عايز تكتب Unit Tests سريعة لمكتبة Utilities بدون أي External Dependencies. إيه الأدوات المدمجة الصح؟",
+          "coach": "افتكر الموديولات الرسمية اللي جاية جاهزة جوا Node.js 24.",
+          "hint": "نستخدم prefix الـ node: لكل من الـ Test Runner والـ Strict Assertions.",
+          "options": [
+            {
+              "t": "node:test مع node:assert/strict ونشغّلها بأمر node --test",
+              "why": "صح 100%! أسرع تشغيل و Zero Dependencies ومستقرة تماماً في Node.js 24."
+            },
+            {
+              "t": "node:jest مع node:expect ونشغّلها بأمر npm run jest",
+              "why": "مفيش موديول مدمج اسمه node:jest في Node.js — Jest مكتبة خارجية من npm."
+            },
+            {
+              "t": "console.assert فقط جوا ملف index.js وقت التشغيل",
+              "why": "console.assert مش Test Runner ومبتوقفش البروسيس بـ Exit Code فشل في الـ CI."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "boss-2",
+          "type": "bughunt",
+          "prompt": "مراجعة PR: في الملف ده غلطتين هيخلو اختبارات الـ CI يا إما تعدّي كدب يا إما تسرّب Mocks! اصطادهم.",
+          "coach": "راجع الـ Async Assertion وراجع تنظيف الـ Spy بين الاختبارات.",
+          "hint": "بص على سطر rejects.toThrow وبص على afterEach هل بتعمل restore ولا clear بس؟",
+          "code": "afterEach(() => {\n  [[0|jest.clearAllMocks();]] // سيب spyOn معدّل الدالة الأصلية!\n});\n\ntest('rejects invalid card', async () => {\n  [[ok|jest.spyOn(stripe, 'pay').mockRejectedValue(new Error('Declined'));]]\n  [[1|expect(checkout('4111')).rejects.toThrow('Declined');]]\n});",
+          "bugs": [
+            {
+              "why": "clearAllMocks() بتمسح سجل الاستدعاءات بس ومبترجعش دالة stripe.pay الأصلية! للاختبارات اللي فيها spyOn استخدم jest.restoreAllMocks()."
+            },
+            {
+              "why": "نسيان await قبل expect(...).rejects.toThrow() بيخلي الاختبار يخلص قبل ما الـ Promise يترفض وممكن يعدّي أخضر بالغلط!"
+            }
+          ]
+        },
+        {
+          "id": "boss-3",
+          "type": "match",
+          "prompt": "اربط كل مشكلة حقيقية في الـ CI بالحل الهندسي الصح بتاعها.",
+          "coach": "دي بالظبط المشاكل اللي بتقابل أي فريق Node.js في الشغل الحقيقي.",
+          "hint": "EADDRINUSE حلها فصل app.listen، ومقارنة الـ Objects حلها toEqual، والوقت حلها Fake Timers.",
+          "pairs": [
+            [
+              "خطأ EADDRINUSE عند تشغيل اختبارات Supertest بالتوازي",
+              "افصل app.listen() في server.js ومرّر app لـ request(app)"
+            ],
+            [
+              "فشل اختبار يقارن Objectين لهم نفس القيم بـ toBe()",
+              "استخدم toEqual() في Jest أو deepStrictEqual في node:assert"
+            ],
+            [
+              "اختبار انتهاء الصلاحية بيفشل بعد منتصف الليل أو بياخد 60 ثانية",
+              "استخدم jest.useFakeTimers() مع setSystemTime و advanceTimersByTime"
+            ],
+            [
+              "الاختبارات بتتكسر مع كل Refactor رغم إن الـ API شغال صح",
+              "اختبر السلوك العام (Behavior) بدل الدوال الداخلية (Implementation)"
+            ]
+          ]
+        },
+        {
+          "id": "boss-4",
+          "type": "order",
+          "prompt": "رتّب خطوات إعداد اختبار Integration نضيف بـ Supertest لـ Endpoint محمي بـ Auth.",
+          "coach": "امشي خطوة خطوة من فصل السيرفر لحد فحص الرد.",
+          "hint": "صدّر app بدون listen -> اعمل request(app) -> ابعت Header والـ Body -> اتحقق من Status والـ JSON.",
+          "items": [
+            "صدّر Express app من app.js بدون استدعاء app.listen()",
+            "ابدأ الطلب بـ await request(app).post('/orders')",
+            "أضف هيدر المصادقة بـ .set() والبيانات بـ .send()",
+            "اتحقق من كود الاستجابة بـ .expect(201) ومحتوى res.body"
+          ],
+          "why": "الترتيب ده بيضمن اختبارات Integration سريعة، متوازية بدون تعارض بورتات، ومغطية للـ Auth والـ JSON Response."
+        }
+      ]
+    }
+  ],
+  "recall": [
+    {
+      "q": "إيه هي طبقات هرم الاختبارات (Testing Pyramid) وليه الـ Unit أكبر قاعدة؟",
+      "a": "Unit في القاعدة (سريع ورخيص ومعزول)، ثم Integration في النص (يختبر تكامل الـ API والـ DB)، ثم E2E في القمة (بطيء ومكلف لكنه يختبر رحلة المستخدم كاملة)."
+    },
+    {
+      "q": "إيه معنى نمط AAA في كتابة الاختبارات؟",
+      "a": "Arrange (تجهيز المدخلات والـ Mocks)، ثم Act (تنفيذ الدالة أو الطلب)، ثم Assert (التحقق من النتيجة المتوقعة)."
+    },
+    {
+      "q": "إيه الفرق بين toBe() و toEqual() في Jest؟",
+      "a": "toBe() بتقارن بـ Object.is (مرجع الذاكرة للـ Objects)، أما toEqual() فبتقارن القيم بعمق (Deep Equality) ومناسبة للـ Objects والـ Arrays."
+    },
+    {
+      "q": "إزاي تشغّل اختبارات مدمجة في Node.js 24 من غير ما تسطّب Jest؟",
+      "a": "بتستورد describe/it من node:test و assert من node:assert/strict وتشغّلها مباشرة بالأمر node --test."
+    },
+    {
+      "q": "إيه الفرق بين Stub و Spy و Mock؟",
+      "a": "الـ Stub يرجّع قيمة جاهزة لعزل التنفيذ، الـ Spy يراقب دالة موجودة ويسجل استدعاءاتها، والـ Mock يستبدل الاعتمادية ويتحقق من التفاعل المتوقع معاها."
+    },
+    {
+      "q": "ليه لازم نفصل app.js عن server.js لما نستخدم Supertest؟",
+      "a": "عشان نمرر app مباشرة لـ request(app) بدون app.listen() على بورت ثابت، فيشغّل Supertest بورت مؤقت لكل اختبار ويمنع EADDRINUSE والـ Open Handles."
+    },
+    {
+      "q": "ليه 100% Line Coverage مش ضمان إن الكود خالي من الباجز؟",
+      "a": "لأن الـ Coverage بيقيس إن السطر اتنفذ بس، مش هل الـ Assertions قوية ولا هل كل الـ Edge Cases والتكاملات اتختبرت صح."
+    }
+  ]
+}

@@ -1,0 +1,619 @@
+{
+  "id": "foundations-js-objects-prototypes",
+  "title": "الكائنات وواصفات الخصائص وسلسلة الـ Prototype",
+  "subtitle": "مسار الأساسيات — الدرس التاسع · شرح تفاعلي + لعبة تطبيق بالعامية المصرية",
+  "accent": "#15808D",
+  "theme": "js",
+  "lang": "js",
+  "summary": [
+    "التوريث في JavaScript قائم على الـ Prototype Chain: كل object بيحمل رابط داخلي [[Prototype]] يشارك بيه الميثودز بدل ما يكررها في الـ RAM.",
+    "خاصية .prototype موجودة على الـ Constructor Functions فقط، أما [[Prototype]] (أو Object.getPrototypeOf) فهو الرابط الفعلي على كل كائن.",
+    "واصفات الخصائص (writable, enumerable, configurable) عبر Object.defineProperty بتديك تحكم كامل في القراءة، الظهور في الحلقات، ومنع الحذف.",
+    "Object.seal تمنع الإضافة والحذف لكن تسمح بتعديل القيم، بينما Object.freeze تمنع التعديل كمان (لكن تجميدها سطحي Shallow فقط).",
+    "Object.create(null) بتبني قاموس نقي بدون Prototype عشان تحمي تطبيقك من هجمات Prototype Pollution، وتجنب تعديل Native Prototypes."
+  ],
+  "levels": [
+    {
+      "id": "lvl-1",
+      "num": 1,
+      "title": "سلسلة الـ Prototype والتوريث المشترك",
+      "en": "Prototypal Inheritance & Lookup Chain",
+      "docs": [
+        {
+          "tab": "يعني إيه Prototype؟",
+          "heading": "إزاي كل Array عارفة .push() من غير ما تكررها؟",
+          "body": [
+            "في لغات زي <bdi>Java</bdi> أو <bdi>C++</bdi>، التوريث بيتبني على قوالب ثابتة اسمها <bdi>Classes</bdi>. لكن في <bdi>JavaScript</bdi> الموضوع أذكى وأخف: الكائنات بترث مباشرة من كائنات تانية عن طريق رابط خفي اسمه <bdi>[[Prototype]]</bdi>.",
+            "لما تعمل <code>const arr = []</code>، المصفوفة مش بتنسخ ميثودز <code>push</code> و <code>map</code> جواها؛ دي بتشاور على <code>Array.prototype</code> المشترك في الذاكرة عشان توفر الـ <bdi>RAM</bdi>."
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "فكّر فيها زي مكتبة العمارة المشتركة",
+            "text": "لو في ١٠٠٠ شقة في برج، مش منطقي كل شقة تشتري نفس الـ ٥٠ كتاب! بدل كده بنحط مكتبة واحدة في الدور الأرضي (<code>Array.prototype</code>)، وأي شقة تحتاج كتاب <code>.map()</code> تنزل تجيبه من المكتبة وتستخدمه فوراً."
+          },
+          "table": {
+            "headers": ["المفهوم", "موجود فين؟", "دوره الفعلي"],
+            "rows": [
+              ["<code>[[Prototype]]</code>", "على كل Object", "الرابط الداخلي اللي المحرك بيمشي عليه وقت البحث"],
+              ["<code>.prototype</code>", "على الـ Constructor فقط", "الكائن اللي هيتورث لكل نسخة جديدة بـ <code>new</code>"],
+              ["<code>Object.prototype</code>", "قمة السلسلة", "آخر محطة قياسية قبل <code>null</code>"]
+            ]
+          }
+        },
+        {
+          "tab": "رحلة البحث و Object.create",
+          "heading": "إزاي المحرك بيدوّر في الـ Prototype Chain؟",
+          "body": [
+            "لما تقرأ <code>user.greet()</code>، محرك <bdi>V8</bdi> بيدوّر الأول جوا <code>user</code> نفسه. لو ملقهاش، بيطلع للـ <bdi>Prototype</bdi> بتاعه، ويفضل طالع لحد <code>Object.prototype</code>، وبعده <code>null</code> فيرجع <code>undefined</code>.",
+            "دالة <code>Object.create(proto)</code> بتنشئ كائن جديد مربوط مباشرة بالـ <code>proto</code> اللي تحدده، من غير الحاجة لـ <bdi>Constructor</bdi>."
+          ],
+          "tip": "مشاركة الميثودز على كائن proto واحد بتوفر ميجا بايتس من الـ RAM لو عندك آلاف الكائنات في الـ Node.js server.",
+          "filename": "proto-chain.js",
+          "lang": "js",
+          "code": "const [[0|proto]] = {\n  greet() { return `Hi, ${this.name}`; }\n};\nconst user = [[1|Object.create(proto)]];\n[[2|user.name]] = 'Farah';\n\nconsole.log(user.greet());\nconsole.log([[3|Object.getPrototypeOf(user) === proto]]);\nconsole.log([[4|Object.getPrototypeOf(Object.prototype)]]);",
+          "spots": [
+            { "title": "كائن الأساس (proto)", "say": "كائن مشترك بيحمل ميثود greet عشان الكل يورثها بدل ما تتنسخ." },
+            { "title": "Object.create(proto)", "say": "بتبني كائن فاضي وتربط [[Prototype]] بتاعه مباشرة بـ proto." },
+            { "title": "Own Property", "say": "خاصية name عايشة جوا user نفسه، مش على الـ prototype." },
+            { "title": "فحص الرابط بأمان", "say": "الطريقة القياسية لفحص الـ Prototype بدل __proto__ القديمة." },
+            { "title": "نهاية السلسلة (null)", "say": "أعلى Object.prototype في null عشان رحلة البحث تقف وماتدخلش لوب." }
+          ],
+          "console": [
+            "Hi, Farah",
+            "true",
+            "null"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s1-1",
+          "type": "explore",
+          "lang": "js",
+          "prompt": "اضغط على الأجزاء المظللة في الكود عشان تتتبع رحلة الـ Prototype Chain:",
+          "coach": "ركّز في الفرق بين الخاصية المملوكة للكائن والخاصية الموروثة من الـ Prototype!",
+          "code": "const [[0|base]] = { role: 'student' };\nconst learner = [[1|Object.create(base)]];\n[[2|learner.name]] = 'Omar';\n\nconsole.log(learner.name, learner.role);\nconsole.log([[3|Object.hasOwn(learner, 'role')]]);",
+          "spots": [
+            { "title": "كائن الأساس base", "say": "الكائن اللي بيحتوي على الخاصية المشتركة role." },
+            { "title": "Object.create(base)", "say": "بيربط [[Prototype]] الخاص بـ learner بكائن base." },
+            { "title": "خاصية خاصة بـ learner", "say": "name خاصية مملوكة لـ learner مباشرة (Own Property)." },
+            { "title": "Object.hasOwn()", "say": "هترجع false لأن role موروثة من base ومش موجودة جوا learner نفسه." }
+          ],
+          "hint": "اضغط على الـ ٤ أجزاء المظللة في الكود عشان تكمل الاستكشاف."
+        },
+        {
+          "id": "s1-2",
+          "type": "order",
+          "prompt": "رتّب خطوات محرك V8 لما تقرأ خاصية غير موجودة زي user.toString أو user.xyz:",
+          "items": [
+            "يبحث المحرك أولاً داخل الخصائص المباشرة للكائن user",
+            "يصعد عبر [[Prototype]] للبحث داخل الـ Prototype المباشر لـ user",
+            "يستمر في الصعود حتى يصل إلى Object.prototype في قمة السلسلة",
+            "يصل إلى null فينهي البحث ويرجع undefined لو الخاصية مش موجودة"
+          ],
+          "why": "رحلة البحث دايماً بتبدأ من الكائن نفسه، وتطلع درجة درجة لحد Object.prototype ثم null اللي بيقفل السلسلة.",
+          "hint": "ابدأ بالبحث في أقرب مكان (الكائن نفسه) وانتهي بنقطة التوقف (null)."
+        },
+        {
+          "id": "s1-3",
+          "type": "choice",
+          "prompt": "لو عملت 1000 مصفوفة جديدة بـ const a = []، ميثود .map() بتتخزن فين في الذاكرة؟",
+          "coach": "افتكر تشبيه مكتبة العمارة المشتركة!",
+          "options": [
+            { "t": "نسخة واحدة مشتركة على Array.prototype وكل مصفوفة بتشاور عليها", "why": "برافو! ده جوهر الـ Prototypal Inheritance وتوفير الـ RAM." },
+            { "t": "كل مصفوفة بتاخد نسخة مستقلة من .map() جواها في الذاكرة", "why": "لو كل مصفوفة نسخت كل الميثودز كانت الذاكرة هتتملي بسرعة جداً؛ جافاسكريبت بتشاركها عبر Prototype." },
+            { "t": "متخزنة على Object.prototype مباشرة لكل الكائنات", "why": "Object.prototype فيه ميثودز عامة زي toString، إنما ميثودز المصفوفات زي map عايشة على Array.prototype." },
+            { "t": "بتتبني لحظياً في كل مرة تنادي عليها وتتمسح بعدها", "why": "الميثود موجودة وثابتة على Array.prototype ومش بتتبني من الصفر مع كل استدعاء." }
+          ],
+          "answer": 0,
+          "hint": "فكّر في المكان المشترك اللي كل الـ Arrays بترث منه."
+        }
+      ]
+    },
+    {
+      "id": "lvl-2",
+      "num": 2,
+      "title": "واصفات الخصائص (Property Descriptors)",
+      "en": "Object.defineProperty & Descriptor Flags",
+      "docs": [
+        {
+          "tab": "الأعلام التلاتة للخاصية",
+          "heading": "كل خاصية في الـ Object معاها بطاقة صلاحيات سرية!",
+          "body": [
+            "أي خاصية جوا كائن في <bdi>JavaScript</bdi> مش مجرد <code>key: value</code> وبس! دي وراها كائن وصف اسمه <bdi>Property Descriptor</bdi> فيه ٣ أعلام بتتحكم في مصير الخاصية.",
+            "لما تضيف خاصية بالطريقة العادية <code>obj.x = 1</code>، التلات أعلام بيبقوا <code>true</code> افتراضياً. أما مع <code>Object.defineProperty()</code> فالافتراضي بيبقى <code>false</code> عشان الأمان!"
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "فكّر فيها زي تصريح أمني لملف سري",
+            "text": "<strong>writable</strong> يعني مسموح تعدّل الكلام اللي جوا الملف؟ <strong>enumerable</strong> يعني الملف يظهر في كشف الجرد (<code>Object.keys</code>)؟ و<strong>configurable</strong> يعني مسموح تفرم الملف (<code>delete</code>) أو تغيّر تصريحه بعدين؟"
+          },
+          "cards": [
+            { "title": "writable", "code": "true / false", "desc": "يتحكم هل تقدر تغيّر قيمة الخاصية بـ <code>=</code> ولا لأ." },
+            { "title": "enumerable", "code": "true / false", "desc": "يتحكم هل تظهر في <code>for..in</code> و <code>Object.keys()</code> و <code>JSON.stringify</code>." },
+            { "title": "configurable", "code": "true / false", "desc": "يتحكم هل ينفع تحذف الخاصية بـ <code>delete</code> أو تعدّل أعلامها." }
+          ]
+        },
+        {
+          "tab": "حماية الخاصية بـ defineProperty",
+          "heading": "تثبيت apiKey للقراءة فقط ومنع حذفه",
+          "body": [
+            "تقدر تستخدم <code>Object.defineProperty()</code> عشان تعرف <code>apiKey</code> جوا كائن إعدادات بحيث محدش يقدر يعدّل قيمته ولا يحذفه، لكنه يفضل ظاهر في <code>JSON.stringify</code>.",
+            "تقدر كمان تفحص أعلام أي خاصية موجودة باستخدام <code>Object.getOwnPropertyDescriptor(obj, key)</code>."
+          ],
+          "warning": "في الـ Strict Mode (وكل ES Modules)، محاولة تعديل خاصية <code>writable: false</code> بترمي <code>TypeError</code> فوراً. أما بره Strict Mode فالتعديل بيفشل في صمت!",
+          "filename": "descriptors.js",
+          "lang": "js",
+          "code": "'use strict';\nconst config = { endpoint: 'https://api.codehub.dev' };\n\n[[0|Object.defineProperty]](config, 'apiKey', {\n  value: 'SEC-998811',\n  [[1|writable: false]],\n  [[2|enumerable: true]],\n  [[3|configurable: false]]\n});\n\nconsole.log(Object.keys(config));\n// config.apiKey = 'HACKED'; -> TypeError!",
+          "spots": [
+            { "title": "Object.defineProperty", "say": "بتعرّف أو تعدّل خاصية بتحكم دقيق في كل أعلام الـ Descriptor." },
+            { "title": "writable: false", "say": "القيمة بقت Read-Only — أي محاولة تعيين جديدة هتفشل وترمي TypeError." },
+            { "title": "enumerable: true", "say": "الخاصية هتظهر طبيعي في Object.keys() وحلقات for..in." },
+            { "title": "configurable: false", "say": "قفل نهائي: ممنوع حذفها بـ delete وممنوع تغيّر configurable تاني." }
+          ],
+          "console": [
+            "['endpoint', 'apiKey']"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s2-1",
+          "type": "match",
+          "prompt": "وصّل كل علم في الـ Property Descriptor بالوظيفة اللي بيتحكم فيها:",
+          "pairs": [
+            ["writable: false", "يمنع تغيير قيمة الخاصية بعلامة التعيين ="],
+            ["enumerable: false", "يخفي الخاصية من Object.keys() و JSON.stringify"],
+            ["configurable: false", "يمنع حذف الخاصية بـ delete أو إعادة تعريف أعلامها"],
+            ["getOwnPropertyDescriptor", "دالة تقرأ وتعرض أعلام خاصية معينة على الكائن"]
+          ],
+          "hint": "اربط كل اسم إنجليزي بمعناه: write تعديل، enumerate عدّ/حصر، configure ضبط."
+        },
+        {
+          "id": "s2-2",
+          "type": "slot",
+          "lang": "js",
+          "prompt": "كمّل كود تعريف خاصية token بحيث تكون للقراءة فقط ومخفية من الحلقات:",
+          "code": "Object.[[0]](cfg, 'token', {\n  value: 'TK-42',\n  [[1]]: false,\n  [[2]]: false\n});",
+          "tokens": ["defineProperty", "writable", "enumerable", "freeze", "configurable"],
+          "answer": ["defineProperty", "writable", "enumerable"],
+          "why": "Object.defineProperty هي الدالة المطلوبة، writable: false تمنع التعديل، و enumerable: false تخفيها من Object.keys والحلقات.",
+          "hint": "القراءة فقط = writable: false، ومخفية من الحلقات = enumerable: false."
+        },
+        {
+          "id": "s2-3",
+          "type": "bughunt",
+          "lang": "js",
+          "prompt": "اقنص الغلطتين في الكود ده في الـ Strict Mode (في سطور سليمة، متقعش فيها!):",
+          "coach": "دور على العمليات الممنوعة بسبب أعلام الـ Descriptor اللي اتعرفت فوق.",
+          "code": "'use strict';\nconst cfg = {};\n[[ok|Object.defineProperty(cfg, 'id', { value: 7, writable: false, configurable: false });]]\n[[ok|console.log(cfg.id);]]\n[[0|cfg.id = 99;]]\n[[1|delete cfg.id;]]",
+          "bugs": [
+            { "why": "الخاصية id عليها writable: false، فمحاولة تغيير قيمتها لـ 99 هترمي TypeError في Strict Mode." },
+            { "why": "الخاصية id عليها configurable: false، فمحاولة حذفها بـ delete هترمي TypeError في Strict Mode." }
+          ],
+          "hint": "القراءة بـ console.log مسموحة، لكن التعديل والحذف مقفولين بالأعلام."
+        }
+      ]
+    },
+    {
+      "id": "lvl-3",
+      "num": 3,
+      "title": "حماية الكائنات: Object.freeze مقابل Object.seal",
+      "en": "Object.freeze, Object.seal & Shallow Immutability",
+      "docs": [
+        {
+          "tab": "Freeze مقابل Seal",
+          "heading": "إمتى أختم الكائن (seal) وإمتى أجمّده (freeze)؟",
+          "body": [
+            "بدل ما تعدي على كل خاصية لوحدها بـ <code>Object.defineProperty</code>، جافاسكريبت بتديك أداتين جاهزتين لحماية الكائن بالكامل: <code>Object.seal()</code> و <code>Object.freeze()</code>.",
+            "الفرق الجوهري بسيط جداً: <code>seal</code> بتقفل الهيكل (لا إضافة ولا حذف) لكن بتسيبك تعدّل القيم الحالية. أما <code>freeze</code> فبتقفل الهيكل <strong>والقيم</strong> مع بعض (بتخلي <code>writable: false</code> لكل الخصائص)."
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "الشمع الأحمر مقابل الفريزر",
+            "text": "<strong>Object.seal</strong> زي استمارة مطبوعة ومختومة: ممنوع تزوّد خانات جديدة أو تمسح خانات، بس تقدر تعدّل الرقم اللي جوا الخانة. أما <strong>Object.freeze</strong> فكأنك غلّفتها بلاستيك حراري: لا إضافة، لا حذف، ولا حتى تعديل!"
+          },
+          "table": {
+            "headers": ["العملية", "كائن عادي", "Object.seal()", "Object.freeze()"],
+            "rows": [
+              ["إضافة خاصية جديدة", "مسموح", "ممنوع", "ممنوع"],
+              ["حذف خاصية موجودة", "مسموح", "ممنوع", "ممنوع"],
+              ["تعديل قيمة خاصية حالية", "مسموح", "مسموح", "ممنوع"]
+            ]
+          }
+        },
+        {
+          "tab": "فخ التجميد السطحي (Shallow)",
+          "heading": "هل Object.freeze بتجمّد الكائنات المتداخلة؟",
+          "body": [
+            "سؤال إنترفيو مشهور جداً: <code>Object.freeze()</code> بتنفذ <strong>تجميد سطحي فقط (Shallow Freeze)</strong>! يعني لو جوا الكائن في كائن فرعي زي <code>user.meta</code>، الكائن الفرعي بيفضل قابل للتعديل عادي جداً!",
+            "لو محتاج تجميد حقيقي لكل المستويات (<strong>Deep Freeze</strong>)، لازم تكتب دالة <bdi>Recursive</bdi> تعدي على كل خاصية وتجمّد الكائنات الداخلية، مع استخدام <code>WeakSet</code> لتفادي الـ <bdi>Circular References</bdi>."
+          ],
+          "warning": "أوعى تعتمد على Object.freeze(state) لوحدها لحماية state متداخل — المرجع الداخلي يقدر يتعدل ويسبب Bugs صعب تكتشفها!",
+          "filename": "freeze-shallow.js",
+          "lang": "js",
+          "code": "const user = {\n  name: 'Salma',\n  meta: { role: 'user' }\n};\n[[0|Object.freeze(user)]];\n\nuser.name = 'Hacked';       // مرفوض\n[[1|user.meta.role = 'admin']]; // ينجح! لأن التجميد سطحي\n\nconsole.log(user.name, user.meta.role);\nconsole.log([[2|Object.isFrozen(user)]], [[3|Object.isFrozen(user.meta)]]);",
+          "spots": [
+            { "title": "Object.freeze(user)", "say": "بتجمّد المستوى الأول بس من user (name ومرجع meta)." },
+            { "title": "تعديل الكائن الداخلي", "say": "لأن meta نفسه متجمّدش، تعديل user.meta.role هينجح بدون خطأ!" },
+            { "title": "isFrozen(user)", "say": "هترجع true لأن الكائن الخارجي متجمّد." },
+            { "title": "isFrozen(user.meta)", "say": "هترجع false وده الدليل العملي إن التجميد سطحي فقط." }
+          ],
+          "console": [
+            "Salma admin",
+            "true false"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s3-1",
+          "type": "buckets",
+          "layout": "columns",
+          "prompt": "صنّف كل عملية على حسب: مسموحة في Object.seal فقط، ولا ممنوعة في الاتنين (seal و freeze)؟",
+          "buckets": [
+            { "id": "sealOnly", "label": "مسموحة في seal وممنوعة في freeze" },
+            { "id": "blockedBoth", "label": "ممنوعة في seal و freeze معاً" }
+          ],
+          "items": [
+            { "t": "تعديل قيمة خاصية حالية (obj.price = 50)", "b": "sealOnly", "why": "seal تسمح بتعديل القيم الحالية، أما freeze فتخليها writable: false." },
+            { "t": "إضافة خاصية جديدة (obj.discount = 10)", "b": "blockedBoth", "why": "الاتنين بيمنعوا توسيع الكائن وإضافة مفاتيح جديدة." },
+            { "t": "حذف خاصية موجودة (delete obj.price)", "b": "blockedBoth", "why": "الاتنين بيخلّوا configurable: false فالحذف ممنوع." },
+            { "t": "تحديث عداد موجود (obj.views++)", "b": "sealOnly", "why": "تحديث قيمة خاصية موجودة مسموح في seal وممنوع في freeze." }
+          ],
+          "hint": "الفرق الوحيد بين الاتنين هو تعديل قيمة خاصية موجودة بالفعل."
+        },
+        {
+          "id": "s3-2",
+          "type": "choice",
+          "lang": "js",
+          "prompt": "توقّع إيه اللي هيطبع في الـ Console بعد تشغيل الكود ده؟",
+          "coach": "ركّز على خاصية settings المتداخلة جوا cfg!",
+          "code": "const cfg = { env: 'prod', settings: { retries: 3 } };\nObject.freeze(cfg);\ncfg.settings.retries = 10;\nconsole.log(cfg.settings.retries);",
+          "options": [
+            { "t": "10 (لأن Object.freeze بتجمّد المستوى الأول بس)", "why": "بالظبط! cfg.settings كائن داخلي متجمّدش، فتعديل retries فيه نجح." },
+            { "t": "3 (لأن Object.freeze بتمنع أي تعديل في الكائن بالكامل)", "why": "ده الفخ المشهور: Object.freeze بتعمل Shallow Freeze بس ومش بتدخل جوا الكائنات الفرعية." },
+            { "t": "يرمي TypeError فوراً", "why": "مفيش خطأ هيترمي لأن الكائن settings لسه writable ومتجمّدش." },
+            { "t": "undefined", "why": "الخاصية موجودة وقيمتها اتحدثت لـ 10 مش undefined." }
+          ],
+          "answer": 0,
+          "hint": "اسأل نفسك: هل Object.freeze بتعمل Deep Freeze ولا Shallow Freeze؟"
+        },
+        {
+          "id": "s3-3",
+          "type": "patch",
+          "lang": "js",
+          "prompt": "جمّد كائن settings بالكامل باستخدام Object.freeze() وتأكد من تجميده بـ Object.isFrozen():",
+          "coach": "استخدم الكبسولات الجاهزة تحت أو اكتب الكود مباشرة وشوف الفحص الفوري.",
+          "start": "const settings = { theme: 'latte', lang: 'ar' };\n// جمّد settings هنا\n\nconst locked = false; // بدّلها بفحص التجميد\nconsole.log(locked);",
+          "chips": [
+            "Object.freeze(settings);",
+            "Object.isFrozen(settings)"
+          ],
+          "checks": [
+            {
+              "label": "استدعاء Object.freeze(settings)",
+              "regex": "Object\\.freeze\\s*\\(\\s*settings\\s*\\)",
+              "fail": "لسه مستدعتش Object.freeze(settings) لتجميد الكائن."
+            },
+            {
+              "label": "التحقق عبر Object.isFrozen(settings)",
+              "regex": "Object\\.isFrozen\\s*\\(\\s*settings\\s*\\)",
+              "fail": "بدّل قيمة locked باستدعاء Object.isFrozen(settings)."
+            }
+          ],
+          "solution": "const settings = { theme: 'latte', lang: 'ar' };\nObject.freeze(settings);\nconst locked = Object.isFrozen(settings);\nconsole.log(locked);",
+          "why": "Object.freeze(settings) بتمنع الإضافة والحذف والتعديل على المستوى الأول، و Object.isFrozen() بتأكد حالة التجميد.",
+          "hint": "اكتب Object.freeze(settings); وبعدها const locked = Object.isFrozen(settings);"
+        }
+      ]
+    },
+    {
+      "id": "lvl-4",
+      "num": 4,
+      "title": "قواميس نقية وأمان الـ Prototype",
+      "en": "Object.create(null) & Prototype Pollution",
+      "docs": [
+        {
+          "tab": "خطر Prototype Pollution",
+          "heading": "إزاي مهاجم يسيطر على سيرفر Node.js بمفتاح __proto__؟",
+          "body": [
+            "تخيل سيرفر <bdi>Node.js</bdi> بيستقبل <bdi>JSON</bdi> من مستخدم ويعمله دمج (<bdi>Deep Merge</bdi>) جوا كائن إعدادات من غير ما يفحص أسماء المفاتيح.",
+            "لو المهاجم بعت مفتاح اسمه <code>\"__proto__\": { \"isAdmin\": true }</code>، الدمج الخبيث ممكن يعدّل <code>Object.prototype</code> نفسه! ساعتها <strong>كل كائن في التطبيق</strong> هيورث <code>isAdmin: true</code> فجأة!"
+          ],
+          "callout": {
+            "kind": "warn",
+            "title": "هجمة تسميم الـ Prototype (Prototype Pollution)",
+            "text": "لو عدّلت <code>Object.prototype</code>، إنت لوّثت خزان الميه الرئيسي بتاع التطبيق كله! الحل الهندسي: استخدم <code>Map</code> أو كائنات معزولة بـ <code>Object.create(null)</code> وفلتر المفاتيح الخطرة (<code>__proto__</code>, <code>constructor</code>, <code>prototype</code>)."
+          },
+          "cards": [
+            { "title": "المفاتيح الخطرة", "code": "__proto__, constructor", "desc": "لازم تترفض فوراً في أي دالة Deep Merge." },
+            { "title": "البديل الآمن ١", "code": "Object.create(null)", "desc": "قاموس فائق النقاء بدون [[Prototype]] أصلاً." },
+            { "title": "البديل الآمن ٢", "code": "new Map()", "desc": "مبني للـ Key-Value الديناميكية وبعيد تماماً عن Prototype Chain." }
+          ]
+        },
+        {
+          "tab": "القاموس النقي Object.create(null)",
+          "heading": "بناء كائن بدون أي خصائص موروثة",
+          "body": [
+            "الكائن العادي <code>{}</code> بيرث تلقائياً ميثودز زي <code>toString</code> و <code>hasOwnProperty</code> من <code>Object.prototype</code>. لو مستخدم دخل مفتاح اسمه <code>toString</code> في قاموس، ممكن يعمل تصادم غير متوقع!",
+            "أما <code>Object.create(null)</code> فبينشئ كائن مؤشر الـ <bdi>[[Prototype]]</bdi> بتاعه هو <code>null</code>، يعني نقي ١٠٠٪، ومفيش عليه ولا ميثود موروثة."
+          ],
+          "tip": "بما إن الكائن الناتج عن Object.create(null) معندوش .hasOwnProperty()، استخدم دايماً الدالة الحديثة Object.hasOwn(dict, key) (معيار ES2022) لأنها بتشتغل بأمان على أي كائن!",
+          "filename": "pure-dict.js",
+          "lang": "js",
+          "code": "const [[0|dict]] = [[1|Object.create(null)]];\ndict.toString = 'Safe value';\n\nconsole.log([[2|Object.getPrototypeOf(dict)]]);\nconsole.log([[3|Object.hasOwn(dict, 'toString')]]);\n// dict.hasOwnProperty -> undefined (مش موجودة!)",
+          "spots": [
+            { "title": "قاموس نقي (Pure Dictionary)", "say": "مثالي لتخزين مفاتيح جاية من المستخدمين بأمان تام." },
+            { "title": "Object.create(null)", "say": "يقطع السلسلة من أولها ويخلي الـ [[Prototype]] يساوي null." },
+            { "title": "getPrototypeOf(dict)", "say": "هيرجع null مش Object.prototype." },
+            { "title": "Object.hasOwn()", "say": "البديل الحديث والآمن لـ hasOwnProperty لأنه شغال حتى مع null prototype." }
+          ],
+          "console": [
+            "null",
+            "true"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s4-1",
+          "type": "explore",
+          "lang": "js",
+          "prompt": "اضغط على الأجزاء المظللة عشان تقارن بين الكائن العادي والقاموس النقي:",
+          "code": "const normal = [[0|{}]];\nconst pure = [[1|Object.create(null)]];\n\nconsole.log([[2|'toString' in normal]]); // true\nconsole.log([[3|'toString' in pure]]);   // false",
+          "spots": [
+            { "title": "الكائن العادي {}", "say": "بيرث تلقائياً من Object.prototype، فمعاه ميثودز جاهزة." },
+            { "title": "Object.create(null)", "say": "كائن معزول بدون أي Prototype، نقي تماماً لتخزين البيانات." },
+            { "title": "في الكائن العادي", "say": "بيرجع true لأن toString موروثة من Object.prototype." },
+            { "title": "في القاموس النقي", "say": "بيرجع false لأنه مفيش أي سلسلة توريث فوقه." }
+          ],
+          "hint": "اضغط على الأجزاء الأربعة عشان تقارن السلوكين."
+        },
+        {
+          "id": "s4-2",
+          "type": "bughunt",
+          "lang": "js",
+          "prompt": "في ثغرة أمان + خطأ تشغيل في الكود ده! اقنص السطرين الغلط:",
+          "coach": "دور على الـ Prototype Pollution وعلى ميثود مش موجودة على كائن null prototype.",
+          "code": "const dict = [[ok|Object.create(null)]];\ndict.theme = 'latte';\n[[0|const has = dict.hasOwnProperty('theme');]]\nfunction deepMerge(target, userJson) {\n  [[1|mergeKeys(target, userJson); // يقبل __proto__ بدون فلترة!]]\n}",
+          "bugs": [
+            { "why": "dict معمول بـ Object.create(null) فمعندوش hasOwnProperty! لازم تستخدم Object.hasOwn(dict, 'theme')." },
+            { "why": "تعيين target[key] بدون فلترة '__proto__' و 'constructor' يفتح ثغرة Prototype Pollution في السيرفر." }
+          ],
+          "hint": "سطر Object.create(null) سليم؛ الغلط في طريقة فحص الملكية وفي غياب فلترة المفتاح."
+        },
+        {
+          "id": "s4-3",
+          "type": "slot",
+          "lang": "js",
+          "prompt": "ابني قاموس نقي وافحص وجود المفتاح role عليه بالطريقة الآمنة:",
+          "code": "const cache = Object.[[0]]([[1]]);\ncache.role = 'editor';\nconst exists = Object.[[2]](cache, 'role');",
+          "tokens": ["create", "null", "hasOwn", "freeze", "{}"],
+          "answer": ["create", "null", "hasOwn"],
+          "why": "Object.create(null) بتبني قاموس نقي بدون Prototype، و Object.hasOwn() بتفحص الملكية بأمان عليه.",
+          "hint": "إنشاء بدون بروتوتايب = create(null)، وفحص الملكية الحديث = hasOwn."
+        }
+      ]
+    },
+    {
+      "id": "lvl-5",
+      "num": 5,
+      "title": "فحص السلسلة وتجنّب الـ Monkey Patching",
+      "en": "getPrototypeOf, instanceof & Avoiding Native Mutation",
+      "docs": [
+        {
+          "tab": "getPrototypeOf و instanceof",
+          "heading": "إزاي تتأكد كائن معين بيرث من مين؟",
+          "body": [
+            "عشان تعرف الـ <bdi>Prototype</bdi> المباشر لأي كائن، استخدم <code>Object.getPrototypeOf(obj)</code> بدل <code>obj.__proto__</code> لأن <code>__proto__</code> قديمة وبطيئة ومش قياسية في الكود الحديث.",
+            "أما معامل <code>obj instanceof Constructor</code> فبيمشي طول الـ <bdi>Prototype Chain</bdi> ويتأكد هل <code>Constructor.prototype</code> موجود في أي درجة من السلسلة ولا لأ."
+          ],
+          "filename": "inspect-proto.js",
+          "lang": "js",
+          "code": "const nums = [10, 20, 30];\n\nconsole.log([[0|Object.getPrototypeOf(nums) === Array.prototype]]);\nconsole.log([[1|nums instanceof Array]]);\nconsole.log([[2|nums instanceof Object]]);\nconsole.log([[3|Array.prototype.isPrototypeOf(nums)]]);",
+          "spots": [
+            { "title": "Object.getPrototypeOf()", "say": "يفحص الدرجة المباشرة فوق nums وبتساوي Array.prototype." },
+            { "title": "instanceof Array", "say": "يمشي في السلسلة ويلاقي Array.prototype فيرجع true." },
+            { "title": "instanceof Object", "say": "برضه true لأن Array.prototype نفسه بيرث من Object.prototype!" },
+            { "title": "isPrototypeOf()", "say": "بتتحقق مباشرة لو كائن معين موجود في سلسلة توريث كائن تاني." }
+          ],
+          "console": [
+            "true",
+            "true",
+            "true",
+            "true"
+          ]
+        },
+        {
+          "tab": "كارثة الـ Monkey Patching",
+          "heading": "ليه ممنوع تعدّل Array.prototype أو Object.prototype؟",
+          "body": [
+            "في مطورين زمان كانوا بيزوّدوا ميثودز على <code>Array.prototype</code> زي <code>Array.prototype.last = ...</code> وده اسمه <bdi>Monkey Patching</bdi>. الممارسة دي كارثة هندسية في المشاريع الحديثة!",
+            "السبب: لو مكتبة تانية زودت ميثود بنفس الاسم هيتصادموا، والأخطر إن لجنة <bdi>TC39</bdi> لما تضيف ميثود قياسية جديدة للغة ممكن تكسر موقعك كله! الحل دايماً: اكتب دالة مساعدة مستقلة أو استخدم الميثودز الحديثة زي <code>array.at(-1)</code>."
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "بلاش تشخبط على قوانين المرور العامة!",
+            "text": "تعديل <code>Array.prototype</code> زي إنك تغيّر لون إشارة المرور في الشارع عشان تناسب عربيتك لوحدك! كل العربيات التانية (المكتبات وتحديثات اللغة) هتعمل حوادث."
+          },
+          "filename": "no-monkey-patch.js",
+          "lang": "js",
+          "code": "// غلط (Monkey Patching):\n// Array.prototype.last = function() { ... };\n\n// الصح: دالة مستقلة + ميثود ES2022 القياسية\nfunction [[0|getLastItem]](array) {\n  return [[1|array.at(-1)]];\n}\nconsole.log(getLastItem(['a', 'b', 'c']));",
+          "spots": [
+            { "title": "دالة مساعدة مستقلة", "say": "نقية ومعزولة ومستحيل تتصادم مع أي مكتبة تانية." },
+            { "title": "array.at(-1)", "say": "ميثود قياسية في ES2022 بتجيب آخر عنصر بأناقة بدون تعديل الـ Prototype." }
+          ],
+          "console": [
+            "c"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s5-1",
+          "type": "choice",
+          "lang": "js",
+          "prompt": "إيه ناتج الكود ده في الـ Console؟",
+          "code": "const list = [1, 2, 3];\nconsole.log(list instanceof Array, list instanceof Object);",
+          "options": [
+            { "t": "true true", "why": "برافو! Array.prototype موجود في السلسلة، وفوقه Object.prototype، فالاتنين true." },
+            { "t": "true false", "why": "المصفوفة في جافاسكريبت هي في الأصل Object، فـ Array.prototype بيرث من Object.prototype." },
+            { "t": "false true", "why": "list مصفوفة فعلية، فـ list instanceof Array لازم تبقى true." },
+            { "t": "false false", "why": "الاتنين موجودين في سلسلة التوريث بتاعة list." }
+          ],
+          "answer": 0,
+          "hint": "افتكر إن سلسلة المصفوفة: list → Array.prototype → Object.prototype → null."
+        },
+        {
+          "id": "s5-2",
+          "type": "match",
+          "prompt": "وصّل كل أداة حديثة بالاستخدام الهندسي الصح بتاعها:",
+          "pairs": [
+            ["Object.getPrototypeOf(x)", "قراءة الـ Prototype المباشر بدلاً من __proto__"],
+            ["Object.hasOwn(x, 'k')", "التأكد إن الخاصية مملوكة للكائن ومش موروثة"],
+            ["x instanceof Array", "فحص وجود Array.prototype في سلسلة توريث x"],
+            ["arr.at(-1)", "جلب آخر عنصر بدون تعديل Array.prototype"]
+          ],
+          "hint": "كل أداة ليها بديل قديم أو خطر إحنا بنتجنبه."
+        },
+        {
+          "id": "s5-3",
+          "type": "patch",
+          "lang": "js",
+          "prompt": "شيّل الـ Monkey Patch من Array.prototype واكتب دالة مستقلة getLast(arr) تستخدم arr.at(-1):",
+          "coach": "لازم ميكونش في تعديل على Array.prototype واستخدم .at(-1) جوا getLast.",
+          "start": "// عدّل الكود ده عشان تتخلص من الـ Monkey Patching\nArray.prototype.last = function() {\n  return this[this.length - 1];\n};",
+          "chips": [
+            "function getLast(arr) {",
+            "return arr.at(-1);"
+          ],
+          "checks": [
+            {
+              "label": "إزالة التعديل على Array.prototype",
+              "notRegex": "Array\\.prototype\\.",
+              "fail": "لسه موجود تعديل على Array.prototype — امسحه تماماً!"
+            },
+            {
+              "label": "تعريف الدالة المستقلة getLast",
+              "regex": "function\\s+getLast\\s*\\(|const\\s+getLast\\s*=",
+              "fail": "عرّف دالة مستقلة باسم getLast تستقبل المصفوفة."
+            },
+            {
+              "label": "استخدام ميثود .at(-1) القياسية",
+              "regex": "\\.at\\s*\\(\\s*-1\\s*\\)",
+              "fail": "استخدم .at(-1) جوا الدالة لجلب آخر عنصر."
+            }
+          ],
+          "solution": "function getLast(arr) {\n  return arr.at(-1);\n}",
+          "why": "الدوال المستقلة مع ميثودز ES2022 القياسية زي .at(-1) بتحافظ على نقاء البيئة العامة وتمنع التصادمات.",
+          "hint": "امسح Array.prototype.last واكتب function getLast(arr) { return arr.at(-1); }"
+        }
+      ]
+    },
+    {
+      "id": "lvl-6",
+      "num": 6,
+      "title": "تحدي الزعيم — Prototype Master",
+      "en": "Final Boss Exam",
+      "boss": true,
+      "stages": [
+        {
+          "id": "b-1",
+          "type": "choice",
+          "prompt": "إيه هي نهاية سلسلة الـ Prototype لمعظم كائنات جافاسكريبت القياسية؟",
+          "options": [
+            { "t": "Object.prototype (والـ [[Prototype]] بتاعه هو null)", "why": "ممتاز! Object.prototype هو القمة وبعده null اللي بيوقف البحث." },
+            { "t": "Function.prototype", "why": "Function.prototype خاص بالدوال وبيرث هو نفسه من Object.prototype." },
+            { "t": "window", "why": "window هو الـ Global Object في المتصفح ومش نهاية سلسلة التوريث." },
+            { "t": "undefined", "why": "نهاية السلسلة هي null مش undefined." }
+          ],
+          "answer": 0,
+          "hint": "آخر كائن قياسي في السلسلة قبل null."
+        },
+        {
+          "id": "b-2",
+          "type": "choice",
+          "prompt": "إيه الفرق الأساسي بين Object.freeze() و Object.seal()؟",
+          "options": [
+            { "t": "freeze تخلي الخصائص للقراءة فقط، أما seal فتسمح بتعديل القيم الحالية", "why": "صح ١٠٠٪! الاتنين يمنعوا الإضافة والحذف، لكن freeze تقفل التعديل كمان." },
+            { "t": "seal بتجمّد الـ Prototype لكن freeze لأ", "why": "الفرق في قابلية تعديل القيم الحالية (writable)، مش الـ Prototype." },
+            { "t": "freeze بتعمل تجميد عميق (Deep Freeze) لكل الكائنات الداخلية", "why": "غلط شائع — Object.freeze تجميدها سطحي (Shallow) فقط." },
+            { "t": "مفيش أي فرق بينهم في ES2024", "why": "في فرق جوهري واضح في خاصية writable." }
+          ],
+          "answer": 0,
+          "hint": "واحدة منهم بس بتسمحلك تعدّل قيمة خاصية موجودة أصلاً."
+        },
+        {
+          "id": "b-3",
+          "type": "choice",
+          "prompt": "إزاي تبني كائن قاموس نقي تماماً بدون أي سلسلة Prototype موروثة؟",
+          "options": [
+            { "t": "Object.create(null)", "why": "برافو! ده بينشئ كائن مؤشر الـ [[Prototype]] بتاعه null." },
+            { "t": "new Object()", "why": "new Object() بيرث عادي من Object.prototype." },
+            { "t": "{}", "why": "الـ Object Literal {} بيرث تلقائياً من Object.prototype." },
+            { "t": "Object.freeze({})", "why": "ده بيجمد كائن لسه وارث من Object.prototype." }
+          ],
+          "answer": 0,
+          "hint": "نفس الدالة اللي بتحدد بيها الـ Prototype، بس نمرر لها null."
+        },
+        {
+          "id": "b-4",
+          "type": "choice",
+          "prompt": "أنهي علم في الـ Property Descriptor بيتحكم هل الخاصية تظهر في for..in و Object.keys()؟",
+          "options": [
+            { "t": "enumerable", "why": "بالظبط! enumerable يتحكم في ظهور الخاصية أثناء العدّ والحصر." },
+            { "t": "writable", "why": "writable يخص تعديل القيمة مش الظهور في الحلقات." },
+            { "t": "configurable", "why": "configurable يخص الحذف وإعادة تعريف الأعلام." },
+            { "t": "iterable", "why": "مفيش علم في الـ Property Descriptor اسمه iterable." }
+          ],
+          "answer": 0,
+          "hint": "معناها بالإنجليزي: قابل للعدّ أو الحصر."
+        },
+        {
+          "id": "b-5",
+          "type": "choice",
+          "prompt": "سؤال إنترفيو: إزاي تنفّذ Deep Freeze آمن لكائن متداخل ممكن يحتوي على مراجع دائرية (Circular References)؟",
+          "options": [
+            { "t": "دالة Recursive تستدعي Object.freeze على كل كائن فرعي مع WeakSet لتتبع الكائنات المتجمدة", "why": "إجابة مهندس سينيور! الـ WeakSet بيمنع الـ Infinite Recursion مع المراجع الدائرية." },
+            { "t": "استدعاء Object.freeze(obj, true) لتفعيل الوضع العميق", "why": "Object.freeze مفيهاش باراميتر تاني للوضع العميق." },
+            { "t": "تحويل الكائن لـ JSON.stringify ثم JSON.parse فقط", "why": "ده بيعمل نسخة جديدة لكنه مش بيجمّدها وبيفشل مع المراجع الدائرية." },
+            { "t": "استخدام Object.seal() قبل Object.freeze()", "why": "الاتنين سطحيين (Shallow) ومش بيدخلوا جوا الكائنات الفرعية." }
+          ],
+          "answer": 0,
+          "hint": "محتاج تكرار (Recursion) + هيكل بيانات يتذكر الكائنات اللي زرتها."
+        }
+      ]
+    }
+  ],
+  "recall": [
+    {
+      "q": "إيه الفرق بين [[Prototype]] وخاصية .prototype؟",
+      "a": "[[Prototype]] هو الرابط الفعلي الموجود على كل كائن للبحث في السلسلة، أما .prototype فموجودة على الـ Constructor Functions فقط لتحديد ما سترثه النسخ الجديدة."
+    },
+    {
+      "q": "فين بتنتهي سلسلة الـ Prototype في أغلب كائنات JS؟",
+      "a": "عند Object.prototype، والرابط فوقه هو null الذي ينهي عملية البحث."
+    },
+    {
+      "q": "إيه التلات أعلام الأساسية في Property Descriptor؟",
+      "a": "writable (تعديل القيمة)، enumerable (الظهور في Object.keys و for..in)، و configurable (الحذف وإعادة تعريف الأعلام)."
+    },
+    {
+      "q": "إيه الفرق العملي بين Object.seal() و Object.freeze()؟",
+      "a": "الاتنين بيمنعوا الإضافة والحذف، لكن seal تسمح بتعديل القيم الحالية، بينما freeze تمنع تعديل القيم أيضاً (Shallow Immutability)."
+    },
+    {
+      "q": "إزاي تحمي سيرفر Node.js من Prototype Pollution؟",
+      "a": "برفض المفاتيح الخطرة (__proto__, constructor, prototype) أثناء الدمج، واستخدام Map أو قواميس نقية عبر Object.create(null)."
+    },
+    {
+      "q": "ليه Object.hasOwn(obj, key) أفضل من obj.hasOwnProperty(key)؟",
+      "a": "لأنها بتشتغل بأمان حتى مع الكائنات المبنية بـ Object.create(null) أو لو كائن أعاد تعريف خاصية باسم hasOwnProperty."
+    },
+    {
+      "q": "ليه ممنوع تعديل Array.prototype (Monkey Patching)؟",
+      "a": "لأنه يلوث البيئة العامة، يسبب تصادمات مع المكتبات، وممكن يكسر التوافقية مع ميثودز اللغة الجديدة من TC39."
+    }
+  ]
+}

@@ -1,0 +1,839 @@
+{
+  "id": "foundations-async-js",
+  "title": "البرمجة غير المتزامنة: الـ Event Loop والـ Promises",
+  "subtitle": "إزاي جافاسكربت بتشغّل آلاف العمليات بـ Single Thread من غير ما تتجمّد؟ أسرار الـ Microtasks و Async/Await",
+  "accent": "#15808D",
+  "theme": "js",
+  "lang": "js",
+  "summary": [
+    "فهمنا معمارية الـ Non-Blocking I/O وإزاي جافاسكربت بتفوّض المهام الطويلة للـ Web APIs بدون ما تجمّد الواجهة.",
+    "أتقنّا أولوية طابور الـ Microtasks (Promise.then و queueMicrotask) على طابور الـ Macrotasks (setTimeout).",
+    "تحوّلنا من جحيم الـ Callback Hell لوعود الـ Promises وتركيب Async/Await النظيف مع try...catch.",
+    "تجنّبنا فخ الـ Waterfall البطيء جوا الـ Loops واستخدمنا Promise.all للتنفيذ بالتوازي.",
+    "فرّقنا بين Promise.all و Promise.allSettled و Promise.race و Promise.any في سيناريوهات الإنتاج والمقابلات."
+  ],
+  "levels": [
+    {
+      "id": "lvl-1",
+      "num": 1,
+      "title": "ليه Async؟ ومشكلة التجمّد",
+      "en": "Non-Blocking I/O & Callback Hell",
+      "docs": [
+        {
+          "tab": "تشبيه الكاشير وجهاز الـ Pager",
+          "heading": "إزاي خيط واحد (Single Thread) بيشغّل آلاف العمليات؟",
+          "body": [
+            "جافاسكربت شغالة بـ <bdi>Call Stack</bdi> واحد بس (<bdi>Single Thread</bdi>). لو كانت بتنفّذ طلبات الشبكة والملفات بشكل متزامن (<bdi>Synchronous Blocking</bdi>)، الصفحة كلها كانت هتتجمّد ومحدش يعرف يدوس على أي زرار لحد ما السيرفر يرد!",
+            "الحل هو معمارية <bdi>Non-Blocking I/O</bdi>: محرك <bdi>V8</bdi> بيفوّض العمليات الطويلة زي <code>fetch</code> و <code>setTimeout</code> لـ <bdi>Web APIs</bdi> في المتصفح ويكمّل شغله عادي، ولما النتيجة تجهز بترجع عبر الـ <bdi>Event Loop</bdi>."
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "كاشير المطعم الذكي وجهاز التنبيه 🍔📟",
+            "text": "تخيّل كاشير واحد في مطعم برجر: بدل ما يقف 10 دقايق يستنّى الشيف يشوي اللحمة والشارع كله متعطّل (Blocking)، بياخد أوردرك في ثانية ويدّيك جهاز تنبيه (Promise Pager) ويقولك استريح، وأول ما يجهز الجهاز هيرن (Resolve) وهو يستقبل الزبون اللي بعدك فوراً!"
+          },
+          "filename": "non-blocking.js",
+          "code": "[[0|console.log('1. استلام الأوردر من الزبون');]]\n\n[[1|setTimeout(() => {]]\n  console.log('3. الجهاز رن! الأوردر جاهز');\n}, 1000);\n\n[[2|console.log('2. خدمة الزبون اللي بعده فوراً');]]",
+          "spots": [
+            {
+              "title": "تنفيذ متزامن فوري",
+              "say": "بيتنفّذ حالاً في الـ Call Stack بدون أي انتظار."
+            },
+            {
+              "title": "تفويض لـ Web APIs",
+              "say": "V8 بيسلّم المؤقت للمتصفح ومبيقفش يستنّى الثانية تعدّي — كده الواجهة تفضل سلسة!"
+            },
+            {
+              "title": "عدم تعطيل الخيط (Non-Blocking)",
+              "say": "السطر ده بيطبع قبل التايمر لأن الخيط الرئيسي ما اتجمّدش."
+            }
+          ],
+          "console": [
+            "1. استلام الأوردر من الزبون",
+            "2. خدمة الزبون اللي بعده فوراً",
+            "3. الجهاز رن! الأوردر جاهز"
+          ]
+        },
+        {
+          "tab": "من Callback Hell لـ Promises",
+          "heading": "وداعاً لهرم الهلاك (Pyramid of Doom)",
+          "body": [
+            "زمان عشان تجيب المستخدم، وبعدين مقالاته، وبعدين التعليقات، كنت بتحط دالة <bdi>Callback</bdi> جوا <bdi>Callback</bdi> جوا <bdi>Callback</bdi>. النتيجة كانت كود مايل لليمين زي الهرم اسمه <bdi>Callback Hell</bdi>، قراءته ومعالجة أخطائه كابوس!",
+            "الـ <bdi>Promises</bdi> ثم <bdi>Async/Await</bdi> حلّوا المشكلة وحوّلوا الكود لشكل خطي متسلسل سهل القراءة ومعالجة أخطائه في <code>try...catch</code> واحدة."
+          ],
+          "warning": "التداخل العميق للـ Callbacks بيخلي تتبّع الأخطاء صعب جداً وبيسبب تكرار في فحص الأخطاء في كل مستوى.",
+          "filename": "callback-vs-async.js",
+          "code": "// ✅ كود خطي نظيف بـ Async/Await\nasync function loadDashboard(id) {\n  const user = await getUser(id);\n  const posts = await getPosts(user.id);\n  const comments = await getComments(posts[0].id);\n  return comments;\n}"
+        }
+      ],
+      "stages": [
+        {
+          "id": "a1-1",
+          "type": "explore",
+          "prompt": "افحص إزاي الكود الغير متزامن بيشتغل من غير ما يوقف الخيط الرئيسي:",
+          "coach": "دوس على الأجزاء المتعلّمة عشان تفهم رحلة الـ Non-Blocking I/O.",
+          "hint": "اضغط على الـ 3 نقاط اللي تحتها خط في الكود.",
+          "code": "[[0|console.log('بدء التحميل');]]\n[[1|fetch('/api/products').then(r => console.log('وصلت'));]]\n[[2|console.log('الزراير لسه شغالة!');]]",
+          "spots": [
+            {
+              "title": "كود متزامن في الـ Call Stack",
+              "say": "أول سطر بيطبع فوراً على الـ Console."
+            },
+            {
+              "title": "عملية شبكة غير متزامنة",
+              "say": "fetch بتروح للـ Web APIs في الخلفية وترجّع Promise فوراً بدون ما توقّف الصفحة."
+            },
+            {
+              "title": "واجهة مستجيبة دائماً",
+              "say": "السطر ده بيطبع قبل وصول رد السيرفر لأن الخيط الرئيسي فاضي ومش متجمّد."
+            }
+          ]
+        },
+        {
+          "id": "a1-2",
+          "type": "match",
+          "prompt": "وصّل كل مصطلح من مفاهيم التزامن بالمعنى الصح بتاعه:",
+          "coach": "اختار المصطلح من اليمين ووصّله بتعريفه من الشمال.",
+          "hint": "اربط Callback Hell بتداخل الدوال، و Non-Blocking بعدم تجميد الواجهة.",
+          "pairs": [
+            [
+              "Single Thread",
+              "خيط تنفيذ واحد يشغّل الـ Call Stack"
+            ],
+            [
+              "Non-Blocking I/O",
+              "تفويض المهام الطويلة بدون تجميد الواجهة"
+            ],
+            [
+              "Callback Hell",
+              "تداخل هرمي للدوال يصعّب القراءة ومعالجة الأخطاء"
+            ],
+            [
+              "Promise",
+              "كائن يمثّل نتيجة مستقبلية لعملية غير متزامنة"
+            ]
+          ]
+        },
+        {
+          "id": "a1-3",
+          "type": "choice",
+          "prompt": "ليه واجهة المستخدم مبتتجمّدش وقت تحميل البيانات من الـ API رغم إن جافاسكربت Single Thread؟",
+          "coach": "افتكر تشبيه كاشير المطعم وجهاز الـ Pager!",
+          "hint": "مين اللي بيتولى انتظار الشبكة بدل الـ Call Stack؟",
+          "options": [
+            {
+              "t": "لأن V8 بيوقف كل الدوال التانية لحد ما الشبكة ترد",
+              "why": "لو وقف كل حاجة دي تبقى Blocking وهتجمّد الصفحة فعلاً!"
+            },
+            {
+              "t": "لأن عمليات الـ I/O بتتفوّض للـ Web APIs وبترجع نتيجتها عبر الـ Event Loop لما تجهز",
+              "why": "صح ١٠٠٪! التفويض للـ Web APIs بيخلي الـ Call Stack فاضي يتعامل مع نقرات المستخدم وحركة الصفحة."
+            },
+            {
+              "t": "لأن جافاسكربت بتنشئ Thread جديد لكل سطر console.log",
+              "why": "جافاسكربت شغّالة بخيط رئيسي واحد (Single Thread) مش Thread لكل سطر."
+            }
+          ],
+          "answer": 1
+        }
+      ]
+    },
+    {
+      "id": "lvl-2",
+      "num": 2,
+      "title": "طوابير الـ Event Loop وأولوية الـ VIP",
+      "en": "Call Stack, Microtasks vs Macrotasks",
+      "docs": [
+        {
+          "tab": "مراحل دوران الـ Event Loop",
+          "heading": "الـ Microtask Queue هو طابور الـ VIP!",
+          "body": [
+            "حلقة الـ <bdi>Event Loop</bdi> بتراقب الـ <bdi>Call Stack</bdi> طول الوقت. أول ما يفضى من الكود المتزامن، مش بتروح للـ <code>setTimeout</code> على طول — لأ! بتبص أولاً على طابور الـ <bdi>Microtasks</bdi>.",
+            "طابور الـ <bdi>Microtasks</bdi> بيشيل وعود <code>Promise.then</code> و <code>queueMicrotask</code> وبياخد <strong>أولوية مطلقة</strong>: بيتفرّغ بالكامل عن آخره قبل ما الـ <bdi>Event Loop</bdi> تسحب مهمة واحدة بس من طابور الـ <bdi>Macrotasks</bdi> (زي <code>setTimeout</code>)."
+          ],
+          "table": {
+            "headers": [
+              "الطابور",
+              "الأولوية",
+              "أمثلة شهيرة",
+              "سلوك التفريغ"
+            ],
+            "rows": [
+              [
+                "<bdi>Call Stack</bdi>",
+                "١ (فوري)",
+                "<code>console.log</code>، الحسابات",
+                "يخلص بالكامل أولاً"
+              ],
+              [
+                "<bdi>Microtask Queue</bdi>",
+                "٢ (<bdi>VIP</bdi>)",
+                "<code>Promise.then</code>، <code>queueMicrotask</code>",
+                "يتفرّغ بالكامل في كل لفة"
+              ],
+              [
+                "<bdi>Macrotask Queue</bdi>",
+                "٣ (عادي)",
+                "<code>setTimeout</code>، <code>setInterval</code>",
+                "تُـسحب مهمة واحدة في اللفة"
+              ]
+            ]
+          },
+          "filename": "event-loop-order.js",
+          "code": "[[0|console.log('1. Call Stack: بداية');]]\n\n[[1|setTimeout(() => {]]\n  console.log('4. Macrotask: setTimeout(0)');\n}, 0);\n\n[[2|Promise.resolve().then(() => {]]\n  console.log('3. Microtask: Promise.then');\n});\n\n[[3|console.log('2. Call Stack: نهاية');]]",
+          "spots": [
+            {
+              "title": "١. متزامن (Call Stack)",
+              "say": "بيطبع أول حاجة فوراً."
+            },
+            {
+              "title": "٣. طابور Macrotasks",
+              "say": "حتى لو الوقت 0ms، بيروح طابور الـ Macrotasks ويستنّى الـ Stack وكل الـ Microtasks يفضوا."
+            },
+            {
+              "title": "٢. طابور Microtasks (VIP)",
+              "say": "الـ Promise بتدخل طابور الـ VIP فبتسبق setTimeout(0) دايماً!"
+            },
+            {
+              "title": "١. متزامن (Call Stack)",
+              "say": "بيطبع تاني حاجة فوراً قبل ما الـ Event Loop تبدأ تسحب من أي طابور."
+            }
+          ],
+          "console": [
+            "1. Call Stack: بداية",
+            "2. Call Stack: نهاية",
+            "3. Microtask: Promise.then",
+            "4. Macrotask: setTimeout(0)"
+          ]
+        },
+        {
+          "tab": "تحدي التوقّع الشهير (1 ← 4 ← 3 ← 2)",
+          "heading": "ليه <code>Promise.resolve().then</code> بتكسب <code>setTimeout(..., 0)</code>؟",
+          "body": [
+            "ناس كتير بتتخدع في الرقم <code>0</code> جوا <code>setTimeout(..., 0)</code> وتفتكره هيشتغل فوراً. الحقيقة إن <code>0ms</code> معناه الحد الأدنى قبل ما يدخل طابور الـ <bdi>Macrotasks</bdi>، مش التنفيذ الفوري!",
+            "عشان كده في الكود المشهور ده، الكود المتزامن يطبع <code>1</code> و <code>4</code> الأول، بعدها الـ <bdi>Microtask</bdi> تطبع <code>3</code>، وأخيراً الـ <bdi>Macrotask</bdi> تطبع <code>2</code>."
+          ],
+          "tip": "لو Microtask ولّدت Microtask جديدة جواها، الجديدة بتتعمل هي كمان في نفس اللفة قبل أي setTimeout!",
+          "filename": "predict-1432.js",
+          "code": "console.log('1');\nsetTimeout(() => console.log('2'), 0);\nPromise.resolve().then(() => console.log('3'));\nconsole.log('4');",
+          "console": [
+            "1",
+            "4",
+            "3",
+            "2"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "a2-1",
+          "type": "order",
+          "prompt": "رتّب أولوية التنفيذ في حلقة الـ Event Loop من الأعلى للأقل:",
+          "coach": "افتكر: المتزامن أولاً، ثم طابور الـ VIP، وأخيراً المؤقتات.",
+          "hint": "Call Stack → Microtask Queue → Macrotask Queue.",
+          "items": [
+            "تنفيذ كل السطور المتزامنة في الـ Call Stack حتى يفرغ",
+            "تفريغ طابور الـ Microtasks (مثل Promise.then) بالكامل",
+            "تحديث رسم الواجهة (UI Rendering) لو كان مطلوباً",
+            "سحب مهمة واحدة من طابور الـ Macrotasks (مثل setTimeout)"
+          ],
+          "why": "مظبوط! دي القاعدة الذهبية للـ Event Loop: الـ Stack يفضى، الـ Microtasks تتفرّغ عن آخرها، ثم مهمة Macrotask واحدة."
+        },
+        {
+          "id": "a2-2",
+          "type": "choice",
+          "prompt": "توقّع الترتيب الصح للأرقام اللي هتطبع في الـ Console:",
+          "coach": "طبّق قاعدة: Sync ← Microtask ← Macrotask.",
+          "hint": "1 و 4 متزامنين، 3 Promise (Microtask)، و 2 setTimeout (Macrotask).",
+          "code": "console.log('1');\nsetTimeout(() => console.log('2'), 0);\nPromise.resolve().then(() => console.log('3'));\nconsole.log('4');",
+          "options": [
+            {
+              "t": "1 ← 2 ← 3 ← 4",
+              "why": "الـ setTimeout والـ Promise مش بيتنفّذوا متزامنين، فـ 4 لازم تطبع قبلهم."
+            },
+            {
+              "t": "1 ← 4 ← 2 ← 3",
+              "why": "خلي بالك! 3 عبارة عن Promise في الـ Microtask Queue، فبتسبق 2 (setTimeout) حتى لو وقته 0ms."
+            },
+            {
+              "t": "1 ← 4 ← 3 ← 2",
+              "why": "برافو! 1 و 4 في الـ Call Stack، ثم 3 من الـ Microtask Queue، وأخيراً 2 من الـ Macrotask Queue."
+            }
+          ],
+          "answer": 2
+        },
+        {
+          "id": "a2-3",
+          "type": "buckets",
+          "layout": "columns",
+          "prompt": "صنّف كل عملية في الطابور الصح بتاعها في الـ Event Loop:",
+          "coach": "فرّق بين المتزامن، الـ Microtask (VIP)، والـ Macrotask (Timers).",
+          "hint": "Promise و queueMicrotask في الـ Microtasks؛ setTimeout و setInterval في الـ Macrotasks.",
+          "buckets": [
+            {
+              "id": "sync",
+              "label": "Call Stack (فوري)"
+            },
+            {
+              "id": "micro",
+              "label": "Microtask (VIP)"
+            },
+            {
+              "id": "macro",
+              "label": "Macrotask (عادي)"
+            }
+          ],
+          "items": [
+            {
+              "t": "console.log('أهلاً')",
+              "b": "sync",
+              "why": "كود متزامن بيتنفّذ فوراً في الـ Call Stack."
+            },
+            {
+              "t": "Promise.resolve().then(fn)",
+              "b": "micro",
+              "why": "وعود الـ Promises بتروح طابور الـ Microtasks عالي الأولوية."
+            },
+            {
+              "t": "queueMicrotask(fn)",
+              "b": "micro",
+              "why": "اسمها عليها! بتضيف المهمة مباشرة لطابور الـ Microtasks."
+            },
+            {
+              "t": "setTimeout(fn, 0)",
+              "b": "macro",
+              "why": "المؤقتات دايماً بتروح طابور الـ Macrotasks حتى لو الوقت 0ms."
+            },
+            {
+              "t": "setInterval(fn, 1000)",
+              "b": "macro",
+              "why": "setInterval من المؤقتات فبتدخل طابور الـ Macrotasks."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "lvl-3",
+      "num": 3,
+      "title": "وعود الـ Promises وحالاتها",
+      "en": "Promise Lifecycle & Chaining",
+      "docs": [
+        {
+          "tab": "حالات الـ Promise التلاتة",
+          "heading": "دورة حياة الوعد: Pending → Fulfilled / Rejected",
+          "body": [
+            "الـ <bdi>Promise</bdi> كائن بيمثّل قيمة هتيجي في المستقبل. بيبدأ في حالة <bdi>Pending</bdi> (قيد الانتظار)، وبعدين يستقر للأبد في حالة واحدة بس: إما <bdi>Fulfilled / Resolved</bdi> (نجح مع قيمة)، أو <bdi>Rejected</bdi> (فشل مع سبب خطأ).",
+            "بنستقبل النجاح بـ <code>.then()</code>، ونمسك أي خطأ في السلسلة بـ <code>.catch()</code>، ولو عايزين كود يشتغل في الحالتين (زي إخفاء Spinner التحميل) نستخدم <code>.finally()</code>."
+          ],
+          "cards": [
+            {
+              "title": "Pending",
+              "code": "قيد الانتظار",
+              "desc": "العملية لسه شغّالة في الخلفية."
+            },
+            {
+              "title": "Fulfilled",
+              "code": "resolve(data)",
+              "desc": "العملية نجحت وبيدخل على .then()."
+            },
+            {
+              "title": "Rejected",
+              "code": "reject(err)",
+              "desc": "العملية فشلت وبيدخل على .catch()."
+            }
+          ],
+          "filename": "promise-basics.js",
+          "code": "const order = new Promise((resolve, reject) => {\n  const ok = true;\n  [[0|if (ok) resolve('برجر سخن 🍔');]]\n  [[1|else reject(new Error('المطبخ قفل'));]]\n});\n\norder\n  [[2|.then(meal => console.log('وصل:', meal))]]\n  .catch(err => console.error(err.message))\n  .finally(() => console.log('قفل شاشة التحميل'));",
+          "spots": [
+            {
+              "title": "تحقيق الوعد (Resolve)",
+              "say": "بيحوّل الـ Promise من Pending لـ Fulfilled ويبعت القيمة لـ .then()."
+            },
+            {
+              "title": "رفض الوعد (Reject)",
+              "say": "بيحوّل الـ Promise لـ Rejected وينط مباشرة لأقرب .catch()."
+            },
+            {
+              "title": "استقبال القيمة (.then)",
+              "say": "بيشتغل في طابور الـ Microtasks أول ما الوعد ينجح."
+            }
+          ],
+          "console": [
+            "وصل: برجر سخن 🍔",
+            "قفل شاشة التحميل"
+          ]
+        },
+        {
+          "tab": "سلسلة الـ Chaining النظيفة",
+          "heading": "إزاي نربط خطوات ورا بعض بدون Callback Hell؟",
+          "body": [
+            "كل <code>.then()</code> بترجّع <bdi>Promise</bdi> جديدة تلقائياً! فلو رجّعت قيمة أو <bdi>Promise</bdi> باستخدام <code>return</code> جوا <code>.then()</code>، الخطوة اللي بعدها بتستلمها جاهزة على طول.",
+            "بس خلي بالك: لو نسيت كلمة <code>return</code> جوا <code>.then()</code>، الخطوة اللي بعدها هتستلم <code>undefined</code>!"
+          ],
+          "warning": "نسيان return داخل .then() بيكسر السلسلة ويخلّي الخطوة التالية تستقبل undefined.",
+          "filename": "chaining.js",
+          "code": "Promise.resolve(10)\n  .then(x => x * 2)      // ترجع 20\n  .then(x => x + 5)      // ترجع 25\n  .then(res => console.log('المجموع:', res));",
+          "console": [
+            "المجموع: 25"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "a3-1",
+          "type": "explore",
+          "prompt": "افحص أجزاء الـ Promise chain دي واعرف دور كل method:",
+          "coach": "دوس على الأجزاء المتعلّمة عشان تشوف إزاي النتيجة والخطأ بيتحركوا.",
+          "hint": "اضغط على الـ 3 نقاط في الكود.",
+          "code": "fetchData()\n  [[0|.then(data => data.items)]]\n  [[1|.catch(err => console.error(err))]]\n  [[2|.finally(() => hideLoader())]];",
+          "spots": [
+            {
+              "title": ".then() للنجاح",
+              "say": "بتستقبل البيانات لما الوعد ينجح وتمرّر الناتج للخطوة اللي بعدها."
+            },
+            {
+              "title": ".catch() للأخطاء",
+              "say": "بتلقط أي Reject حصل في أي خطوة قبلها في السلسلة."
+            },
+            {
+              "title": ".finally() للتنظيف",
+              "say": "بتشتغل في الحالتين (نجاح أو فشل) فمثالية لإخفاء الـ Loading Spinner."
+            }
+          ]
+        },
+        {
+          "id": "a3-2",
+          "type": "slot",
+          "prompt": "كمّل إنشاء الـ Promise واستقبال النتيجة والخطأ بشكل سليم:",
+          "coach": "اسحب القطع الصح لمكانها عشان تكمل دورة حياة الـ Promise.",
+          "hint": "النجاح بـ resolve، والفشل بـ reject، والتقاط الخطأ بـ catch.",
+          "code": "const p = new Promise(([[0]], reject) => {\n  resolve('تم بنجاح');\n});\np.[[1]](msg => console.log(msg))\n .[[2]](err => console.error(err));",
+          "tokens": [
+            "resolve",
+            "then",
+            "catch",
+            "await",
+            "try"
+          ],
+          "answer": [
+            "resolve",
+            "then",
+            "catch"
+          ],
+          "why": "ممتاز! resolve بتنجّح الوعد، .then() بتستقبله، و .catch() بتأمنك لو حصل أي خطأ."
+        },
+        {
+          "id": "a3-3",
+          "type": "bughunt",
+          "prompt": "اقنص السطر اللي بيكسر سلسلة الـ Promise وبيخلّي السطر الأخير يطبع undefined:",
+          "coach": "ركّز في الـ .then اللي فيها أقواس { } ومش بترجّع حاجة!",
+          "hint": "لو فتحت { } في Arrow Function لازم تكتب return عشان القيمة توصل للي بعدها.",
+          "code": "[[ok|Promise.resolve(5)]]\n[[0|  .then(n => { n * 3; })]]\n[[ok|  .then(res => console.log(res));]]",
+          "bugs": [
+            {
+              "why": "عاش يا بطل! الأقواس { n * 3; } بدون return بترجّع undefined! لازم تكتب return n * 3; أو تشيل الأقواس."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "lvl-4",
+      "num": 4,
+      "title": "تشريح Async / Await ومعالجة الأخطاء",
+      "en": "Async/Await Anatomy & try...catch",
+      "docs": [
+        {
+          "tab": "تشريح دالة loadUserProfile",
+          "heading": "كتابة كود غير متزامن كأنه سطور عادية بـ Async/Await",
+          "body": [
+            "كلمة <code>async</code> قبل أي دالة بتخلّيها ترجّع <bdi>Promise</bdi> تلقائياً وتسمحلك تستخدم <code>await</code> جواها.",
+            "كلمة <code>await</code> بتوقف تنفيذ الدالة دي <strong>لوحدها مؤقتاً</strong> لحد ما الوعد يجهز، وتسيب باقي التطبيق شغّال بسلاسة تامة! ومع <code>try...catch</code> بتلقط كل أخطاء الشبكة والوعود المرفوضة في مكان مركزي واحد."
+          ],
+          "filename": "load-profile.js",
+          "code": "[[0|async function loadUserProfile(userId) {]]\n  try {\n    [[1|const res = await fetch(`/api/users/${userId}`);]]\n    if (!res.ok) throw new Error(`HTTP ${res.status}`);\n    [[2|return await res.json();]]\n  } [[3|catch (err) {]]\n    console.error('فشل جلب المستخدم:', err.message);\n  }\n}",
+          "spots": [
+            {
+              "title": "كلمة async",
+              "say": "تخلّي الدالة ترجّع Promise تلقائياً وتفتحلك استخدام await بداخلها."
+            },
+            {
+              "title": "كلمة await",
+              "say": "بتوقف الدالة دي بس مؤقتاً لحد ما fetch ترد بدون ما تجمّد المتصفح."
+            },
+            {
+              "title": "استهلاك الـ JSON",
+              "say": "res.json() هي كمان بترجّع Promise، فمحتاجين await عشان ناخد الكائن الجاهز."
+            },
+            {
+              "title": "كتلة catch المركزية",
+              "say": "بتلقط أي خطأ شبكة أو throw new Error حصل جوا try في مكان واحد نظيف."
+            }
+          ]
+        },
+        {
+          "tab": "أخطاء شائعة مع Async/Await",
+          "heading": "خلي بالك من نسيان <code>await</code> أو <code>try...catch</code>",
+          "body": [
+            "لو نسيت تكتب <code>await</code> قبل دالة بترجّع <bdi>Promise</bdi> (زي <code>res.json()</code>)، المتغير هيشيل كائن <code>Promise { &lt;pending&gt; }</code> بدل البيانات الحقيقية!",
+            "ولو ما غلّفتش الـ <code>await</code> بـ <code>try...catch</code> وحصل خطأ، هيرمي <bdi>Unhandled Promise Rejection</bdi> ممكن يوقّف سيرفر <bdi>Node.js</bdi>."
+          ],
+          "tip": "تقدر تستخدم await جوا دالة async بس (أو Top-level في ES Modules الحديثة).",
+          "filename": "forgot-await.js",
+          "code": "// ❌ نسيان await يطبع Promise { <pending> }\nconst data = res.json();\n\n// ✅ استخدام await يرجّع الكائن الجاهز\nconst user = await res.json();"
+        }
+      ],
+      "stages": [
+        {
+          "id": "a4-1",
+          "type": "slot",
+          "prompt": "كمّل دالة loadUserProfile الاحترافية باستخدام async و await و catch:",
+          "coach": "اسحب الكلمات المفتاحية الصح عشان الدالة تشتغل بأمان.",
+          "hint": "نبدأ بـ async، ننتظر بـ await، ونلقط الخطأ بـ catch.",
+          "code": "[[0]] function loadUser(id) {\n  try {\n    const res = [[1]] fetch(`/api/users/${id}`);\n    return await res.json();\n  } [[2]] (err) {\n    console.error(err.message);\n  }\n}",
+          "tokens": [
+            "async",
+            "await",
+            "catch",
+            "then",
+            "defer"
+          ],
+          "answer": [
+            "async",
+            "await",
+            "catch"
+          ],
+          "why": "ممتاز! async تفتحلك await، و await تستنّى الرد بدون Blocking، و catch تحميك من أي خطأ."
+        },
+        {
+          "id": "a4-2",
+          "type": "patch",
+          "lang": "js",
+          "prompt": "صلّح الدالة دي عشان تستخدم async و await وتغلّف الطلب بـ try...catch:",
+          "coach": "ضيّف async قبل الدالة، await قبل fetch، و try/catch لحماية الكود.",
+          "hint": "استخدم الـ chips السريعة تحت المحرر عشان تضيف async و await و try/catch.",
+          "start": "function getOrder(id) {\n  const res = fetch(`/api/orders/${id}`);\n  return res.json();\n}",
+          "chips": [
+            "async ",
+            "await ",
+            "try {\n",
+            "} catch (err) { console.error(err); }"
+          ],
+          "checks": [
+            {
+              "label": "جعل الدالة async",
+              "regex": "async\\s+function\\s+getOrder",
+              "fail": "ضيف كلمة async قبل function getOrder عشان تقدر تستخدم await."
+            },
+            {
+              "label": "انتظار fetch بـ await",
+              "regex": "await\\s+fetch\\s*\\(",
+              "fail": "اكتب await قبل fetch(...) عشان تستنّى الـ Response."
+            },
+            {
+              "label": "معالجة الأخطاء بـ try...catch",
+              "regex": "try\\s*\\{[\\s\\S]*catch\\s*\\(",
+              "fail": "غلّف الكود بـ try { ... } catch (err) { ... } عشان تلقط أي خطأ."
+            }
+          ],
+          "solution": "async function getOrder(id) {\n  try {\n    const res = await fetch(`/api/orders/${id}`);\n    return await res.json();\n  } catch (err) {\n    console.error(err);\n  }\n}",
+          "why": "كود إنتاجي ١٠٠٪! async/await مع try/catch هو المعيار الذهبي في جافاسكربت الحديثة."
+        },
+        {
+          "id": "a4-3",
+          "type": "bughunt",
+          "prompt": "اقنص السطر اللي فيه Bug هيخلّي المتغير profile يبقى Promise بدل بيانات المستخدم:",
+          "coach": "دور على دالة غير متزامنة ناقصها await!",
+          "hint": "res.json() بترجّع Promise هي كمان!",
+          "code": "[[ok|async function getProfile() {]]\n[[ok|  const res = await fetch('/api/me');]]\n[[0|  const profile = res.json();]]\n[[ok|  return profile.name;]]\n}",
+          "bugs": [
+            {
+              "why": "برافو! res.json() بترجّع Promise، فبدون await هتكون profile.name قيمتها undefined! لازم await res.json()."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "lvl-5",
+      "num": 5,
+      "title": "التنفيذ بالتوازي وفخ الـ Waterfall",
+      "en": "Promise.all, allSettled, race & any",
+      "docs": [
+        {
+          "tab": "فخ الـ Waterfall البطيء",
+          "heading": "إزاي <code>Promise.all</code> بتوفرلك 3 أضعاف الوقت؟",
+          "body": [
+            "من أشهر أخطاء الأداء: إنك تحط <code>await</code> جوا حلقة <code>for</code> لطلبات مش معتمدة على بعض! ده بيعمل <bdi>Waterfall</bdi> بطيء: لو عندك 3 طلبات كل واحد ثانية، هياخدوا <strong>3000ms</strong> ورا بعض.",
+            "الحل الاحترافي: تطلق كل الطلبات بالتوازي (<bdi>Parallel Execution</bdi>) باستخدام <code>Promise.all(userIds.map(fetchUser))</code>، فالتلاتة يشتغلوا سوا ويخلصوا في زمن أبطأ طلب بس (<strong>1000ms</strong>)!"
+          ],
+          "warning": "استخدام await داخل for loop لطلبات مستقلة بيضيع وقت المستخدم ويبطّئ الصفحة بدون أي داعي.",
+          "filename": "parallel-vs-waterfall.js",
+          "code": "// ❌ Waterfall بطيء (3000ms)\nfor (const id of userIds) {\n  await fetchUser(id);\n}\n\n// ✅ Parallel سريع (1000ms بس!)\n[[0|const tasks = userIds.map(id => fetchUser(id));]]\n[[1|const users = await Promise.all(tasks);]]",
+          "spots": [
+            {
+              "title": "إطلاق كل الطلبات معاً",
+              "say": "map بتبدأ كل طلبات fetchUser في نفس اللحظة وترجع مصفوفة Promises."
+            },
+            {
+              "title": "انتظارهم بالتوازي",
+              "say": "Promise.all بتستنّاهم يخلصوا كلهم في نفس الوقت وترجع مصفوفة النتائج بنفس الترتيب."
+            }
+          ]
+        },
+        {
+          "tab": "مقارنة all و allSettled و race و any",
+          "heading": "سؤال المقابلات الشهير: إمتى أستخدم كل دالة Promise؟",
+          "body": [
+            "مش دايماً <code>Promise.all</code> هي الاختيار الأنسب، لأنها بتنهار فوراً (<bdi>Short-circuit</bdi>) لو وعد واحد بس فشل! لو عايز تستلم نتائج كل الوعود حتى لو بعضها فشل، استخدم <code>Promise.allSettled</code>.",
+            "أما لو بتسابق بين سيرفرين أو بتعمل <bdi>Timeout</bdi>، عندك <code>Promise.race</code> (أول وعد يخلص نجاح أو فشل) و <code>Promise.any</code> (أول وعد ينجح ويتجاهل الفشل)."
+          ],
+          "table": {
+            "headers": [
+              "الدالة",
+              "إمتى بتنجح؟",
+              "إمتى بتفشل؟"
+            ],
+            "rows": [
+              [
+                "<code>Promise.all</code>",
+                "لما <strong>الكل</strong> ينجح",
+                "فوراً لو <strong>واحد</strong> فشل"
+              ],
+              [
+                "<code>Promise.allSettled</code>",
+                "دايماً (ترجّع حالة الكل)",
+                "مبتفشلش أبداً"
+              ],
+              [
+                "<code>Promise.race</code>",
+                "لو <strong>أول</strong> واحد يخلص نجح",
+                "لو <strong>أول</strong> واحد يخلص فشل"
+              ],
+              [
+                "<code>Promise.any</code>",
+                "بأول وعد <strong>ينجح</strong>",
+                "فقط لو <strong>الكل</strong> فشل"
+              ]
+            ]
+          },
+          "filename": "combinators.js",
+          "code": "const results = await Promise.allSettled([\n  fetch('/api/posts'),\n  fetch('/api/ads') // حتى لو فشل، posts هتوصل!\n]);\nconsole.log(results.map(r => r.status));",
+          "console": [
+            "['fulfilled', 'rejected']"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "a5-1",
+          "type": "buckets",
+          "layout": "columns",
+          "prompt": "صنّف كل سيناريو: هل يشتغل بالتتالي (Waterfall) ولا بالتوازي (Parallel)؟",
+          "coach": "اسأل نفسك: هل الطلب التاني محتاج نتيجة الطلب الأول ولا مستقل عنه؟",
+          "hint": "الطلبات المستقلة تتعمل بالتوازي بـ Promise.all؛ واللي معتمدة على بعض تتعمل بالتتالي.",
+          "buckets": [
+            {
+              "id": "par",
+              "label": "Parallel (بالتوازي) ⚡"
+            },
+            {
+              "id": "seq",
+              "label": "Sequential (بالتتالي) 🪜"
+            }
+          ],
+          "items": [
+            {
+              "t": "جلب قائمة المنتجات + إشعارات المستخدم + حالة السلة سوا",
+              "b": "par",
+              "why": "التلاتة مستقلين عن بعض، فـ Promise.all هتنجزهم في ثلث الوقت."
+            },
+            {
+              "t": "جلب بيانات 5 مستخدمين من مصفوفة userIds معروفة",
+              "b": "par",
+              "why": "معانا كل الـ IDs جاهزة، فنطلقهم كلهم سوا بـ Promise.all(userIds.map(...))."
+            },
+            {
+              "t": "تسجيل الدخول للحصول على Token ثم استخدام الـ Token لجلب البروفايل",
+              "b": "seq",
+              "why": "الطلب التاني معتمد على الـ Token اللي راجع من الطلب الأول فمينفعش يبدأ قبله."
+            },
+            {
+              "t": "جلب بيانات المستخدم أولاً لمعرفة teamId ثم جلب أعضاء الفريق",
+              "b": "seq",
+              "why": "لازم نعرف teamId من الطلب الأول قبل ما نقدر نطلب أعضاء الفريق."
+            }
+          ]
+        },
+        {
+          "id": "a5-2",
+          "type": "patch",
+          "lang": "js",
+          "prompt": "حوّل الـ Waterfall البطيء ده لتنفيذ بالتوازي باستخدام Promise.all و map:",
+          "coach": "شيل الـ for loop واستخدم userIds.map جوا await Promise.all.",
+          "hint": "اكتب: const users = await Promise.all(userIds.map(id => fetchUser(id)));",
+          "start": "async function loadAll(userIds) {\n  for (const id of userIds) {\n    await fetchUser(id);\n  }\n}",
+          "chips": [
+            "await Promise.all(",
+            "userIds.map(id => fetchUser(id))",
+            "return "
+          ],
+          "checks": [
+            {
+              "label": "استخدام Promise.all للتنفيذ بالتوازي",
+              "regex": "Promise\\.all\\s*\\(",
+              "fail": "استخدم Promise.all(...) عشان تطلق الطلبات بالتوازي."
+            },
+            {
+              "label": "استخدام map لإنشاء مصفوفة الوعود",
+              "regex": "userIds\\.map\\s*\\(",
+              "fail": "حوّل userIds لمصفوفة Promises باستخدام userIds.map(...)."
+            },
+            {
+              "label": "إزالة الـ for loop المتتابعة",
+              "notRegex": "for\\s*\\(",
+              "fail": "شيل حلقة الـ for عشان متفضلش تعمل Waterfall بطيء."
+            }
+          ],
+          "solution": "async function loadAll(userIds) {\n  return await Promise.all(userIds.map(id => fetchUser(id)));\n}",
+          "why": "تسلم إيدك! كده كل الطلبات بتطلع في نفس اللحظة والزمن نزل من 3000ms لـ 1000ms."
+        },
+        {
+          "id": "a5-3",
+          "type": "match",
+          "prompt": "وصّل كل دالة Promise بسلوكها الدقيق في الإنتاج:",
+          "coach": "ده أشهر سؤال مقابلات في Async JS — ركّز في الفروق الدقيقة!",
+          "hint": "allSettled مبتفشلش، race أول من يخلص، any أول من ينجح.",
+          "pairs": [
+            [
+              "Promise.all",
+              "ينتظر نجاح الجميع ويفشل فوراً لو فشل واحد بس"
+            ],
+            [
+              "Promise.allSettled",
+              "يرجّع نتائج كل الوعود سواء نجحت أو فشلت"
+            ],
+            [
+              "Promise.race",
+              "يرجّع نتيجة أول وعد ينتهي (نجاح أو فشل)"
+            ],
+            [
+              "Promise.any",
+              "يرجّع نتيجة أول وعد ينجح ويتجاهل الأخطاء"
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "id": "lvl-6",
+      "num": 6,
+      "title": "تحدي الـ Event Loop الكبير",
+      "en": "Final Boss: Event Loop & Promises",
+      "boss": true,
+      "stages": [
+        {
+          "id": "aboss-1",
+          "type": "choice",
+          "prompt": "أنهي طابور ليه الأولوية المطلقة في الـ Event Loop أول ما الـ Call Stack يفضى؟",
+          "coach": "سؤال الـ Mastery Checkpoint! افتكر طابور الـ VIP.",
+          "hint": "الطابور اللي بيشيل Promise.then و queueMicrotask.",
+          "options": [
+            {
+              "t": "طابور المؤقتات (Timers / Macrotask Queue)",
+              "why": "المؤقتات بتستنّى لحد ما طابور الـ VIP يفضى بالكامل الأول."
+            },
+            {
+              "t": "طابور المهام الصغرى (Microtask Queue: Promises و queueMicrotask)",
+              "why": "مظبوط! الـ Microtask Queue ليه الأولوية المطلقة وبيتفرّغ بالكامل قبل لمس أي Timer."
+            },
+            {
+              "t": "طابور الـ I/O Polling Queue",
+              "why": "ده برضه بيتنفّذ بعد تفريغ كل الـ Microtasks."
+            }
+          ],
+          "answer": 1
+        },
+        {
+          "id": "aboss-2",
+          "type": "order",
+          "prompt": "رتّب السطور اللي هتطبع في الـ Console من الأول للأخير:",
+          "coach": "افرز الكود المتزامن، ثم الـ Promise، ثم الـ setTimeout.",
+          "hint": "بداية ← نهاية ← Promise ← setTimeout.",
+          "items": [
+            "console.log('A: بداية البرنامج')",
+            "console.log('B: نهاية الكود المتزامن')",
+            "Promise.resolve().then(() => console.log('C: Microtask'))",
+            "setTimeout(() => console.log('D: Macrotask'), 0)"
+          ],
+          "why": "ممتاز! A و B في الـ Call Stack، ثم C في الـ Microtask Queue، وأخيراً D في الـ Macrotask Queue."
+        },
+        {
+          "id": "aboss-3",
+          "type": "choice",
+          "prompt": "عندك 4 APIs في لوحة تحكم، وعايز تعرض البيانات اللي نجحت حتى لو واحد من الـ 4 فشل. تستخدم إيه؟",
+          "coach": "فكّر في الدالة اللي مبتعملش Short-circuit عند أول خطأ.",
+          "hint": "Promise.all بتنهار لو واحد فشل؛ مين أختها الأكثر أماناً؟",
+          "options": [
+            {
+              "t": "Promise.all()",
+              "why": "Promise.all بتعمل Short-circuit وتفشل كلها لو API واحد بس وقع!"
+            },
+            {
+              "t": "Promise.allSettled()",
+              "why": "إجابة سينيور! Promise.allSettled بتجيبلك حالة ونتيجة كل وعد لوحده من غير ما واحد فاشل يبوّظ الباقي."
+            },
+            {
+              "t": "Promise.race()",
+              "why": "Promise.race هترجّعلك نتيجة أول API يرد بس وتتجاهل التلاتة الباقيين."
+            }
+          ],
+          "answer": 1
+        },
+        {
+          "id": "aboss-4",
+          "type": "bughunt",
+          "prompt": "آخر تحدي! اقنص السطر اللي عامل فخ Waterfall بطيء في تحميل بيانات المستخدمين:",
+          "coach": "دور على الـ await اللي بتجبر الشبكة تستنّى طلب ورا طلب.",
+          "hint": "مشكلة الأداء جوا جسم الـ for loop.",
+          "code": "[[ok|async function loadUsers(ids) {]]\n[[ok|  const list = [];]]\n[[ok|  for (const id of ids) {]]\n[[0|    list.push(await fetchUser(id));]]\n  }\n  return list;\n}",
+          "bugs": [
+            {
+              "why": "قناص أداء! await جوا الـ for loop بتخلّي كل مستخدم يستنّى اللي قبله. الحل هو Promise.all(ids.map(fetchUser))."
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "recall": [
+    {
+      "q": "ليه جافاسكربت مبتجمّدش الصفحة وقت طلبات الشبكة رغم إنها Single Thread؟",
+      "a": "بسبب معمارية Non-Blocking I/O: بتفوّض العمليات الطويلة للـ Web APIs وترجّع نتائجها عبر الـ Event Loop."
+    },
+    {
+      "q": "إيه ترتيب الأولوية بين Call Stack و Microtasks و Macrotasks؟",
+      "a": "١) Call Stack (المتزامن) يفضى، ٢) Microtask Queue (Promise.then) يتفرّغ بالكامل، ٣) سحب مهمة واحدة من Macrotask Queue (setTimeout)."
+    },
+    {
+      "q": "ليه Promise.resolve().then بتسبق setTimeout(fn, 0)؟",
+      "a": "لأن Promise.then في طابور الـ Microtasks (VIP)، بينما setTimeout(0) في طابور الـ Macrotasks الأقل أولوية."
+    },
+    {
+      "q": "إيه الحالات التلاتة لأي Promise؟",
+      "a": "Pending (قيد الانتظار)، ثم يستقر للأبد إما Fulfilled/Resolved (نجح) أو Rejected (فشل)."
+    },
+    {
+      "q": "كلمة await بتوقف إيه بالظبط؟",
+      "a": "بتوقف تنفيذ دالة الـ async اللي هي جواها بس مؤقتاً، وتسيب باقي التطبيق والواجهة شغّالين بسلاسة."
+    },
+    {
+      "q": "إزاي نتفادى فخ الـ Waterfall البطيء جوا الـ Loops؟",
+      "a": "بدل await جوا for loop، نطلق كل الطلبات بالتوازي باستخدام Promise.all(ids.map(id => fetchUser(id)))."
+    },
+    {
+      "q": "إيه الفرق بين Promise.all و Promise.allSettled و Promise.any؟",
+      "a": "all تفشل فوراً لو واحد فشل؛ allSettled ترجّع حالة الكل بدون ما تفشل؛ any ترجّع أول وعد ينجح بس."
+    }
+  ]
+}

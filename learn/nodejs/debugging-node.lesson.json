@@ -1,0 +1,910 @@
+{
+  "id": "nodejs-debugging-node",
+  "title": "تصحيح وتشخيص Node.js: Inspector و Memory Leaks و CPU Profiling",
+  "subtitle": "الربط مع Chrome DevTools، كشف تسريبات الذاكرة بـ Heap Snapshots، مخططات اللهب و perf_hooks",
+  "accent": "#15808D",
+  "theme": "js",
+  "lang": "js",
+  "summary": [
+    "تشغيل بروتوكول V8 Inspector عبر node --inspect والربط الآمن مع Chrome DevTools بدون فتح 0.0.0.0.",
+    "تشخيص تسريبات الذاكرة عبر Comparison View والتمييز الحاسم بين Shallow Size و Retained Size.",
+    "قراءة مخططات اللهب (CPU Flamegraphs) لاكتشاف الدوال العريضة المسببة لعنق الزجاجة في المعالج.",
+    "قياس تأخير الخيط الرئيسي بالنانوثانية عبر node:perf_hooks ودالة monitorEventLoopDelay().",
+    "توليد تقارير تشخيصية فورية في الإنتاج بـ process.report.writeReport() بدون إيقاف الخدمة."
+  ],
+  "levels": [
+    {
+      "id": "lvl-1",
+      "num": 1,
+      "title": "بروتوكول V8 Inspector و DevTools",
+      "en": "node --inspect, Breakpoints & Secure SSH Tunneling",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "تشغيل --inspect",
+          "heading": "ليه console.log مبيكفيش في مشاكل الإنتاج؟",
+          "body": [
+            "في التطوير ممكن ترمي <code>console.log()</code> في كل سطر، لكن لما السيرفر في الإنتاج يعلق على 100% <bdi>CPU</bdi> أو الـ <bdi>RAM</bdi> تنط من 200MB لـ 4GB ويقع بـ <bdi>OOM Crash</bdi>، الـ <code>console.log</code> مش هينقذك!",
+            "محرك <bdi>V8</bdi> في <bdi>Node.js</bdi> بيوفر بروتوكول فحص حي اسمه <strong><bdi>V8 Inspector Protocol</bdi></strong>. لما تشغّل السيرفر بـ <code>node --inspect server.js</code>، بيفتح منفذ <bdi>WebSocket</bdi> (افتراضياً <code>9229</code>) تقدر تتصل بيه من متصفح كروم عبر <code>chrome://inspect</code> وتوقف الكود بـ <bdi>Breakpoints</bdi> حية."
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "زي أشعة مقطعية والسيرفر صاحي",
+            "text": "الـ <bdi>console.log</bdi> زي إنك تسأل المريض \"حاسس بإيه؟\"، إنما <bdi>V8 Inspector</bdi> زي جهاز أشعة مقطعية بيكشفلك الذاكرة والمعالج لحظة بلحظة!"
+          },
+          "cards": [
+            {
+              "title": "--inspect",
+              "code": "node --inspect app.js",
+              "desc": "يشغّل السيرفر فوراً ويفتح منفذ <bdi>9229</bdi> للفحص."
+            },
+            {
+              "title": "--inspect-brk",
+              "code": "node --inspect-brk app.js",
+              "desc": "يوقّف التنفيذ عند أول سطر لحد ما تربط <bdi>DevTools</bdi>."
+            }
+          ],
+          "filename": "debug-start.sh",
+          "code": "# تشغيل الفحص على localhost فقط (الافتراضي الآمن)\n[[0|node --inspect=127.0.0.1:9229 server.js]]\n\n# إيقاف عند أول سطر لتصحيح كود التهيئة\n[[1|node --inspect-brk=127.0.0.1:9229 server.js]]",
+          "spots": [
+            {
+              "title": "الربط المحلي الآمن",
+              "say": "127.0.0.1 بيضمن إن المنفذ مقفول على السيرفر نفسه ومش مفتوح للإنترنت."
+            },
+            {
+              "title": "توقّف مبكر بـ --inspect-brk",
+              "say": "مفيد جداً لو الـ Bug بيحصل وقت تشغيل السيرفر قبل أول Request."
+            }
+          ],
+          "console": [
+            "Debugger listening on ws://127.0.0.1:9229/a4f9-..."
+          ]
+        },
+        {
+          "tab": "أمان المنفذ و SSH Tunnel",
+          "heading": "إوعى تفتح --inspect=0.0.0.0:9229 على الإنترنت!",
+          "body": [
+            "بروتوكول <bdi>V8 Inspector</bdi> <strong>مفهوش أي مصادقة (<bdi>No Authentication</bdi>)</strong> وبيسمح بتنفيذ أي كود <bdi>JavaScript</bdi> عشوائي داخل عملية <bdi>Node.js</bdi>. يعني لو فتحته على <code>0.0.0.0:9229</code> في الإنتاج، أي مهاجم على الإنترنت يقدر ياخد صلاحيات كاملة على السيرفر (<bdi>RCE</bdi>)!",
+            "الطريقة الهندسية الآمنة للفحص عن بُعد هي ربطه بـ <code>127.0.0.1:9229</code> بس، وبعدين تفتح نفق مشفّر عبر <strong><bdi>SSH Tunneling</bdi></strong> (أو <code>kubectl port-forward</code> في <bdi>Kubernetes</bdi>) وتدخل عليه من جهازك."
+          ],
+          "warning": "فتح منفذ <code>9229</code> على <code>0.0.0.0</code> يعادل إعطاء مفاتيح السيرفر لأي شخص على الإنترنت. دايماً اربطه بـ <code>127.0.0.1</code> واستخدم <bdi>SSH Tunnel</bdi>.",
+          "filename": "ssh-tunnel.sh",
+          "code": "# على السيرفر: اربط المنفذ محلياً فقط\n[[0|node --inspect=127.0.0.1:9229 server.js]]\n\n# من جهازك: افتح نفق SSH مشفّر للمنفذ 9229\n[[1|ssh -L 9229:localhost:9229 dev@prod-server]]",
+          "spots": [
+            {
+              "title": "عزل المنفذ على Loopback",
+              "say": "ممنوع أي اتصال خارجي مباشر يوصل لمنفذ الفحص."
+            },
+            {
+              "title": "نفق SSH الآمن",
+              "say": "بيوصّل localhost:9229 على جهازك بـ localhost:9229 على السيرفر عبر قناة مشفرة."
+            }
+          ],
+          "console": [
+            "SSH tunnel active -> open chrome://inspect locally"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s1-1",
+          "type": "explore",
+          "prompt": "افحص أوامر تشغيل الـ V8 Inspector واضغط على كل نقطة عشان تعرف إزاي تربط Chrome DevTools بأمان.",
+          "coach": "دوس على الأجزاء المضيئة بالترتيب.",
+          "hint": "بص على --inspect-brk وعنوان 127.0.0.1 وأمر ssh -L.",
+          "code": "# 1. إيقاف عند أول سطر محلياً\nnode [[0|--inspect-brk]]=[[1|127.0.0.1:9229]] app.js\n\n# 2. نفق آمن من جهاز المطور للسيرفر\n[[2|ssh -L 9229:localhost:9229]] user@server",
+          "spots": [
+            {
+              "title": "فلاج --inspect-brk",
+              "say": "بيوقف تنفيذ السكريبت عند أول سطر لحد ما تتصل بـ DevTools وتدوس Resume."
+            },
+            {
+              "title": "عنوان 127.0.0.1:9229",
+              "say": "بيقفل المنفذ على السيرفر نفسه عشان محدش من الإنترنت يتصل بيه."
+            },
+            {
+              "title": "توجيه المنفذ عبر SSH",
+              "say": "بيفتح نفق مشفّر آمن يخليك تفتح chrome://inspect من جهازك وكأن السيرفر عندك."
+            }
+          ]
+        },
+        {
+          "id": "s1-2",
+          "type": "bughunt",
+          "prompt": "زميلك كتب أمرين لتصحيح سيرفر الإنتاج، وفيهم كارثة أمنية ومشكلة في تصحيح خطأ وقت بدء التشغيل. اصطادهم!",
+          "coach": "ركز على عنوان الـ IP اللي مفتوح عليه المنفذ وعلى الفلاج المناسب للبدء.",
+          "hint": "0.0.0.0 بيفضح المنفذ للإنترنت، ولو عايز توقف عند أول سطر بتستخدم --inspect-brk مش --watch.",
+          "code": "# السيرفر الرئيسي في الإنتاج\n[[0|node --inspect=0.0.0.0:9229 server.js]]\n\n# مطلوب إيقاف التنفيذ عند أول سطر قبل التشغيل\n[[1|node --inspect --watch boot.js]]\n\n# الاتصال الآمن عبر كروم\n[[ok|chrome://inspect]]",
+          "bugs": [
+            {
+              "why": "برافو! 0.0.0.0 بيفتح منفذ V8 Inspector بدون كلمة سر لكل الإنترنت؛ لازم 127.0.0.1 مع SSH Tunnel."
+            },
+            {
+              "why": "عاش! --inspect العادي بيكمّل تنفيذ الملف فوراً؛ لإيقاف الكود عند أول سطر لازم --inspect-brk."
+            }
+          ]
+        },
+        {
+          "id": "s1-3",
+          "type": "slot",
+          "prompt": "كمّل أوامر الفحص الآمن لسيرفر الإنتاج عبر SSH Tunnel:",
+          "coach": "اسحب القطع الصح لكل فراغ.",
+          "hint": "اربط المنفذ بـ 127.0.0.1 وافتح النفق بـ ssh -L.",
+          "code": "# على السيرفر:\nnode --inspect=[[0]]:9229 server.js\n# على جهازك:\n[[1]] -L [[2]]:localhost:9229 admin@prod",
+          "tokens": [
+            "127.0.0.1",
+            "ssh",
+            "9229",
+            "0.0.0.0",
+            "http"
+          ],
+          "answer": [
+            "127.0.0.1",
+            "ssh",
+            "9229"
+          ],
+          "why": "ربط المنفذ على 127.0.0.1 وتمريره عبر ssh -L 9229:localhost:9229 هو المعيار الآمن للتشخيص عن بُعد."
+        }
+      ]
+    },
+    {
+      "id": "lvl-2",
+      "num": 2,
+      "title": "كشف تسريبات الذاكرة (Heap Snapshots)",
+      "en": "Memory Leaks, Comparison View & Retained vs Shallow Size",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "ليه الذاكرة بتسرّب؟",
+          "heading": "أشهر أسباب الـ Memory Leaks في Node.js",
+          "body": [
+            "في <bdi>JavaScript</bdi>، جامع القمامة (<bdi>Garbage Collector - GC</bdi>) بيمسح أي كائن مبقاش فيه مرجع (<bdi>Reference</bdi>) يوصّله من الجذر (<bdi>GC Root</bdi>). تسريب الذاكرة (<bdi>Memory Leak</bdi>) بيحصل لما تفضل ماسك مراجع لكائنات مش محتاجها، فيعجز الـ <bdi>GC</bdi> عن تحريرها وتفضل الـ <bdi>RAM</bdi> تزيد لحد الـ <bdi>OOM Crash</bdi>.",
+            "أشهر المتهمين: مصفوفات أو <bdi>Map</bdi> عالمية بتكبر للأبد (كاش بدون حد أقصى)، <bdi>Event Listeners</bdi> بتتضاف مع كل <bdi>Request</bdi> من غير <code>removeListener</code>، و <bdi>Timers</bdi> (<code>setInterval</code>) مش بتتوقف بـ <code>clearInterval</code>."
+          ],
+          "callout": {
+            "kind": "warn",
+            "title": "فخ الكاش العالمي بدون حد (Unbounded Cache)",
+            "text": "لو عملت <code>const cache = []</code> على مستوى الموديول وكل طلب يزود فيها بيانات، السيرفر هيملى الـ <bdi>Heap</bdi> ويقع حتماً! استخدم <bdi>LRU Cache</bdi> بحد أقصى أو <bdi>Redis</bdi>."
+          },
+          "filename": "leak-example.js",
+          "code": "const [[0|requestLog]] = []; // متغير عالمي بيكبر للأبد!\n\nexport function handleReq(req) {\n  [[1|requestLog.push({ url: req.url, body: req.body })]];\n  // الـ GC مستحيل يمسح العناصر دي لأن requestLog ماسكها!\n}",
+          "spots": [
+            {
+              "title": "مرجع عالمي دائم (GC Root)",
+              "say": "المصفوفة متعرفة على مستوى الموديول، فبتعيش طول عمر السيرفر."
+            },
+            {
+              "title": "تراكم بلا نهاية",
+              "say": "مع كل طلب جديد الذاكرة بتزيد ومبتتحررش أبداً لحد ما يحصل Out of Memory."
+            }
+          ],
+          "console": [
+            "FATAL ERROR: Reached heap limit Allocation failed"
+          ]
+        },
+        {
+          "tab": "Shallow vs Retained Size",
+          "heading": "إزاي تقرأ الـ Heap Snapshot في Comparison View؟",
+          "body": [
+            "عشان تصطاد التسريب بدقة، خد <strong><bdi>Heap Snapshot</bdi> أولي</strong>، وبعدين ابعت دفعة طلبات اختبارية للسيرفر، وخد <strong><bdi>Snapshot</bdi> تاني</strong>، وافتح <strong><bdi>Comparison View</bdi></strong> بين اللقطتين عشان تشوف الكائنات اللي زاد عددها (<code># Delta</code> موجب) وماتحذفتش.",
+            "في الجدول هتلاقي عمودين مهمين جداً: <strong><bdi>Shallow Size</bdi></strong> (حجم الكائن نفسه بس)، و <strong><bdi>Retained Size</bdi></strong> (الحجم الإجمالي اللي هيتحرر لو الكائن ده اتمسح هو وكل الكائنات التابعة ليه في الـ <bdi>Dominator Tree</bdi>). دايماً رتّب بـ <strong><bdi>Retained Size</bdi></strong> عشان توصل للمتهم الجذري!"
+          ],
+          "table": {
+            "headers": [
+              "المقياس",
+              "المعنى الدقيق",
+              "إمتى تعتمد عليه؟"
+            ],
+            "rows": [
+              [
+                "<bdi>Shallow Size</bdi>",
+                "حجم الكائن نفسه ومؤشراته فقط",
+                "فهم حجم البنية الأساسية للكائن"
+              ],
+              [
+                "<bdi>Retained Size</bdi>",
+                "الكائن + كل الكائنات المحبوسة بسببه",
+                "الفرز الأساسي لكشف سبب التسريب"
+              ],
+              [
+                "<code># Delta</code>",
+                "الفرق بين الكائنات المنشأة والمحذوفة",
+                "اكتشاف الكائنات اللي بتتراكم في <bdi>Comparison View</bdi>"
+              ]
+            ]
+          },
+          "filename": "heap-compare.txt",
+          "code": "Snapshot 1 (Baseline):   Heap = 42 MB\nSend 1,000 requests...\nSnapshot 2 (After Load): Heap = 185 MB\n\n[[0|Comparison View -> Sort by Retained Size:]]\n[[1|requestLog (Array) | #Delta: +1000 | Retained: 141 MB]]",
+          "spots": [
+            {
+              "title": "الفرز بـ Retained Size",
+              "say": "الفرز ده بيطلعلك أكبر كائن ماسك ذاكرة فوق في أول الجدول فوراً."
+            },
+            {
+              "title": "تحديد المتهم بالظبط",
+              "say": "Array حجمها Shallow صغير، لكن Retained Size بتاعها 141MB لأنها ماسكة 1000 كائن!"
+            }
+          ],
+          "console": [
+            "Dominator found: requestLog retaining 141 MB"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s2-1",
+          "type": "choice",
+          "prompt": "إيه الفرق الدقيق بين Shallow Size و Retained Size في لقطة الذاكرة (Heap Snapshot)؟",
+          "coach": "تخيّل مصفوفة فيها 10,000 كائن؛ حجم المصفوفة نفسها صغير، لكن حجم اللي جواها ضخم!",
+          "hint": "Retained Size بيشمل كل الذاكرة اللي هتتحرر لو مسحنا الكائن ده.",
+          "options": [
+            {
+              "t": "Shallow Size هو حجم الكائن نفسه فقط، بينما Retained Size هو إجمالي الذاكرة اللي هتتحرر لو الكائن ده اتمسح بكل توابعه",
+              "why": "ممتاز! عشان كده في صيد التسريبات بنفرز دايماً حسب Retained Size."
+            },
+            {
+              "t": "Shallow Size للـ RAM و Retained Size للقرص الصلب (Disk)",
+              "why": "الاتنين بيقيسوا ذاكرة الـ V8 Heap في الـ RAM بس."
+            },
+            {
+              "t": "Retained Size أصغر دائماً من Shallow Size",
+              "why": "العكس! Retained Size دايماً أكبر من أو يساوي Shallow Size."
+            },
+            {
+              "t": "Shallow Size خاص بالـ Strings فقط و Retained Size للـ Functions",
+              "why": "المقياسين بيتحسبوا لكل كائن في الـ Heap أياً كان نوعه."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "s2-2",
+          "type": "order",
+          "prompt": "رتّب خطوات تشخيص تسريب ذاكرة حي (Live Memory Leak) داخل Kubernetes Pod بدون إيقاف الخدمة:",
+          "coach": "ابدأ بالاتصال الآمن بالـ Pod، وبعدين اللقطات، وبعدين المقارنة.",
+          "hint": "لازم تاخد لقطة قبل الطلبات ولقطة بعدها عشان Comparison View يطلعلك الفرق.",
+          "items": [
+            "فتح نفق آمن للمنفذ عبر kubectl port-forward pod-name 9229:9229",
+            "الاتصال بالخادم من Chrome DevTools عبر chrome://inspect",
+            "أخذ Heap Snapshot أولي كخط أساس (Baseline)",
+            "إرسال دفعة طلبات اختبارية ثم أخذ Heap Snapshot ثاني",
+            "فتح Comparison View والفرز حسب # Delta و Retained Size لكشف المتهم"
+          ],
+          "why": "دي بالظبط طريقة مهندسي الـ Senior في صيد تسريبات الذاكرة الحية في الإنتاج بدون أي Downtime!"
+        },
+        {
+          "id": "s2-3",
+          "type": "bughunt",
+          "prompt": "السيرفر ده بيقع بـ Out of Memory كل ساعتين! اصطاد السطرين اللي بيسببوا تسريب الذاكرة (Memory Leak):",
+          "coach": "دور على البيانات اللي بتتخزن في متغير عالمي بلا حد، وعلى الـ Listeners اللي مبيتعملهاش إزالة.",
+          "hint": "بص على sessionsCache.push وعلى process.on اللي جوه معالج كل Request.",
+          "code": "const sessionsCache = [];\nexport function onRequest(req, res) {\n  [[0|sessionsCache.push({ req, ts: Date.now() });]]\n  [[ok|const id = crypto.randomUUID();]]\n  [[1|process.on(\"warning\", () => console.log(id));]]\n  [[ok|res.end(\"ok\");]]\n}",
+          "bugs": [
+            {
+              "why": "ممتاز! sessionsCache مصفوفة عالمية بتخزّن كائن req كامل مع كل طلب بدون أي حذف أو حد أقصى."
+            },
+            {
+              "why": "عاش! تسجيل Listener جديد على process مع كل Request بدون إزالته بيسبب EventEmitter Leak ويحبس المتغيرات في Closure."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "lvl-3",
+      "num": 3,
+      "title": "تحليل المعالج ومخططات اللهب",
+      "en": "CPU Profiling, Flamegraphs & Bottlenecks",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "مخططات اللهب Flamegraphs",
+          "heading": "إزاي تقرأ CPU Flamegraph وتصطاد عنق الزجاجة؟",
+          "body": [
+            "لما الـ <bdi>CPU</bdi> يضرب 100% والاستجابة تبقى بطيئة، بتسجّل <strong><bdi>CPU Profile</bdi></strong> (يا إما من تاب <bdi>Performance / Profiler</bdi> في <bdi>Chrome DevTools</bdi>، أو بأمر <code>node --cpu-prof server.js</code> اللي بيطلع ملف <code>.cpuprofile</code> تفتحه في <bdi>DevTools</bdi> أو <bdi>speedscope</bdi>).",
+            "الـ <strong><bdi>Flamegraph</bdi></strong> بيعرض الدوال كمستطيلات فوق بعض: المحور الرأسي (<bdi>Y-axis</bdi>) هو عمق الـ <bdi>Call Stack</bdi> (مين نادى مين)، أما <strong>عرض المستطيل الأفقي (<bdi>Width</bdi>)</strong> فبيتناسب طردياً مع الوقت اللي الدالة قضته على المعالج. أي مستطيل عريض جداً هو عنق زجاجة (<bdi>Bottleneck</bdi>)!"
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "زي فاتورة الوقت بتاعة المعالج",
+            "text": "مش مهم البرج عالي قد إيه (<bdi>Call Stack</bdi> عميق)، المهم مين المستطيل <strong>الأعرض</strong> اللي واكل أغلب وقت الـ <bdi>CPU</bdi>!"
+          },
+          "filename": "cpu-prof.sh",
+          "code": "# تسجيل CPU Profile تلقائياً بدون DevTools\n[[0|node --cpu-prof --cpu-prof-dir=./profiles server.js]]\n\n# لما توقف السيرفر بـ Ctrl+C بيتولد ملف:\n# ./profiles/CPU.20260101.120000.001.cpuprofile",
+          "spots": [
+            {
+              "title": "تسجيل خفيف بـ --cpu-prof",
+              "say": "بيسجّل عينات الـ CPU في الخلفية بحمل خفيف جداً ويحفظها في مجلد profiles."
+            }
+          ],
+          "console": [
+            "Saved CPU.2026.001.cpuprofile -> drag into DevTools"
+          ]
+        },
+        {
+          "tab": "Self Time vs Total Time",
+          "heading": "مين اللي فعلاً بطيء؟ الأب ولا الابن؟",
+          "body": [
+            "في جدول الـ <bdi>CPU Profile</bdi> هتلاقي رقمين: <strong><bdi>Total Time</bdi></strong> (وقت الدالة + وقت كل الدوال اللي نادتها جواها)، و <strong><bdi>Self Time</bdi></strong> (الوقت اللي الدالة قضته في تنفيذ سطورها هي شخصياً بدون ما تنادي غيرها).",
+            "دالة <code>handleOrder()</code> ممكن يكون الـ <bdi>Total Time</bdi> بتاعها 90% بس الـ <bdi>Self Time</bdi> 1%، لأنها نادت دالة <code>heavyRegex()</code> اللي الـ <bdi>Self Time</bdi> بتاعها 89%. دايماً دور على أعلى <strong><bdi>Self Time</bdi></strong> عشان تصلّح السبب الحقيقي!"
+          ],
+          "cards": [
+            {
+              "title": "Total Time",
+              "code": "handleOrder(): 90%",
+              "desc": "الوقت الكلي شامل الدوال الفرعية اللي استدعتها."
+            },
+            {
+              "title": "Self Time",
+              "code": "heavyRegex(): 89%",
+              "desc": "الوقت الصافي جوه الدالة نفسها؛ هنا بتكون المشكلة الحقيقية!"
+            }
+          ],
+          "filename": "bottleneck.js",
+          "code": "function handleOrder(raw) {\n  const data = JSON.parse(raw);\n  return [[0|slowSyncHash]](data.code); // 89% Self Time!\n}\n\nfunction slowSyncHash(str) {\n  let h = 0;\n  for (let i = 0; i < [[1|5e7]]; i++) h += str.charCodeAt(0);\n  return h;\n}",
+          "spots": [
+            {
+              "title": "عنق الزجاجة الحقيقي",
+              "say": "في الـ Flamegraph الدالة دي هتظهر كمستطيل عريض جداً فوق handleOrder."
+            },
+            {
+              "title": "حلقة ثقيلة متزامنة",
+              "say": "بتستهلك الـ CPU وتقفل الـ Event Loop على كل المستخدمين التانيين."
+            }
+          ],
+          "console": [
+            "Top Self Time: slowSyncHash (89.2% CPU)"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s3-1",
+          "type": "explore",
+          "prompt": "افحص ملف التشغيل وأداة --cpu-prof واضغط على النقاط المضيئة عشان تعرف إزاي تطلع بيانات المعالج.",
+          "coach": "دوس على الأجزاء المتحددة عشان تفهم كل خطوة.",
+          "hint": "اضغط على --cpu-prof وعلى الدالة البطيئة في المثال.",
+          "code": "// CLI: node [[0|--cpu-prof]] api.js\nexport function buildReport(rows) {\n  const text = rows.map(r => r.name).join(\",\");\n  // دالة متزامنة تقيلة بتاكل الـ CPU\n  return [[1|zlib.gzipSync(text)]];\n}",
+          "spots": [
+            {
+              "title": "فلاج --cpu-prof",
+              "say": "بيسجّل عينات استهلاك المعالج في ملف .cpuprofile جاهز للتحليل في DevTools."
+            },
+            {
+              "title": "عملية ضغط متزامنة",
+              "say": "gzipSync بتظهر بـ Self Time عالي ومستطيل عريض في الـ Flamegraph؛ البديل الصح هو zlib.gzip غير المتزامن."
+            }
+          ]
+        },
+        {
+          "id": "s3-2",
+          "type": "match",
+          "prompt": "وصّل كل مصطلح في تحليل الـ CPU والـ Flamegraph بالمعنى الصح بتاعه:",
+          "coach": "فكر في شكل المخطط: العرض والارتفاع والوقت الصافي والكلي.",
+          "hint": "عرض المستطيل = وقت الـ CPU، والارتفاع = عمق الـ Call Stack.",
+          "pairs": [
+            [
+              "المستطيل الأفقي العريض",
+              "دالة استهلكت وقت كبير على المعالج (عنق زجاجة)"
+            ],
+            [
+              "المحور الرأسي (Y-axis)",
+              "عمق تسلسل الاستدعاءات (Call Stack Depth)"
+            ],
+            [
+              "Self Time",
+              "الوقت الصافي اللي قضته الدالة في كودها هي فقط"
+            ],
+            [
+              "Total Time",
+              "وقت الدالة مضافاً إليه وقت الدوال اللي نادتها"
+            ]
+          ]
+        },
+        {
+          "id": "s3-3",
+          "type": "choice",
+          "prompt": "فتحت CPU Flamegraph لسيرفر بطيء ولقيت مستطيل أفقي عريض جداً باسم parseCsvSync فوق مستطيل handleUpload. ده معناه إيه؟",
+          "coach": "افتكر دلالة العرض الأفقي في مخططات اللهب.",
+          "hint": "العرض بيتناسب مع إجمالي الوقت المستهلك على الـ CPU.",
+          "options": [
+            {
+              "t": "ملف الكود بتاع parseCsvSync حجمه كبير على القرص",
+              "why": "الـ Flamegraph بيقيس زمن المعالج مش حجم الملفات على الهارد."
+            },
+            {
+              "t": "دالة parseCsvSync بتستهلك جزء ضخم من وقت المعالج وهي عنق الزجاجة الحقيقي",
+              "why": "برافو! المستطيل العريض معناه وقت CPU كبير، ومحتاجة تتحول لـ Stream أو Worker Thread."
+            },
+            {
+              "t": "حصل خطأ في الشبكة أثناء رفع الملف",
+              "why": "أخطاء الشبكة بتظهر في الـ Logs والـ Network مش كعرض أفقي في CPU Flamegraph."
+            },
+            {
+              "t": "الدالة دي سريعة جداً فالمخطط وسّعها للتوضيح",
+              "why": "العكس تماماً! كل ما الدالة تكون أبطأ وتستهلك CPU أكتر، مستطيلها يبقى أعرض."
+            }
+          ],
+          "answer": 1
+        }
+      ]
+    },
+    {
+      "id": "lvl-4",
+      "num": 4,
+      "title": "مراقبة الـ Event Loop بـ perf_hooks",
+      "en": "Event Loop Delay (ELD) & node:perf_hooks",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "قياس التأخير بـ perf_hooks",
+          "heading": "إزاي تكتشف إن الـ Event Loop متعلّق؟",
+          "body": [
+            "<bdi>Node.js</bdi> شغال على خيط رئيسي واحد (<bdi>Single Main Thread</bdi>) لإدارة الـ <bdi>Event Loop</bdi>. لو أي دالة متزامنة (<bdi>Synchronous</bdi>) تقيلة أخدت 150 مللي ثانية، كل المستخدمين التانيين بيتجمّدوا ومفيش ولا طلب بيتخدم طول الفترة دي!",
+            "وحدة <code>node:perf_hooks</code> المدمجة بتوفر دالة <strong><code>monitorEventLoopDelay()</code></strong> اللي بتنشئ مدرج تكراري (<bdi>Histogram</bdi>) يقيس تأخير دورات الـ <bdi>Event Loop</bdi> بالنانوثانية. بنقسم على <code>1e6</code> عشان نحولها لمللي ثانية (<code>ms</code>)."
+          ],
+          "tip": "مقياس <code>percentile(99)</code> (<bdi>p99</bdi>) أهم من المتوسط <code>mean</code>! لأن المتوسط ممكن يخبّي تجمدات مفاجئة بتحصل لـ 1% من المستخدمين.",
+          "filename": "eld-monitor.js",
+          "code": "import { [[0|monitorEventLoopDelay]] } from \"node:perf_hooks\";\n\nconst h = monitorEventLoopDelay({ resolution: 20 });\n[[1|h.enable()]];\n\nsetTimeout(() => {\n  console.log(\"Max ms:\", ([[2|h.max / 1e6]]).toFixed(2));\n  h.disable();\n}, 500);",
+          "spots": [
+            {
+              "title": "دالة مراقبة الـ Event Loop",
+              "say": "مدمجة في Node.js بدون أي مكتبات خارجية وتقيس التأخير بدقة النانوثانية."
+            },
+            {
+              "title": "تفعيل الرصد",
+              "say": "لازم تنادي h.enable() عشان يبدأ يجمع عينات التأخير فعلياً."
+            },
+            {
+              "title": "التحويل لمللي ثانية",
+              "say": "القيم بترجع بالنانوثانية، فبنقسم على 1e6 (مليون) عشان تبقى بالمللي ثانية."
+            }
+          ],
+          "console": [
+            "Max ms: 12.40"
+          ]
+        },
+        {
+          "tab": "فحص صحة الخادم (Health Check)",
+          "heading": "ربط Event Loop Delay بمسار /health في الإنتاج",
+          "body": [
+            "في الأنظمة الاحترافية (خصوصاً مع <bdi>Kubernetes</bdi> و <bdi>Load Balancers</bdi>)، بنربط <code>eldHistogram.percentile(99)</code> بنقطة فحص <code>/health</code>. لو تأخير الـ <bdi>p99</bdi> عدّى مثلاً <code>50ms</code>، السيرفر يبلّغ إنه مضغوط أو غير صحي (<bdi>Unhealthy</bdi>).",
+            "وكمان تقدر تنادي <code>eldHistogram.reset()</code> بشكل دوري (كل دقيقة مثلاً) عشان تقيس الحالة الحالية مش تراكمات من 3 أيام فاتوا."
+          ],
+          "filename": "health-check.js",
+          "code": "import { monitorEventLoopDelay } from \"node:perf_hooks\";\n\nexport const eld = monitorEventLoopDelay({ resolution: 10 });\neld.enable();\n\nexport function getEventLoopHealth() {\n  const p99Ms = [[0|eld.percentile(99) / 1e6]];\n  return {\n    healthy: [[1|p99Ms < 50]],\n    p99DelayMs: p99Ms.toFixed(2)\n  };\n}",
+          "spots": [
+            {
+              "title": "مقياس p99 بالمللي ثانية",
+              "say": "بيكشف أسوأ 1% من تأخيرات الـ Event Loop بدقة عالية."
+            },
+            {
+              "title": "عتبة الصحة (50ms)",
+              "say": "لو التأخير أقل من 50ms السيرفر صحي ومستجيب؛ لو أعلى يبقى فيه Blocking."
+            }
+          ],
+          "console": [
+            "{ healthy: true, p99DelayMs: '11.25' }"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s4-1",
+          "type": "slot",
+          "prompt": "كمّل كود قياس تأخير الـ Event Loop وتحويل الـ p99 من نانوثانية لمللي ثانية:",
+          "coach": "اختر اسم الوحدة، ودالة التفعيل، ورقم التحويل الصح.",
+          "hint": "الوحدة هي node:perf_hooks، ولازم ننادي enable() ونقسم على 1e6.",
+          "code": "import { monitorEventLoopDelay } from \"[[0]]\";\nconst eld = monitorEventLoopDelay({ resolution: 10 });\neld.[[1]]();\nconst p99Ms = eld.percentile(99) / [[2]];",
+          "tokens": [
+            "node:perf_hooks",
+            "enable",
+            "1e6",
+            "node:os",
+            "1000"
+          ],
+          "answer": [
+            "node:perf_hooks",
+            "enable",
+            "1e6"
+          ],
+          "why": "ممتاز! node:perf_hooks + enable() + القسمة على 1e6 لتحويل النانوثانية لمللي ثانية."
+        },
+        {
+          "id": "s4-2",
+          "type": "buckets",
+          "layout": "columns",
+          "prompt": "صنّف العمليات دي: مين فيهم بيعمل Blocking ويرفع Event Loop Delay، ومين غير متزامن وآمن؟",
+          "coach": "أي دالة آخرها Sync أو حلقة حسابية ضخمة بتوقف الخيط الرئيسي.",
+          "hint": "fs.readFileSync و JSON.parse لملف 100MB بيعطّلوا الخيط الرئيسي.",
+          "buckets": [
+            {
+              "id": "block",
+              "label": "يرفع Event Loop Delay (Blocking)"
+            },
+            {
+              "id": "safe",
+              "label": "غير متزامن وآمن (Non-blocking)"
+            }
+          ],
+          "items": [
+            {
+              "t": "fs.readFileSync لملف حجمه 50MB",
+              "b": "block",
+              "why": "القراءة المتزامنة بتوقف الـ Event Loop بالكامل لحد ما الملف يخلص."
+            },
+            {
+              "t": "await fs.promises.readFile(\"data.json\")",
+              "b": "safe",
+              "why": "العمليات غير المتزامنة بتتنفذ في الخلفية والـ Event Loop يفضل شغال."
+            },
+            {
+              "t": "تشغيل تشفير ثقيل داخل Worker Thread",
+              "b": "safe",
+              "why": "الـ Worker Thread بيشتغل على خيط منفصل فمبيأثرش على الخيط الرئيسي."
+            },
+            {
+              "t": "حلقة while متزامنة لمدة 200ms في معالج طلب",
+              "b": "block",
+              "why": "الـ Busy wait بيجمد الخيط الرئيسي ويمنع خدمة باقي المستخدمين."
+            },
+            {
+              "t": "crypto.pbkdf2Sync بتكرارات عالية في المسار الرئيسي",
+              "b": "block",
+              "why": "النسخة المتزامنة Sync بتحبس المعالج؛ استخدم النسخة غير المتزامنة crypto.pbkdf2."
+            }
+          ]
+        },
+        {
+          "id": "s4-3",
+          "type": "patch",
+          "lang": "js",
+          "prompt": "أصلح دالة فحص صحة الـ Event Loop: فعّل الـ histogram بـ enable()، احسب p99Ms بقسمة percentile(99) على 1e6، ورجّع healthy: p99Ms < 50.",
+          "coach": "استخدم أزرار الشرائح السريعة لو حابب تكمل أسرع.",
+          "hint": "اتأكد من وجود eld.enable() وقسمة percentile(99) على 1e6 والشرط p99Ms < 50.",
+          "start": "import { monitorEventLoopDelay } from \"node:perf_hooks\";\nconst eld = monitorEventLoopDelay({ resolution: 10 });\n\nexport function getHealth() {\n  const p99Ms = eld.mean;\n  return { healthy: true, p99Ms };\n}",
+          "chips": [
+            "eld.enable();",
+            "eld.percentile(99) / 1e6",
+            "healthy: p99Ms < 50"
+          ],
+          "checks": [
+            {
+              "label": "تفعيل المدرج التكراري بـ eld.enable()",
+              "regex": "eld\\.enable\\(\\)",
+              "fail": "لازم تستدعي eld.enable() عشان يبدأ الرصد."
+            },
+            {
+              "label": "حساب p99 بالمللي ثانية (/ 1e6)",
+              "regex": "eld\\.percentile\\(\\s*99\\s*\\)\\s*/\\s*1e6",
+              "fail": "استخدم eld.percentile(99) / 1e6 عشان تجيب p99 بالمللي ثانية."
+            },
+            {
+              "label": "تحديد healthy بناءً على p99Ms < 50",
+              "regex": "healthy\\s*:\\s*p99Ms\\s*<\\s*50",
+              "fail": "خلي healthy تعتمد على الشرط p99Ms < 50."
+            }
+          ],
+          "solution": "import { monitorEventLoopDelay } from \"node:perf_hooks\";\nconst eld = monitorEventLoopDelay({ resolution: 10 });\neld.enable();\n\nexport function getHealth() {\n  const p99Ms = eld.percentile(99) / 1e6;\n  return { healthy: p99Ms < 50, p99Ms };\n}",
+          "why": "رائع! كده عندك Health Check حقيقي يكشف أي تعليق في الـ Event Loop في الإنتاج."
+        }
+      ]
+    },
+    {
+      "id": "lvl-5",
+      "num": 5,
+      "title": "تقارير التشخيص الحية في الإنتاج",
+      "en": "Diagnostic Reports, node:v8 & Zero-Downtime Triage",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "Diagnostic Reports",
+          "heading": "التشخيص بدون إيقاف الخادم بـ process.report",
+          "body": [
+            "أحياناً السيرفر في الإنتاج بيبدأ يتصرف بغرابة ومش عايز تعمل <bdi>Restart</bdi> عشان متضيعش الدليل! <bdi>Node.js</bdi> فيه ميزة مدمجة اسمها <strong><bdi>Diagnostic Report</bdi></strong> بتولّد ملف <bdi>JSON</bdi> شامل فيه حالة الـ <bdi>Heap</bdi>، خيوط نظام التشغيل، المكتبات المحمّلة، والـ <bdi>Stack Trace</bdi>.",
+            "تقدر تشغّله تلقائياً عند الأخطاء بـ <code>--report-on-fatalerror</code> أو تطلبه لحظياً من جوه الكود بـ <code>process.report.writeReport()</code> أو بإشارة نظام <bdi>SIGUSR2</bdi>."
+          ],
+          "filename": "diagnostic.js",
+          "code": "import process from \"node:process\";\n\n// توليد تقرير تشخيصي JSON فوراً بدون إيقاف السيرفر\nexport function captureIncident(tag) {\n  const file = [[0|process.report.writeReport]](`./diag-${tag}.json`);\n  return file;\n}",
+          "spots": [
+            {
+              "title": "تقرير فوري بدون Downtime",
+              "say": "بيكتب ملف JSON فيه كل تفاصيل الذاكرة والـ Stack وبيسيب السيرفر مكمل شغل عادي."
+            }
+          ],
+          "console": [
+            "Diagnostic report written to ./diag-spike.json"
+          ]
+        },
+        {
+          "tab": "وحدة node:v8",
+          "heading": "أخذ Heap Snapshot برمجياً بـ node:v8",
+          "body": [
+            "لو السيرفر شغال جوه حاوية معزولة ومفيش حتى إمكانية لفتح <bdi>DevTools</bdi>، تقدر تستخدم وحدة <code>node:v8</code> المدمجة عشان تراقب الذاكرة بـ <code>v8.getHeapStatistics()</code> أو تحفظ ملف <code>.heapsnapshot</code> على القرص بـ <code>v8.writeHeapSnapshot()</code> وتحمّله بعدين في <bdi>Chrome DevTools</bdi>!",
+            "بس خلي بالك: <code>writeHeapSnapshot()</code> بيوقف الـ <bdi>Event Loop</bdi> لثواني قليلة وقت الكتابة، فإوعى تعرضه في مسار عام مفتوح للناس؛ دايماً احميه بصلاحيات <bdi>Admin</bdi> أو شغّله على نسخة واحدة بس."
+          ],
+          "warning": "حجم ملف الـ <bdi>Heap Snapshot</bdi> ممكن يوصل لضعف حجم الـ <bdi>RAM</bdi> المستخدمة. اتأكد إن فيه مساحة كافية على القرص قبل ما تشغّل <code>v8.writeHeapSnapshot()</code>.",
+          "filename": "v8-heap.js",
+          "code": "import v8 from \"node:v8\";\n\nexport function checkMemory() {\n  const stats = [[0|v8.getHeapStatistics()]];\n  const usedPct = stats.used_heap_size / stats.heap_size_limit;\n  if (usedPct > 0.85) {\n    return [[1|v8.writeHeapSnapshot()]];\n  }\n  return null;\n}",
+          "spots": [
+            {
+              "title": "إحصائيات الـ Heap الحية",
+              "say": "بترجع الحجم المستخدم والحد الأقصى للـ Heap بسرعة جداً بدون إيقاف السيرفر."
+            },
+            {
+              "title": "حفظ لقطة تلقائية عند 85%",
+              "say": "لما الذاكرة تقرب تتملي، بيسجّل لقطة قبل ما السيرفر يقع بـ OOM."
+            }
+          ],
+          "console": [
+            "Heap at 87% -> wrote Heap.20260101.heapsnapshot"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s5-1",
+          "type": "match",
+          "prompt": "وصّل كل مشكلة في سيرفر الإنتاج بالأداة التشخيصية الأنسب ليها في Node.js:",
+          "coach": "فكر في نوع العطل: RAM بتزيد؟ CPU 100%؟ تأخير استجابة؟ ولا تقرير شامل؟",
+          "hint": "RAM = Heap Snapshot، CPU = Flamegraph، تعليق الخيط = monitorEventLoopDelay.",
+          "pairs": [
+            [
+              "استهلاك RAM بيزيد تدريجياً حتى OOM",
+              "Heap Snapshots + Comparison View (Retained Size)"
+            ],
+            [
+              "المعالج واصل 100% ومش عارف أنهي دالة السبب",
+              "CPU Profile + Flamegraph (--cpu-prof)"
+            ],
+            [
+              "الطلبات بتتأخر بسبب مهام متزامنة على الخيط الرئيسي",
+              "node:perf_hooks monitorEventLoopDelay()"
+            ],
+            [
+              "محتاج تقرير JSON شامل لحالة السيرفر بدون إيقافه",
+              "process.report.writeReport()"
+            ]
+          ]
+        },
+        {
+          "id": "s5-2",
+          "type": "buckets",
+          "layout": "columns",
+          "prompt": "فرّق بين الممارسات الآمنة والخطيرة عند تشخيص سيرفر Node.js حي في الإنتاج:",
+          "coach": "الأمان واستمرارية الخدمة أولاً!",
+          "hint": "فتح 0.0.0.0 أو إتاحة writeHeapSnapshot بدون صلاحيات ممارسات خطيرة جداً.",
+          "buckets": [
+            {
+              "id": "safe",
+              "label": "ممارسة آمنة واحترافية"
+            },
+            {
+              "id": "danger",
+              "label": "خطأ خطير في الإنتاج"
+            }
+          ],
+          "items": [
+            {
+              "t": "استخدام kubectl port-forward لمنفذ 9229 المربوط بـ 127.0.0.1",
+              "b": "safe",
+              "why": "نفق مشفّر ومعزول تماماً عن الإنترنت العام."
+            },
+            {
+              "t": "تشغيل node --inspect=0.0.0.0:9229 على سيرفر عام",
+              "b": "danger",
+              "why": "بيفتح تنفيذ كود عن بُعد (RCE) لأي شخص على الإنترنت!"
+            },
+            {
+              "t": "توليد process.report.writeReport() عند خطأ قاتل",
+              "b": "safe",
+              "why": "بيحفظ دليل التشخيص فوراً في ملف JSON."
+            },
+            {
+              "t": "إتاحة Endpoint عام لأي مستخدم يستدعي v8.writeHeapSnapshot()",
+              "b": "danger",
+              "why": "أي مهاجم يقدر يبعت طلبات ويجمد السيرفر ويملى القرص بـ DoS!"
+            }
+          ]
+        },
+        {
+          "id": "s5-3",
+          "type": "patch",
+          "lang": "js",
+          "prompt": "كمّل دالة الطوارئ التشخيصية: استورد node:v8، وولّد تقرير process.report.writeReport()، واحفظ لقطة بـ v8.writeHeapSnapshot() لما نسبة الذاكرة تتعدى 0.85.",
+          "coach": "استخدم الشرائح السريعة تحت المحرر عشان تكتب الأسماء بالظبط.",
+          "hint": "لازم تستورد v8 من \"node:v8\" وتستدعي process.report.writeReport() و v8.writeHeapSnapshot().",
+          "start": "import process from \"node:process\";\n\nexport function emergencyDiag() {\n  const reportFile = \"\";\n  const usedPct = 0.9;\n  const snapFile = usedPct > 0.85 ? \"\" : null;\n  return { reportFile, snapFile };\n}",
+          "chips": [
+            "import v8 from \"node:v8\";",
+            "process.report.writeReport()",
+            "v8.writeHeapSnapshot()"
+          ],
+          "checks": [
+            {
+              "label": "استيراد وحدة node:v8",
+              "regex": "import\\s+v8\\s+from\\s+[\"']node:v8[\"']",
+              "fail": "استورد v8 من \"node:v8\" في أول الملف."
+            },
+            {
+              "label": "استدعاء process.report.writeReport()",
+              "regex": "process\\.report\\.writeReport\\(",
+              "fail": "استخدم process.report.writeReport() لتوليد التقرير التشخيصي."
+            },
+            {
+              "label": "استدعاء v8.writeHeapSnapshot()",
+              "regex": "v8\\.writeHeapSnapshot\\(",
+              "fail": "استدعي v8.writeHeapSnapshot() لما usedPct > 0.85."
+            }
+          ],
+          "solution": "import process from \"node:process\";\nimport v8 from \"node:v8\";\n\nexport function emergencyDiag() {\n  const reportFile = process.report.writeReport();\n  const usedPct = 0.9;\n  const snapFile = usedPct > 0.85 ? v8.writeHeapSnapshot() : null;\n  return { reportFile, snapFile };\n}",
+          "why": "شغل عالي! كده عندك أداة تشخيص حية بتجمع التقرير ولقطة الذاكرة في لحظة الطوارئ."
+        }
+      ]
+    },
+    {
+      "id": "lvl-6",
+      "num": 6,
+      "title": "اختبار الكابتن النهائي",
+      "en": "Boss Exam: Node.js Debugging & Profiling",
+      "boss": true,
+      "stages": [
+        {
+          "id": "boss-1",
+          "type": "choice",
+          "prompt": "أي واجهة في Chrome DevTools هي الأكثر فعالية لتشخيص تسريبات الذاكرة في لقطات الـ Heap Snapshot؟",
+          "coach": "افتكر اللقطتين قبل وبعد الطلبات وطريقة الفرز.",
+          "hint": "بندور على مقارنة بين لقطتين والفرز بـ Retained Size.",
+          "options": [
+            {
+              "t": "Comparison View بين لقطتين قبل وبعد العملية، مرتّبة حسب Retained Size",
+              "why": "ممتاز! ده اللي بيكشف الكائنات الجديدة اللي ماتحررتش ومين الكائن الجذري اللي حابسها."
+            },
+            {
+              "t": "Console Log View",
+              "why": "الكونسول مبيكشفش شجرة الكائنات المحبوسة في الـ V8 Heap."
+            },
+            {
+              "t": "Network Waterfall View",
+              "why": "ده لقياس طلبات الشبكة في المتصفح مش ذاكرة Node.js."
+            },
+            {
+              "t": "Elements Tree View",
+              "why": "ده لعناصر الـ DOM في صفحات الويب بس."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "boss-2",
+          "type": "choice",
+          "prompt": "ماذا يمثل المستطيل الأفقي العريض في مخطط اللهب (CPU Flamegraph)؟",
+          "coach": "افتكر الفرق بين العرض والارتفاع في الـ Flamegraph.",
+          "hint": "العرض الأفقي = وقت المعالج.",
+          "options": [
+            {
+              "t": "ملف حجمه كبير على القرص الصلب",
+              "why": "مخطط اللهب ملوش علاقة بحجم الملفات على الهارد."
+            },
+            {
+              "t": "دالة استهلكت وقتاً كبيراً على المعالج (عنق زجاجة محتمل)",
+              "why": "صح 100%! العرض بيتناسب طردياً مع إجمالي وقت الـ CPU المستهلك."
+            },
+            {
+              "t": "خطأ في الاتصال بقاعدة البيانات",
+              "why": "أخطاء القاعدة بتظهر في الـ Logs مش كمستطيل عريض في CPU Flamegraph."
+            },
+            {
+              "t": "جدول فيه صفوف كتير في قاعدة البيانات",
+              "why": "ملهاش علاقة بعدد صفوف الجداول مباشرة."
+            }
+          ],
+          "answer": 1
+        },
+        {
+          "id": "boss-3",
+          "type": "choice",
+          "prompt": "إيه المقياس اللي بترصده دالة monitorEventLoopDelay() في وحدة node:perf_hooks؟",
+          "coach": "الاسم نفسه بيقولك هي بتراقب إيه!",
+          "hint": "بتقيس التأخير بين دورات الـ Event Loop.",
+          "options": [
+            {
+              "t": "سرعة تحميل الإنترنت",
+              "why": "ملهاش علاقة بسرعة شبكة الإنترنت."
+            },
+            {
+              "t": "سرعة قراءة الهارد ديسك",
+              "why": "مبتقيسش سرعة القرص الصلب."
+            },
+            {
+              "t": "التأخير بين دورات الـ Event Loop لكشف المهام المتزامنة اللي بتعطّل الخيط الرئيسي",
+              "why": "برافو! ده أدق مؤشر لاستجابة الخيط الرئيسي في Node.js."
+            },
+            {
+              "t": "وقت تنفيذ استعلامات SQL",
+              "why": "استعلامات SQL بتتقاس بـ DB Tracing مش monitorEventLoopDelay."
+            }
+          ],
+          "answer": 2
+        },
+        {
+          "id": "boss-4",
+          "type": "choice",
+          "prompt": "ليه ممنوع نهائياً نفتح منفذ --inspect على 0.0.0.0 في خوادم الإنتاج؟",
+          "coach": "فكر في أمان بروتوكول V8 Inspector.",
+          "hint": "هل البروتوكول محمي بكلمة سر؟",
+          "options": [
+            {
+              "t": "لأنه بيبطّئ اتصال الإنترنت",
+              "why": "الخطورة أمنية كارثية مش مجرد بطء نت."
+            },
+            {
+              "t": "لأن بروتوكول V8 Inspector مفيهوش مصادقة ويسمح بتنفيذ كود عشوائي والسيطرة الكاملة على السيرفر",
+              "why": "إجابة سينيور! فتح 0.0.0.0 معناه ثغرة RCE فورية."
+            },
+            {
+              "t": "لأنه بيمنع الاتصال بقاعدة البيانات",
+              "why": "مبيمنعش قاعدة البيانات؛ خطورته إنه بيدي المهاجم تحكم كامل في Node."
+            },
+            {
+              "t": "لأنه بيمسح مجلد node_modules",
+              "why": "ملوش علاقة بحذف الملفات تلقائياً."
+            }
+          ],
+          "answer": 1
+        },
+        {
+          "id": "boss-5",
+          "type": "slot",
+          "prompt": "سؤال إنترفيو ختامي: كمّل أوامر تشخيص Memory Leak في Kubernetes بدون إيقاف الـ Pod:",
+          "coach": "افتح نفق آمن بـ kubectl، واتصل من كروم، ورتّب المقارنة حسب المقياس الصح.",
+          "hint": "نفق كوبرنيتس اسمه port-forward، وعنوان كروم هو chrome://inspect، والفرز بـ Retained Size.",
+          "code": "# 1. kubectl [[0]] api-pod 9229:9229\n# 2. Open [[1]] in Chrome\n# 3. Comparison View -> Sort by [[2]]",
+          "tokens": [
+            "port-forward",
+            "chrome://inspect",
+            "Retained Size",
+            "Shallow Size",
+            "0.0.0.0"
+          ],
+          "answer": [
+            "port-forward",
+            "chrome://inspect",
+            "Retained Size"
+          ],
+          "why": "ممتاز يا بطل! كده تقدر تنقذ أي سيرفر Node.js في الإنتاج بأمان واحترافية كاملة."
+        }
+      ]
+    }
+  ],
+  "recall": [
+    {
+      "q": "إيه الفرق بين node --inspect و node --inspect-brk؟",
+      "a": "--inspect بيشغّل الكود فوراً ويفتح منفذ 9229، أما --inspect-brk فبيوقف التنفيذ عند أول سطر لحد ما تربط DevTools."
+    },
+    {
+      "q": "ليه فتح --inspect=0.0.0.0:9229 كارثة أمنية في الإنتاج؟",
+      "a": "لأن بروتوكول V8 Inspector مفهوش مصادقة ويسمح بتنفيذ أي كود JavaScript عن بُعد (RCE). الصح ربطه بـ 127.0.0.1 واستخدام SSH Tunnel."
+    },
+    {
+      "q": "إيه الفرق بين Shallow Size و Retained Size في الـ Heap Snapshot؟",
+      "a": "Shallow Size حجم الكائن نفسه فقط، أما Retained Size فحجم الذاكرة الكلي اللي هيتحرر لو اتمسح الكائن بكل توابعه المحبوسة بسببه."
+    },
+    {
+      "q": "إزاي نكتشف Memory Leak باستخدام Chrome DevTools؟",
+      "a": "بناخد Heap Snapshot قبل الطلبات وواحد بعدها، ونفتح Comparison View ونفرز حسب # Delta و Retained Size."
+    },
+    {
+      "q": "المستطيل العريض في CPU Flamegraph بيدل على إيه؟",
+      "a": "بيدل على دالة قضت وقت كبير على المعالج (CPU Bottleneck)، وبنركز على Self Time العالي لتحديد السبب الجذري."
+    },
+    {
+      "q": "إزاي بنقيس تأخير الـ Event Loop في Node.js؟",
+      "a": "باستخدام monitorEventLoopDelay() من وحدة node:perf_hooks وتفعيلها بـ enable() وقسمة percentile(99) على 1e6 لتحويلها لمللي ثانية."
+    },
+    {
+      "q": "إزاي تولّد تقرير تشخيصي شامل لسيرفر إنتاج بدون ما توقفه؟",
+      "a": "باستخدام process.report.writeReport() اللي بيكتب ملف JSON فيه تفاصيل الـ Heap والخيوط والـ Stack Trace بدون Downtime."
+    }
+  ]
+}

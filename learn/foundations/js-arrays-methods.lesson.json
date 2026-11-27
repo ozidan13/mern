@@ -1,0 +1,905 @@
+{
+  "id": "foundations-js-arrays-methods",
+  "title": "خطوط المعالجة الوظيفية للمصفوفات (Array Pipelines)",
+  "subtitle": "Map و Filter و Reduce و FlatMap وميثودز ES2023+ غير التعديلية لبيانات نضيفة",
+  "accent": "#15808D",
+  "theme": "js",
+  "lang": "js",
+  "summary": [
+    "استخدم البرمجة التقريرية (map و filter) لتحويل وتصفية البيانات في مصفوفات جديدة من غير ما تلمس المصفوفة الأصلية.",
+    "دالة reduce() بتجمع المصفوفة كلها في قيمة أو كائن واحد — ودايماً مرر initialValue عشان ماتضربش TypeError مع المصفوفة الفارغة.",
+    "flatMap() بتدمج map + flat(1) في لفة واحدة سريعة من غير إنشاء مصفوفة وسيطة في الذاكرة.",
+    "احذر من sort() و splice() و reverse() لأنها بتعدّل المصفوفة في مكانها (In-Place Mutation) وبتبوّظ React State؛ استخدم toSorted() و toSpliced() و toReversed() و with().",
+    "الترتيب الافتراضي في sort() بيقارن نصوص UTF-16 فدايماً مرر comparator للأرقام ((a, b) => a - b)، وجرّب Object.groupBy() الجديدة في ES2024 للتجميع السريع."
+  ],
+  "levels": [
+    {
+      "id": "lvl-1",
+      "num": 1,
+      "title": "التحويل والتصفية — map() و filter()",
+      "en": "Declarative Pipelines: map & filter",
+      "docs": [
+        {
+          "tab": "التحويل النظيف بـ map()",
+          "heading": "وداعاً لحلقات for و push اليدوية!",
+          "body": [
+            "80% من شغل الـ <bdi>Front-End</bdi> والـ <bdi>Back-End</bdi> هو استقبال مصفوفة من الـ <bdi>API</bdi> وتصفية عناصرها وتحويل شكلها. بدل الكود الطويل المليان <bdi>for</bdi> و <bdi>push</bdi> (<bdi>Imperative</bdi>)، بنستخدم خطوط معالجة تقريرية (<bdi>Declarative Pipelines</bdi>).",
+            "دالة <bdi>map()</bdi> بتاخد كل عنصر، تطبّق عليه دالة تحويل، وترجع <bdi>مصفوفة جديدة تماماً بنفس الطول</bdi> من غير ما تغيّر حرف واحد في المصفوفة الأصلية."
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "فكّر فيها زي خط إنتاج في مصنع 🏭",
+            "text": "بتدخّل 5 برتقالات على سير map()، بيطلعلك 5 كوبايات عصير على سير جديد — والبرتقال الأصلي زي ما هو ما اتلمسش!"
+          },
+          "filename": "map-clean.js",
+          "code": "const prices = [100, 250, 400];\n\nconst withTax = prices.[[0|map]]([[1|p => p * 1.14]]);\n\nconsole.log(\"Original:\", prices);\nconsole.log(\"With Tax:\", withTax);",
+          "spots": [
+            {
+              "title": ".map(...)",
+              "say": "بترجع مصفوفة جديدة بنفس طول المصفوفة الأصلية (3 عناصر) بدون Mutation."
+            },
+            {
+              "title": "p => p * 1.14",
+              "say": "دالة التحويل: بتستقبل كل سعر وترجع السعر الجديد بعد الضريبة."
+            }
+          ],
+          "console": [
+            "Original: [100, 250, 400]",
+            "With Tax: [114, 285, 456]"
+          ]
+        },
+        {
+          "tab": "التصفية بـ filter() والـ Chaining",
+          "heading": "فلتر الأول وبعدين حوّل!",
+          "body": [
+            "دالة <bdi>filter()</bdi> بتختبر كل عنصر بدالة شرطية (<bdi>Predicate</bdi>) بترجع <bdi>true</bdi> أو <bdi>false</bdi>، وترجعلك مصفوفة جديدة فيها العناصر اللي نجحت في الاختبار بس.",
+            "الأجمل إنك تقدر توصّلهم ورا بعض (<bdi>Method Chaining</bdi>): اعمل <bdi>filter</bdi> الأول عشان تقلل عدد العناصر، وبعدها <bdi>map</bdi> على الباقي!"
+          ],
+          "table": {
+            "headers": [
+              "الميثود",
+              "طول الناتج",
+              "بتعمل إيه؟"
+            ],
+            "rows": [
+              [
+                "<code>map(fn)</code>",
+                "نفس الطول دائماً",
+                "تحويل شكل كل عنصر (1 → 1)"
+              ],
+              [
+                "<code>filter(fn)</code>",
+                "أقل أو يساوي الأصل",
+                "إبقاء العناصر اللي شرطها truthy فقط"
+              ]
+            ]
+          },
+          "filename": "filter-map-chain.js",
+          "code": "const orders = [\n  { id: 1, paid: true, total: 200 },\n  { id: 2, paid: false, total: 500 },\n  { id: 3, paid: true, total: 300 }\n];\n\nconst paidTotals = orders\n  .[[0|filter]](o => o.paid)\n  .[[1|map]](o => o.total * 0.9);\n\nconsole.log(paidTotals);",
+          "spots": [
+            {
+              "title": ".filter(o => o.paid)",
+              "say": "استبعدت الطلب رقم 2 غير المدفوع، فـ map مش هتضيع وقتها عليه."
+            },
+            {
+              "title": ".map(o => o.total * 0.9)",
+              "say": "طبّقت خصم 10% على الطلبات المدفوعة فقط ورجّعت مصفوفة أرقام نظيفة."
+            }
+          ],
+          "console": [
+            "[180, 270]"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "ar-1-1",
+          "type": "explore",
+          "prompt": "افحص الـ Pipeline ده واضغط على الأجزاء المظللة عشان تشوف كل خطوة بتطلع إيه.",
+          "coach": "تابع المصفوفة من أول filter لحد map.",
+          "hint": "اضغط على كل العلامات اللي تحتها خط.",
+          "code": "const users = [\n  { name: \"Ali\", active: true },\n  { name: \"Nour\", active: false }\n];\nconst activeNames = users\n  .[[0|filter]](u => [[1|u.active]])\n  .[[2|map]](u => u.name.toUpperCase());",
+          "spots": [
+            {
+              "title": ".filter(...)",
+              "say": "بترجع مصفوفة جديدة فيها Ali بس لأن Nour حالتها false."
+            },
+            {
+              "title": "u.active",
+              "say": "الـ Predicate الشرطي اللي بيحدد العنصر يكمل ولا يتصفى."
+            },
+            {
+              "title": ".map(...)",
+              "say": "بتحول كل كائن لاسمه بحروف كبيرة، فالناتج النهائي [\"ALI\"]."
+            }
+          ]
+        },
+        {
+          "id": "ar-1-2",
+          "type": "slot",
+          "prompt": "كمّل الـ Pipeline عشان يفلتر المنتجات المتاحة (inStock) وبعدها يرجّع أسعارها بس.",
+          "coach": "التصفية الأول وبعدين التحويل.",
+          "hint": "استخدم filter لشرط inStock، و map لاستخراج p.price.",
+          "code": "const prices = products\n  .[[0]](p => p.[[1]])\n  .[[2]](p => p.price);",
+          "tokens": [
+            "filter",
+            "inStock",
+            "map",
+            "forEach",
+            "push"
+          ],
+          "answer": [
+            "filter",
+            "inStock",
+            "map"
+          ],
+          "why": "عاش! filter بتستبعد المنتجات النافدة الأول، وبعدين map بترجع مصفوفة الأسعار فقط بدون تعديل products."
+        },
+        {
+          "id": "ar-1-3",
+          "type": "choice",
+          "prompt": "لو عندك مصفوفة فيها 5 عناصر وشغّلت عليها map() وبعدين filter()، إيه الحقيقة المؤكدة عن المصفوفة الأصلية؟",
+          "coach": "افتكر الفرق بين Immutable و Mutating.",
+          "hint": "هل map أو filter بيغيّروا المصفوفة الأصلية؟",
+          "options": [
+            {
+              "t": "المصفوفة الأصلية بتفضل زي ما هي بـ 5 عناصر بدون أي تعديل",
+              "why": "برافو! map و filter الاتنين Immutable وبيرجعوا مصفوفات جديدة تماماً."
+            },
+            {
+              "t": "المصفوفة الأصلية بتتمسح منها العناصر اللي ما نجحتش في filter",
+              "why": "لأ، filter مش بتعدل الأصل أبداً — دي بتبني مصفوفة جديدة بالعناصر الناجحة."
+            },
+            {
+              "t": "map بتعدل العناصر في مكانها و filter بس اللي بتعمل نسخة",
+              "why": "لأ، الاتنين بيرجعوا نسخ جديدة تماماً ومش بيلمسوا الأصل."
+            },
+            {
+              "t": "طول الناتج بعد filter لازم يفضل 5 دايماً",
+              "why": "ده شرط map بس؛ أما filter فطول ناتجها ممكن يكون أقل أو يساوي الأصل."
+            }
+          ],
+          "answer": 0
+        }
+      ]
+    },
+    {
+      "id": "lvl-2",
+      "num": 2,
+      "title": "محرك التجميع الشامل — reduce()",
+      "en": "Array.prototype.reduce & initialValue Safety",
+      "docs": [
+        {
+          "tab": "قوة reduce() في التجميع",
+          "heading": "حوّل أي مصفوفة لرقم أو كائن إحصائي كامل",
+          "body": [
+            "دالة <bdi>reduce()</bdi> هي السكينة السويسرية للمصفوفات: بتلف على العناصر وتجمعهم في <bdi>قيمة واحدة نهائية</bdi> — سواء مجموع أرقام، أو كائن تجميعي (<bdi>Summary Object</bdi>)، أو حتى <bdi>Map</bdi>.",
+            "بتاخد معاملين: دالة الـ Reducer <bdi>(acc, item) => ...</bdi> (حيث <bdi>acc</bdi> هو المجمّع اللي شايل النتيجة التراكمية)، و <bdi>initialValue</bdi> وهي نقطة البداية."
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "فكّر فيها زي الحصالة 🪙",
+            "text": "الـ initialValue هو الرصيد اللي في الحصالة قبل ما تبدأ (مثلاً 0 أو {})، وفي كل لفة بتضيف العنصر الجديد وترجع الحصالة (return acc) للفة اللي بعدها!"
+          },
+          "filename": "reduce-summary.js",
+          "code": "const tx = [\n  { cat: \"Cloud\", amt: 150 },\n  { cat: \"Hardware\", amt: 1200 },\n  { cat: \"Cloud\", amt: 300 }\n];\n\nconst byCat = tx.[[0|reduce]](([[1|acc]], t) => {\n  acc[t.cat] = (acc[t.cat] || 0) + t.amt;\n  [[2|return acc;]]\n}, [[3|{}]]);\nconsole.log(byCat);",
+          "spots": [
+            {
+              "title": ".reduce(...)",
+              "say": "بتحول مصفوفة المعاملات كلها لكائن إحصائي واحد يجمع الإجمالي لكل تصنيف."
+            },
+            {
+              "title": "acc (Accumulator)",
+              "say": "المجمّع التراكمي؛ بيبدأ بقيمة الـ initialValue ويتحدّث في كل لفة."
+            },
+            {
+              "title": "return acc;",
+              "say": "إوعى تنسى ترجع acc في نهاية كل لفة، وإلا في اللفة الجاية acc هيبقى undefined!"
+            },
+            {
+              "title": "{} (initialValue)",
+              "say": "قيمة البداية: كائن فاضي نجمع جواه التصنيفات بأمان."
+            }
+          ],
+          "console": [
+            "{ Cloud: 450, Hardware: 1200 }"
+          ]
+        },
+        {
+          "tab": "فخ نسيان initialValue",
+          "heading": "ليه [].reduce((a, x) => a + x) بيضرب TypeError؟",
+          "body": [
+            "لو نسيت تمرر <bdi>initialValue</bdi> لـ <bdi>reduce()</bdi>، جافاسكريبت بتاخد أول عنصر في المصفوفة كـ <bdi>acc</bdi> وتبدأ من العنصر التاني.",
+            "المصيبة بتحصل لما الـ <bdi>API</bdi> يرجّع مصفوفة فاضية <bdi>[]</bdi>! ساعتها مفيش أول عنصر، فالكود بينهار فوراً بـ <bdi>TypeError: Reduce of empty array with no initial value</bdi>."
+          ],
+          "warning": "القاعدة الهندسية: مرر initialValue دايماً (زي 0 للجمع أو {} للكائنات) عشان تضمن ثبات الكود حتى مع البيانات الفاضية!",
+          "filename": "reduce-empty-safe.js",
+          "code": "const emptyCart = [];\n\n// ❌ خطر: يضرب TypeError لو المصفوفة فاضية\n// emptyCart.reduce((sum, x) => sum + x);\n\n// ✅ آمن 100%: يرجع 0 بهدوء\nconst total = emptyCart.reduce(\n  (sum, item) => sum + item.price,\n  [[0|0]]\n);\nconsole.log(\"Safe total:\", total);",
+          "spots": [
+            {
+              "title": "0 (initialValue)",
+              "say": "بيضمن إن النتيجة تبقى 0 لما السلة تكون فاضية، ويحمي التطبيق من Crash في الإنتاج."
+            }
+          ],
+          "console": [
+            "Safe total: 0"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "ar-2-1",
+          "type": "order",
+          "prompt": "رتّب خطوات تنفيذ [10, 20, 30].reduce((acc, x) => acc + x, 0) بالترتيب الصح.",
+          "coach": "تابع قيمة acc من أول initialValue لحد ما ترجع النتيجة النهائية.",
+          "hint": "البداية دايماً بتكون بتعيين acc = initialValue (اللي هو 0).",
+          "items": [
+            "البداية: تعيين المجمّع acc = 0 (الـ initialValue)",
+            "اللفة الأولى: acc = 0 + 10 فترجع 10",
+            "اللفة التانية: acc = 10 + 20 فترجع 30",
+            "اللفة التالتة: acc = 30 + 30 وترجع النتيجة النهائية 60"
+          ],
+          "why": "مظبوط! reduce بتبدأ بـ initialValue وتمرر ناتج كل لفة كـ acc للفة اللي بعدها."
+        },
+        {
+          "id": "ar-2-2",
+          "type": "bughunt",
+          "prompt": "في الكود ده غلطتين قاتلين في استخدام reduce(). اصطادهم!",
+          "coach": "بص على آخر الدالة (هل بترجع acc؟) وبص على المعامل التاني لـ reduce.",
+          "hint": "فين return acc وفين الـ initialValue لو nums فاضية؟",
+          "code": "const nums = [];\n[[ok|const add = (a, b) => a + b;]]\n\nconst sum = nums.reduce((acc, n) => {\n  [[0|acc + n;]]\n}[[1|);]]",
+          "bugs": [
+            {
+              "why": "مفيش return جوا بلوك الـ { }، فـ acc هيبقى undefined في اللفة اللي بعدها!"
+            },
+            {
+              "why": "ناقص initialValue (زي , 0) قبل قفلة القوس — مع مصفوفة فاضية هيضرب TypeError فوراً!"
+            }
+          ]
+        },
+        {
+          "id": "ar-2-3",
+          "type": "patch",
+          "lang": "js",
+          "prompt": "صلّح كود reduce عشان يرجع acc + item.amount ويحط initialValue بـ 0 لحماية الكود مع المصفوفات الفاضية.",
+          "coach": "تأكد من وجود return ووجود , 0 في نهاية reduce.",
+          "hint": "اكتب return acc + item.amount; وحط , 0 قبل قفلة القوس.",
+          "start": "const total = orders.reduce((acc, item) => {\n  acc + item.amount;\n});",
+          "chips": [
+            "return acc + item.amount;",
+            "}, 0);"
+          ],
+          "checks": [
+            {
+              "label": "إرجاع القيمة التراكمية بـ return",
+              "regex": "return\\s+acc\\s*\\+\\s*item\\.amount",
+              "fail": "لازم تكتب return acc + item.amount; جوا جسم الدالة."
+            },
+            {
+              "label": "تمرير initialValue = 0",
+              "regex": "\\},\\s*0\\s*\\)",
+              "fail": "مرر القيمة الابتدائية 0 كمعامل تاني: }, 0);"
+            }
+          ],
+          "solution": "const total = orders.reduce((acc, item) => {\n  return acc + item.amount;\n}, 0);",
+          "why": "الله ينور! كده reduce بترجع المجموع التراكمي صح ومش هتقع أبداً لو orders رجعت فاضية."
+        }
+      ]
+    },
+    {
+      "id": "lvl-3",
+      "num": 3,
+      "title": "التحويل والتسطيح في لفة واحدة — flatMap()",
+      "en": "flatMap() for 1-to-Many & Single-Pass Transforms",
+      "docs": [
+        {
+          "tab": "يعني إيه flatMap()؟",
+          "heading": "map() + flat(1) في خطوة واحدة أوفر للذاكرة",
+          "body": [
+            "تخيل عندك مصفوفة مقالات، وكل مقال جواه مصفوفة <bdi>tags</bdi> (علاقة <bdi>1-to-Many</bdi>). لو عملت <bdi>posts.map(p => p.tags)</bdi> هيطلعلك مصفوفة جواها مصفوفات (<bdi>Nested Arrays</bdi>)!",
+            "الحل الأسرع والأشيك هو <bdi>flatMap()</bdi>: بتعمل التحويل (<bdi>map</bdi>) والتسطيح بمستوى واحد (<bdi>flat(1)</bdi>) في <bdi>لفة واحدة</bdi> من غير ما تحجز مصفوفة وسيطة في الذاكرة."
+          ],
+          "cards": [
+            {
+              "title": "map().flat()",
+              "code": "2 Iterations",
+              "desc": "بتلف مرتين وتعمل مصفوفة وسيطة مؤقتة."
+            },
+            {
+              "title": "flatMap()",
+              "code": "1 Iteration",
+              "desc": "لفة واحدة أسرع وأوفر في الـ Memory."
+            },
+            {
+              "title": "العمق (Depth)",
+              "code": "Depth = 1",
+              "desc": "بتسطّح مستوى واحد فقط تلقائياً."
+            }
+          ],
+          "filename": "flatmap-tags.js",
+          "code": "const posts = [\n  { title: \"JS\", tags: [\"es2024\", \"arrays\"] },\n  { title: \"Node\", tags: [\"backend\", \"api\"] }\n];\n\nconst allTags = posts.[[0|flatMap]](p => [[1|p.tags]]);\nconsole.log(allTags);",
+          "spots": [
+            {
+              "title": ".flatMap(...)",
+              "say": "جمعت كل الوسوم وسطّحتهم في مصفوفة واحدة نظيفة في دورة واحدة."
+            },
+            {
+              "title": "p.tags",
+              "say": "كل مقال بيرجع مصفوفة، و flatMap بتفرد عناصرها تلقائياً بمستوى 1."
+            }
+          ],
+          "console": [
+            "[\"es2024\", \"arrays\", \"backend\", \"api\"]"
+          ]
+        },
+        {
+          "tab": "حيلة الفلترة والتحويل معاً",
+          "heading": "filter + map في خطوة واحدة باستخدام flatMap!",
+          "body": [
+            "خدعة بيحبها مهندسين الجافاسكريبت الكبار: تقدر تستخدم <bdi>flatMap()</bdi> عشان تفلتر وتضاعف العناصر في لفة واحدة بس!",
+            "الفكرة: لو العنصر مش عاجبك رجّع مصفوفة فاضية <bdi>[]</bdi> (بتختفي مع التسطيح)، ولو عاجبك رجّع <bdi>[newValue]</bdi> فينضم للنتيجة."
+          ],
+          "tip": "لو عندك مصفوفة متداخلة أكتر من مستوى (زي 3 مستويات)، استخدم flat(Infinity) لأن flatMap بتسطّح مستوى واحد بس.",
+          "filename": "flatmap-filter.js",
+          "code": "const nums = [1, -2, 3, -4, 5];\nconst skip = [];\n\nconst doubledPositives = nums.[[0|flatMap]](n =>\n  n > 0 ? [ [[1|n * 2]] ] : [[2|skip]]\n);\nconsole.log(doubledPositives);",
+          "spots": [
+            {
+              "title": ".flatMap(...)",
+              "say": "نفذت الفلترة والتحويل في مرور واحد على المصفوفة."
+            },
+            {
+              "title": "[n * 2]",
+              "say": "العنصر الموجب بيتضاعف ويرجع جوا مصفوفة عنصر واحد، و flatMap بتطلّعه منها."
+            },
+            {
+              "title": "skip (مصفوفة فاضية [])",
+              "say": "العنصر السالب بيرجع مصفوفة فاضية []، فلما تتسطّح بيختفي تماماً كأننا عملناله filter!"
+            }
+          ],
+          "console": [
+            "[2, 6, 10]"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "ar-3-1",
+          "type": "explore",
+          "prompt": "افحص إزاي flatMap() بتقسم الجمل لكلمات وتسطّحهم في مصفوفة واحدة.",
+          "coach": "لاحظ النتيجة مقارنة لو كنا استخدمنا map() لوحدها.",
+          "hint": "اضغط على الأجزاء المظللة في الكود.",
+          "code": "const lines = [\"hello world\", \"code hub\"];\nconst words = lines.[[0|flatMap]](line =>\n  line.[[1|split(\" \")]]\n);\n// الناتج: [\"hello\", \"world\", \"code\", \"hub\"]",
+          "spots": [
+            {
+              "title": ".flatMap(...)",
+              "say": "لو كانت map() بس كانت هتطلع [[\"hello\",\"world\"],[\"code\",\"hub\"]]، إنما flatMap سطّحتها."
+            },
+            {
+              "title": "line.split(\" \")",
+              "say": "بترجع مصفوفة كلمات لكل سطر، و flatMap بتفردهم تلقائياً في مصفوفة واحدة."
+            }
+          ]
+        },
+        {
+          "id": "ar-3-2",
+          "type": "match",
+          "prompt": "وصّل كل حالة استخدام بالميثود الأنسب ليها.",
+          "coach": "فرّق بين التحويل 1-to-1 والتسطيح 1-to-Many والتجميع.",
+          "hint": "flatMap لعلاقات 1-to-Many، و flat(Infinity) للعمق اللانهائي.",
+          "pairs": [
+            [
+              "flatMap()",
+              "map + flat(1) في لفة واحدة بدون مصفوفة وسيطة"
+            ],
+            [
+              "flat(Infinity)",
+              "تسطيح مصفوفة متداخلة بأكثر من مستوى عمق"
+            ],
+            [
+              "map()",
+              "تحويل كل عنصر لعنصر واحد (نفس الطول)"
+            ],
+            [
+              "reduce()",
+              "تجميع المصفوفة كلها لقيمة أو كائن إحصائي"
+            ]
+          ]
+        },
+        {
+          "id": "ar-3-3",
+          "type": "choice",
+          "prompt": "إيه الناتج من الكود ده؟",
+          "coach": "افتكر إن flatMap بتسطّح مستوى واحد بس!",
+          "hint": "كل عنصر بيرجع [x, x * 10] وبعدين flat(1) بيفردهم.",
+          "code": "const res = [1, 2].flatMap(x => [x, x * 10]);\nconsole.log(res);",
+          "options": [
+            {
+              "t": "[1, 10, 2, 20]",
+              "why": "برافو! 1 طلع [1, 10] و 2 طلع [2, 20]، و flatMap فردتهم في مصفوفة واحدة."
+            },
+            {
+              "t": "[[1, 10], [2, 20]]",
+              "why": "ده ناتج map() العادية! إنما flatMap() بتعمل flat(1) تلقائياً."
+            },
+            {
+              "t": "[1, 2, 10, 20]",
+              "why": "الترتيب بيحافظ على مخرجات كل عنصر ورا بعضه: [1, 10] ثم [2, 20]."
+            },
+            {
+              "t": "[10, 20]",
+              "why": "المصفوفة الراجعة فيها x و x * 10 مع بعض، مش x * 10 بس."
+            }
+          ],
+          "answer": 0
+        }
+      ]
+    },
+    {
+      "id": "lvl-4",
+      "num": 4,
+      "title": "معركة الـ Mutation وميثودز ES2023 غير التعديلية",
+      "en": "Mutating vs Immutable & ES2023 Array Methods",
+      "docs": [
+        {
+          "tab": "كارثة sort() و الـ Mutation",
+          "heading": "ليه sort() بتبوّظ React State وبتغلط في الأرقام؟",
+          "body": [
+            "ميثودز زي <bdi>sort()</bdi> و <bdi>reverse()</bdi> و <bdi>splice()</bdi> بتعمل <bdi>In-Place Mutation</bdi> — يعني بتعدّل المصفوفة الأصلية نفسها في الذاكرة! في <bdi>React</bdi> و <bdi>Redux</bdi> ده كارثة لأن مرجع المصفوفة ماتغيّرش فالواجهة مش بتعمل <bdi>Re-render</bdi>.",
+            "والفخ التاني في <bdi>sort()</bdi>: لو ناديتها من غير <bdi>Comparator</bdi> على أرقام زي <bdi>[10, 5, 20].sort()</bdi>، بتحوّل الأرقام لنصوص وترتّبهم هجائياً (<bdi>UTF-16</bdi>) فيطلعوا <bdi>[10, 20, 5]</bdi>!"
+          ],
+          "warning": "إوعى تنادي items.sort() على أرقام بدون (a, b) => a - b، وإوعى تناديها على React State مباشرة!",
+          "filename": "sort-traps.js",
+          "code": "const nums = [10, 5, 20];\n\n// ❌ فخ 1: ترتيب هجائي + تعديل الأصل!\n// nums.sort() -> [10, 20, 5]\n\n// ✅ الحل الصح بـ ES2023 toSorted + Comparator\nconst sorted = nums.[[0|toSorted]]([[1|(a, b) => a - b]]);\nconsole.log(\"Sorted:\", sorted);\nconsole.log(\"Original:\", nums);",
+          "spots": [
+            {
+              "title": ".toSorted(...)",
+              "say": "ميثود ES2023 غير تعديلية: بترجع مصفوفة جديدة مرتّبة وتسيب nums سليمة."
+            },
+            {
+              "title": "(a, b) => a - b",
+              "say": "دالة مقارنة رقمية تصاعدية عشان 5 تيجي قبل 10 قبل 20 صح!"
+            }
+          ],
+          "console": [
+            "Sorted: [5, 10, 20]",
+            "Original: [10, 5, 20]"
+          ]
+        },
+        {
+          "tab": "أبطال ES2023 غير التعديليين",
+          "heading": "toSorted, toReversed, toSpliced و with",
+          "body": [
+            "بداية من <bdi>ES2023</bdi>، جافاسكريبت ريّحتنا من نسخ المصفوفات يدوياً قبل الترتيب أو العكس، وأضافت 4 ميثودز <bdi>Immutable</bdi> بيرجعوا نسخة جديدة بأمان تام.",
+            "حتى تعديل عنصر واحد بالـ index بدل <bdi>arr[1] = 99</bdi> بقى ليه ميثود آمنة اسمها <bdi>arr.with(1, 99)</bdi>!"
+          ],
+          "table": {
+            "headers": [
+              "القديمة (Mutating ❌)",
+              "البديل الحديث (Immutable ✅)",
+              "الوظيفة"
+            ],
+            "rows": [
+              [
+                "<code>arr.sort(cmp)</code>",
+                "<code>arr.toSorted(cmp)</code>",
+                "ترتيب في نسخة جديدة"
+              ],
+              [
+                "<code>arr.reverse()</code>",
+                "<code>arr.toReversed()</code>",
+                "عكس الترتيب في نسخة جديدة"
+              ],
+              [
+                "<code>arr.splice(i, n)</code>",
+                "<code>arr.toSpliced(i, n)</code>",
+                "حذف/إضافة في نسخة جديدة"
+              ],
+              [
+                "<code>arr[i] = val</code>",
+                "<code>arr.with(i, val)</code>",
+                "تبديل عنصر في نسخة جديدة"
+              ]
+            ]
+          },
+          "filename": "es2023-immutable.js",
+          "code": "const tags = [\"js\", \"css\", \"html\"];\n\nconst rev = tags.[[0|toReversed()]];\nconst upd = tags.[[1|with(1, \"tailwind\")]];\n\nconsole.log(\"Updated:\", upd);\nconsole.log(\"Original:\", tags);",
+          "spots": [
+            {
+              "title": "toReversed()",
+              "say": "بترجع [\"html\", \"css\", \"js\"] في نسخة جديدة بدون لمس tags."
+            },
+            {
+              "title": "with(1, \"tailwind\")",
+              "say": "بتبدّل العنصر عند index 1 وترجع مصفوفة جديدة — مثالية لـ React State!"
+            }
+          ],
+          "console": [
+            "Updated: [\"js\", \"tailwind\", \"html\"]",
+            "Original: [\"js\", \"css\", \"html\"]"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "ar-4-1",
+          "type": "buckets",
+          "layout": "columns",
+          "prompt": "فرّز ميثودز المصفوفات: مين بيعدّل الأصل في مكانه (Mutating) ومين آمن بيرجع نسخة جديدة (Immutable)؟",
+          "coach": "افتكر: أي ميثود بتبدأ بـ to... في ES2023 وكمان map/filter آمنين 100%.",
+          "hint": "sort و splice و reverse بيعدّلوا المصفوفة الأصلية في مكانها.",
+          "buckets": [
+            {
+              "id": "mut",
+              "label": "Mutating (تعدّل الأصل ❌)"
+            },
+            {
+              "id": "imm",
+              "label": "Immutable (نسخة جديدة ✅)"
+            }
+          ],
+          "items": [
+            {
+              "t": "arr.sort()",
+              "b": "mut",
+              "why": "sort() بتعدّل المصفوفة الأصلية في مكانها (In-Place)."
+            },
+            {
+              "t": "arr.toSorted()",
+              "b": "imm",
+              "why": "ميثود ES2023 بترجع نسخة جديدة مرتّبة وتسيب الأصل سليم."
+            },
+            {
+              "t": "arr.splice(1, 2)",
+              "b": "mut",
+              "why": "splice() بتحذف وتعدّل جوا المصفوفة الأصلية مباشرة."
+            },
+            {
+              "t": "arr.with(0, \"new\")",
+              "b": "imm",
+              "why": "with() بترجع مصفوفة جديدة فيها العنصر المتعدّل بدون Mutation."
+            },
+            {
+              "t": "arr.reverse()",
+              "b": "mut",
+              "why": "reverse() بتعكس المصفوفة الأصلية نفسها؛ البديل الآمن هو toReversed()."
+            },
+            {
+              "t": "arr.filter(fn)",
+              "b": "imm",
+              "why": "filter() دايماً بترجع مصفوفة جديدة بالعناصر المطابقة بس."
+            }
+          ]
+        },
+        {
+          "id": "ar-4-2",
+          "type": "bughunt",
+          "prompt": "الدالة دي بتبوّظ React State وبترتّب الأرقام غلط! اصطاد الغلطتين في السطر المكسور.",
+          "coach": "بص على استخدام sort() بدون comparator وعلى تعديل items مباشرة.",
+          "hint": "هل sort() بدون دالة مقارنة بترتّب أرقام صح؟ وهل reverse() آمنة؟",
+          "code": "[[ok|function getTopScores(scores)]] {\n  if (!scores.length) return [];\n  const sorted = [[0|scores.sort()]];\n  [[1|sorted.reverse();]]\n  [[ok|return sorted;]]\n}",
+          "bugs": [
+            {
+              "why": "scores.sort() بتعدل scores الأصلية وكمان بترتّب الأرقام هجائياً! استخدم scores.toSorted((a, b) => a - b)."
+            },
+            {
+              "why": "reverse() بتعمل Mutation في مكانها؛ الأصح نستخدم toSorted((a, b) => b - a) أو toReversed()."
+            }
+          ]
+        },
+        {
+          "id": "ar-4-3",
+          "type": "patch",
+          "lang": "js",
+          "prompt": "صلّح الدالة عشان ترتّب الأرقام تصاعدياً بدون تعديل المصفوفة الأصلية باستخدام ES2023 toSorted().",
+          "coach": "استخدم toSorted مع دالة مقارنة رقمية (a, b) => a - b.",
+          "hint": "بدّل items.sort() بـ items.toSorted((a, b) => a - b).",
+          "start": "function sortPrices(items) {\n  return items.sort();\n}",
+          "chips": [
+            ".toSorted(",
+            "(a, b) => a - b)"
+          ],
+          "checks": [
+            {
+              "label": "استخدام toSorted() بدل sort()",
+              "regex": "items\\.toSorted\\(",
+              "fail": "استخدم items.toSorted(...) عشان ماتعدّلش المصفوفة الأصلية."
+            },
+            {
+              "label": "إزالة .sort() التعديلية",
+              "notRegex": "\\.sort\\(",
+              "fail": "شيل .sort() واستبدلها بـ .toSorted()."
+            },
+            {
+              "label": "تمرير دالة مقارنة رقمية (a, b) => a - b",
+              "regex": "\\(\\s*a\\s*,\\s*b\\s*\\)\\s*=>\\s*a\\s*-\\s*b",
+              "fail": "مرر (a, b) => a - b عشان الأرقام تترتّب صح مش هجائياً."
+            }
+          ],
+          "solution": "function sortPrices(items) {\n  return items.toSorted((a, b) => a - b);\n}",
+          "why": "شغل نظيف! كده الدالة بقت Immutable 100% ومناسبة لـ React State وبترتّب الأرقام بدقة."
+        }
+      ]
+    },
+    {
+      "id": "lvl-5",
+      "num": 5,
+      "title": "خطوط المعالجة الكاملة و ES2024 Object.groupBy",
+      "en": "End-to-End Pipelines & ES2024 Object.groupBy",
+      "docs": [
+        {
+          "tab": "Pipeline احترافي متكامل",
+          "heading": "filter → map → reduce في خط واحد مقروء",
+          "body": [
+            "لما تجمع اللي اتعلمته، تقدر تبني <bdi>Data Pipeline</bdi> احترافي يقرأه أي مهندس في 5 ثواني: تصفية الطلبات المدفوعة، حساب الصافي بعد الخصم، وتجميع الإيراد النهائي.",
+            "كل خطوة بتسلم اللي بعدها مصفوفة جديدة نضيفة، والبيانات الأصلية بتفضل <bdi>100% Untouched</bdi>."
+          ],
+          "tip": "رتّب الـ Pipeline دايماً: filter الأول عشان تقلل حجم البيانات، بعدها map/flatMap، وفي الآخر reduce أو toSorted.",
+          "filename": "revenue-pipeline.js",
+          "code": "const revenue = orders\n  .[[0|filter]](o => o.paid)\n  .[[1|map]](o => o.sub * (1 - o.disc))\n  .[[2|reduce]]((tot, amt) => tot + amt, 0);\n\nconsole.log(\"Net Revenue:\", revenue);",
+          "spots": [
+            {
+              "title": ".filter(o => o.paid)",
+              "say": "خطوة 1: استبعاد الطلبات غير المدفوعة لتقليل العمل في الخطوات الجاية."
+            },
+            {
+              "title": ".map(...)",
+              "say": "خطوة 2: حساب صافي كل طلب بعد الخصم."
+            },
+            {
+              "title": ".reduce(..., 0)",
+              "say": "خطوة 3: تجميع الصافي الكلي بقيمة ابتدائية 0 للأمان."
+            }
+          ],
+          "console": [
+            "Net Revenue: 1450"
+          ]
+        },
+        {
+          "tab": "سؤال إنترفيو: Object.groupBy (ES2024)",
+          "heading": "التجميع الأصلي السريع بدون Lodash ولا reduce طويل!",
+          "body": [
+            "في <bdi>ES2024</bdi>، جافاسكريبت أضافت رسمياً <bdi>Object.groupBy(array, callback)</bdi> و <bdi>Map.groupBy(array, callback)</bdi> على مستوى المحرك نفسه!",
+            "بدل ما تكتب 7 سطور <bdi>reduce()</bdi> عشان تقسّم مصفوفة معاملات حسب <bdi>category</bdi> أو تستورد مكتبة <bdi>Lodash</bdi>، سطر واحد من <bdi>Object.groupBy</bdi> بيعملها أسرع وأنضف."
+          ],
+          "cards": [
+            {
+              "title": "Object.groupBy",
+              "code": "Object.groupBy(arr, fn)",
+              "desc": "يرجع كائن مفاتيحه نصوص (Strings/Symbols)."
+            },
+            {
+              "title": "Map.groupBy",
+              "code": "Map.groupBy(arr, fn)",
+              "desc": "يرجع Map ومفاتيحه ممكن تبقى Objects!"
+            },
+            {
+              "title": "Zero Deps",
+              "code": "Native ES2024",
+              "desc": "مبنية في المحرك ومش محتاجة Lodash."
+            }
+          ],
+          "filename": "es2024-groupby.js",
+          "code": "const items = [\n  { name: \"AWS\", cat: \"Cloud\" },\n  { name: \"RAM\", cat: \"Hardware\" },\n  { name: \"GCP\", cat: \"Cloud\" }\n];\n\nconst grouped = [[0|Object.groupBy]](items, [[1|i => i.cat]]);\nconsole.log(grouped.Cloud.length);",
+          "spots": [
+            {
+              "title": "Object.groupBy",
+              "say": "ميثود ES2024 الأصلية اللي بتجمّع عناصر المصفوفة في مجموعات بسطر واحد."
+            },
+            {
+              "title": "i => i.cat",
+              "say": "الدالة اللي بتحدد اسم المجموعة (المفتاح) لكل عنصر."
+            }
+          ],
+          "console": [
+            "2"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "ar-5-1",
+          "type": "slot",
+          "prompt": "كمّل كود ES2024 عشان يجمّع المعاملات حسب حالتها (status) باستخدام Object.groupBy.",
+          "coach": "تذكّر إن groupBy موجودة على Object مش على Array.prototype.",
+          "hint": "ننادي Object.groupBy(tx, t => t.status).",
+          "code": "const grouped = [[0]].[[1]](tx, t => t.[[2]]);",
+          "tokens": [
+            "Object",
+            "groupBy",
+            "status",
+            "Array",
+            "reduce"
+          ],
+          "answer": [
+            "Object",
+            "groupBy",
+            "status"
+          ],
+          "why": "عاش! في ES2024 بننادي Object.groupBy(array, callback) مش array.groupBy() عشان نتجنب تعارضات مكتبات قديمة."
+        },
+        {
+          "id": "ar-5-2",
+          "type": "order",
+          "prompt": "رتّب خطوات الـ Pipeline الأمثل لحساب إجمالي مصروفات Cloud الناجحة من مصفوفة transactions.",
+          "coach": "قلّل عدد العناصر الأول قبل التحويل والتجميع.",
+          "hint": "ابدأ بـ filter للحالة والتصنيف، بعدها map للمبلغ، وفي الآخر reduce.",
+          "items": [
+            "استقبال مصفوفة transactions الأصلية بدون تعديلها",
+            "تصفية المعاملات بـ filter() لإبقاء completed و Cloud فقط",
+            "استخراج المبالغ الصافية بـ map(t => t.amount)",
+            "تجميع الإجمالي بـ reduce((sum, x) => sum + x, 0)"
+          ],
+          "why": "ممتاز! ده الترتيب الأسرع والأوضح: filter يقلل الحجم، map يحول، و reduce يجمع بقيمة ابتدائية 0."
+        },
+        {
+          "id": "ar-5-3",
+          "type": "match",
+          "prompt": "وصّل كل أداة حديثة في ES2023/ES2024 بالوظيفة الدقيقة بتاعتها.",
+          "coach": "راجع الفروق بين groupBy و toSorted و with.",
+          "hint": "Object.groupBy و Map.groupBy للتجميع، و with لتبديل عنصر واحد.",
+          "pairs": [
+            [
+              "Object.groupBy(arr, fn)",
+              "تجميع العناصر في كائن حسب مفتاح نصي (ES2024)"
+            ],
+            [
+              "Map.groupBy(arr, fn)",
+              "تجميع العناصر في Map يدعم مفاتيح كائنات (ES2024)"
+            ],
+            [
+              "arr.toSpliced(i, 1)",
+              "حذف عنصر وإرجاع مصفوفة جديدة بدون Mutation"
+            ],
+            [
+              "arr.with(i, val)",
+              "تغيير قيمة عنصر واحد بالـ index في نسخة جديدة"
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "id": "lvl-6",
+      "num": 6,
+      "title": "اختبار البوس — Functional Array Pipelines",
+      "en": "Final Boss Challenge",
+      "boss": true,
+      "stages": [
+        {
+          "id": "ar-b-1",
+          "type": "choice",
+          "prompt": "أي ميثود من دول بتعدّل المصفوفة الأصلية مباشرة في مكانها (In-Place Mutation)؟",
+          "coach": "افتكر فخ React State!",
+          "hint": "في واحدة بس من دول قديمة وبتعمل Mutation.",
+          "options": [
+            {
+              "t": "Array.prototype.sort()",
+              "why": "صح! sort() بتعدّل المصفوفة في مكانها، إنما map و filter و toSorted بيرجعوا نسخ جديدة."
+            },
+            {
+              "t": "Array.prototype.map()",
+              "why": "لأ، map() دايماً Immutable وبترجع مصفوفة جديدة تماماً."
+            },
+            {
+              "t": "Array.prototype.filter()",
+              "why": "لأ، filter() آمنة وبترجع مصفوفة جديدة بدون لمس الأصل."
+            },
+            {
+              "t": "Array.prototype.toSorted()",
+              "why": "لأ، toSorted() اتعملت مخصوص في ES2023 عشان تكون البديل غير التعديلي لـ sort()."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "ar-b-2",
+          "type": "choice",
+          "prompt": "إيه الميزة الأساسية لـ flatMap() مقارنة باستدعاء map() وبعدها flat()؟",
+          "coach": "فكّر في عدد اللفات واستهلاك الذاكرة.",
+          "hint": "لفة واحدة ضد لفتين ومصفوفة وسيطة.",
+          "options": [
+            {
+              "t": "بتدمج التحويل والتسطيح في لفة واحدة بدون حجز مصفوفة وسيطة في الذاكرة",
+              "why": "عاش! دورة واحدة أنضف وأوفر في استهلاك الذاكرة."
+            },
+            {
+              "t": "بتسطّح المصفوفات لعمق لا نهائي تلقائياً",
+              "why": "لأ، flatMap() بتسطّح مستوى واحد فقط (depth = 1)؛ للعمق اللانهائي بنستخدم flat(Infinity)."
+            },
+            {
+              "t": "بتعدّل المصفوفة الأصلية عشان تبقى أسرع",
+              "why": "لأ، flatMap() غير تعديلية (Immutable) وبترجع مصفوفة جديدة."
+            },
+            {
+              "t": "بتشتغل Asynchronous مع الـ Promises تلقائياً",
+              "why": "لأ، flatMap() دالة Synchronous عادية."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "ar-b-3",
+          "type": "choice",
+          "prompt": "إيه اللي هترجعه العملية [10, 5, 20].sort() افتراضياً بدون دالة مقارنة؟",
+          "coach": "افتكر فخ الترتيب الهجائي في UTF-16!",
+          "hint": "بتحوّل الأرقام لنصوص: \"10\" ثم \"20\" ثم \"5\".",
+          "options": [
+            {
+              "t": "[10, 20, 5]",
+              "why": "برافو! sort() الافتراضية بتقارن كـ Strings، وحرف '1' و '2' بيجوا قبل '5'!"
+            },
+            {
+              "t": "[5, 10, 20]",
+              "why": "ده بس لو مررت دالة مقارنة رقمية (a, b) => a - b!"
+            },
+            {
+              "t": "[20, 10, 5]",
+              "why": "ده الترتيب التنازلي بـ (a, b) => b - a، مش الافتراضي."
+            },
+            {
+              "t": "TypeError",
+              "why": "مش بترمي إيرور — وده اللي بيخلي الفخ ده خطير وصامت!"
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "ar-b-4",
+          "type": "choice",
+          "prompt": "إيه الغرض الأساسي من تمرير معامل initialValue في Array.prototype.reduce()؟",
+          "coach": "سؤال البوس الأخير!",
+          "hint": "فكّر في اللي بيحصل مع [].reduce(...).",
+          "options": [
+            {
+              "t": "تثبيت القيمة الابتدائية للمجمّع ومنع انهيار الكود بـ TypeError مع المصفوفة الفاضية",
+              "why": "بطل! تمرير initialValue بيضمن نوع المجمّع وبيحمي الكود من أي مصفوفة فاضية."
+            },
+            {
+              "t": "تحديد أقصى عدد لفات للـ reduce",
+              "why": "لأ، reduce بتلف على كل عناصر المصفوفة دايماً."
+            },
+            {
+              "t": "ترتيب المصفوفة قبل التجميع",
+              "why": "reduce مالهاش أي علاقة بالترتيب."
+            },
+            {
+              "t": "تحويل النتيجة تلقائياً لـ String",
+              "why": "نوع النتيجة بيتحدد حسب اللي بترجعه دالة الـ reducer والـ initialValue."
+            }
+          ],
+          "answer": 0
+        }
+      ]
+    }
+  ],
+  "recall": [
+    {
+      "q": "إيه الفرق بين map() و filter() من ناحية طول المصفوفة الناتجة؟",
+      "a": "map() دايماً بترجع مصفوفة بنفس طول الأصل، أما filter() فبترجع طول أقل أو يساوي الأصل حسب الشرط."
+    },
+    {
+      "q": "ليه لازم دايماً نمرر initialValue لـ reduce()؟",
+      "a": "عشان نضمن القيمة الابتدائية ونوع المجمّع، ونمنع خطأ TypeError لو المصفوفة جت فاضية []."
+    },
+    {
+      "q": "إيه فايدة flatMap() مقارنة بـ map().flat()؟",
+      "a": "بتنفذ التحويل والتسطيح (depth 1) في لفة واحدة من غير إنشاء مصفوفة وسيطة في الذاكرة."
+    },
+    {
+      "q": "إيه ناتج [10, 5, 20].sort() بدون comparator وليه؟",
+      "a": "[10, 20, 5] لأن sort() الافتراضية بتحوّل العناصر لنصوص وتقارنها هجائياً (UTF-16)."
+    },
+    {
+      "q": "ليه استخدام sort() أو splice() خطر في React State؟",
+      "a": "لأنها بتعدّل المصفوفة في مكانها (In-Place Mutation) بنفس المرجع، فـ React مش بتلاحظ التغيير ومش بتعمل Re-render."
+    },
+    {
+      "q": "إيه بدائل ES2023 غير التعديلية لـ sort و reverse و splice و arr[i] = x؟",
+      "a": "toSorted() و toReversed() و toSpliced() و with(i, x) — كلهم بيرجعوا نسخة جديدة بأمان."
+    },
+    {
+      "q": "إيه ميزة Object.groupBy() المضافة في ES2024؟",
+      "a": "بتجمع عناصر المصفوفة في كائن حسب مفتاح تصنيف بسطر واحد سريع على مستوى المحرك بدون reduce طويل أو Lodash."
+    }
+  ]
+}

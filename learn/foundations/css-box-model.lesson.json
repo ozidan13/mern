@@ -1,0 +1,858 @@
+{
+  "id": "foundations-css-box-model",
+  "title": "نموذج الصندوق CSS Box Model، محاور Flexbox وشبكات Grid",
+  "subtitle": "افهم محرك التنسيق في المتصفح ببيكسل مظبوط — شرح تفاعلي وألعاب ومعاينات حية",
+  "accent": "#15808D",
+  "theme": "css",
+  "lang": "css",
+  "summary": [
+    "حسبت الأبعاد الفيزيائية للـ Box Model وفرّقت بين content-box و border-box.",
+    "شخّصت ظاهرة تداخل الهوامش (Margin Collapsing) وعرفت إزاي تعمل BFC بـ display: flow-root.",
+    "أتقنت محاور Flexbox (Main Axis و Cross Axis) ومعادلة flex: grow shrink basis.",
+    "بنيت شبكات CSS Grid متجاوبة من غير Media Queries بـ repeat(auto-fit, minmax()) وفرّقت بين auto-fit و auto-fill.",
+    "تجنّبت فخ width: 100vw اللي بيعمل Scrollbar أفقي واستبدلته بـ width: 100% و max-width."
+  ],
+  "levels": [
+    {
+      "id": "lvl-1",
+      "num": 1,
+      "title": "سر الـ CSS Box Model",
+      "en": "Box Model & border-box",
+      "docs": [
+        {
+          "tab": "الطبقات الأربع",
+          "heading": "ليه عنصر عرضه 200px طلع 250px على الشاشة؟",
+          "body": [
+            "كل عنصر في صفحة الويب هو صندوق مستطيل متكوّن من 4 طبقات من جوا لبرا: المحتوى (<bdi>Content</bdi>)، الحشوة الداخلية (<bdi>Padding</bdi>)، الإطار (<bdi>Border</bdi>)، والهامش الخارجي (<bdi>Margin</bdi>).",
+            "بالافتراضي المتصفح بيستخدم <code>box-sizing: content-box</code>، يعني لما تكتب <code>width: 200px</code> مع <code>padding: 20px</code> و <code>border: 5px</code>، المتصفح بيجمع اليمين والشمال عليهم فيطلع العرض الفعلي <strong>250px</strong>! وده اللي بيكسر التصميمات."
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "كارتونة الشحن والفلين 📦",
+            "text": "تخيّل موبايل جوا كارتونة: الموبايل هو الـ Content، الفلين اللي بيحميه جوا هو الـ Padding، جدار الكارتونة هو الـ Border، والمسافة بين الكارتونة والكارتونة اللي جنبها هي الـ Margin."
+          },
+          "cards": [
+            {
+              "title": "content-box (الافتراضي)",
+              "code": "width + pad + border",
+              "desc": "الـ width بيقيس المحتوى بس، والحشوة والإطار بيتضافوا فوقه."
+            },
+            {
+              "title": "border-box (القياسي)",
+              "code": "width شامل الكل",
+              "desc": "الحشوة والإطار بيتحسبوا جوا الـ width، فـ 200px تفضل 200px!"
+            }
+          ],
+          "filename": "box-model.css",
+          "code": "[[0|.card-default]] {\n  box-sizing: content-box;\n  width: 200px;\n  padding: 20px;  /* +40px */\n  border: 5px solid #15808D; /* +10px */\n  /* العرض الكلي = 250px! */\n}\n\n[[1|.card-clean]] {\n  box-sizing: border-box;\n  width: 200px;\n  padding: 20px;\n  border: 5px solid #1F855E;\n  /* العرض الكلي = 200px بالظبط */\n}",
+          "spots": [
+            {
+              "title": "content-box",
+              "say": "200 + (20×2) + (5×2) = 250px! بيخلي العنصر يتضخم ويكسر الشبكة."
+            },
+            {
+              "title": "border-box",
+              "say": "بيمتص الـ padding والـ border جوا الـ 200px، فالحسبة بتبقى متوقعة 100%."
+            }
+          ],
+          "preview": "<div style='display:flex;flex-direction:column;gap:8px;font-size:12px'><div style='box-sizing:content-box;width:160px;padding:12px;border:4px solid #C84B45;background:#FFFDF7;border-radius:6px'><strong>content-box</strong> (160 + 24 + 8 = 192px)</div><div style='box-sizing:border-box;width:160px;padding:12px;border:4px solid #1F855E;background:#FFFDF7;border-radius:6px'><strong>border-box</strong> (160px بالظبط)</div></div>",
+          "previewUrl": "file:///box-model.css"
+        },
+        {
+          "tab": "إعادة الضبط القياسية",
+          "heading": "أول 4 سطور في أي ملف CSS محترف",
+          "body": [
+            "عشان تريح دماغك من كوابيس الـ <bdi>content-box</bdi> في المشروع كله، بنحط قاعدة إعادة ضبط عالمية (<bdi>Global Reset</bdi>) في أول ملف الـ <bdi>CSS</bdi> تشمل كل العناصر والعناصر الزائفة (<code>::before</code> و <code>::after</code>).",
+            "وبالنسبة لعرض الحاويات الكاملة، أوعى تستخدم <code>width: 100vw</code>! لإن <code>100vw</code> مش بتخصم عرض شريط التمرير الرأسي (<bdi>Scrollbar</bdi> ≈ 15–17px)، فبتعمل <bdi>Horizontal Overflow</bdi> مزعج. استخدم <code>width: 100%</code> مع <code>max-width</code> و <code>margin-inline: auto</code>."
+          ],
+          "warning": "استخدام width: 100vw في صفحة فيها Scrollbar رأسي بيطلعلك شريط تمرير أفقي غير مرغوب — بدّله دايماً بـ width: 100%.",
+          "filename": "reset.css",
+          "code": "[[0|*, *::before, *::after]] {\n  [[1|box-sizing: border-box;]]\n  margin: 0;\n  padding: 0;\n}\n\n.container {\n  [[2|width: 100%;]]\n  max-width: 1200px;\n  margin-inline: auto;\n  padding-inline: 24px;\n}",
+          "spots": [
+            {
+              "title": "المحدّد العالمي + Pseudo-elements",
+              "say": "بيطبّق border-box على كل عنصر وكل ::before و ::after في الصفحة."
+            },
+            {
+              "title": "box-sizing: border-box",
+              "say": "أهم سطر استقرار في الـ CSS الحديث."
+            },
+            {
+              "title": "width: 100% بدل 100vw",
+              "say": "بيحترم عرض الـ viewport الفعلي من غير Scrollbar أفقي."
+            }
+          ],
+          "preview": "<div style='background:#DFD5C0;padding:8px;border-radius:6px;font-size:12px'><div style='box-sizing:border-box;width:100%;background:#FFFDF7;border:2px solid #15808D;padding:8px 12px;border-radius:6px'>.container (width: 100% + border-box — مظبوط من غير overflow)</div></div>",
+          "previewUrl": "file:///reset.css"
+        }
+      ],
+      "stages": [
+        {
+          "id": "s1-1",
+          "type": "order",
+          "prompt": "رتّب طبقات الـ CSS Box Model الـ 4 من جوا خالص (المركز) لحد برا خالص.",
+          "coach": "افتكر مثال كارتونة الشحن: بنبدأ من الموبايل جوا لحد المسافة اللي برا الكارتونة.",
+          "hint": "الترتيب: Content ← Padding ← Border ← Margin.",
+          "items": [
+            "Content (المحتوى الفعلي: نص أو صورة)",
+            "Padding (الحشوة الداخلية بين المحتوى والإطار)",
+            "Border (الإطار المحيط بالعنصر)",
+            "Margin (الهامش الخارجي بين العنصر واللي حواليه)"
+          ],
+          "why": "طبقات الصندوق من الداخل للخارج دايماً: Content ثم Padding ثم Border ثم Margin."
+        },
+        {
+          "id": "s1-2",
+          "type": "choice",
+          "prompt": "عندك كارت بـ width: 160px و padding: 16px و border: 4px — أي معاينة بتورّي سلوك box-sizing: border-box الصح؟",
+          "coach": "بص على مقارنة العرض الكلي بين الصندوقين في المعاينة الحية.",
+          "hint": "في border-box، العرض الكلي بيفضل 160px بالظبط مش بيزيد.",
+          "options": [
+            {
+              "t": "العرض الكلي يفضل 160px بالظبط (الحشوة والإطار جواه)",
+              "preview": "<div style='box-sizing:border-box;width:160px;padding:10px;border:4px solid #1F855E;background:#FFFDF7;font-size:11px;border-radius:5px'>160px exact</div>",
+              "why": "صح 100%! في border-box الـ padding والـ border بيتخصموا من جوّا الـ 160px."
+            },
+            {
+              "t": "العرض الكلي يكبر لـ 200px (160 + 32 + 8)",
+              "preview": "<div style='box-sizing:content-box;width:160px;padding:10px;border:4px solid #C84B45;background:#FFFDF7;font-size:11px;border-radius:5px'>200px expanded</div>",
+              "why": "ده سلوك content-box الافتراضي، اللي بيجمع الـ padding والـ border فوق العرض."
+            },
+            {
+              "t": "المتصفح بيلغي الـ padding تلقائياً عشان يحافظ على 160px",
+              "preview": "<div style='box-sizing:border-box;width:160px;padding:0;border:4px solid #C47112;background:#FFFDF7;font-size:11px;border-radius:5px'>no padding</div>",
+              "why": "لأ، الـ padding بيفضل موجود بس مساحة المحتوى الداخلي هي اللي بتصغر."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "s1-3",
+          "type": "patch",
+          "lang": "css",
+          "prompt": "الكارت ده طلع برا الحاوية بسبب content-box و 100vw! صلّحه بـ box-sizing: border-box و width: 100%.",
+          "coach": "عدّل الـ CSS وشوف الكارت في المعاينة الحية وهو بيظبط جوا البرواز.",
+          "hint": "غيّر content-box لـ border-box وغيّر 100vw لـ 100%.",
+          "start": ".card {\n  box-sizing: content-box;\n  width: 100vw;\n  padding: 16px;\n  border: 3px solid #15808D;\n  background: #FFFDF7;\n  border-radius: 8px;\n}",
+          "previewHtml": "<div style='max-width:260px;border:2px dashed #C47112;padding:6px'><div class='card'>كارت المنتج — لازم أكون جوا البرواز بالظبط!</div></div>",
+          "chips": ["box-sizing: border-box;", "width: 100%;"],
+          "checks": [
+            {
+              "label": "تفعيل box-sizing: border-box",
+              "regex": "box-sizing\\s*:\\s*border-box",
+              "fail": "غيّر box-sizing إلى border-box عشان الـ padding والـ border ميتضافوش برا العرض."
+            },
+            {
+              "label": "استخدام width: 100% بدل 100vw",
+              "regex": "width\\s*:\\s*100%",
+              "fail": "بدّل width: 100vw بـ width: 100% عشان نمنع الـ overflow الأفقي."
+            },
+            {
+              "label": "إزالة 100vw",
+              "notRegex": "100vw",
+              "fail": "لسه فيه 100vw في الكود — امسحها."
+            }
+          ],
+          "solution": ".card {\n  box-sizing: border-box;\n  width: 100%;\n  padding: 16px;\n  border: 3px solid #15808D;\n  background: #FFFDF7;\n  border-radius: 8px;\n}",
+          "why": "ممتاز! بـ border-box و width: 100% الكارت بقى جوا الحاوية بالظبط من غير أي Scrollbar أفقي."
+        }
+      ]
+    },
+    {
+      "id": "lvl-2",
+      "num": 2,
+      "title": "تداخل الهوامش والـ BFC",
+      "en": "Margin Collapsing & BFC",
+      "docs": [
+        {
+          "tab": "ظاهرة Margin Collapsing",
+          "heading": "ليه 30px + 20px طلعت 30px بس؟",
+          "body": [
+            "في التدفق الطبيعي للـ <bdi>Block Elements</bdi>، لما عنصر فوق يكون عنده <code>margin-bottom: 30px</code> والعنصر اللي تحته عنده <code>margin-top: 20px</code>، المتصفح <strong>مش بيجمعهم (50px)</strong>! المتصفح بيدمجهم وياخد الأكبر فيهم بس (<strong>30px</strong>). دي ظاهرة اسمها <bdi>Margin Collapsing</bdi>.",
+            "خد بالك: الظاهرة دي بتحصل مع الهوامش <strong>الرأسية (top/bottom)</strong> بس، وعمرها ما بتحصل مع الهوامش الأفقية، ولا جوا حاويات <bdi>Flex</bdi> أو <bdi>Grid</bdi>."
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "مسافة الأمان بين شخصين 🧍‍♂️↔️🧍‍♀️",
+            "text": "لو إنت عايز تسيب مسافة 30 سم قدامك، واللي قدامك عايز يسيب 20 سم وراه — لو وقفتوا على بُعد 30 سم بس، شرطك وشرطه الاتنين اتحققوا من غير ما تقفوا على بُعد 50 سم!"
+          },
+          "filename": "collapse.css",
+          "code": ".box-top {\n  [[0|margin-bottom: 30px;]]\n}\n.box-bottom {\n  [[1|margin-top: 20px;]]\n  /* المسافة الفعلية = max(30, 20) = 30px */\n}\n\n.no-collapse {\n  [[2|display: flex;]]\n  flex-direction: column;\n  gap: 20px; /* مفيش collapsing جوا Flex/Grid */\n}",
+          "spots": [
+            {
+              "title": "margin-bottom: 30px",
+              "say": "الهامش السفلي لأول عنصر Block في التدفق الطبيعي."
+            },
+            {
+              "title": "margin-top: 20px",
+              "say": "بيتداخل مع الـ 30px فالمتصفح ياخد القيمة الأكبر (30px)."
+            },
+            {
+              "title": "display: flex + gap",
+              "say": "في Flex و Grid مفيش Margin Collapsing أصلاً، و gap بيديك مسافات دقيقة."
+            }
+          ],
+          "preview": "<div style='font-size:12px'><div style='background:#15808D;color:#fff;padding:6px 10px;border-radius:5px;margin-bottom:24px'>عنصر 1 (margin-bottom: 24px)</div><div style='background:#C47112;color:#fff;padding:6px 10px;border-radius:5px;margin-top:14px'>عنصر 2 (margin-top: 14px → المسافة 24px بس!)</div></div>",
+          "previewUrl": "file:///collapse.css"
+        },
+        {
+          "tab": "سياق التنسيق (BFC)",
+          "heading": "سؤال الإنترفيو: يعني إيه Block Formatting Context؟",
+          "body": [
+            "الـ <bdi>Block Formatting Context (BFC)</bdi> هو بيئة بصرية معزولة جوا الصفحة بترصّ الصناديق الكتلية لوحدها. أي عنصر جوا <bdi>BFC</bdi> هوامشه مبتتداخلش مع العناصر اللي برا، وكمان الـ <bdi>BFC</bdi> بيحتوي العناصر الطافية (<bdi>Floats</bdi>) أوتوماتيك من غير حيل <code>clearfix</code> القديمة.",
+            "أنضف وأحدث طريقة لإنشاء <bdi>BFC</bdi> من غير أي آثار جانبية (زي قصّ الظلال في <code>overflow: hidden</code>) هي خاصية <code>display: flow-root;</code>!"
+          ],
+          "tip": "استخدم display: flow-root لما تحتاج تعزل Margins أو تحتوي Floats من غير ما تقصّ أي Dropdown أو Shadow زي overflow: hidden.",
+          "filename": "bfc.css",
+          "code": "/* ✅ أحدث وأنضف طريقة لعمل BFC */\n.panel {\n  [[0|display: flow-root;]]\n}\n\n/* طرق تانية بتعمل BFC */\n.flex-box { [[1|display: flex;]] }\n.clipped  { [[2|overflow: hidden;]] }",
+          "spots": [
+            {
+              "title": "display: flow-root",
+              "say": "بتعمل BFC نظيف 100% من غير ما تقصّ المحتوى أو تغيّر سلوك الـ Block."
+            },
+            {
+              "title": "display: flex / grid",
+              "say": "بتنشئ سياق تنسيق خاص بيها يمنع تداخل الهوامش."
+            },
+            {
+              "title": "overflow: hidden",
+              "say": "بتعمل BFC بس خد بالك ممكن تقصّ الـ tooltips أو الـ box-shadow."
+            }
+          ],
+          "preview": "<div style='display:flow-root;border:2px solid #15808D;border-radius:6px;padding:8px;background:#FFFDF7;font-size:12px'><div style='float:right;background:#C47112;color:#fff;padding:6px 10px;border-radius:5px;margin-left:8px'>Float Box</div><span>حاوية <code>display: flow-root</code> احتوت العنصر الطافي تلقائياً!</span></div>",
+          "previewUrl": "file:///bfc.css"
+        }
+      ],
+      "stages": [
+        {
+          "id": "s2-1",
+          "type": "choice",
+          "prompt": "عنصرين <div> فوق بعض في التدفق الطبيعي: الأول عنده margin-bottom: 40px والتاني margin-top: 25px. المسافة الفعلية بينهم كام؟",
+          "coach": "افتكر قاعدة Margin Collapsing بين عنصرين Block متتاليين.",
+          "hint": "هل المتصفح بيجمعهم ولا بياخد الأكبر؟",
+          "options": [
+            {
+              "t": "40px (المتصفح بيدمجهم وياخد الهامش الأكبر)",
+              "why": "مظبوط! الهوامش الرأسية المتلامسة بتندمج في الأكبر = max(40, 25) = 40px."
+            },
+            {
+              "t": "65px (40 + 25)",
+              "why": "ده كان هيحصل لو هم جوا Flexbox أو Grid، إنما في الـ Normal Flow الهوامش الرأسية بتندمج."
+            },
+            {
+              "t": "25px (الهامش التاني بيلغي الأول)",
+              "why": "لأ، المتصفح بياخد القيمة الأكبر بين الاتنين، مش التانية."
+            },
+            {
+              "t": "15px (الفرق بينهم 40 - 25)",
+              "why": "الطرح بيحصل بس لو واحد منهم سالب، إنما الموجبين بناخد الأكبر فيهم."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "s2-2",
+          "type": "match",
+          "prompt": "وصّل كل خاصية CSS بتأثيرها على الـ BFC وتداخل الهوامش.",
+          "coach": "اختار من اليمين ووصّلها بالتعريف المناسب على الشمال.",
+          "hint": "flow-root أنضف BFC، و overflow: hidden ممكن تقصّ الظلال، والهوامش الأفقية مش بتتداخل.",
+          "pairs": [
+            ["display: flow-root", "أنضف طريقة لعمل BFC من غير آثار جانبية"],
+            ["overflow: hidden", "بتعمل BFC بس ممكن تقصّ الظلال والـ Tooltips"],
+            ["Margin Collapsing", "اندماج الهوامش الرأسية المتلامسة في القيمة الأكبر"],
+            ["display: flex + gap", "يلغي تداخل الهوامش ويدير المسافات بدقة"]
+          ]
+        },
+        {
+          "id": "s2-3",
+          "type": "slot",
+          "prompt": "كمّل كود الـ CSS عشان نعمل BFC نظيف للحاوية ونلغي تداخل الهوامش جوا الـ Stack.",
+          "coach": "استخدم أحدث خاصية للـ BFC واستخدم Flexbox + gap للمسافات.",
+          "hint": "الحاوية بتاخد flow-root، والـ stack بياخد flex و gap.",
+          "code": ".article-wrapper {\n  display: [[0]];\n}\n.stack {\n  display: [[1]];\n  flex-direction: column;\n  [[2]]: 16px;\n}",
+          "tokens": ["flow-root", "flex", "gap", "inline", "float"],
+          "answer": ["flow-root", "flex", "gap"],
+          "why": "display: flow-root بتعزل الـ BFC بنظافة، و display: flex مع gap بتمنع تداخل الهوامش."
+        }
+      ]
+    },
+    {
+      "id": "lvl-3",
+      "num": 3,
+      "title": "محاور Flexbox الأساسية",
+      "en": "Flexbox Main vs Cross Axis",
+      "docs": [
+        {
+          "tab": "الـ Main والـ Cross Axis",
+          "heading": "إزاي تحرّك العناصر في Flexbox من غير تخمين؟",
+          "body": [
+            "سر إتقان <bdi>Flexbox</bdi> في كلمتين: <strong>المحور الرئيسي (<bdi>Main Axis</bdi>)</strong> و<strong>المحور المتعامد (<bdi>Cross Axis</bdi>)</strong>. الخاصية <code>flex-direction</code> هي اللي بتحدد اتجاه الـ <bdi>Main Axis</bdi>.",
+            "دايماً: <code>justify-content</code> بتحاذي على الـ <strong>Main Axis</strong>، و <code>align-items</code> بتحاذي على الـ <strong>Cross Axis</strong>. لو الاتجاه <code>row</code> يبقى الأفقي هو الرئيسي؛ ولو قلبته <code>column</code> المحورين بيتبدّلوا!"
+          ],
+          "callout": {
+            "kind": "tip",
+            "title": "متحفظش «أفقي وعمودي»!",
+            "text": "بدل ما تقول justify-content للأفقي، احفظها صح: justify-content دايماً مع اتجاه flex-direction، و align-items دايماً عمودية عليه."
+          },
+          "filename": "toolbar.css",
+          "code": ".flex-toolbar {\n  [[0|display: flex;]]\n  flex-direction: row;\n  [[1|justify-content: space-between;]]\n  [[2|align-items: center;]]\n  [[3|flex-wrap: wrap;]]\n  gap: 12px;\n}",
+          "spots": [
+            {
+              "title": "display: flex",
+              "say": "بيفعّل سياق Flexbox أحادي البعد للعناصر الأبناء المباشرة."
+            },
+            {
+              "title": "justify-content: space-between",
+              "say": "بيوزع العناصر على أطراف المحور الرئيسي (أول عنصر في البداية وآخر عنصر في النهاية)."
+            },
+            {
+              "title": "align-items: center",
+              "say": "بيوسطّن العناصر على المحور المتعامد (العمودي هنا)."
+            },
+            {
+              "title": "flex-wrap: wrap",
+              "say": "بيسمح للعناصر تنزل سطر جديد لما الشاشة تضيق بدل ما تتضغط."
+            }
+          ],
+          "preview": "<div style='display:flex;justify-content:space-between;align-items:center;background:#DFD5C0;padding:8px 12px;border-radius:6px;font-size:12px'><strong>شعار الموقع</strong><div style='display:flex;gap:8px'><span style='background:#15808D;color:#fff;padding:3px 8px;border-radius:4px'>الرئيسية</span><span style='background:#FFFDF7;padding:3px 8px;border-radius:4px'>الكورسات</span></div></div>",
+          "previewUrl": "file:///toolbar.css"
+        },
+        {
+          "tab": "تبديل المحاور في Column",
+          "heading": "إيه اللي بيتغير مع flex-direction: column؟",
+          "body": [
+            "لما تغيّر <code>flex-direction: column</code>، المحور الرئيسي بقى <strong>رأسي (من فوق لتحت)</strong>! ده معناه إن <code>justify-content: space-between</code> دلوقتي بتفرق العناصر فوق وتحت (ممتازة لتثبيت زرار الكارت تحت)، و <code>align-items: center</code> بتوسطّنهم أفقياً.",
+            "في كروت المنتجات، بنستخدم <code>display: flex; flex-direction: column; justify-content: space-between;</code> عشان العنوان يفضل فوق والزرار يفضل متساوي في أسفل كل الكروت."
+          ],
+          "filename": "card-column.css",
+          "code": ".product-card {\n  display: flex;\n  [[0|flex-direction: column;]]\n  [[1|justify-content: space-between;]]\n  min-height: 140px;\n  padding: 14px;\n}",
+          "spots": [
+            {
+              "title": "flex-direction: column",
+              "say": "بيقلب الـ Main Axis يبقى رأسي من فوق لتحت."
+            },
+            {
+              "title": "justify-content: space-between",
+              "say": "بيزق أول عنصر لفوق وآخر عنصر لتحت على المحور الرأسي."
+            }
+          ],
+          "preview": "<div style='display:flex;flex-direction:column;justify-content:space-between;height:105px;background:#FFFDF7;border:2px solid #15808D;border-radius:8px;padding:10px;font-size:12px'><strong>كورس جافاسكريبت</strong><button type='button' style='background:#15808D;color:#fff;border:none;padding:4px 10px;border-radius:5px;align-self:flex-start'>اشترك الآن</button></div>",
+          "previewUrl": "file:///card-column.css"
+        }
+      ],
+      "stages": [
+        {
+          "id": "s3-1",
+          "type": "explore",
+          "prompt": "افحص شريط الأدوات (Toolbar) ده واضغط على الـ 3 خصائص Flexbox عشان تفهم وظيفة كل محور.",
+          "coach": "اضغط على كل خاصية متلوّنة في الكود عشان تشوف بتأثر على أنهي محور.",
+          "hint": "اضغط على flex-direction و justify-content و align-items.",
+          "code": ".navbar {\n  display: flex;\n  [[0|flex-direction: row;]]\n  [[1|justify-content: space-between;]]\n  [[2|align-items: center;]]\n  flex-wrap: wrap;\n}",
+          "spots": [
+            {
+              "title": "flex-direction: row",
+              "say": "بيحدد إن الـ Main Axis أفقي (من البداية للنهاية)."
+            },
+            {
+              "title": "justify-content: space-between",
+              "say": "بيوزع المسافة الفاضية بين العناصر على الـ Main Axis."
+            },
+            {
+              "title": "align-items: center",
+              "say": "بيوسطّن العناصر على الـ Cross Axis (العمودي هنا)."
+            }
+          ]
+        },
+        {
+          "id": "s3-2",
+          "type": "choice",
+          "prompt": "عايزين نعمل شريط تنقل فيه اللوجو في طرف والزرار في الطرف التاني ومتوسطّنين عمودياً. أي معاينة بتحقق justify-content: space-between مع align-items: center؟",
+          "coach": "بص على توزيع العناصر جوا الـ 3 معاينات واختار الصح.",
+          "hint": "space-between بتبعدهم لأطراف السطر، و center بتوسطنهم عمودياً.",
+          "options": [
+            {
+              "t": "اللوجو في طرف والزرار في الطرف التاني ومتوسطّنين عمودياً",
+              "preview": "<div style='display:flex;justify-content:space-between;align-items:center;height:44px;background:#DFD5C0;padding:0 10px;border-radius:6px;font-size:11px'><strong>Logo</strong><span style='background:#15808D;color:#fff;padding:3px 7px;border-radius:4px'>دخول</span></div>",
+              "why": "مظبوط! space-between فرّقتهم لأطراف الـ Main Axis، و align-items: center وسطّنتهم عمودياً."
+            },
+            {
+              "t": "الاتنين لازقين في النص جنب بعض",
+              "preview": "<div style='display:flex;justify-content:center;align-items:center;gap:6px;height:44px;background:#DFD5C0;padding:0 10px;border-radius:6px;font-size:11px'><strong>Logo</strong><span style='background:#15808D;color:#fff;padding:3px 7px;border-radius:4px'>دخول</span></div>",
+              "why": "دي justify-content: center مش space-between."
+            },
+            {
+              "t": "الاتنين فوق بعض عمودياً في أول السطر",
+              "preview": "<div style='display:flex;flex-direction:column;align-items:flex-start;height:44px;background:#DFD5C0;padding:4px 10px;border-radius:6px;font-size:11px'><strong>Logo</strong><span style='background:#15808D;color:#fff;padding:1px 6px;border-radius:4px'>دخول</span></div>",
+              "why": "دي flex-direction: column مش row مع space-between."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "s3-3",
+          "type": "patch",
+          "lang": "css",
+          "prompt": "ظبّط شريط الأدوات `.bar` عشان يشتغل Flexbox، يوزع العناصر بـ space-between، ويوسطّنهم عمودياً بـ align-items: center.",
+          "coach": "اكتب الخصائص وشوف الشريط في المعاينة بيتظبط قدامك فوراً.",
+          "hint": "أضف display: flex; و justify-content: space-between; و align-items: center;.",
+          "start": ".bar {\n  height: 52px;\n  padding: 0 12px;\n  background: #DFD5C0;\n  border-radius: 8px;\n}",
+          "previewHtml": "<div class='bar'><strong>CodeHub</strong><button type='button' style='background:#15808D;color:#fff;border:none;padding:5px 10px;border-radius:5px'>ابدأ</button></div>",
+          "chips": ["display: flex;", "justify-content: space-between;", "align-items: center;"],
+          "checks": [
+            {
+              "label": "تفعيل display: flex",
+              "regex": "display\\s*:\\s*flex",
+              "fail": "لازم تضيف display: flex; أولاً على .bar."
+            },
+            {
+              "label": "توزيع العناصر بـ space-between",
+              "regex": "justify-content\\s*:\\s*space-between",
+              "fail": "أضف justify-content: space-between; لتوزيع العناصر على الأطراف."
+            },
+            {
+              "label": "محاذاة عمودية بـ align-items: center",
+              "regex": "align-items\\s*:\\s*center",
+              "fail": "أضف align-items: center; لتوسيط العناصر عمودياً."
+            }
+          ],
+          "solution": ".bar {\n  display: flex;\n  justify-content: space-between;\n  align-items: center;\n  height: 52px;\n  padding: 0 12px;\n  background: #DFD5C0;\n  border-radius: 8px;\n}",
+          "why": "الله ينور! شريط الأدوات بقى متوزع ومتوسطّن بالظبط على المحورين."
+        }
+      ]
+    },
+    {
+      "id": "lvl-4",
+      "num": 4,
+      "title": "معادلة flex: grow shrink basis",
+      "en": "Flex Sizing & Shrink Control",
+      "docs": [
+        {
+          "tab": "ثلاثي التوزيع في Flex",
+          "heading": "إزاي المتصفح بيوزع المساحة الفاضية والضيقة؟",
+          "body": [
+            "على عناصر الأبناء جوا <bdi>Flexbox</bdi> بنكتب الاختصار <code>flex: grow shrink basis</code>. أولاً المتصفح بيحجز الحجم الابتدائي من <code>flex-basis</code>، وبعدين لو فيه مساحة فاضية بيوزعها حسب نسبة <code>flex-grow</code>.",
+            "ولو المساحة ضاقت والعناصر أكبر من الحاوية، المتصفح بيضغطهم حسب <code>flex-shrink</code> (الافتراضي 1). لو عندك أيقونة أو صورة بروفايل ومش عايزها تتفعص أبداً، ادّيها <code>flex-shrink: 0;</code>!"
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "ترابيزة و3 صحاب 🍽️",
+            "text": "flex-basis هو الكرسي الأساسي لكل واحد؛ flex-grow هو لو الترابيزة واسعة مين يمد رجله أكتر؛ و flex-shrink: 0 معناه «محدش يزقّني لو الترابيزة ضاقت!»"
+          },
+          "cards": [
+            {
+              "title": "flex-basis",
+              "code": "الحجم الابتدائي",
+              "desc": "العرض أو الطول اللي بيبدأ منه العنصر قبل توزيع الفائض."
+            },
+            {
+              "title": "flex-grow",
+              "code": "نسبة التمدّد (0 افتراضي)",
+              "desc": "لما يبقى فيه فراغ، عنصر بـ grow: 2 ياخد ضعف عنصر بـ grow: 1."
+            },
+            {
+              "title": "flex-shrink: 0",
+              "code": "ممنوع الانكماش",
+              "desc": "يحمي الأيقونات والصور والأزرار من إنها تتضغط في الشاشات الضيقة."
+            }
+          ],
+          "filename": "flex-math.css",
+          "code": ".avatar {\n  width: 44px;\n  height: 44px;\n  [[0|flex-shrink: 0;]] /* ممنوع تتفعص! */\n}\n.content {\n  [[1|flex: 1 1 0%;]] /* تاخد كل المساحة المتبقية */\n}",
+          "spots": [
+            {
+              "title": "flex-shrink: 0",
+              "say": "بيحافظ على مقاس الـ 44px دايرة كاملة مهما كان النص طويل جنبها."
+            },
+            {
+              "title": "flex: 1 1 0%",
+              "say": "اختصار flex: 1 — بيخلي المحتوى يتمدد وياخد باقي السطر بمرونة."
+            }
+          ],
+          "preview": "<div style='display:flex;align-items:center;gap:10px;background:#FFFDF7;border:1px solid #CCBEA2;padding:8px;border-radius:8px;font-size:12px'><div style='width:38px;height:38px;border-radius:50%;background:#15808D;color:#fff;display:flex;align-items:center;justify-content:center;flex-shrink:0;font-weight:700'>AK</div><div style='flex:1'><strong>أحمد كود</strong><div style='color:#5F5043;font-size:11px'>الصورة عمرها ما هتتفعص بفضل flex-shrink: 0</div></div></div>",
+          "previewUrl": "file:///flex-math.css"
+        },
+        {
+          "tab": "فخ الـ min-width: 0",
+          "heading": "ليه النص الطويل بيكسر الـ Flex Item؟",
+          "body": [
+            "عنصر الـ <bdi>Flex</bdi> الافتراضي بيكون عنده <code>min-width: auto</code>، يعني لو جواه نص أو كود طويل مش بيتكسر، العنصر بيرفض يصغر عن عرض النص ويطلع برا الشاشة!",
+            "الحل السحري اللي بيستخدمه المهندسين الكبار هو إضافة <code>min-width: 0;</code> على الـ <bdi>Flex Item</bdi> عشان يسمح بالانكماش أو التمرير الداخلي (<bdi>overflow: auto</bdi>)."
+          ],
+          "tip": "لو لقيت Flexbox أو CSS Grid عامل Overflow بسبب <pre> أو رابط طويل، حط min-width: 0 على الابن المباشر.",
+          "filename": "safe-flex.css",
+          "code": ".row { display: flex; gap: 12px; }\n.sidebar { [[0|flex: 0 0 180px;]] }\n.main-pane {\n  [[1|flex: 1;]]\n  [[2|min-width: 0;]] /* يمنع كسر العرض */\n}",
+          "spots": [
+            {
+              "title": "flex: 0 0 180px",
+              "say": "عرض ثابت 180px — لا يتمدد (grow: 0) ولا ينكمش (shrink: 0)."
+            },
+            {
+              "title": "flex: 1",
+              "say": "ياخد كل المساحة اللي فاضلة جنب الشريط الجانبي."
+            },
+            {
+              "title": "min-width: 0",
+              "say": "بيسمح للـ main-pane يصغر تحت عرض النص الطويل من غير ما يعمل Overflow."
+            }
+          ],
+          "preview": "<div style='display:flex;gap:8px;font-size:11.5px'><div style='flex:0 0 75px;background:#DFD5C0;padding:8px;border-radius:6px;font-weight:700'>Sidebar 75px</div><div style='flex:1;min-width:0;background:#FFFDF7;border:1px solid #15808D;padding:8px;border-radius:6px'>Main (flex: 1 + min-width: 0)</div></div>",
+          "previewUrl": "file:///safe-flex.css"
+        }
+      ],
+      "stages": [
+        {
+          "id": "s4-1",
+          "type": "buckets",
+          "layout": "columns",
+          "prompt": "صنّف كل خاصية Flexbox: هل بتتكتب على الحاوية الأب (Flex Container) ولا على العنصر الابن (Flex Item)؟",
+          "coach": "دي من أكتر الحاجات اللي بتلخبط المبرمجين — فرّق بين الأب والابن.",
+          "hint": "justify-content و align-items و flex-wrap للأب؛ أما flex-grow و flex-shrink و flex-basis للابن.",
+          "buckets": [
+            { "id": "parent", "label": "الحاوية الأب (Container)" },
+            { "id": "child", "label": "العنصر الابن (Item)" }
+          ],
+          "items": [
+            {
+              "t": "justify-content: space-between",
+              "b": "parent",
+              "why": "بتتكتب على الأب عشان توزع كل الأبناء على المحور الرئيسي."
+            },
+            {
+              "t": "flex-wrap: wrap",
+              "b": "parent",
+              "why": "الأب هو اللي بيقرر هل الأبناء ينزلوا سطر جديد ولا لأ."
+            },
+            {
+              "t": "flex-shrink: 0",
+              "b": "child",
+              "why": "بتتكتب على الابن اللي عايز تحميه من الانكماش."
+            },
+            {
+              "t": "flex-grow: 1",
+              "b": "child",
+              "why": "بتتكتب على الابن عشان تحدد نصيبه من المساحة الفاضية."
+            },
+            {
+              "t": "align-items: center",
+              "b": "parent",
+              "why": "بتتكتب على الأب لمحاذاة كل الأبناء على المحور المتعامد."
+            },
+            {
+              "t": "flex-basis: 200px",
+              "b": "child",
+              "why": "بتحدد الحجم الابتدائي للابن نفسه قبل التوزيع."
+            }
+          ]
+        },
+        {
+          "id": "s4-2",
+          "type": "bughunt",
+          "prompt": "اقنص الغلطتين في الكود ده: صورة البروفايل بتتفعص لما النص يطول، والشريط الجانبي بيكبر غصب عنه!",
+          "coach": "بص على flex-shrink في الصورة، وعلى flex-grow في الشريط الجانبي.",
+          "hint": "الصورة محتاجة flex-shrink: 0، والشريط الجانبي الثابت محتاج flex-grow: 0.",
+          "code": "[[ok|.profile-row { display: flex; gap: 12px; }]]\n.avatar {\n  [[ok|width: 48px; height: 48px;]]\n  [[0|flex-shrink: 1;]] /* الصورة بتتفعص! */\n}\n.fixed-side {\n  width: 200px;\n  [[1|flex-grow: 1;]] /* بيتمدد بدل ما يفضل 200px! */\n}",
+          "bugs": [
+            {
+              "why": "flex-shrink: 1 بيسمح للصورة تنكمش وتتبوّظ دايرتها — لازم تكون flex-shrink: 0."
+            },
+            {
+              "why": "flex-grow: 1 بيخلي الشريط الجانبي يتمدد وياخد الفائض؛ عشان يفضل ثابت لازم flex-grow: 0."
+            }
+          ]
+        },
+        {
+          "id": "s4-3",
+          "type": "slot",
+          "prompt": "كمّل كود كارت المستخدم بحيث الصورة تفضل ثابتة 40px ومبتتفعصش، والنص ياخد باقي السطر بأمان.",
+          "coach": "اختار التوكن الصح لكل فراغ.",
+          "hint": "الصورة flex-shrink: 0، والنص flex: 1 و min-width: 0.",
+          "code": ".user-avatar {\n  width: 40px;\n  [[0]]: 0;\n}\n.user-info {\n  [[1]]: 1;\n  [[2]]: 0;\n}",
+          "tokens": ["flex-shrink", "flex", "min-width", "flex-wrap", "margin"],
+          "answer": ["flex-shrink", "flex", "min-width"],
+          "why": "flex-shrink: 0 يحمي الصورة، و flex: 1 مع min-width: 0 يخلّي النص يملأ الباقي من غير overflow."
+        }
+      ]
+    },
+    {
+      "id": "lvl-5",
+      "num": 5,
+      "title": "شبكات CSS Grid الحديثة",
+      "en": "Modern Responsive CSS Grid",
+      "docs": [
+        {
+          "tab": "شبكة من غير Media Queries",
+          "heading": "سحر repeat(auto-fit, minmax(220px, 1fr))",
+          "body": [
+            "في <bdi>CSS Grid</bdi> بنشتغل في بُعدين (صفوف وأعمدة سوا). وأقوى سطر في الـ <bdi>CSS</bdi> الحديث هو <code>grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));</code>.",
+            "السطر ده بيقول للمتصفح: «اعمل أكبر عدد ممكن من الأعمدة بشرط كل عمود ميكونش أقل من <code>220px</code>، ولو فاض مساحة وزّعها بالتساوي (<code>1fr</code>)». النتيجة: شبكة متجاوبة بالكامل على الموبايل واللاب توب من غير سطر <bdi>@media</bdi> واحد!"
+          ],
+          "callout": {
+            "kind": "tip",
+            "title": "مسافات مرنة بـ clamp()",
+            "text": "لما تدمج الشبكة مع gap: clamp(16px, 2vw, 32px)، المسافات بين الكروت نفسها بتكبر وتصغر بنعومة مع عرض الشاشة."
+          },
+          "filename": "grid-fluid.css",
+          "code": ".grid-layout {\n  [[0|display: grid;]]\n  grid-template-columns:\n    [[1|repeat(auto-fit, minmax(220px, 1fr))]];\n  [[2|gap: clamp(12px, 2vw, 24px);]]\n}",
+          "spots": [
+            {
+              "title": "display: grid",
+              "say": "بيفعّل سياق الشبكة ثنائية الأبعاد (صفوف وأعمدة)."
+            },
+            {
+              "title": "repeat(auto-fit, minmax(220px, 1fr))",
+              "say": "بيحسب عدد الأعمدة أوتوماتيك ويلف الكروت لسطر جديد لما الشاشة تضيق."
+            },
+            {
+              "title": "gap: clamp(...)",
+              "say": "مسافة مرنة لا تقل عن 12px ولا تزيد عن 24px."
+            }
+          ],
+          "preview": "<div style='display:grid;grid-template-columns:repeat(auto-fit,minmax(95px,1fr));gap:8px;font-size:11.5px'><div style='background:#FFFDF7;border:1.5px solid #15808D;padding:8px;border-radius:6px;text-align:center'>كارت 1</div><div style='background:#FFFDF7;border:1.5px solid #15808D;padding:8px;border-radius:6px;text-align:center'>كارت 2</div><div style='background:#FFFDF7;border:1.5px solid #15808D;padding:8px;border-radius:6px;text-align:center'>كارت 3</div></div>",
+          "previewUrl": "file:///grid-fluid.css"
+        },
+        {
+          "tab": "auto-fit ضد auto-fill",
+          "heading": "إيه الفرق الدقيق بين auto-fit و auto-fill؟",
+          "body": [
+            "السؤال ده بيفرّق بين المبتدئ والمهندس الفاهم! لو عندك شاشة واسعة وفيها عنصرين بس (أقل من عرض السطر):",
+            "مع <code>auto-fill</code>، المتصفح بيحجز <strong>أعمدة فاضية</strong> على الجنب عشان يملأ عرض الحاوية، فالكارتين يفضلوا صغيرين. أما مع <code>auto-fit</code>، المتصفح <strong>بيدمج الأعمدة الفاضية</strong> ويمدّد الكارتين الموجودين فعلياً (بـ <code>1fr</code>) عشان يشغلوا عرض السطر كله!"
+          ],
+          "table": {
+            "headers": ["الخاصية", "سلوك الأعمدة الفاضية", "إمتى أستخدمها؟"],
+            "rows": [
+              ["<code>auto-fit</code>", "يدمجها ويمدّد العناصر الموجودة لملء السطر", "لما تحب الكروت تملأ العرض بالكامل"],
+              ["<code>auto-fill</code>", "يحافظ عليها فاضية ويحفظ مقاس الكارت", "لما تحب الكروت تحافظ على عرض ثابت متناسق"]
+            ]
+          },
+          "filename": "fit-vs-fill.css",
+          "code": "/* يمدّد الكارتين ليملؤوا السطر كله */\n.fit  { grid-template-columns:\n  [[0|repeat(auto-fit, minmax(120px, 1fr))]]; }\n\n/* يسيب مكان فاضي للأعمدة الباقية */\n.fill { grid-template-columns:\n  [[1|repeat(auto-fill, minmax(120px, 1fr))]]; }",
+          "spots": [
+            {
+              "title": "auto-fit",
+              "say": "الأعمدة الفاضية بتتلاشى، والعناصر الفعلية بتتمدد وتملأ العرض."
+            },
+            {
+              "title": "auto-fill",
+              "say": "المتصفح بيسيب مسارات فاضية عشان يحافظ على إيقاع الشبكة."
+            }
+          ],
+          "preview": "<div style='display:flex;flex-direction:column;gap:8px;font-size:11px'><div><strong>auto-fit (كارتين يتمددوا):</strong><div style='display:grid;grid-template-columns:repeat(auto-fit,minmax(80px,1fr));gap:6px;margin-top:3px'><div style='background:#15808D;color:#fff;padding:5px;border-radius:4px;text-align:center'>1</div><div style='background:#15808D;color:#fff;padding:5px;border-radius:4px;text-align:center'>2</div></div></div><div><strong>auto-fill (يسيب عمود فاضي):</strong><div style='display:grid;grid-template-columns:repeat(auto-fill,minmax(80px,1fr));gap:6px;margin-top:3px'><div style='background:#C47112;color:#fff;padding:5px;border-radius:4px;text-align:center'>1</div><div style='background:#C47112;color:#fff;padding:5px;border-radius:4px;text-align:center'>2</div></div></div></div>",
+          "previewUrl": "file:///fit-vs-fill.css"
+        }
+      ],
+      "stages": [
+        {
+          "id": "s5-1",
+          "type": "choice",
+          "prompt": "عندك حاوية عريضة فيها كارتين بس، واستخدمت repeat(auto-fit, minmax(120px, 1fr)). إيه اللي هيحصل للكارتين؟",
+          "coach": "فرّق بين auto-fit (يمدّد) و auto-fill (يسيب فراغ).",
+          "hint": "auto-fit بيدمج الأعمدة الفاضية ويخلي الكارتين يتمددوا.",
+          "options": [
+            {
+              "t": "المتصفح هيدمج الأعمدة الفاضية ويمدّد الكارتين عشان يملؤوا عرض السطر كله.",
+              "why": "عاش! دي بالظبط قوة auto-fit لما عدد العناصر يكون قليل."
+            },
+            {
+              "t": "المتصفح هيسيب أعمدة فاضية على الجنب والكارتين هيفضلوا 120px.",
+              "why": "ده سلوك auto-fill مش auto-fit."
+            },
+            {
+              "t": "الكارتين هينزلوا تحت بعض عمودياً.",
+              "why": "لأ، طالما السطر يسع أكتر من 120px×2 هيفضلوا جنب بعض."
+            },
+            {
+              "t": "هيحصل Overflow أفقي عشان مفيش Media Queries.",
+              "why": "بالعكس، minmax(120px, 1fr) بتمنع الـ Overflow وتضبط الأعمدة تلقائياً."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "s5-2",
+          "type": "match",
+          "prompt": "وصّل كل أداة في CSS Grid بوظيفتها المعمارية.",
+          "coach": "اربط كل مصطلح باللي بيعمله في الشبكة.",
+          "hint": "1fr حصة مرنة، minmax حد أدنى وأقصى، gap مسافات بينية، و auto-fit دمج الأعمدة الفاضية.",
+          "pairs": [
+            ["1fr", "وحدة مرنة لتوزيع المساحة المتبقية بالتساوي"],
+            ["minmax(220px, 1fr)", "حد أدنى 220px ويتمدد لملء المتاح"],
+            ["auto-fit", "يدمج الأعمدة الفاضية ويمدّد العناصر الموجودة"],
+            ["gap: clamp(12px, 2vw, 24px)", "مسافات بينية مرنة بدون Media Queries"]
+          ]
+        },
+        {
+          "id": "s5-3",
+          "type": "patch",
+          "lang": "css",
+          "prompt": "حوّل `.cards` لشبكة Grid متجاوبة بدون Media Queries باستخدام repeat(auto-fit, minmax(110px, 1fr)) و gap: 10px.",
+          "coach": "اكتب خصائص الـ Grid وشوف الكروت الـ 3 بتترصّ تلقائياً في المعاينة.",
+          "hint": "أضف display: grid; و grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); و gap: 10px;.",
+          "start": ".cards {\n  padding: 8px;\n}",
+          "previewHtml": "<div class='cards'><div style='background:#FFFDF7;border:2px solid #15808D;padding:10px;border-radius:6px;text-align:center'>كارت ١</div><div style='background:#FFFDF7;border:2px solid #15808D;padding:10px;border-radius:6px;text-align:center'>كارت ٢</div><div style='background:#FFFDF7;border:2px solid #15808D;padding:10px;border-radius:6px;text-align:center'>كارت ٣</div></div>",
+          "chips": ["display: grid;", "grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));", "gap: 10px;"],
+          "checks": [
+            {
+              "label": "تفعيل display: grid",
+              "regex": "display\\s*:\\s*grid",
+              "fail": "أضف display: grid; على .cards."
+            },
+            {
+              "label": "استخدام repeat(auto-fit, minmax(...))",
+              "regex": "grid-template-columns\\s*:\\s*repeat\\(\\s*auto-fit\\s*,\\s*minmax\\(",
+              "fail": "أضف grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));."
+            },
+            {
+              "label": "إضافة مسافة بينية بـ gap",
+              "regex": "gap\\s*:\\s*\\d+",
+              "fail": "أضف gap: 10px; عشان الكروت متبقاش لازقة في بعض."
+            }
+          ],
+          "solution": ".cards {\n  display: grid;\n  grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));\n  gap: 10px;\n  padding: 8px;\n}",
+          "why": "رائع! كده عملت شبكة متجاوبة بالكامل في 3 سطور CSS من غير أي Media Query."
+        }
+      ]
+    },
+    {
+      "id": "lvl-boss",
+      "num": 6,
+      "title": "امتحان الـ Boss: محرك التنسيق",
+      "en": "Final Boss: Box Model, Flex & Grid",
+      "boss": true,
+      "stages": [
+        {
+          "id": "boss-1",
+          "type": "choice",
+          "prompt": "في نمط box-sizing: border-box، كام هيكون العرض الكلي لعنصر عنده width: 300px و padding: 20px و border: 2px؟",
+          "coach": "سؤال Boss 1/4 — احسبها صح من غير ما تقع في فخ content-box.",
+          "hint": "في border-box، الـ padding والـ border جوا الـ width ولا برا؟",
+          "options": [
+            {
+              "t": "300px",
+              "why": "مظبوط 100%! في border-box الـ padding والـ border بيتضمنوا جوا العرض المحدد، فيفضل 300px بالظبط."
+            },
+            {
+              "t": "344px",
+              "why": "344px (300 + 40 + 4) دي نتيجة content-box مش border-box."
+            },
+            {
+              "t": "322px",
+              "why": "حتى في content-box بنجمع اليمين والشمال مش ناحية واحدة، وفي border-box بيفضل 300px."
+            },
+            {
+              "t": "256px",
+              "why": "256px ده عرض الـ Content الداخلي بس، إنما العرض الكلي للعنصر يفضل 300px."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "boss-2",
+          "type": "choice",
+          "prompt": "إمتى بتحصل ظاهرة تداخل الهوامش الرأسية (Margin Collapsing) بين عنصرين Block متجاورين؟",
+          "coach": "سؤال Boss 2/4 — ركّز في شروط الـ Normal Flow.",
+          "hint": "بتحصل لما ميكونش فيه padding أو border أو BFC فاصل بينهم.",
+          "options": [
+            {
+              "t": "لما يتجاور عنصران Block في التدفق الطبيعي وتتلامس هوامشهم الرأسية من غير padding أو border أو BFC فاصل.",
+              "why": "تمام التمام! وجود border أو padding أو BFC (زي flex/grid/flow-root) بيوقف التداخل."
+            },
+            {
+              "t": "أول ما نطبّق display: flex على الحاوية الأب.",
+              "why": "بالعكس! display: flex بيلغي ظاهرة Margin Collapsing تماماً."
+            },
+            {
+              "t": "بس لما نكتب هوامش سالبة (Negative Margins).",
+              "why": "لأ، بتحصل حتى مع الهوامش الموجبة العادية في التدفق الطبيعي."
+            },
+            {
+              "t": "بين عناصر inline-block المرصوصة أفقياً جنب بعض.",
+              "why": "الهوامش الأفقية وعناصر inline-block عمرها ما بيحصلها Margin Collapsing."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "boss-3",
+          "type": "choice",
+          "prompt": "إيه الدور الأساسي لخاصية flex-shrink: 0 على عنصر ابن جوا Flexbox؟",
+          "coach": "سؤال Boss 3/4 — افتكر مثال صورة البروفايل.",
+          "hint": "بتحمي العنصر من إيه لما الحاوية تضيق؟",
+          "options": [
+            {
+              "t": "بتمنع العنصر إنه ينكمش أو يصغر عن حجمه (flex-basis أو محتواه) لما مساحة الحاوية تضيق.",
+              "why": "برافو! flex-shrink: 0 بتحمي الأيقونات والصور والأزرار من الانكماش."
+            },
+            {
+              "t": "بتجبر العنصر ياخد كل المساحة الفاضية المتبقية.",
+              "why": "دي وظيفة flex-grow: 1 مش flex-shrink: 0."
+            },
+            {
+              "t": "بتحاذي العنصر لبداية المحور المتعامد.",
+              "why": "دي وظيفة align-self: flex-start مش flex-shrink."
+            },
+            {
+              "t": "بتخفي العنصر تلقائياً على شاشات الموبايل.",
+              "why": "لأ، ملهاش علاقة بالإخفاء؛ هي بتثبّت حجم العنصر ضد الضغط."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "boss-4",
+          "type": "choice",
+          "prompt": "أي خاصية في CSS Grid بتخلي الكروت تلف تلقائياً لسطور جديدة حسب عرض الشاشة من غير Media Queries؟",
+          "coach": "سؤال Boss 4/4 — السطر السحري اللي اتعلمناه!",
+          "hint": "بتجمع بين repeat و auto-fit و minmax.",
+          "options": [
+            {
+              "t": "grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));",
+              "why": "ألف مبروك يا هندسة! كده أتقنت الـ Box Model والـ Flexbox والـ Modern CSS Grid."
+            },
+            {
+              "t": "grid-auto-flow: wrap;",
+              "why": "مفيش قيمة اسمها wrap لـ grid-auto-flow في CSS."
+            },
+            {
+              "t": "display: grid-responsive;",
+              "why": "مفيش قيمة اسمها grid-responsive؛ القيمة القياسية هي display: grid."
+            },
+            {
+              "t": "grid-template-rows: auto-wrap;",
+              "why": "الأعمدة المرنة بتتعمل بـ grid-template-columns مع repeat و minmax."
+            }
+          ],
+          "answer": 0
+        }
+      ]
+    }
+  ],
+  "recall": [
+    {
+      "q": "إيه الفرق بين content-box و border-box؟",
+      "a": "في content-box الـ padding والـ border بيتضافوا فوق الـ width. في border-box بيتحسبوا جوا الـ width فيفضل العرض ثابت."
+    },
+    {
+      "q": "ليه width: 100vw بتعمل Scrollbar أفقي أحياناً وإيه البديل؟",
+      "a": "لإن 100vw مبتخصمش عرض الـ Scrollbar الرأسي (≈15px). البديل القياسي هو width: 100% مع max-width و margin-inline: auto."
+    },
+    {
+      "q": "إمتى يحصل Margin Collapsing وإزاي نمنعه؟",
+      "a": "بيحصل بين الهوامش الرأسية المتلامسة لعناصر Block في التدفق الطبيعي. بنمنعه بعمل BFC (زي display: flow-root أو flex/grid) أو بوجود padding/border."
+    },
+    {
+      "q": "يعني إيه BFC وإيه أنضف طريقة لإنشائه؟",
+      "a": "Block Formatting Context هو بيئة معزولة بتمنع تداخل الهوامش وتحتوي الـ Floats تلقائياً. أنضف طريقة هي display: flow-root."
+    },
+    {
+      "q": "إيه الفرق بين justify-content و align-items في Flexbox؟",
+      "a": "justify-content بتحاذي دايماً على الـ Main Axis (اتجاه flex-direction)، و align-items بتحاذي دايماً على الـ Cross Axis العمودي عليه."
+    },
+    {
+      "q": "إيه فايدة flex-shrink: 0 و min-width: 0 على Flex Items؟",
+      "a": "flex-shrink: 0 تمنع الأيقونات والصور من الانكماش؛ و min-width: 0 تسمح للعنصر يصغر لو جواه نص أو كود طويل من غير Overflow."
+    },
+    {
+      "q": "إيه الفرق بين auto-fit و auto-fill في CSS Grid؟",
+      "a": "auto-fit بيدمج الأعمدة الفاضية ويمدّد العناصر الموجودة لملء السطر؛ auto-fill بيحافظ على الأعمدة الفاضية فالعناصر تحفظ مقاسها."
+    }
+  ]
+}

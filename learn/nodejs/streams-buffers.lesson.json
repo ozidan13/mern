@@ -1,0 +1,741 @@
+{
+  "id": "nodejs-streams-buffers",
+  "title": "التدفقات والـ Buffers وإدارة الضغط العكسي (Backpressure)",
+  "subtitle": "المستوى 3 — إزاي تعالج ملفات 50GB باستهلاك 20MB رام بس؟ وسر stream.pipeline و Backpressure بالعامية المصرية",
+  "accent": "#15808D",
+  "theme": "js",
+  "lang": "js",
+  "summary": [
+    "استخدام fs.readFile مع الملفات الضخمة بيبلع الرام ويسبب Out of Memory Crash، بينما الـ Streams بتحافظ على استهلاك ذاكرة ثابت O(1) بحجم ~64KB.",
+    "كائن Buffer بيحجز ذاكرة ثنائية خام خارج V8 Heap؛ استخدم Buffer.alloc() الآمن وتجنب Buffer.allocUnsafe() عشان متسربش بيانات قديمة حساسة.",
+    "الضغط العكسي (Backpressure) بيوقف القراءة مؤقتاً لما write() ترجع false عند امتلاء الـ highWaterMark، ويكمل القراءة فور إطلاق حدث drain.",
+    "دالة pipeline من node:stream/promises أفضل من .pipe() القديمة لأنها بتعالج الأخطاء وتقفل كل التيارات تلقائياً وتمنع تسريب File Descriptors (EMFILE).",
+    "لبث الفيديوهات الضخمة في الإنتاج بنقرأ ترويسة Range ونستخدم fs.createReadStream(path, { start, end }) مع كود الحالة 206 Partial Content و pipeline."
+  ],
+  "levels": [
+    {
+      "id": "lvl-1",
+      "num": 1,
+      "title": "إزاي تعالج 50GB بـ 20MB رام بس؟",
+      "en": "Streams vs fs.readFile & O(1) Memory",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "تشبيه الصنبور وخزان الـ Buffer",
+          "heading": "ليه الـ Streams هي سر قوة Node.js مع الملفات الضخمة؟",
+          "body": [
+            "لو عندك سيرفر بيقدّم تحميل فيديوهات أو تصدير تقارير ضخمة واستخدمت <bdi>fs.readFile()</bdi>، السيرفر هيقرأ الملف كله في الرام قبل ما يبعت أول بايت. لو الملف <bdi>2GB</bdi> ودخل 10 مستخدمين سوا، السيرفر هيحتاج <bdi>20GB</bdi> رام وينهار فوراً بـ <bdi>Out of Memory Crash</bdi>!",
+            "مع الـ <bdi>Streams</bdi>، السيرفر بيقرأ حتت صغيرة (<bdi>Chunks</bdi>) بحجم افتراضي <bdi>64KB</bdi> ويبعتها للعميل فوراً ويفرغ الرام، فيفضل استهلاك الذاكرة ثابت <bdi>O(1)</bdi> مهما كان الملف 1MB أو 100GB."
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "تشبيه صنبور المياه وخزان الـ Buffer وصمام الأمان",
+            "text": "لو حاولت تنقل مياه نهر في جردل واحد عملاق (<bdi>fs.readFile</bdi>) هيتكسر ويغرق البيت (<bdi>OOM Crash</bdi>). بدل كده بتمد خرطوم (<bdi>Stream</bdi>) ينقل المياه شوية بشوية (<bdi>Chunks</bdi>) لخزان مؤقت (<bdi>Buffer</bdi>). أول ما الخزان يوصل لحد الأمان (<bdi>highWaterMark</bdi>) المحبس يقفل (<bdi>Backpressure</bdi>)، ولما يفضى يفتح تاني (<bdi>drain event</bdi>)!"
+          },
+          "table": {
+            "headers": ["المقارنة", "fs.readFile (تحميل كامل)", "Streams (تدفق Chunks)"],
+            "rows": [
+              ["استهلاك الرام لملف 10GB", "10GB رام (ينهار السيرفر!)", "ثابت <bdi>O(1)</bdi> حوالي <bdi>64KB–20MB</bdi>"],
+              ["زمن أول بايت للعميل", "يستنى قراءة الملف كله", "فوري مع أول <bdi>Chunk</bdi>"],
+              ["الضغط أو التشفير", "بعد تحميل الملف بالكامل", "أثناء التدفق (<bdi>On-the-fly</bdi>)"]
+            ]
+          },
+          "filename": "stream-copy.mjs",
+          "code": "import fs from 'node:fs';\n\nconst src = [[0|fs.createReadStream]]('./movie-10gb.mp4');\n\nsrc.on([[1|'data']], (chunk) => {\n  console.log('Received chunk:', chunk.length, 'bytes');\n});\n\nsrc.on([[2|'end']], () => console.log('Finished with O(1) RAM!'));",
+          "spots": [
+            {
+              "title": "تيار قراءة (Readable Stream)",
+              "say": "بيقرأ الملف على دفعات صغيرة (افتراضياً 64KB للـ fs) بدل تحميله كله في الرام."
+            },
+            {
+              "title": "حدث data",
+              "say": "بينطلق مع كل Chunk جديد جاهز، فبتقدر تعالجه أو تضغطه أو تبعته فوراً."
+            },
+            {
+              "title": "حدث end",
+              "say": "بينطلق لما كل أجزاء الملف تخلص بنجاح بدون استهلاك رام."
+            }
+          ],
+          "console": [
+            "Received chunk: 65536 bytes",
+            "Received chunk: 65536 bytes",
+            "Finished with O(1) RAM!"
+          ]
+        },
+        {
+          "tab": "أنواع الـ Streams الأربعة",
+          "heading": "خريطة التيارات الأربعة في Node.js",
+          "body": [
+            "في <bdi>Node.js</bdi> كل التيارات بتقع تحت 4 أنواع أساسية: <bdi>Readable</bdi> (مصدر بتقرأ منه زي ملف أو <bdi>HTTP req</bdi>)، <bdi>Writable</bdi> (وجهة بتكتب فيها زي ملف أو <bdi>HTTP res</bdi>)، <bdi>Duplex</bdi> (قراءة وكتابة سوا زي <bdi>TCP Socket</bdi>)، و <bdi>Transform</bdi> (بيعدّل البيانات وهي معدية زي <bdi>zlib.createGzip()</bdi>).",
+            "تقدر تربطهم ببعض في سلسلة واحدة سلسة: قراءة من القرص → ضغط بـ <bdi>Gzip</bdi> → كتابة للعميل أو لملف جديد."
+          ],
+          "cards": [
+            {
+              "title": "Readable & Writable",
+              "code": "fs / HTTP",
+              "desc": "<bdi>createReadStream</bdi> للقراءة، و <bdi>createWriteStream</bdi> أو <bdi>res</bdi> للكتابة."
+            },
+            {
+              "title": "Transform & Duplex",
+              "code": "zlib / net",
+              "desc": "<bdi>zlib.createGzip()</bdi> يضغط أثناء التدفق، و <bdi>TCP Socket</bdi> يقرأ ويكتب سوا."
+            }
+          ],
+          "filename": "stream-types.mjs",
+          "code": "import fs from 'node:fs';\nimport zlib from 'node:zlib';\n\nconst reader = fs.createReadStream('./raw.log');   // Readable\nconst zipper = zlib.createGzip();                  // Transform\nconst writer = fs.createWriteStream('./raw.gz');   // Writable",
+          "console": [
+            "Readable -> Transform (Gzip) -> Writable"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s1-s1",
+          "type": "choice",
+          "prompt": "لو عندك ملف بحجم 10GB واستخدمت Stream لنقله، كم تقريباً من الرام هيستهلكها السيرفر أثناء النقل؟",
+          "coach": "افتكر حجم الـ Buffer الافتراضي للـ Stream واستهلاك الذاكرة الثابت O(1)!",
+          "hint": "الـ Stream بيقرأ Chunk صغير (64KB) ويسلمه ويفرغ الرام فوراً.",
+          "options": [
+            {
+              "t": "حوالي 10GB رام كاملة عشان يخزن الملف قبل النقل",
+              "why": "ده اللي بيحصل مع fs.readFile مش مع الـ Streams!"
+            },
+            {
+              "t": "حوالي 64KB إلى 20MB فقط (استهلاك ثابت O(1))",
+              "why": "برافو عليك! الـ Stream بينقل أجزاء بحجم 64KB ويسلمها ويفرغ الذاكرة فوراً، فالرام بتفضل ثابتة."
+            },
+            {
+              "t": "حوالي 5GB رام (نص حجم الملف)",
+              "why": "لأ خالص، الـ Stream مش بيخزن نص الملف في الرام؛ بيخزن Chunk واحد بس في المرة."
+            }
+          ],
+          "answer": 1
+        },
+        {
+          "id": "s1-s2",
+          "type": "buckets",
+          "layout": "columns",
+          "prompt": "وزّع كل سيناريو على الأسلوب الأنسب: fs.readFile عادي ولا Stream؟",
+          "coach": "الملفات الصغيرة جداً وقت الـ startup عادي تتقرأ مرة واحدة، لكن الضخمة أو الترافيك العالي لازم Streams!",
+          "hint": "الفيديوهات والملفات الجيجابايت وتقارير Excel الضخمة كلها محتاجة Streams.",
+          "buckets": [
+            { "id": "read", "label": "fs.readFile (ملف صغير جداً)" },
+            { "id": "stream", "label": "Stream (ملفات ضخمة / بث)" }
+          ],
+          "items": [
+            {
+              "t": "قراءة ملف config.json حجمه 2KB وقت تشغيل السيرفر",
+              "b": "read",
+              "why": "ملف صغير جداً بيتقرأ مرة واحدة عند الـ startup فـ fs.readFile بسيطة وسريعة."
+            },
+            {
+              "t": "تحميل فيديو 4GB لـ 50 مستخدم في نفس الوقت",
+              "b": "stream",
+              "why": "بدون Stream السيرفر هيحتاج 200GB رام وينهار فوراً بـ Out of Memory!"
+            },
+            {
+              "t": "تصدير تقرير مبيعات CSV حجمه 1.5GB",
+              "b": "stream",
+              "why": "توليد وبعت التقرير كـ Stream بيحمي السيرفر ويخلي التحميل يبدأ عند العميل فوراً."
+            },
+            {
+              "t": "ضغط ملف Backup حجمه 20GB بـ Gzip",
+              "b": "stream",
+              "why": "zlib.createGzip() كـ Transform Stream بتضغط الـ 20GB بـ 64KB رام بس!"
+            }
+          ]
+        },
+        {
+          "id": "s1-s3",
+          "type": "match",
+          "prompt": "وصّل كل مصطلح أساسي في الـ Streams بمعناه الصحيح.",
+          "coach": "افتكر تشبيه الصنبور والخزان والمحبس عشان توصلهم صح.",
+          "hint": "highWaterMark هو الحد الأقصى لخزان الـ Buffer قبل التوقف المؤقت.",
+          "pairs": [
+            ["Chunk", "قطعة بيانات صغيرة بتتدفق عبر الـ Stream (افتراضياً 64KB للـ fs)"],
+            ["highWaterMark", "الحد الأقصى للبايتات في Buffer التيار قبل تفعيل التوقف المؤقت"],
+            ["Backpressure", "آلية إبطاء القراءة لما تيار الكتابة يكون أبطأ لحماية الرام"],
+            ["Transform Stream", "تيار بيعدل البيانات أثناء تدفقها مثل zlib.createGzip()"]
+          ]
+        }
+      ]
+    },
+    {
+      "id": "lvl-2",
+      "num": 2,
+      "title": "الذاكرة الثنائية الخام: كائنات Buffer وأمانها",
+      "en": "Binary Buffers & Buffer.allocUnsafe Danger",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "يعني إيه Buffer؟",
+          "heading": "تمثيل البيانات الثنائية خارج V8 Heap",
+          "body": [
+            "جافاسكربت في المتصفح كانت بتتعامل مع النصوص بس، لكن على السيرفر أنت بتتعامل مع صور وفيديوهات وملفات <bdi>PDF</bdi> وحزم <bdi>TCP</bdi> — يعني <strong>بايتات خام (<bdi>Raw Bytes</bdi>)</strong>.",
+            "كائن <bdi>Buffer</bdi> في <bdi>Node.js</bdi> بيحجز مصفوفة بايتات ثابتة الحجم مباشرة في ذاكرة <bdi>C++</bdi> خارج مساحة <bdi>V8 Garbage Collector</bdi>، وبيسهّل التحويل بين <bdi>UTF-8</bdi> و <bdi>Hex</bdi> و <bdi>Base64</bdi>."
+          ],
+          "filename": "buffer-demo.mjs",
+          "code": "const buf = [[0|Buffer.from('FullStack', 'utf-8')]];\n\nconsole.log('Bytes:', [[1|buf.length]]);\nconsole.log('Hex:', [[2|buf.toString('hex')]]);\nconsole.log('Base64:', buf.toString('base64'));\nconsole.log('Raw:', Array.from(buf));",
+          "spots": [
+            {
+              "title": "إنشاء Buffer من نص UTF-8",
+              "say": "بيحول النص لمصفوفة بايتات خام؛ لاحظ إن الحروف العربية أو الإيموجي بتاخد أكتر من بايت واحد."
+            },
+            {
+              "title": "طول البايتات الحقيقي",
+              "say": "buf.length بيديك عدد البايتات الفعلي في الذاكرة مش مجرد عدد الحروف."
+            },
+            {
+              "title": "التحويل لـ Hex أو Base64",
+              "say": "تقدر تعرض نفس البايتات الخام بصيغة Hex أو Base64 بسطر واحد."
+            }
+          ],
+          "console": [
+            "Bytes: 9",
+            "Hex: 46756c6c537461636b",
+            "Base64: RnVsbFN0YWNr",
+            "Raw: [70, 117, 108, 108, 83, 116, 97, 99, 107]"
+          ]
+        },
+        {
+          "tab": "خطر Buffer.allocUnsafe القاتل",
+          "heading": "ليه Buffer.allocUnsafe ممكن تسرب باسوردات؟",
+          "body": [
+            "لما تحب تحجز <bdi>Buffer</bdi> فاضي بحجم معين، فيه دالتين: <bdi>Buffer.alloc(size)</bdi> و <bdi>Buffer.allocUnsafe(size)</bdi>.",
+            "دالة <bdi>Buffer.allocUnsafe()</bdi> أسرع شوية لأنها بتحجز قطعة ذاكرة قديمة من غير ما تصفرها بالأصفار (<bdi>Zero-fill</bdi>). الكارثة إن القطعة دي ممكن يكون لسه فيها بقايا <strong>كلمات مرور أو <bdi>JWT Tokens</bdi> أو بيانات حساسة</strong> من طلبات عملاء تانيين وتتسرب للعميل الجديد!"
+          ],
+          "warning": "في الإنتاج استخدم دايماً <bdi>Buffer.alloc()</bdi> الآمنة اللي بتصفر الذاكرة بالأصفار، وماتستخدمش <bdi>Buffer.allocUnsafe()</bdi> إلا لو هتكتب فوق كل بايت فيها فوراً قبل ما حد يقرأها!",
+          "filename": "safe-alloc.mjs",
+          "code": "// ❌ Dangerous: may contain old passwords/tokens in RAM!\nconst risky = Buffer.allocUnsafe(16);\n\n// ✅ Safe: zero-filled bytes (00 00 00 ...)\nconst safe = Buffer.alloc(16);\nconsole.log(safe.toString('hex'));",
+          "console": [
+            "safe -> 00000000000000000000000000000000"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s2-s1",
+          "type": "explore",
+          "prompt": "افحص كود تحويل النص إلى Buffer وبايتات خام بالضغط على الأجزاء المتعلمة.",
+          "coach": "دوس على التلات علامات عشان تشوف الفرق بين Buffer.from و byteLength و Base64.",
+          "hint": "اضغط على الأجزاء المتعلمة في الكود.",
+          "code": "const msg = 'Node 24 🚀';\nconst buf = [[0|Buffer.from(msg, 'utf-8')]];\nconsole.log('Bytes:', [[1|buf.length]]);\nconsole.log('Base64:', [[2|buf.toString('base64')]]);",
+          "spots": [
+            {
+              "title": "تحويل النص لبايتات UTF-8",
+              "say": "بيحجز Buffer في ذاكرة C++ فيها البايتات الخام بتاعة النص والإيموجي."
+            },
+            {
+              "title": "عدد البايتات الفعلي",
+              "say": "لاحظ إن الإيموجي الواحد بياخد 4 بايتات في UTF-8 فـ buf.length بيكون أكبر من عدد الحروف الظاهرة!"
+            },
+            {
+              "title": "ترميز Base64",
+              "say": "بيحول البايتات الخام لنص Base64 آمن للنقل جوا JSON أو HTTP Headers."
+            }
+          ]
+        },
+        {
+          "id": "s2-s2",
+          "type": "bughunt",
+          "prompt": "في كود الـ API ده فيه ثغرة أمنية خطيرة ممكن تسرب بيانات حساسة من الرام للعملاء! اصطادها.",
+          "coach": "دور على دالة حجز الذاكرة اللي مش بتصفر البايتات القديمة.",
+          "hint": "بص على Buffer.allocUnsafe في الكود.",
+          "code": "[[ok|app.get('/token-frame', (req, res) => {]]\n  const frame = [[0|Buffer.allocUnsafe(64)]];\n  [[ok|frame.write('HDR', 0, 'utf-8');]]\n  [[ok|res.send(frame.toString('hex'));]]\n});",
+          "bugs": [
+            {
+              "why": "Buffer.allocUnsafe(64) بتحجز 64 بايت بدون تصفيرهم! أنت كتبت 3 بايتات بس ('HDR') وبعت الـ 61 بايت الباقيين من الرام القديمة واللي ممكن يكون فيها باسوردات عملاء تانيين. استخدم Buffer.alloc(64)!"
+            }
+          ]
+        },
+        {
+          "id": "s2-s3",
+          "type": "slot",
+          "prompt": "كمّل الكود عشان تحجز Buffer آمن مُصفّر بحجم 16 بايت، وتعمل Buffer من نص وتعرضه بصيغة hex.",
+          "coach": "اختار الدوال الآمنة والمشفّرة صح من البنك.",
+          "hint": "استخدم Buffer.alloc و Buffer.from و 'hex'.",
+          "code": "const zeroBuf = Buffer.[[0]](16);\nconst textBuf = Buffer.[[1]]('CodeHub', 'utf-8');\nconsole.log(textBuf.toString([[2]]));",
+          "tokens": ["alloc", "from", "'hex'", "allocUnsafe", "parse"],
+          "answer": ["alloc", "from", "'hex'"],
+          "why": "Buffer.alloc بتصفر الذاكرة بأمان، و Buffer.from بتحول النص لبايتات، و toString('hex') بتعرضها بالنظام السداسي عشري."
+        }
+      ]
+    },
+    {
+      "id": "lvl-3",
+      "num": 3,
+      "title": "الضغط العكسي (Backpressure) وحدث drain",
+      "en": "Backpressure Control & The drain Event",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "ليه الرام بتنفجر بدون Backpressure؟",
+          "heading": "موازنة السرعة بين القارئ السريع والكاتب البطيء",
+          "body": [
+            "تخيل إنك بتقرأ من <bdi>NVMe SSD</bdi> بسرعة <bdi>500MB/s</bdi> وبتبعت لعميل على شبكة موبايل بطيئة سرعتها <bdi>1MB/s</bdi>. لو فضلت تقرأ وترمي في تيار الكتابة من غير ما تفرمل، البيانات هتتراكم في الرام لحد ما السيرفر يموت!",
+            "الحل هو آلية <strong><bdi>Backpressure</bdi></strong>: كل تيار ليه خزان داخلي بحجم <bdi>highWaterMark</bdi> (افتراضياً <bdi>64KB</bdi> لملفات <bdi>fs</bdi> و <bdi>16KB</bdi> للـ <bdi>Sockets</bdi>). أول ما الخزان يتملي، دالة <bdi>writable.write(chunk)</bdi> بترجع <strong><bdi>false</bdi></strong> كإشارة حمراء."
+          ],
+          "callout": {
+            "kind": "tip",
+            "title": "إشارة المرور: false -> pause -> drain -> resume",
+            "text": "لما <bdi>write()</bdi> ترجع <bdi>false</bdi>: وقّف تيار القراءة بـ <bdi>readable.pause()</bdi>، واستنى حدث <bdi>writable.once('drain')</bdi> عشان تفتح الحنفية تاني بـ <bdi>readable.resume()</bdi>!"
+          },
+          "filename": "manual-backpressure.mjs",
+          "code": "readable.on('data', (chunk) => {\n  const canContinue = [[0|writable.write(chunk)]];\n  if (!canContinue) {\n    [[1|readable.pause()]];\n    writable.once([[2|'drain']], () => readable.resume());\n  }\n});",
+          "spots": [
+            {
+              "title": "فحص إشارة الضغط العكسي",
+              "say": "لو رجعت false معناه إن خزان الكتابة وصل لـ highWaterMark ومحتاجين نهدي السرعة فوراً."
+            },
+            {
+              "title": "إيقاف القراءة مؤقتاً",
+              "say": "readable.pause() بتقفل المحبس عشان متتراكمش chunks جديدة في الرام."
+            },
+            {
+              "title": "حدث drain (فتح المحبس)",
+              "say": "أول ما تيار الكتابة يفرغ خزانه، بيطلق حدث drain فننادي readable.resume() ونكمل."
+            }
+          ],
+          "console": [
+            "write() -> false (highWaterMark reached! Pausing reader...)",
+            "drain event fired -> Resuming reader safely!"
+          ]
+        },
+        {
+          "tab": "أحجام highWaterMark الافتراضية",
+          "heading": "إزاي نضبط highWaterMark حسب نوع التيار؟",
+          "body": [
+            "القيمة الافتراضية للـ <bdi>highWaterMark</bdi> في تيارات <bdi>Node.js</bdi> العادية (<bdi>Sockets</bdi> والتيارات المخصصة) هي <bdi>16KB</bdi>، أما في تيارات نظام الملفات (<bdi>fs.createReadStream</bdi>) فهي <bdi>64KB</bdi> عشان تقلل عدد نداءات القرص.",
+            "والخبر الحلو إن <bdi>stream.pipeline()</bdi> بتدير كل دورة الـ <bdi>Backpressure</bdi> دي تلقائياً ورا الكواليس من غير ما تكتب <bdi>pause</bdi> و <bdi>resume</bdi> بإيدك!"
+          ],
+          "table": {
+            "headers": ["نوع التيار", "highWaterMark الافتراضي", "السبب"],
+            "rows": [
+              ["<bdi>fs.createReadStream</bdi>", "<bdi>64KB</bdi>", "تقليل عدد عمليات القراءة من القرص الصلب"],
+              ["<bdi>HTTP / TCP Sockets</bdi>", "<bdi>16KB</bdi>", "توازن مثالي مع حزم الشبكة والذاكرة"]
+            ]
+          },
+          "filename": "custom-hwm.mjs",
+          "code": "import fs from 'node:fs';\n\nconst stream = fs.createReadStream('./big.bin', {\n  highWaterMark: 128 * 1024 // 128KB per chunk\n});",
+          "console": [
+            "Custom highWaterMark set to 131072 bytes (128KB)"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s3-s1",
+          "type": "order",
+          "prompt": "رتّب خطوات دورة التحكم في الضغط العكسي (Backpressure) من أول قراءة الـ Chunk لحد استئناف التدفق.",
+          "coach": "امشي مع المياه من القرص لحد الخزان والمحبس.",
+          "hint": "نقرأ Chunk -> نكتب وترجع false -> نعمل pause -> يشتغل drain ونعمل resume.",
+          "items": [
+            "قراءة Chunk بحجم 64KB من القرص عبر Readable Stream",
+            "استدعاء writable.write(chunk) ورجوع قيمة false عند امتلاء الخزان",
+            "إيقاف تيار القراءة مؤقتاً عبر readable.pause() لحماية الرام",
+            "إطلاق حدث drain عند تفريغ الخزان واستئناف القراءة بـ readable.resume()"
+          ],
+          "why": "ده بالظبط صمام الأمان اللي بيمنع انفجار الذاكرة لما يكون القارئ أسرع من الكاتب!"
+        },
+        {
+          "id": "s3-s2",
+          "type": "explore",
+          "prompt": "افحص كود معالجة الضغط العكسي (Backpressure) واضغط على الأجزاء المتعلمة.",
+          "coach": "شوف إزاي 5 سطور بس بيحموا السيرفر من الانهيار.",
+          "hint": "دوس على التلات علامات عشان تتقن دورة Backpressure.",
+          "code": "src.on('data', (chunk) => {\n  if (![[0|dest.write(chunk)]]) {\n    [[1|src.pause()]];\n    dest.once([[2|'drain']], () => src.resume());\n  }\n});",
+          "spots": [
+            {
+              "title": "إشارة الامتلاء (false)",
+              "say": "بمجرد ما خزان dest يوصل لـ highWaterMark، الدالة write بترجع false."
+            },
+            {
+              "title": "فرملة القراءة",
+              "say": "src.pause() بتوقف قراءة chunks جديدة فوراً عشان الرام متتمليش."
+            },
+            {
+              "title": "حدث drain",
+              "say": "أول ما dest يفضي اللي عنده، بيطلق drain عشان src.resume() ترجع تكمل الشغل."
+            }
+          ]
+        },
+        {
+          "id": "s3-s3",
+          "type": "choice",
+          "prompt": "لو سرعة القراءة أسرع من سرعة كتابة العميل، إيه اللي بترجعه دالة writable.write(chunk) لما الـ Buffer الداخلي يتملي عند highWaterMark؟",
+          "coach": "افتكر إشارة المرور الحمراء في الـ Backpressure.",
+          "hint": "قيمة Boolean بتقولك وقّف القراءة مؤقتاً.",
+          "options": [
+            {
+              "t": "بترجع القيمة false عشان توقف القراءة لحد ما ينطلق حدث drain",
+              "why": "مظبوط 100%! القيمة false معناها الخزان اتملى، وقّف القراءة واستنى drain."
+            },
+            {
+              "t": "بترمي Exception وتقفل السيرفر فوراً",
+              "why": "لأ، هي مش بترمي Error! هي بترجع false كإشارة مؤدبة عشان تفرمل القراءة."
+            },
+            {
+              "t": "بتمسح البيانات الزيادة وتكمل عادي",
+              "why": "لأ طبعاً، عمرها ما تمسح بياناتك! بتخزنها وترجع false عشان توقف إرسال المزيد."
+            }
+          ],
+          "answer": 0
+        }
+      ]
+    },
+    {
+      "id": "lvl-4",
+      "num": 4,
+      "title": "وداعاً .pipe() — أهلاً stream.pipeline()",
+      "en": "Safe Stream Composition with stream.pipeline()",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "تشريح نمط stream.pipeline",
+          "heading": "ربط وضغط الملفات بأمان باستخدام pipeline",
+          "body": [
+            "في <bdi>Node.js</bdi> الحديثة بنستورد <bdi>pipeline</bdi> من الحزمة <bdi>node:stream/promises</bdi> عشان نربط أي عدد من التيارات (<bdi>Readable -> Transform -> Writable</bdi>) بسطر <bdi>await</bdi> نضيف.",
+            "الميزة الجبارة إن <bdi>pipeline</bdi> بتدير الـ <bdi>Backpressure</bdi> تلقائياً، وبترجع <bdi>Promise</bdi>، والأهم إنها <strong>بتقفل وتدمر كل التيارات المربوطة</strong> لو حصل أي خطأ في النص!"
+          ],
+          "filename": "compress-file.mjs",
+          "code": "import { [[0|pipeline]] } from 'node:stream/promises';\nimport fs from 'node:fs';\nimport zlib from 'node:zlib';\n\nasync function compressFile(source, dest) {\n  await pipeline(\n    fs.createReadStream(source),\n    [[1|zlib.createGzip()]],\n    [[2|fs.createWriteStream(dest)]]\n  );\n}",
+          "spots": [
+            {
+              "title": "دالة pipeline الحديثة",
+              "say": "بترجع Promise وتغلق وتنظف كل التيارات تلقائياً عند أي خطأ أو انقطاع اتصال."
+            },
+            {
+              "title": "تيار التحويل Gzip",
+              "say": "بيضغط البيانات وهي معدية في السلك (On-the-fly) بدون ما يخزن الملف كله في الرام."
+            },
+            {
+              "title": "تيار الكتابة",
+              "say": "بيستلم الأجزاء المضغوطة ويكتبها على القرص مع إدارة Backpressure تلقائية."
+            }
+          ],
+          "console": [
+            "Compressed 5GB log to 420MB using ~64KB RAM!"
+          ]
+        },
+        {
+          "tab": "فخ .pipe() وتسريب File Descriptors",
+          "heading": "ليه src.pipe(res) القديمة كارثة في الإنتاج؟",
+          "body": [
+            "دالة <bdi>.pipe()</bdi> القديمة فيها عيب معماري خطير: <strong>لا تعيد توجيه أخطاء التدمير (<bdi>Destruction Errors</bdi>)</strong>. يعني لو العميل قفل المتصفح في نص التحميل وانقطع اتصال <bdi>res</bdi>، تيار القراءة <bdi>src</bdi> بيفضل مفتوح وشغال ويسرّب <bdi>File Descriptors</bdi>!",
+            "بعد شوية انقطاعات، السيرفر بيضرب بخطأ <strong><bdi>EMFILE: too many open files</bdi></strong> ويقع تماماً. عشان كده في الإنتاج بنستخدم <bdi>await pipeline(src, res)</bdi> دايماً."
+          ],
+          "warning": "أبداً متستخدمش <bdi>src.pipe(res)</bdi> في سيرفر الإنتاج بدون تنظيف — استخدم <bdi>await pipeline(src, res)</bdi> عشان تمنع تسريب الذاكرة وخطأ <bdi>EMFILE</bdi>!",
+          "filename": "pipe-vs-pipeline.mjs",
+          "code": "// ❌ Leak: if client disconnects, src stays open (EMFILE)!\nsrc.pipe(res);\n\n// ✅ Safe: destroys & closes all streams on any error\nawait pipeline(src, res);",
+          "console": [
+            "Client disconnected -> pipeline destroyed src automatically!"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s4-s1",
+          "type": "bughunt",
+          "prompt": "اصطاد الكارثتين في مسار التحميل ده: واحدة بتسرب File Descriptors لو العميل فصل، والتانية بتحمل الملف كله في الرام!",
+          "coach": "بص على .pipe() القديمة وعلى fs.readFile.",
+          "hint": "استبدل .pipe() بـ pipeline، واستبدل fs.readFile بـ Stream.",
+          "code": "[[ok|app.get('/dl', async (req, res) => {]]\n  const src = fs.createReadStream('./video.mp4');\n  [[0|src.pipe(res)]];\n});\napp.get('/backup', async (req, res) => {\n  const zip = [[1|await fs.promises.readFile('./db-5gb.sql')]];\n  [[ok|res.send(zip);]]\n});",
+          "bugs": [
+            {
+              "why": "src.pipe(res) القديمة مش بتغلق src لو اتصال العميل انقطع، فبتسرّب File Descriptors وتسبب EMFILE! استخدم await pipeline(src, res)."
+            },
+            {
+              "why": "قراءة ملف 5GB بـ readFile هيحمله كله في الرام ويضرب Out of Memory Crash! لازم createReadStream مع pipeline."
+            }
+          ]
+        },
+        {
+          "id": "s4-s2",
+          "type": "slot",
+          "prompt": "كمّل دالة compressFile لضغط ملف ضخم بأمان باستخدام pipeline و Gzip.",
+          "coach": "اختار الحزمة الرسمية للـ Promise pipeline وتيار الضغط.",
+          "hint": "بنستورد pipeline من 'node:stream/promises' ونمرر zlib.createGzip().",
+          "code": "import { [[0]] } from [[1]];\nimport fs from 'node:fs';\nimport zlib from 'node:zlib';\n\nasync function compressFile(src, dest) {\n  await pipeline(\n    fs.createReadStream(src),\n    [[2]],\n    fs.createWriteStream(dest)\n  );\n}",
+          "tokens": ["pipeline", "'node:stream/promises'", "zlib.createGzip()", "'node:fs'", "pipe"],
+          "answer": ["pipeline", "'node:stream/promises'", "zlib.createGzip()"],
+          "why": "كده ضغطنا الملف أثناء التدفق بذاكرة O(1) ومع تنظيف تلقائي كامل لو حصل أي خطأ."
+        },
+        {
+          "id": "s4-s3",
+          "type": "patch",
+          "lang": "js",
+          "prompt": "استبدل src.pipe(res) الخطيرة باستخدام await pipeline(src, res) المستوردة من 'node:stream/promises'.",
+          "coach": "أضف الاستيراد الصح واستبدل .pipe() بـ await pipeline.",
+          "hint": "استورد { pipeline } من 'node:stream/promises' واكتب await pipeline(src, res);.",
+          "start": "import fs from 'node:fs';\n// import pipeline here\n\napp.get('/file', async (req, res) => {\n  const src = fs.createReadStream('./report.pdf');\n  src.pipe(res);\n});",
+          "chips": ["import { pipeline } from 'node:stream/promises';", "await pipeline(src, res);"],
+          "checks": [
+            {
+              "label": "استيراد pipeline من node:stream/promises",
+              "regex": "node:stream/promises",
+              "fail": "استورد { pipeline } من الحزمة الرسمية 'node:stream/promises'."
+            },
+            {
+              "label": "إزالة .pipe() القديمة",
+              "notRegex": "\\.pipe\\s*\\(",
+              "fail": "شيل src.pipe(res) القديمة عشان متسربش File Descriptors."
+            },
+            {
+              "label": "استخدام await pipeline(src, res)",
+              "regex": "await\\s+pipeline\\s*\\(\\s*src\\s*,\\s*res\\s*\\)",
+              "fail": "استخدم await pipeline(src, res) لضمان غلق التيارات عند أي خطأ."
+            }
+          ],
+          "solution": "import fs from 'node:fs';\nimport { pipeline } from 'node:stream/promises';\n\napp.get('/file', async (req, res) => {\n  const src = fs.createReadStream('./report.pdf');\n  await pipeline(src, res);\n});",
+          "why": "ممتاز! لو العميل قفل الصفحة فجأة، pipeline هتقفل تيار القراءة تلقائياً وتحمي السيرفر من EMFILE."
+        }
+      ]
+    },
+    {
+      "id": "lvl-5",
+      "num": 5,
+      "title": "الإنتاج والمقابلات: بث الفيديو بـ HTTP 206",
+      "en": "Production Video Streaming with Range & 206 Partial Content",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "سؤال الإنترفيو: بث فيديو كبير",
+          "heading": "إزاي تبث فيديو 2GB في Express بدون استهلاك الرام؟",
+          "body": [
+            "سؤال مقابلات شهير جداً: إزاي تعمل <bdi>Streaming</bdi> لفيديو أو تسجيل صوتي كبير في <bdi>Express</bdi> بحيث المستخدم يقدر يقدم ويأخر في الفيديو لحظياً من غير ما يحمل الملف كله؟",
+            "المتصفح بيبعت ترويسة اسمها <bdi>Range: bytes=0-1048575</bdi> يطلب فيها جزء معين. السيرفر بيحسب <bdi>start</bdi> و <bdi>end</bdi>، ويفتح تيار قراءة للجزء ده بس عبر <bdi>fs.createReadStream(filePath, { start, end })</bdi>!"
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "صفحات كتاب بدل طباعة المكتبة كلها",
+            "text": "لما المستخدم ينط للدقيقة 40 في الفيلم، المتصفح بيطلب من السيرفر الصفحات من 400 لـ 410 بس (<bdi>Range</bdi>)، والسيرفر يرد بكود <bdi>206 Partial Content</bdi> ويبعتله الـ 10 صفحات دول فوراً!"
+          },
+          "filename": "video-stream.mjs",
+          "code": "import fs from 'node:fs';\nimport { pipeline } from 'node:stream/promises';\n\napp.get('/video', async (req, res) => {\n  const range = [[0|req.headers.range]] || 'bytes=0-';\n  const start = Number(range.replace(/\\D/g, ''));\n  const end = Math.min(start + 1_048_575, fileSize - 1);\n  res.writeHead([[1|206]], {\n    'Content-Range': `bytes ${start}-${end}/${fileSize}`,\n    'Accept-Ranges': 'bytes',\n    'Content-Type': 'video/mp4'\n  });\n  await pipeline([[2|fs.createReadStream(videoPath, { start, end })]], res);\n});",
+          "spots": [
+            {
+              "title": "ترويسة Range",
+              "say": "المتصفح بيبعتها تلقائياً عشان يحدد عايز يبدأ قراءة الفيديو من أنهي بايت."
+            },
+            {
+              "title": "كود الحالة 206 Partial Content",
+              "say": "بيقول للمتصفح: ده جزء من الفيديو مش الملف كله، وتقدر تطلب باقي الأجزاء أو تقدم وتأخر براحتك!"
+            },
+            {
+              "title": "قراءة نطاق محدد فقط",
+              "say": "خيارات { start, end } بتخلي Node.js تقرأ الميجابايت المطلوبة بس من القرص بدون تحميل باقي الفيديو."
+            }
+          ],
+          "console": [
+            "GET /video Range: bytes=0-1048575 -> 206 Partial Content (1MB streamed)"
+          ]
+        },
+        {
+          "tab": "الترويسات المطلوبة للبث السلس",
+          "heading": "ليه Content-Range و Accept-Ranges مهمين؟",
+          "body": [
+            "عشان شريط التقديم والتأخير (<bdi>Seek Bar</bdi>) في مشغل الفيديو يشتغل صح، السيرفر لازم يبعت 3 حاجات مع كود الحالة <bdi>206</bdi>: ترويسة <bdi>Content-Range</bdi> فيها البداية والنهاية والحجم الكلي، وترويسة <bdi>Accept-Ranges: bytes</bdi>، وطول الجزء <bdi>Content-Length</bdi>.",
+            "وبربط التيار بـ <bdi>res</bdi> عبر <bdi>pipeline</bdi>، لو المستخدم نط لدقيقة تانية وقفل الطلب القديم، <bdi>pipeline</bdi> بتقفل تيار القراءة القديم فوراً من غير أي تسريب!"
+          ],
+          "table": {
+            "headers": ["العنصر", "القيمة / المثال", "الوظيفة"],
+            "rows": [
+              ["<bdi>Range</bdi> (طلب)", "<bdi>bytes=0-1048575</bdi>", "المتصفح بيحدد البايتات المطلوبة"],
+              ["<bdi>Status Code</bdi>", "<bdi>206 Partial Content</bdi>", "تأكيد إن الرد جزء من الملف"],
+              ["<bdi>Content-Range</bdi>", "<bdi>bytes 0-1048575/50000000</bdi>", "إخبار المشغل بموقع الجزء من الحجم الكلي"]
+            ]
+          },
+          "filename": "range-headers.mjs",
+          "code": "const headers = {\n  'Content-Range': `bytes ${start}-${end}/${totalSize}`,\n  'Accept-Ranges': 'bytes',\n  'Content-Length': end - start + 1,\n  'Content-Type': 'video/mp4'\n};",
+          "console": [
+            "206 Partial Content | Content-Length: 1048576"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s5-s1",
+          "type": "match",
+          "prompt": "وصّل كل عنصر في بث الفيديو الإنتاجي بدوره الصحيح.",
+          "coach": "افتكر إزاي المتصفح والسيرفر بيتفاهموا عشان الفيديو يقدم ويأخر لحظياً.",
+          "hint": "206 معناه محتوى جزئي، و { start, end } بتحدد نطاق القراءة من القرص.",
+          "pairs": [
+            ["206 Partial Content", "كود حالة HTTP يخبر المتصفح أن الرد جزء من الملف"],
+            ["Range Header", "ترويسة يرسلها المتصفح لتحديد البايتات المطلوبة من الفيديو"],
+            ["Content-Range", "ترويسة الرد التي توضح بداية ونهاية الجزء والحجم الكلي"],
+            ["createReadStream(p, { start, end })", "قراءة نطاق محدد من البايتات فقط من القرص الصلب"]
+          ]
+        },
+        {
+          "id": "s5-s2",
+          "type": "patch",
+          "lang": "js",
+          "prompt": "كمّل مسار بث الفيديو: ابعت كود الحالة 206، افتح createReadStream بنطاق { start, end }، واربطه بـ res عبر await pipeline.",
+          "coach": "استخدم الشيبس السريعة أو اكتب الأجزاء الناقصة بنفسك.",
+          "hint": "حط 206 في writeHead، و { start, end } في createReadStream، و await pipeline(stream, res).",
+          "start": "res.writeHead(200, {\n  'Content-Range': `bytes ${start}-${end}/${size}`,\n  'Accept-Ranges': 'bytes'\n});\nconst stream = fs.createReadStream(videoPath);\n// pipe safely here",
+          "chips": ["res.writeHead(206, {", "{ start, end }", "await pipeline(stream, res);"],
+          "checks": [
+            {
+              "label": "إرسال كود الحالة 206 Partial Content",
+              "regex": "writeHead\\s*\\(\\s*206",
+              "fail": "لازم تبعت كود الحالة 206 (Partial Content) بدل 200."
+            },
+            {
+              "label": "تحديد نطاق { start, end } للقراءة",
+              "regex": "createReadStream\\s*\\([^)]*start[^)]*end",
+              "fail": "مرّر خيارات { start, end } لـ fs.createReadStream عشان تقرأ الجزء المطلوب بس."
+            },
+            {
+              "label": "ربط التيار عبر await pipeline(stream, res)",
+              "regex": "await\\s+pipeline\\s*\\(\\s*stream\\s*,\\s*res\\s*\\)",
+              "fail": "استخدم await pipeline(stream, res) عشان يتقفل التيار تلقائياً لو المستخدم قدم الفيديو."
+            }
+          ],
+          "solution": "res.writeHead(206, {\n  'Content-Range': `bytes ${start}-${end}/${size}`,\n  'Accept-Ranges': 'bytes'\n});\nconst stream = fs.createReadStream(videoPath, { start, end });\nawait pipeline(stream, res);",
+          "why": "عاش يا بطل! ده بالظبط الكود الإنتاجي اللي بيخلي بث الفيديوهات سريع وسلس بذاكرة O(1)."
+        },
+        {
+          "id": "s5-s3",
+          "type": "choice",
+          "prompt": "ليه بنبعت كود الحالة 206 Partial Content مع ترويسة Content-Range في مسار بث الفيديو؟",
+          "coach": "فكّر إيه اللي هيحصل لو المستخدم حاول يقدم الفيديو للدقيقة 30!",
+          "hint": "206 و Content-Range هما اللي بيخلوا المتصفح يفهم إن ده جزء من ملف كبير ويدعم التقديم والتأخير.",
+          "options": [
+            {
+              "t": "عشان المتصفح يشغّل الجزء المطلوب فوراً ويدعم التقديم والتأخير (Seeking) بدون تحميل الملف كاملاً",
+              "why": "صح 100%! المتصفح بيبعت Range لكل نقطة ينط ليها المستخدم والسيرفر يبعتله الميجابايت المطلوبة بس."
+            },
+            {
+              "t": "عشان كود 200 مش بيشتغل مع ملفات mp4 في Node.js",
+              "why": "200 شغال عادي لكن هيجبر المتصفح يحمل الفيديو من الأول ومش هيدعم التقديم الفوري بفعالية."
+            },
+            {
+              "t": "عشان يضغط الفيديو باستخدام Buffer.allocUnsafe",
+              "why": "ملهاش أي علاقة! 206 معناه Partial Content لبث أجزاء الملف عبر HTTP."
+            }
+          ],
+          "answer": 0
+        }
+      ]
+    },
+    {
+      "id": "lvl-6",
+      "num": 6,
+      "title": "امتحان الوحش: الـ Streams والـ Buffers",
+      "en": "Boss Fight: Streams, Buffers & Backpressure",
+      "boss": true,
+      "stages": [
+        {
+          "id": "boss-1",
+          "type": "choice",
+          "prompt": "ليه بنفضّل stream.pipeline() بشدة على readable.pipe(writable) في سيرفرات الإنتاج؟",
+          "coach": "ده سؤال الإتقان الأساسي — ركّز في معالجة الأخطاء وتنظيف الموارد!",
+          "hint": "pipeline بتقفل كل التيارات تلقائياً وترجع Promise وتمنع تسريب File Descriptors.",
+          "options": [
+            {
+              "t": "لأن pipeline بتعالج الأخطاء وتغلق وتدمر كل التيارات المربوطة تلقائياً وترجع Promise",
+              "why": "صح 100%! ده بيمنع تسريب الذاكرة ومقابض الملفات (EMFILE) لما يحصل أي خطأ أو انقطاع."
+            },
+            {
+              "t": "لأن .pipe() مش بتقدر تتعامل مع نصوص JSON",
+              "why": "لأ، .pipe() بتتعامل مع أي بيانات؛ مشكلتها الحقيقية هي عدم معالجة الأخطاء وتنظيف التيارات."
+            },
+            {
+              "t": "لأن pipeline بتشغّل Node.js على كارت الشاشة GPU",
+              "why": "لأ خالص! pipeline أداة لتأمين وتنظيف سلاسل الـ Streams في Node.js."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "boss-2",
+          "type": "choice",
+          "prompt": "إيه الخطر الأمني الحقيقي لاستخدام Buffer.allocUnsafe(size) بدون الكتابة فوق كامل مساحته؟",
+          "coach": "افتكر الفرق بين alloc و allocUnsafe في الذاكرة.",
+          "hint": "allocUnsafe مش بتصفر البايتات القديمة بالأصفار.",
+          "options": [
+            {
+              "t": "بيحجز ذاكرة قديمة بدون تصفيرها، فممكن يسرب كلمات مرور أو بيانات حساسة لعملاء آخرين",
+              "why": "مظبوط! عشان كده بنستخدم Buffer.alloc() الآمنة في الإنتاج."
+            },
+            {
+              "t": "بيستهلك ضعف مساحة الرام مقارنة بـ Buffer.alloc()",
+              "why": "لأ، المساحة واحدة؛ الفرق إن allocUnsafe مبتعملش zero-fill فبتسيب بقايا بيانات قديمة."
+            },
+            {
+              "t": "بيحذف الملفات من القرص الصلب تلقائياً",
+              "why": "لأ خالص، Buffer في الرام بس، والخطر هو تسريب بيانات قديمة من الرام."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "boss-3",
+          "type": "bughunt",
+          "prompt": "سيرفر تحميل الملفات بيضرب بخطأ EMFILE: too many open files كل ما العملاء يفصلوا النت. اصطاد السبب في الكود!",
+          "coach": "بص على طريقة ربط تيار القراءة بـ res.",
+          "hint": "استخدام .pipe() القديمة بيسيب تيار القراءة مفتوح لو res اتقطع.",
+          "code": "[[ok|app.get('/download', (req, res) => {]]\n  const fileStream = fs.createReadStream('./archive.zip');\n  [[0|fileStream.pipe(res)]];\n[[ok|});]]",
+          "bugs": [
+            {
+              "why": "fileStream.pipe(res) مش بتدمر fileStream لما العميل يفصل، فتتسرب File Descriptors ويضرب EMFILE! استخدم await pipeline(fileStream, res)."
+            }
+          ]
+        },
+        {
+          "id": "boss-4",
+          "type": "choice",
+          "prompt": "لما تيار الكتابة يكون بطيء ودالة write() ترجع false، إيه الحدث اللي بنستناه عشان نستأنف القراءة بأمان؟",
+          "coach": "افتكر صمام الأمان في تشبيه الخزان!",
+          "hint": "الحدث اللي معناه إن الخزان اتفرّغ ومستعد يستقبل تاني.",
+          "options": [
+            {
+              "t": "حدث drain",
+              "why": "عاش! حدث drain بيعلن إن الـ Buffer الداخلي اتفرّغ ونقدر ننادي readable.resume() بأمان."
+            },
+            {
+              "t": "حدث close",
+              "why": "حدث close معناه التيار اتقفل نهائياً، مش إنه جاهز يستقبل بيانات جديدة."
+            },
+            {
+              "t": "حدث error",
+              "why": "امتلاء الخزان مش Error؛ ده Backpressure طبيعي وبنستنى حدث drain."
+            }
+          ],
+          "answer": 0
+        }
+      ]
+    }
+  ],
+  "recall": [
+    {
+      "q": "ليه استخدام الـ Streams بيحمي السيرفر من Out of Memory Crash؟",
+      "a": "لأنها بتنقل الملف في أجزاء صغيرة (Chunks بحجم 64KB افتراضياً للـ fs) وتفرغ الرام فوراً، فاستهلاك الذاكرة يفضل ثابت O(1) مهما كبر الملف."
+    },
+    {
+      "q": "إيه هو كائن Buffer وفين بيتخزن؟",
+      "a": "مصفوفة بايتات ثنائية خام بتتحجز مباشرة في ذاكرة C++ خارج V8 Heap للتعامل مع الملفات الثنائية و UTF-8 و Hex و Base64."
+    },
+    {
+      "q": "ليه Buffer.allocUnsafe() خطيرة في الإنتاج؟",
+      "a": "لأنها بتحجز ذاكرة قديمة من غير تصفيرها بالأصفار، فممكن تسرب كلمات مرور أو بيانات حساسة لعملاء تانيين. الأفضل Buffer.alloc()."
+    },
+    {
+      "q": "إيه هو الضغط العكسي (Backpressure) وإزاي بيشتغل؟",
+      "a": "آلية موازنة السرعات: لما write() ترجع false عند امتلاء highWaterMark، بنوقف القراءة مؤقتاً (pause) لحد ما ينطلق حدث drain فنستأنف (resume)."
+    },
+    {
+      "q": "ما هو حجم الـ highWaterMark الافتراضي؟",
+      "a": "64KB لتيارات نظام الملفات (fs) و 16KB للتيارات العادية والـ Sockets."
+    },
+    {
+      "q": "ليه stream.pipeline() أفضل من .pipe() القديمة؟",
+      "a": "لأن pipeline بترجع Promise وتعالج الأخطاء وتغلق وتدمر كل التيارات المربوطة تلقائياً، فتمنع تسريب الذاكرة وخطأ EMFILE."
+    },
+    {
+      "q": "إزاي تعمل Streaming لفيديو كبير في Express مع دعم التقديم والتأخير؟",
+      "a": "تقرأ ترويسة Range، وتفتح fs.createReadStream(path, { start, end })، وترد بكود 206 Partial Content مع Content-Range وتربط التيار بـ res عبر pipeline."
+    }
+  ]
+}

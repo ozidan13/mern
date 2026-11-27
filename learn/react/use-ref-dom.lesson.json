@@ -1,0 +1,535 @@
+{
+  "id": "react-use-ref-dom",
+  "title": "خطاف useRef والمراجع المتغيرة والتحكم في الـ DOM",
+  "subtitle": "صندوق الذاكرة الصامت، التحكم المباشر في الـ DOM، وثورة ref as prop في React 19 بالعامية المصرية",
+  "accent": "#15808D",
+  "theme": "js",
+  "lang": "js",
+  "summary": [
+    "useRef بترجع كائن { current: initialValue } بيحافظ على قيمته بين الـ Renders، وتعديله صامت ومش بيعمل Re-render.",
+    "استخدم useRef لتخزين القيم غير البصرية زي معرّف setInterval أو اتصال WebSocket بدل useState عشان متهدرش دورات رسم.",
+    "اربط ref={elRef} بعنصر JSX للتحكم الإجرائي في الـ DOM: التركيز focus، التمرير scrollIntoView، القياس، وتشغيل الفيديو.",
+    "ممنوع قراءة أو تعديل ref.current أثناء مرحلة الـ Render؛ لمس الـ ref مسموح بس جوه Event Handlers أو useEffect.",
+    "في React 19 خاصية ref بقت prop عادي في المكونات الدالية بدون forwardRef، ومع useImperativeHandle تقدر تكبسِل الميثودز المسموحة للأب."
+  ],
+  "levels": [
+    {
+      "id": "lvl-1",
+      "num": 1,
+      "title": "صندوق الذاكرة الصامت",
+      "en": "Silent Mutable Container: useRef vs useState",
+      "docs": [
+        {
+          "tab": "useRef vs useState",
+          "heading": "إزاي تحفظ قيمة بين الـ Renders بدون Re-render؟",
+          "body": [
+            "لو عرّفت متغير عادي <bdi>let timer = null</bdi> جوه المكون، هيتمسح ويرجع <bdi>null</bdi> في كل <bdi>Re-render</bdi>. ولو استخدمت <bdi>useState</bdi>، كل تحديث هيعيد رسم الشاشة كلها حتى لو مفيش أي حاجة اتغيرت بصرياً!",
+            "هنا بييجي خطاف <bdi>useRef(initialValue)</bdi>: بيرجعلك كائن بسيط <bdi>{ current: initialValue }</bdi> مرجعه ثابت طول عمر المكون، ولما تعدّل <bdi>ref.current</bdi> التعديل بيكون <strong>صامت تماماً</strong> من غير ما يطلق أي <bdi>Re-render</bdi>."
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "جيبك السري في المكون 🧥",
+            "text": "<bdi>useState</bdi> زي سبورة الإعلانات: أول ما تكتب عليها، المكون كله بيصحى ويعيد الرسم. أما <bdi>useRef</bdi> فزي نوتة في جيبك: بتكتب فيها وتقرأ منها في صمت من غير ما تزعج حد!"
+          },
+          "table": {
+            "headers": ["المقارنة", "useState", "useRef", "متغير let عادي"],
+            "rows": [
+              ["يحافظ على القيمة بين الـ Renders؟", "آه", "آه", "لأ، بيتصفر كل Render"],
+              ["تعديله يعمل Re-render؟", "آه دايماً", "لأ أبداً", "لأ"],
+              ["طريقة التعديل", "دالة <bdi>setter</bdi> (غير متزامن)", "تعديل مباشر <bdi>ref.current = x</bdi>", "تعديل مباشر"]
+            ]
+          },
+          "filename": "ref-vs-state.jsx",
+          "code": "function Counter() {\n  const [count, setCount] = [[0|useState(0)]];\n  const clicksRef = [[1|useRef(0)]];\n\n  function handleSilentClick() {\n    [[2|clicksRef.current += 1;]]\n    console.log(\"Silent clicks:\", clicksRef.current);\n  }\n  return <button onClick={handleSilentClick}>{count}</button>;\n}",
+          "spots": [
+            { "title": "حالة بصرية (useState)", "say": "count ظاهر على الشاشة في الـ JSX، فلازم يعيش في useState." },
+            { "title": "حاوية صامتة (useRef)", "say": "clicksRef بتحتفظ بالقيمة بين الـ Renders بدون ما تظهر في الـ UI." },
+            { "title": "تعديل صامت فوري", "say": "تغيير .current بيحصل فوراً في الذاكرة ومش بيطلق Re-render." }
+          ]
+        },
+        {
+          "tab": "المؤقتات والقيم الخفية",
+          "heading": "إوعى تخزن معرّف setInterval في useState!",
+          "body": [
+            "غلطة منتشرة جداً إن المبرمج يخزن معرّف المؤقت <bdi>timerId</bdi> اللي بيرجع من <bdi>setInterval</bdi> جوه <bdi>useState</bdi>، مع إن المستخدم عمره ما هيشوف الرقم ده على الشاشة!",
+            "المكان الهندسي الصح لمعرّفات المؤقتات (<bdi>Timers</bdi>)، مراجع <bdi>WebSockets</bdi>، أو القيمة السابقة (<bdi>Previous Value</bdi>) هو <bdi>useRef</bdi>."
+          ],
+          "warning": "تخزين <bdi>timerId</bdi> في <bdi>useState</bdi> بيحرق دورة <bdi>Re-render</bdi> كاملة كل ما تشغّل أو توقّف المؤقت بدون أي تغيير بصري!",
+          "filename": "timer-ref.jsx",
+          "code": "function Stopwatch() {\n  const [sec, setSec] = useState(0);\n  const timerRef = [[0|useRef(null)]];\n\n  function start() {\n    if (timerRef.current) return;\n    [[1|timerRef.current = setInterval(() => setSec(s => s + 1), 1000);]]\n  }\n  function stop() {\n    [[2|clearInterval(timerRef.current);]]\n    timerRef.current = null;\n  }\n}",
+          "spots": [
+            { "title": "حفظ المعرّف في Ref", "say": "نبدأ بـ null ونخزن فيه رقم الـ interval لما المؤقت يشتغل." },
+            { "title": "تخزين صامت", "say": "حفظنا الـ ID في timerRef.current من غير ما نعمل Re-render فاضي." },
+            { "title": "إيقاف آمن", "say": "لما المستخدم يضغط إيقاف بنمسح نفس المعرّف المحفوظ ونرجعه null." }
+          ],
+          "console": [
+            "Timer started -> ID 9921 stored silently in timerRef.current",
+            "No extra re-render triggered for storing timer ID!"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "rf-1-explore",
+          "type": "explore",
+          "prompt": "اضغط على الأجزاء المتعلمة عشان تشوف الفرق بين حفظ البيانات الصامتة والبيانات البصرية.",
+          "coach": "افحص السطور التلاتة وشوف مين بيعمل Re-render ومين لأ.",
+          "hint": "اضغط على كل جزء تحته خط داخل الكود.",
+          "code": "function SearchBox() {\n  const [query, setQuery] = [[0|useState(\"\")]];\n  const debounceRef = [[1|useRef(null)]];\n\n  function onChange(val) {\n    setQuery(val);\n    clearTimeout(debounceRef.current);\n    [[2|debounceRef.current = setTimeout(() => search(val), 300);]]\n  }\n}",
+          "spots": [
+            { "title": "قيمة بصرية", "say": "query لازم تكون useState عشان حقل الإدخال يتحدث قدام المستخدم." },
+            { "title": "حاوية المؤقت", "say": "debounceRef بتحتفظ بمعرف آخر timeout بين ضغطات الكيبورد." },
+            { "title": "تحديث صامت", "say": "تحديث debounceRef.current مش بيضيف أي Re-render إضافي." }
+          ]
+        },
+        {
+          "id": "rf-1-buckets",
+          "type": "buckets",
+          "layout": "columns",
+          "prompt": "صنّف كل قيمة: مكانها الصح في useState ولا في useRef؟",
+          "coach": "اسأل نفسك سؤال واحد: هل تغيير القيمة دي محتاج يغيّر شكل الشاشة؟",
+          "hint": "لو بتأثر على الـ JSX تبقى useState، لو قيمة خفية أو مرجع DOM تبقى useRef.",
+          "buckets": [
+            { "id": "state", "label": "useState" },
+            { "id": "ref", "label": "useRef" }
+          ],
+          "items": [
+            { "t": "معرّف مؤقت setInterval عشان نوقفه بعدين", "b": "ref", "why": "قيمة غير بصرية؛ حفظها في useRef بيمنع Re-renders مالهاش لازمة." },
+            { "t": "نص رسالة الخطأ اللي بتظهر للمستخدم تحت الفورم", "b": "state", "why": "رسالة بصرية لازم تخلي الشاشة تعيد الرسم عشان تظهر للمستخدم." },
+            { "t": "مرجع عنصر <input> عشان نعمل عليه focus()", "b": "ref", "why": "مراجع عناصر الـ DOM الحقيقية مكانها دايماً useRef." },
+            { "t": "عدد المنتجات المعروضة في شارة السلة", "b": "state", "why": "رقم معروض في الـ JSX ولازم يتحدث على الشاشة فور تغييره." },
+            { "t": "كائن اتصال WebSocket المفتوح في الخلفية", "b": "ref", "why": "مرجع إجرائي في الذاكرة مش بيتعرض كـ UI." }
+          ]
+        },
+        {
+          "id": "rf-1-choice",
+          "type": "choice",
+          "prompt": "إيه اللي بيحصل على الشاشة لو عملت countRef.current += 1 وعرضت {countRef.current} جوه الـ JSX؟",
+          "coach": "افتكر الفرق السلوكي الجوهري بين useRef و useState.",
+          "hint": "هل تعديل ref.current بيصحّي React عشان تعيد الرسم؟",
+          "options": [
+            { "t": "القيمة بتزيد في الذاكرة بس الشاشة مش هتتحدث لأن تعديل الـ ref مش بيعمل Re-render", "why": "بالظبط! أي قيمة معروضة للمستخدم في الـ JSX لازم تكون في useState مش useRef." },
+            { "t": "الشاشة هتتحدث فوراً زي useState بالظبط وأسرع", "why": "غلط، React مش بتراقب تعديلات ref.current ومش بتعيد الرسم." },
+            { "t": "React هترمي SyntaxError وتوقف المتصفح", "why": "مش هترمي SyntaxError، بس الواجهة هتفضل قديمة ومش متزامنة مع القيمة." },
+            { "t": "القيمة هترجع صفر تلقائياً", "why": "القيمة هتفضل محفوظة في الذاكرة، لكن الشاشة بس اللي مش هتتحدث." }
+          ],
+          "answer": 0
+        }
+      ]
+    },
+    {
+      "id": "lvl-2",
+      "num": 2,
+      "title": "التحكم المباشر في الـ DOM",
+      "en": "Direct DOM Manipulation Escape Hatch",
+      "docs": [
+        {
+          "tab": "ربط ref بعنصر JSX",
+          "heading": "الـ Escape Hatch للوصول لعقدة الـ DOM الحقيقية",
+          "body": [
+            "القاعدة الذهبية في ريآكت: «سيب ريآكت تدير الـ <bdi>DOM</bdi>». لكن فيه مهام إجرائية (<bdi>Imperative</bdi>) مستحيل تتعمل بالـ <bdi>Props</bdi> بس: زي عمل <bdi>focus()</bdi> على <bdi>input</bdi>، أو <bdi>scrollIntoView()</bdi>، أو قياس أبعاد عنصر بـ <bdi>getBoundingClientRect()</bdi>.",
+            "بتنشئ <bdi>const inputRef = useRef(null)</bdi> وتمررها <bdi>&lt;input ref={inputRef} /&gt;</bdi>. قبل الـ <bdi>Mount</bdi> بتكون <bdi>null</bdi>، وبمجرد اكتمال مرحلة الـ <bdi>Commit</bdi> ريآكت بتحط عقدة الـ <bdi>DOM</bdi> الحقيقية جوه <bdi>inputRef.current</bdi>!"
+          ],
+          "filename": "dom-focus.jsx",
+          "code": "function SearchFocus() {\n  const inputRef = [[0|useRef(null)]];\n\n  function handleFocus() {\n    [[1|inputRef.current?.focus();]]\n  }\n  return (\n    <>\n      <input [[2|ref={inputRef}]] placeholder=\"ابحث هنا\" />\n      <button onClick={handleFocus}>ركّز على البحث</button>\n    </>\n  );\n}",
+          "spots": [
+            { "title": "قيمة ابتدائية null", "say": "قبل ما العنصر يتركب في الـ DOM، inputRef.current بتكون null." },
+            { "title": "أمر DOM إجرائي", "say": "بعد التركيب inputRef.current هو عنصر الـ HTMLInputElement الحقيقي." },
+            { "title": "ربط المرجع بالوسم", "say": "React بتملأ inputRef.current تلقائياً في الـ Commit، وترجعه null وقت الـ Unmount." }
+          ]
+        },
+        {
+          "tab": "أشهر 4 مهام DOM",
+          "heading": "إمتى مسموح نستخدم DOM Refs؟",
+          "body": [
+            "استخدم <bdi>DOM Refs</bdi> فقط للمهام غير التدميرية (اللي مش بتغير هيكل الـ <bdi>DOM</bdi> اللي ريآكت بتديره زي <bdi>removeChild</bdi> أو <bdi>innerHTML</bdi>)."
+          ],
+          "cards": [
+            { "title": "Focus & Selection", "code": "inputRef.current.focus()", "desc": "نقل المؤشر لحقل الإدخال تلقائياً عند فتح مودال أو فورم." },
+            { "title": "Scrolling", "code": "elRef.current.scrollIntoView()", "desc": "التمرير السلس لآخر رسالة في شات أو قسم معين." },
+            { "title": "Measurements", "code": "boxRef.current.getBoundingClientRect()", "desc": "قياس العرض والارتفاع ومكان العنصر بالبيكسل لـ Tooltip." },
+            { "title": "Media Playback", "code": "videoRef.current.play()", "desc": "تشغيل وإيقاف عناصر <bdi>&lt;video&gt;</bdi> و <bdi>&lt;audio&gt;</bdi>." }
+          ],
+          "warning": "إوعى تستخدم <bdi>ref.current.innerHTML</bdi> أو تمسح عناصر بيدك من <bdi>DOM</bdi> ريآكت بتديره؛ ده بيكسر التزامن بين <bdi>Virtual DOM</bdi> والـ <bdi>Real DOM</bdi>!",
+          "filename": "measure-box.jsx",
+          "code": "function MeasureCard() {\n  const cardRef = useRef(null);\n  function showWidth() {\n    const rect = [[0|cardRef.current.getBoundingClientRect()]];\n    console.log(\"Card width:\", rect.width);\n  }\n  return <div ref={cardRef} onClick={showWidth}>اضغط للقياس</div>;\n}",
+          "spots": [
+            { "title": "قياس حقيقي من المتصفح", "say": "getBoundingClientRect بترجع أبعاد العنصر الحقيقية بالبيكسل على الشاشة." }
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "rf-2-slot",
+          "type": "slot",
+          "prompt": "كمّل كود التركيز التلقائي على حقل الإيميل لما المستخدم يضغط الزرار.",
+          "coach": "أنشئ الـ ref بـ null، اربطه بالـ input، واستدعي focus() على .current.",
+          "hint": "useRef(null) -> emailRef.current.focus() -> ref={emailRef}.",
+          "code": "function LoginBox() {\n  const emailRef = [[0]](null);\n  const focusInput = () => {\n    emailRef.[[1]].focus();\n  };\n  return <input [[2]]={emailRef} />;\n}",
+          "tokens": ["useRef", "current", "ref", "useState", "value"],
+          "answer": ["useRef", "current", "ref"],
+          "why": "بننشئ المرجع بـ useRef(null)، نربطه بخاصية ref على الوسم، ونتحكم في العنصر عبر emailRef.current."
+        },
+        {
+          "id": "rf-2-order",
+          "type": "order",
+          "prompt": "رتّب دورة حياة قيمة inputRef.current من بداية الـ Render لحد إزالة المكون (Unmount).",
+          "coach": "تتبّع قيمة .current في كل مرحلة من حياة المكون.",
+          "hint": "أثناء الـ Render تكون null -> بعد Commit تبقى DOM node -> وقت Unmount ترجع null.",
+          "items": [
+            "أثناء أول Render، تكون قيمة inputRef.current هي القيمة الابتدائية null",
+            "React تنفذ مرحلة الـ Commit وترسم عنصر <input> في الـ DOM الحقيقي",
+            "React تضع عقدة الـ DOM الحقيقية داخل inputRef.current تلقائياً",
+            "عند إزالة المكون (Unmount)، ترجع React قيمة inputRef.current إلى null"
+          ],
+          "why": "عشان كده قراءة DOM ref أثناء الـ Render هتديك null، ودايماً بنقرأه بعد الـ Commit في Event Handler أو useEffect."
+        },
+        {
+          "id": "rf-2-patch",
+          "type": "patch",
+          "lang": "js",
+          "prompt": "كمّل الدالة handleScroll عشان تمرّر الصفحة بسلاسة لقسم التعليقات باستخدام commentsRef.",
+          "coach": "اربط commentsRef بالـ section ونادي scrollIntoView() على commentsRef.current.",
+          "hint": "أضف ref={commentsRef} على <section> واستدعي commentsRef.current.scrollIntoView().",
+          "start": "function Article() {\n  const commentsRef = useRef(null);\n  function handleScroll() {\n    // مرّر الشاشة لقسم التعليقات هنا\n  }\n  return (\n    <>\n      <button onClick={handleScroll}>للتعليقات</button>\n      <section>التعليقات</section>\n    </>\n  );\n}",
+          "chips": [
+            "commentsRef.current?.scrollIntoView();",
+            "ref={commentsRef}"
+          ],
+          "checks": [
+            { "label": "استدعاء scrollIntoView على .current", "regex": "commentsRef\\.current\\??\\.scrollIntoView\\s*\\(", "fail": "استدعي commentsRef.current.scrollIntoView() جوه handleScroll." },
+            { "label": "ربط ref بالـ section", "regex": "<section\\s+ref=\\{\\s*commentsRef\\s*\\}>", "fail": "لازم تربط المرجع بالوسم: <section ref={commentsRef}>." }
+          ],
+          "solution": "function Article() {\n  const commentsRef = useRef(null);\n  function handleScroll() {\n    commentsRef.current?.scrollIntoView();\n  }\n  return (\n    <>\n      <button onClick={handleScroll}>للتعليقات</button>\n      <section ref={commentsRef}>التعليقات</section>\n    </>\n  );\n}",
+          "why": "كده ربطنا المرجع بالـ DOM الفعلي ونفذنا التمرير الإجرائي بأمان جوه الـ Event Handler."
+        }
+      ]
+    },
+    {
+      "id": "lvl-3",
+      "num": 3,
+      "title": "قواعد النقاء وتوقيت لمس الـ Ref",
+      "en": "Ref Purity Rules & Safe Timing",
+      "docs": [
+        {
+          "tab": "ممنوع أثناء الـ Render",
+          "heading": "ليه ممنوع قراءة أو تعديل ref.current في جسم المكون؟",
+          "body": [
+            "أهم قاعدة هندسية في <bdi>useRef</bdi>: <strong>إوعى تقرأ أو تعدّل <bdi>ref.current</bdi> مباشرة أثناء مرحلة الـ <bdi>Render</bdi></strong> (يعني في جسم الدالة قبل الـ <bdi>return</bdi> أو جوه الـ <bdi>JSX</bdi>).",
+            "ليه؟ لأن ريآكت بتفترض إن مكوناتك نقية (<bdi>Pure</bdi>)، وفي <bdi>Strict Mode</bdi> و <bdi>Concurrent Mode</bdi> ريآكت ممكن تلغي وتعيد تشغيل الـ <bdi>Render</bdi> كذا مرة! فلو عدّلت <bdi>ref.current</bdi> أثناء الـ <bdi>Render</bdi> هتطلع أرقام متضاربة وباجز غريبة."
+          ],
+          "warning": "تعديل <bdi>renderCount.current += 1</bdi> مباشرة في جسم المكون بيكسر نقاء المكون (<bdi>Component Purity</bdi>) وبيتضاعف في <bdi>Strict Mode</bdi>!",
+          "filename": "impure-ref.jsx",
+          "code": "function BadComponent() {\n  const countRef = useRef(0);\n  // ❌ غلط كارثي: تعديل وقراءة ref أثناء الـ Render!\n  [[0|countRef.current = countRef.current + 1;]]\n  return <p>Rendered [[1|{countRef.current}]] times</p>;\n}",
+          "spots": [
+            { "title": "تعديل أثناء الـ Render", "say": "جسم المكون ممكن يتنفذ مرتين في Concurrent Mode، فالقيمة هتخرف." },
+            { "title": "قراءة في الـ JSX", "say": "الـ JSX مش هيتحدث لو ref اتغير، وقراءته هنا بتخلي الناتج غير متوقع." }
+          ]
+        },
+        {
+          "tab": "الأماكن الآمنة فقط",
+          "heading": "Event Handlers و useEffect فقط!",
+          "body": [
+            "اقرأ وعدّل <bdi>ref.current</bdi> في مكانين اتنين بس: جوه <strong>معالجات الأحداث (<bdi>Event Handlers</bdi>)</strong> زي <bdi>onClick</bdi>، أو جوه <strong><bdi>useEffect</bdi></strong> بعد ما مرحلة الـ <bdi>Commit</bdi> تخلص.",
+            "كمان في <bdi>useEffect</bdi> تقدر تقيس أبعاد <bdi>DOM</bdi> أو تعمل <bdi>auto-focus</bdi> وقت فتح المكون، وتنضف المؤقتات في دالة الـ <bdi>cleanup</bdi>."
+          ],
+          "callout": {
+            "kind": "tip",
+            "title": "القاعدة الذهبية للتوقيت ⏱️",
+            "text": "أثناء الـ <bdi>Render</bdi>: احسب <bdi>JSX</bdi> بس بدون لمس <bdi>ref.current</bdi>. بعد الـ <bdi>Commit</bdi> (في <bdi>useEffect</bdi> أو <bdi>onClick</bdi>): المس <bdi>ref.current</bdi> براحتك!"
+          },
+          "filename": "safe-ref.jsx",
+          "code": "function AutoFocusModal() {\n  const inputRef = useRef(null);\n\n  [[0|useEffect(() => {]]\n    [[1|inputRef.current?.focus();]]\n  }, []);\n\n  return <input ref={inputRef} />;\n}",
+          "spots": [
+            { "title": "توقيت آمن بعد الـ Commit", "say": "useEffect بيشتغل بعد ما الـ DOM يترسم فعلياً و inputRef.current يتملي." },
+            { "title": "تنفيذ إجرائي آمن", "say": "التركيز بيحصل بنظافة بدون كسر نقاء مرحلة الـ Render." }
+          ],
+          "console": [
+            "Commit finished -> inputRef.current is <input>",
+            "useEffect ran -> input focused cleanly!"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "rf-3-bughunt",
+          "type": "bughunt",
+          "prompt": "في الكود ده فيه خطأين في استخدام useRef و useState. اصطاد الغلطتين!",
+          "coach": "دور على لمس ref.current أثناء الـ Render، وتخزين مؤقت في المكان الغلط.",
+          "hint": "بص على السطر اللي بيخزن timerId والسطر اللي بيزود visitsRef في جسم المكون.",
+          "code": "function Tracker() {\n  const [timerId, setTimerId] = [[0|useState(null)]];\n  const visitsRef = [[ok|useRef(0)]];\n  [[1|visitsRef.current += 1;]]\n\n  [[ok|useEffect(() => {]]\n    return () => clearInterval(timerId);\n  }, [timerId]);\n\n  return <div>Tracker</div>;\n}",
+          "bugs": [
+            { "why": "تخزين timerId غير البصري في useState بيعمل Re-render مالوش لازمة! مكانه الصح useRef." },
+            { "why": "تعديل visitsRef.current مباشرة في جسم المكون أثناء الـ Render بيكسر نقاء المكون! انقله جوه useEffect." }
+          ]
+        },
+        {
+          "id": "rf-3-choice",
+          "type": "choice",
+          "prompt": "إيه اللي بيحصل لو عدّلت ref.current مباشرة أثناء مرحلة الـ Render في React 19؟",
+          "coach": "افتكر طبيعة Concurrent Mode و Strict Mode في React.",
+          "hint": "هل React بتضمن إن جسم المكون يتنفذ مرة واحدة بس؟",
+          "options": [
+            { "t": "بيكسر نقاء المكون وممكن يطلع قيم متضاربة لأن React ممكن تلغي وتعيد الـ Render كذا مرة", "why": "صح 100%! في Concurrent و Strict Mode مرحلة الـ Render ممكن تتكرر قبل الـ Commit." },
+            { "t": "بيسرّع الأداء ويمنع الـ Re-render تماماً", "why": "غلط، ده مش تحسين أداء؛ ده Bug خطير بيكسر توقعات React." },
+            { "t": "بيحول الـ Ref تلقائياً لـ useState", "why": "لأ، الـ Ref بيفضل Ref لكنه بيسبب سلوك غير متوقع." },
+            { "t": "عادي جداً وموصى بيه في وثائق React", "why": "العكس تماماً! وثائق React بتحذر صراحة من قراءة أو تعديل ref.current أثناء الـ Render." }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "rf-3-match",
+          "type": "match",
+          "prompt": "وصّل كل توقيت في دورة حياة المكون بحكم لمس ref.current فيه.",
+          "coach": "فرّق بين مرحلة الـ Render ومرحلة ما بعد الـ Commit.",
+          "hint": "Event handlers و useEffect آمنين؛ جسم المكون والـ JSX لأ.",
+          "pairs": [
+            ["داخل onClick Event Handler", "آمن 100% لقراءة وتعديل ref.current"],
+            ["داخل useEffect callback", "آمن بعد الـ Commit وممتاز للـ focus و cleanup"],
+            ["مباشرة في جسم المكون (Render)", "ممنوع لأنه بيكسر نقاء المكون في Concurrent Mode"],
+            ["عرض {ref.current} في الـ JSX", "فخ لأن الشاشة مش هتتحدث لو القيمة اتغيرت"]
+          ]
+        }
+      ]
+    },
+    {
+      "id": "lvl-4",
+      "num": 4,
+      "title": "React 19: ref كـ Prop عادي",
+      "en": "React 19: ref as a Prop & useImperativeHandle",
+      "docs": [
+        {
+          "tab": "وداعاً forwardRef",
+          "heading": "في React 19 خاصية ref بقت Prop عادي!",
+          "body": [
+            "في <bdi>React 18</bdi> وما قبلها، لو حبيت تمرر <bdi>ref</bdi> لمكون فرعي أنت اللي كاتبه زي <bdi>&lt;MyInput ref={myRef} /&gt;</bdi>، كنت مضطر تلف المكون كله جوه <bdi>forwardRef((props, ref) => ...)</bdi> المزعجة.",
+            "في <strong><bdi>React 19</bdi></strong> الموضوع انتهى للأبد! تقدر تستقبل <bdi>ref</bdi> كـ <bdi>prop</bdi> عادي مباشر في الدالة: <bdi>function MyInput({ ref, ...props })</bdi> بدون <bdi>forwardRef</bdi> خالص."
+          ],
+          "callout": {
+            "kind": "tip",
+            "title": "تحديث React 19 الثوري 🚀",
+            "text": "<bdi>forwardRef</bdi> بقى <bdi>deprecated</bdi> في <bdi>React 19</bdi>. استقبل <bdi>ref</bdi> في الـ <bdi>props</bdi> عادي زي <bdi>className</bdi> أو <bdi>placeholder</bdi>!"
+          },
+          "filename": "ref-as-prop.jsx",
+          "code": "// ✨ React 19: ref بقى prop عادي بدون forwardRef!\nfunction MyInput({ [[0|ref]], label, ...props }) {\n  return (\n    <label>\n      {label}\n      <input [[1|ref={ref}]] {...props} />\n    </label>\n  );\n}\n// الاستخدام في الأب:\n// <MyInput ref={emailRef} label=\"الإيميل\" />",
+          "spots": [
+            { "title": "استقبال ref كـ prop", "say": "مفيش forwardRef! بنعمل destructuring لـ ref مباشرة من props." },
+            { "title": "تمرير للـ input الداخلي", "say": "بنربط ref اللي جاي من الأب بعنصر الـ input الحقيقي جوه المكون." }
+          ]
+        },
+        {
+          "tab": "useImperativeHandle",
+          "heading": "الكبسلة (Encapsulation) بـ useImperativeHandle",
+          "body": [
+            "أحياناً مش عاوز تكشف عنصر الـ <bdi>&lt;input&gt;</bdi> بالكامل للمكون الأب (عشان الأب ميغيّرش الـ <bdi>style</bdi> أو الـ <bdi>value</bdi> بتاعه من ورا ضهرك).",
+            "هنا بنستخدم خطاف <strong><bdi>useImperativeHandle(ref, createHandle)</bdi></strong>: بيسمح للمكون الفرعي إنه يحدد ميثودز معينة بس (زي <bdi>focus()</bdi> و <bdi>clear()</bdi>) هي اللي الأب يقدر يناديها عبر الـ <bdi>ref</bdi>!"
+          ],
+          "filename": "imperative-handle.jsx",
+          "code": "function SafeInput({ ref }) {\n  const innerRef = useRef(null);\n\n  [[0|useImperativeHandle(ref, () => ({]]\n    focus: () => innerRef.current?.focus(),\n    [[1|clear: () => { innerRef.current.value = \"\"; }]]\n  }));\n\n  return <input ref={innerRef} />;\n}",
+          "spots": [
+            { "title": "واجهة محدودة للأب", "say": "الأب هيشوف بس الكائن اللي فيه focus و clear ومش هيشوف الـ DOM node الخام." },
+            { "title": "حماية مبدأ Encapsulation", "say": "الأب مش هيقدر يبوظ styles أو يمسح العنصر، ليه صلاحية focus و clear بس." }
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "rf-4-explore",
+          "type": "explore",
+          "prompt": "افحص إزاي useImperativeHandle مع React 19 بيحموا المكون الفرعي ويكشفوا ميثودز محددة بس للأب.",
+          "coach": "دوس على الأجزاء التلاتة وشوف دور innerRef مقارنة بالـ ref اللي جاي من الأب.",
+          "hint": "اضغط على العلامات المتعلمة في الكود.",
+          "code": "function FancyInput({ [[0|ref]] }) {\n  const innerRef = [[1|useRef(null)]];\n  [[2|useImperativeHandle(ref, () => ({]]\n    focus: () => innerRef.current?.focus()\n  }));\n  return <input ref={innerRef} />;\n}",
+          "spots": [
+            { "title": "ref القادم من الأب", "say": "في React 19 بيوصل كـ prop عادي بدون forwardRef." },
+            { "title": "مرجع داخلي خاص", "say": "innerRef ماسك الـ DOM الحقيقي جوه المكون ومخبي عن الأب." },
+            { "title": "تخصيص الواجهة", "say": "بنكشف للأب دالة focus() بس بدل عنصر الـ input بالكامل." }
+          ]
+        },
+        {
+          "id": "rf-4-slot",
+          "type": "slot",
+          "prompt": "كمّل مكون React 19 ده عشان يستقبل ref كـ prop عادي ويكشف للأب دالة focus() بس.",
+          "coach": "استقبل ref في الـ props، واستخدم useImperativeHandle لربطه بـ innerRef.",
+          "hint": "ref -> useImperativeHandle -> innerRef.",
+          "code": "function CustomInput({ [[0]] }) {\n  const innerRef = useRef(null);\n  [[1]](ref, () => ({\n    focus: () => [[2]].current?.focus()\n  }));\n  return <input ref={innerRef} />;\n}",
+          "tokens": ["ref", "useImperativeHandle", "innerRef", "forwardRef", "useEffect"],
+          "answer": ["ref", "useImperativeHandle", "innerRef"],
+          "why": "في React 19 نستقبل ref كـ prop، وبـ useImperativeHandle نكشف focus() اللي بتتعامل مع innerRef الداخلي."
+        },
+        {
+          "id": "rf-4-patch",
+          "type": "patch",
+          "lang": "js",
+          "prompt": "حدّث المكون القديم ده لـ React 19 بشيل forwardRef واستقبال ref كـ prop عادي.",
+          "coach": "امسح forwardRef وخلي التوقيع function TextInput({ ref, placeholder }).",
+          "hint": "حولها لدالة عادية بتستقبل { ref, placeholder } ومرر ref={ref} للـ input.",
+          "start": "const TextInput = forwardRef(function TextInput({ placeholder }, ref) {\n  return <input ref={ref} placeholder={placeholder} />;\n});",
+          "chips": [
+            "function TextInput({ ref, placeholder }) {",
+            "return <input ref={ref} placeholder={placeholder} />;"
+          ],
+          "checks": [
+            { "label": "إزالة forwardRef القديم", "notRegex": "forwardRef", "fail": "امسح forwardRef لأن React 19 بتدعم ref كـ prop عادي!" },
+            { "label": "استقبال ref في الـ props", "regex": "function\\s+TextInput\\s*\\(\\s*\\{[^}]*\\bref\\b[^}]*\\}\\s*\\)", "fail": "استقبل ref جوه كائن الـ props: function TextInput({ ref, placeholder })." },
+            { "label": "ربط ref بالـ input", "regex": "ref=\\{\\s*ref\\s*\\}", "fail": "لازم تمرر ref={ref} لعنصر الـ <input>." }
+          ],
+          "solution": "function TextInput({ ref, placeholder }) {\n  return <input ref={ref} placeholder={placeholder} />;\n}",
+          "why": "كود أنضف وأقصر بكتير في React 19 من غير تغليف forwardRef القديم!"
+        }
+      ]
+    },
+    {
+      "id": "lvl-5",
+      "num": 5,
+      "title": "تطبيقات عملية: الفيديو والمؤقتات",
+      "en": "Real-World Patterns: Video Player & Timers",
+      "docs": [
+        {
+          "tab": "مشغل الفيديو",
+          "heading": "دمج useRef مع useState في مشغل فيديو",
+          "body": [
+            "في مكون <bdi>VideoPlayer</bdi>، بنحتاج <bdi>videoRef</bdi> عشان ننادي <bdi>videoRef.current.play()</bdi> و <bdi>pause()</bdi> مباشرة على عنصر الـ <bdi>DOM</bdi>.",
+            "وخلي بالك من تفصيلة ذكية: لو نص الزرار نفسه بيتغير بين «تشغيل» و «إيقاف»، لازم حالة <bdi>isPlaying</bdi> تكون <bdi>useState</bdi> (عشان الزرار يعيد الرسم)، بينما لو مش بتعرضها في الـ <bdi>UI</bdi> ينفع تكون <bdi>isPlayingRef</bdi>!"
+          ],
+          "filename": "video-player.jsx",
+          "code": "function VideoPlayer({ src }) {\n  const videoRef = [[0|useRef(null)]];\n  const [playing, setPlaying] = [[1|useState(false)]];\n\n  function toggle() {\n    if (playing) videoRef.current.pause();\n    else [[2|videoRef.current.play();]]\n    setPlaying(!playing);\n  }\n  return (\n    <>\n      <video ref={videoRef} src={src} />\n      <button onClick={toggle}>{playing ? \"إيقاف\" : \"تشغيل\"}</button>\n    </>\n  );\n}",
+          "spots": [
+            { "title": "مرجع عنصر الفيديو", "say": "عشان نقدر ننادي play() و pause() على عنصر HTMLVideoElement الحقيقي." },
+            { "title": "حالة بصرية للزرار", "say": "استخدمنا useState لـ playing لأن نص الزرار بيتغير قدام المستخدم." },
+            { "title": "تحكم إجرائي في الوسائط", "say": "تشغيل الفيديو أمر إجرائي في المتصفح ومكانه جوه Event Handler." }
+          ]
+        },
+        {
+          "tab": "تنظيف المؤقتات",
+          "heading": "حماية الـ Stopwatch من تسريب الذاكرة (Memory Leak)",
+          "body": [
+            "لما تحفظ <bdi>setInterval</bdi> جوه <bdi>timerRef.current</bdi>، إوعى تنسى تعمل <bdi>useEffect</bdi> cleanup يمسح المؤقت لو المستخدم قفل الصفحة أو خرج من المكون والمؤقت لسه شغال!",
+            "كمان قبل ما تبدأ مؤقت جديد، دايماً اعمل <bdi>clearInterval(timerRef.current)</bdi> عشان لو المستخدم ضغط «ابدأ» مرتين ميتفتحش مؤقتين فوق بعض."
+          ],
+          "warning": "نسيان <bdi>clearInterval(timerRef.current)</bdi> وقت الـ <bdi>Unmount</bdi> بيسيب المؤقت شغال في الخلفية ويعمل تسريب ذاكرة (<bdi>Memory Leak</bdi>)!",
+          "filename": "safe-timer.jsx",
+          "code": "function SafeTimer() {\n  const [sec, setSec] = useState(0);\n  const timerRef = useRef(null);\n\n  [[0|useEffect(() => {]]\n    return () => [[1|clearInterval(timerRef.current)]];\n  }, []);\n\n  function start() {\n    clearInterval(timerRef.current);\n    timerRef.current = setInterval(() => setSec(s => s + 1), 1000);\n  }\n}",
+          "spots": [
+            { "title": "تنظيف وقت الخروج", "say": "دالة الـ cleanup في useEffect بتشتغل تلقائياً لما المكون يتعمله Unmount." },
+            { "title": "منع تسريب الذاكرة", "say": "حتى لو المستخدم مشى من الصفحة والمؤقت شغال، هيتوقف بنظافة." }
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "rf-5-bughunt",
+          "type": "bughunt",
+          "prompt": "في مشغل الفيديو ده فيه غلطتين هيبوظوا التشغيل وتحديث الزرار. اصطادهم!",
+          "coach": "بص على خاصية ربط الـ ref وعلى طريقة استدعاء play().",
+          "hint": "ناقص .current في play()، والوسم مربوط بخاصية غلط بدل ref.",
+          "code": "function Player({ src }) {\n  const videoRef = [[ok|useRef(null)]];\n  const handlePlay = () => {\n    [[0|videoRef.play();]]\n  };\n  return (\n    <>\n      <video [[1|id={videoRef}]] src={src} />\n      <button [[ok|onClick={handlePlay}]]>تشغيل</button>\n    </>\n  );\n}",
+          "bugs": [
+            { "why": "videoRef ده الكائن الحاوي { current } مش عنصر الفيديو نفسه! الصح videoRef.current.play()." },
+            { "why": "ربط المرجع بالوسم يكون بخاصية ref={videoRef} مش id={videoRef}!" }
+          ]
+        },
+        {
+          "id": "rf-5-match",
+          "type": "match",
+          "prompt": "وصّل كل أداة أو ميثود في عالم الـ Refs والـ DOM بحالة الاستخدام الصح بتاعتها.",
+          "coach": "اربط كل تقنية بالمشكلة اللي بتحلها.",
+          "hint": "useImperativeHandle للكبسلة، clearInterval للـ cleanup، getBoundingClientRect للقياس.",
+          "pairs": [
+            ["videoRef.current.pause()", "إيقاف تشغيل فيديو HTML5 إجرائياً"],
+            ["boxRef.current.getBoundingClientRect()", "قياس عرض وارتفاع عنصر DOM بالبيكسل"],
+            ["useImperativeHandle", "كشف ميثودز محددة للأب مع إخفاء عنصر الـ DOM"],
+            ["clearInterval(timerRef.current)", "منع تسريب الذاكرة وتداخل المؤقتات"]
+          ]
+        },
+        {
+          "id": "rf-5-order",
+          "type": "order",
+          "prompt": "رتّب خطوات بناء مؤقت Stopwatch آمن بدون Re-renders زيادة وبدون Memory Leaks.",
+          "coach": "ابدأ بتجهيز المرجع لحد التنظيف وقت الخروج.",
+          "hint": "أنشئ timerRef -> امسح القديم قبل الجديد -> خزّن ID في .current -> نظّف في useEffect.",
+          "items": [
+            "إنشاء حاوية صامتة const timerRef = useRef(null)",
+            "داخل start() مسح أي مؤقت قديم بـ clearInterval(timerRef.current)",
+            "بدء المؤقت وحفظ المعرّف الجديد داخل timerRef.current",
+            "إضافة cleanup في useEffect لمسح المؤقت عند إزالة المكون (Unmount)"
+          ],
+          "why": "الترتيب ده بيضمن عدم تداخل مؤقتين مع بعض، وعدم تسريب الذاكرة عند إغلاق المكون."
+        }
+      ]
+    },
+    {
+      "id": "lvl-boss",
+      "num": 6,
+      "title": "الاختبار النهائي: معماري useRef",
+      "en": "Boss Challenge: useRef & DOM Mastery",
+      "boss": true,
+      "stages": [
+        {
+          "id": "rf-boss-1",
+          "type": "choice",
+          "prompt": "إيه الفرق السلوكي الأساسي بين useState و useRef في React؟",
+          "coach": "عندك 3 قلوب في الاختبار النهائي — ركّز قبل ما تختار!",
+          "hint": "مين فيهم بيعمل Re-render ومين لأ؟",
+          "options": [
+            { "t": "تحديث useState بيطلق Re-render للمكون، بينما تعديل ref.current صامت ومش بيطلق Re-render", "why": "ممتاز! ده الفرق الجوهري بين الحالة البصرية وحاوية الذاكرة الصامتة." },
+            { "t": "useRef بيخزن عناصر HTML DOM بس ومش بيقبل أرقام أو كائنات", "why": "غلط، useRef بيقبل أي قيمة في جافاسكريبت (أرقام، مؤقتات، كائنات، DOM)." },
+            { "t": "قيم useState بتتمسح بين الـ Renders", "why": "الاتنين بيحافظوا على القيمة بين الـ Renders؛ الفرق في إطلاق الـ Re-render." },
+            { "t": "useRef غير متزامن بينما useState متزامن", "why": "العكس! تعديل ref.current فوري ومتزامن في الذاكرة." }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "rf-boss-2",
+          "type": "choice",
+          "prompt": "إزاي غيّرت React 19 طريقة تمرير الـ refs للمكونات الفرعية المخصصة؟",
+          "coach": "افتكر اللي حصل لـ forwardRef في React 19.",
+          "hint": "ref بقى prop عادي.",
+          "options": [
+            { "t": "تقدر تستقبل ref مباشرة كـ prop عادي في المكون الدالي بدون الحاجة لـ forwardRef", "why": "صح 100%! React 19 لغت الحاجة لتغليف المكون بـ forwardRef." },
+            { "t": "الـ refs بتتمرر عن طريق React Context فقط", "why": "لأ، بتتمرر كـ prop عادي مباشر." },
+            { "t": "لازم تلف كل ref جوه useMemo الأول", "why": "لأ خالص، useRef مرجعه ثابت أصلاً." },
+            { "t": "React 19 منعت الوصول المباشر للـ DOM تماماً", "why": "لأ، الوصول للـ DOM عبر ref لسه مدعوم وأسهل كمان." }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "rf-boss-3",
+          "type": "choice",
+          "prompt": "إمتى بيكون آمن وموصى بيه قراءة أو تعديل قيمة ref.current في دورة حياة المكون؟",
+          "coach": "افتكر قاعدة النقاء في Concurrent Mode.",
+          "hint": "مكانين بس آمنين بعد الـ Commit.",
+          "options": [
+            { "t": "داخل معالجات الأحداث (مثل onClick) أو داخل useEffect، وممنوع أثناء مرحلة الـ Render", "why": "برافو! ده بيحافظ على نقاء المكون وأمانه في Concurrent React." },
+            { "t": "مباشرة جوه جملة return بتاعة الـ JSX", "why": "ممنوع! قراءة أو تعديل ref أثناء الـ Render بيكسر النقاء." },
+            { "t": "في أول سطر جوه دالة المكون قبل الـ Hooks", "why": "ده برضه جزء من مرحلة الـ Render وممنوع فيه لمس ref.current." },
+            { "t": "جوه ملفات الـ CSS بس", "why": "الـ CSS ملوش علاقة بـ React refs." }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "rf-boss-4",
+          "type": "choice",
+          "prompt": "قيمة DOM ref.current بتكون إيه قبل ما المكون يتركّب على الشاشة لأول مرة؟",
+          "coach": "آخر سؤال في الـ Boss — ركّز في مرحلة ما قبل الـ Commit!",
+          "hint": "إيه القيمة اللي مررناها لـ useRef(...)؟",
+          "options": [
+            { "t": "القيمة الابتدائية اللي مررتها لـ useRef، واللي بتكون عادةً null", "why": "عاش! قبل مرحلة الـ Commit الأولى بتفضل ref.current شايلة القيمة الابتدائية null." },
+            { "t": "عنصر div فاضي تلقائي", "why": "لأ، مفيش عنصر DOM اتخلق لسه قبل الـ Commit." },
+            { "t": "دايماً undefined حتى لو مررت null", "why": "لأ، بتحتفظ بالقيمة اللي مررتها لـ useRef(null)." },
+            { "t": "Promise بيرجع عنصر الـ DOM", "why": "useRef مش بيرجع Promise، بيرجع كائن { current: null }." }
+          ],
+          "answer": 0
+        }
+      ]
+    }
+  ],
+  "recall": [
+    { "q": "إيه شكل الكائن اللي بيرجع من useRef(initialValue)؟", "a": "كائن عادي بخاصية واحدة قابلة للتعديل: { current: initialValue } مرجعه ثابت طول عمر المكون." },
+    { "q": "إيه الفرق الأساسي بين useRef و useState؟", "a": "تحديث useState بيعمل Re-render، أما تعديل ref.current صامت ومش بيعمل Re-render." },
+    { "q": "ليه بنخزن معرّف setInterval في useRef مش useState؟", "a": "لأنه قيمة غير بصرية؛ تخزينه في useState بيعمل Re-render فاضي ومالوش داعي." },
+    { "q": "إمتى مسموح نلمس ref.current؟", "a": "داخل Event Handlers (زي onClick) أو داخل useEffect فقط؛ وممنوع أثناء مرحلة الـ Render." },
+    { "q": "إيه الجديد في React 19 لتمرير ref لمكون فرعي؟", "a": "تستقبل ref كـ prop عادي function MyInput({ ref, ...props }) بدون الحاجة لـ forwardRef." },
+    { "q": "إيه وظيفة useImperativeHandle؟", "a": "كبسلة المكون الفرعي بكشف ميثودز محددة بس (زي focus و clear) للأب بدل كشف عنصر الـ DOM بالكامل." }
+  ]
+}

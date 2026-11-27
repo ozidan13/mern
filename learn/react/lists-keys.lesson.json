@@ -1,0 +1,801 @@
+{
+  "id": "react-lists-keys",
+  "title": "القوائم والمفاتيح والـ Reconciliation — Lists & Keys",
+  "subtitle": "بطاقة هوية الـ Fiber، كارثة key={index}، فخ Math.random() وحيلة الـ Key Reset",
+  "accent": "#15808D",
+  "theme": "js",
+  "lang": "js",
+  "summary": [
+    "خاصية key هي بطاقة الهوية اللي بتخلي خوارزمية Reconciliation تطابق القوائم في وقت O(n) بدل إعادة بناء الـ DOM بالكامل.",
+    "استخدام key={index} في قائمة قابلة للحذف أو الترتيب أو الفلترة بيسبب تسريب الـ State الداخلي (زي الـ Checkbox والـ Inputs) للعنصر الغلط.",
+    "لازم الـ key يكون فريد بين أشقائه في نفس القائمة، ثابت ما يتغيرش مع كل Render، ومكتوب على العنصر الخارجي المباشر جوا map().",
+    "أوعى تولّد key={Math.random()} جوا الـ JSX؛ لو مفيش id من السيرفر، ولّده مرة واحدة بـ crypto.randomUUID() وقت إنشاء العنصر وخزّنه في الـ State.",
+    "تقدر تستغل تغيير الـ key بشكل مقصود (<Form key={userId} />) عشان تجبر ريآكت تصفر الـ State الداخلية وتبدأ مكون جديد من الصفر."
+  ],
+  "levels": [
+    {
+      "id": "lvl-1",
+      "num": 1,
+      "title": "الـ Key كبطاقة هوية في شجرة Fiber",
+      "en": "Keys & O(n) Reconciliation",
+      "docs": [
+        {
+          "tab": "ليه ريآكت بتطلب key؟",
+          "heading": "خوارزمية المطابقة O(n) وبطاقة الهوية",
+          "body": [
+            "أكيد شفت التحذير الشهير في الـ <bdi>Console</bdi>: <bdi>Warning: Each child in a list should have a unique \"key\" prop</bdi>. الموضوع مش مجرد تحذير شكلي، ده سر سرعة ريآكت!",
+            "مقارنة شجرتين <bdi>DOM</bdi> بالطريقة التقليدية بتاخد وقت ضخم <bdi>O(n³)</bdi>. عشان ريآكت تختصرها لـ <bdi>O(n)</bdi>، بتعتمد على خاصية <bdi>key</bdi> كـ <strong>بطاقة هوية وطنية</strong> لكل عقدة <bdi>Fiber</bdi> في القائمة.",
+            "بفضل الـ <bdi>key</bdi>، ريآكت بتعرف فوراً مين العنصر اللي اتمسح، ومين اللي اتضاف، ومين اللي بس اتحرك من مكانه فتعيد استخدام نفس عقدة الـ <bdi>DOM</bdi> بتاعته بدل ما تهدمها وتبنيها من جديد."
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "زي أرقام الجلوس في اللجنة",
+            "text": "لو المراقب عارف كل طالب برقم جلوسه (<bdi>key={user.id}</bdi>)، حتى لو طالب قام من أول صف وقعد ورا، المراقب لسه عارف ده مين ومعاه ورقة امتحانه (<bdi>State</bdi>)!"
+          },
+          "filename": "UserList.jsx",
+          "code": "const UserList = ({ users, onDelete }) => (\n  <ul className=\"user-list\">\n    {users.map(user => (\n      [[0|<UserRow]]\n        [[1|key={user.id}]]\n        user={user}\n        onDelete={onDelete}\n      />\n    ))}\n  </ul>\n);",
+          "spots": [
+            {
+              "title": "العنصر الخارجي المباشر في map()",
+              "say": "الـ key لازم يتحط هنا مباشرة على العنصر اللي راجع من دالة map() مش جوا UserRow."
+            },
+            {
+              "title": "معرّف ثابت وفريد (user.id)",
+              "say": "جاي من بيانات المستخدم الفعلية؛ فريد بين أشقائه وثابت طول عمر العنصر."
+            }
+          ]
+        },
+        {
+          "tab": "شروط الـ Key ومكانه الصح",
+          "heading": "فين نحط الـ key وإيه شروطه؟",
+          "body": [
+            "الـ <bdi>key</bdi> المثالي ليه شرطين بس: <strong>فريد بين أشقائه (<bdi>Unique among siblings</bdi>)</strong> في نفس القائمة (مش شرط على مستوى التطبيق كله)، و<strong>ثابت (<bdi>Stable</bdi>)</strong> ما يتغيرش مع كل <bdi>Re-render</bdi>.",
+            "وملحوظة مهمة جداً: خاصية <bdi>key</bdi> بتستهلكها ريآكت داخلياً للمطابقة ومش بتوصل جوا المكون الابن في <bdi>props.key</bdi>! لو الابن محتاج الـ <bdi>id</bdi>، مرّره في prop تانية زي <bdi>id={user.id}</bdi>."
+          ],
+          "warning": "أوعى تحط <bdi>key</bdi> جوا المكون الابن (مثلاً على الـ <bdi>&lt;li&gt;</bdi> اللي جوا <bdi>UserRow</bdi>)؛ لازم تتحط على <bdi>&lt;UserRow key={user.id} /&gt;</bdi> مباشرة جوا <bdi>map()</bdi>!",
+          "cards": [
+            {
+              "title": "فريد بين الأشقاء",
+              "code": "key={item.id}",
+              "desc": "قائمتين مختلفتين في نفس الصفحة ينفع يكون فيهم نفس الـ <bdi>key</bdi> عادي."
+            },
+            {
+              "title": "ثابت مع كل Render",
+              "code": "dbId / uuid",
+              "desc": "مربوط بهوية البيانات نفسها مش بمكانها في المصفوفة."
+            }
+          ],
+          "filename": "key-placement.jsx",
+          "code": "// ❌ غلط: الـ key جوا الابن مش على العنصر الراجع من map\nfunction BadRow({ user }) {\n  return <li key={user.id}>{user.name}</li>;\n}\n\n// ✅ صح: الـ key على العنصر الخارجي المباشر جوا map\nfunction GoodList({ users }) {\n  return users.map(u => [[0|<GoodRow key={u.id} id={u.id} name={u.name} />]]);\n}",
+          "spots": [
+            {
+              "title": "المكان الصح للـ key + تمرير id",
+              "say": "ريآكت بتقرأ key للمطابقة، و GoodRow بيقرأ id لو محتاجه في كوده."
+            }
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s1-1",
+          "type": "explore",
+          "prompt": "افحص كود قائمة المنتجات واضغط على النقط المضيئة عشان تثبّت قواعد الـ key.",
+          "coach": "ركّز على مكان الـ key ونوع القيمة اللي جواه.",
+          "hint": "اضغط على التلات نقاط المتعلمين في الكود.",
+          "code": "function ProductList({ products, onSelect }) {\n  return (\n    <ul>\n      {products.map(product => (\n        [[0|<ProductItem]]\n          [[1|key={product.sku}]]\n          [[2|sku={product.sku}]]\n          onSelect={onSelect}\n        />\n      ))}\n    </ul>\n  );\n}",
+          "spots": [
+            {
+              "title": "العنصر المباشر في map()",
+              "say": "ده العنصر اللي ريآكت بتقارن بيه أشقاء القائمة، فهنا لازم يتحط الـ key."
+            },
+            {
+              "title": "مفتاح ثابت وفريد (sku)",
+              "say": "كود المنتج sku ثابت وفريد بين المنتجات وما بيتغيرش لو رتّبنا القائمة."
+            },
+            {
+              "title": "تمرير sku كـ prop عادية",
+              "say": "لأن props.key مش بيوصل للابن، بنمرر sku منفصل لو ProductItem محتاجه."
+            }
+          ]
+        },
+        {
+          "id": "s1-2",
+          "type": "slot",
+          "prompt": "كمّل كود قائمة المهام بالـ key الصح على العنصر المباشر جوا map().",
+          "coach": "استخدم المعرّف الثابت لكل مهمة مش رقم الفهرس.",
+          "hint": "نكتب key={task.id} على TaskCard نفسه.",
+          "code": "function TaskList({ tasks }) {\n  return (\n    <section>\n      {tasks.map(task => (\n        <TaskCard [[0]]={[[1]]} title={task.[[2]]} />\n      ))}\n    </section>\n  );\n}",
+          "tokens": ["key", "task.id", "title", "index", "Math.random()"],
+          "answer": ["key", "task.id", "title"],
+          "why": "وضع key={task.id} على TaskCard مباشرة جوا map() بيدي ريآكت هوية ثابتة وفريدة لكل مهمة."
+        },
+        {
+          "id": "s1-3",
+          "type": "bughunt",
+          "prompt": "في الكود ده فيه غلطتين في استخدام الـ key. اصطادهم!",
+          "coach": "بص على مكان الـ key في القائمة وبص على محاولة قراءة props.key جوا الابن.",
+          "hint": "الـ key لازم يكون على UserCard جوا map()، و props.key قيمته undefined جوا الابن.",
+          "code": "function UserCard(props) {\n  [[0|return <li key={props.id}>#{props.key} - {props.name}</li>;]]\n}\n\nfunction Users({ list }) {\n  return (\n    <ul>\n      [[ok|{list.length === 0 && <li>لا يوجد مستخدمين</li>}]]\n      [[1|{list.map(u => <UserCard id={u.id} name={u.name} />)}]]\n    </ul>\n  );\n}",
+          "bugs": [
+            {
+              "why": "وضع key جوا الابن مش بيفيد map()، وكمان props.key بترجع undefined لأن ريآكت ما بتمررش key في props! استخدم props.id."
+            },
+            {
+              "why": "ناقص key={u.id} على <UserCard /> نفسه لأنه العنصر المباشر الراجع من دالة map()."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "lvl-2",
+      "num": 2,
+      "title": "كارثة استخدام Index كـ Key",
+      "en": "The Index Anti-Pattern",
+      "docs": [
+        {
+          "tab": "قنبلة key={index} الموقوتة",
+          "heading": "إيه اللي بيحصل لما تحذف أول عنصر ومعاك key={index}؟",
+          "body": [
+            "أسهل حل سريع بيعمله المبتدئ عشان يسكت تحذير الـ <bdi>Console</bdi> هو <bdi>items.map((item, index) =&gt; &lt;Card key={index} /&gt;)</bdi>. بس ده <strong>قنبلة موقوتة</strong>!",
+            "تخيل عندك قائمة مهام فيها: أحمد (index 0، متعلم عليه <bdi>checked</bdi>)، ومنى (index 1)، وكريم (index 2). لما تحذف «أحمد»، منى بتطلع تاخد <bdi>index = 0</bdi> وكريم بياخد <bdi>index = 1</bdi>.",
+            "ريآكت بتبص على الـ <bdi>Keys</bdi> فتفتكر إن العنصر صاحب <bdi>key=0</bdi> ما اتمسحش — ده بس اسمه اتغير لـ «منى»! فبتسيب الـ <bdi>Checkbox</bdi> المتعلم عليه (أو النص اللي كتبته في <bdi>Input</bdi>) لازق في منى!"
+          ],
+          "callout": {
+            "kind": "warn",
+            "title": "تسريب الـ State الداخلي (State Leak)",
+            "text": "الـ <bdi>index</bdi> بيعبّر عن <strong>مكان العنصر</strong> مش <strong>هويته</strong>. أي حذف أو إضافة في الأول أو ترتيب (<bdi>Sort</bdi>) أو فلترة بيغيّر أرقام الـ <bdi>index</bdi> ويخلط حالة العناصر ببعض!"
+          },
+          "filename": "index-bug.jsx",
+          "code": "// قائمة قبل الحذف:\n// key=0: Ahmed [checked=true]\n// key=1: Mona  [checked=false]\n\n// ❌ بعد حذف Ahmed ومع key={index}:\n// key=0: Mona  [checked=true!! 😱 تسريب State]\n<ul>\n  {todos.map((todo, [[0|index]]) => (\n    <TodoItem [[1|key={index}]] text={todo.text} />\n  ))}\n</ul>",
+          "spots": [
+            {
+              "title": "موضع متغير (index)",
+              "say": "أول ما العنصر الأول يتمسح، كل العناصر اللي تحته رقم الـ index بتاعها بيتزحزح."
+            },
+            {
+              "title": "مفتاح مربوط بالموضع",
+              "say": "ريآكت بتربط الـ DOM State بـ key=0، فمنى بتورث حالة أحمد بالغلط!"
+            }
+          ],
+          "console": [
+            "With Stable ID Keys: u101 removed -> Mona keeps checked=false ✅",
+            "With Index Keys: Index 0 was checked=true (Ahmed), now Mona is Index 0!",
+            "Visual Glitch: Mona appears checked because DOM state stuck to key=0 ❌"
+          ]
+        },
+        {
+          "tab": "إمتى الـ Index مسموح؟",
+          "heading": "هل key={index} ممنوع 100% دايماً؟",
+          "body": [
+            "الحالة الوحيدة اللي <bdi>key={index}</bdi> بيكون فيها مقبول بدون مشاكل هي لما تتوفر <strong>التلات شروط دول سوا</strong>:",
+            "1) القائمة <strong>ثابتة تماماً (<bdi>Static</bdi>)</strong> مش بيتم حذف أو إضافة عناصر فيها، 2) مفيش <strong>إعادة ترتيب أو فلترة</strong> (<bdi>No Sort / Filter</bdi>)، و3) العناصر مالهاش <bdi>id</bdi> طبيعي ومالهاش <bdi>State</bdi> داخلية زي <bdi>Inputs</bdi> — مثلاً قائمة <bdi>Skeleton Loaders</bdi> ثابتة."
+          ],
+          "table": {
+            "headers": ["نوع القائمة", "استخدام key={index}", "البديل الصح"],
+            "rows": [
+              ["Todo List (حذف/إضافة/Checkbox)", "ممنوع ❌ (تسريب State)", "<code>key={todo.id}</code>"],
+              ["جدول قابل للفرز والفلترة", "ممنوع ❌ (خلط الصفوف)", "<code>key={row.id}</code>"],
+              ["5 كروت Skeleton ثابتة", "مسموح ✅ (ثابتة وبلا State)", "<code>key={i}</code> مقبول"]
+            ]
+          },
+          "filename": "safe-todos.jsx",
+          "code": "// ✅ الحل الهندسي الصح: معرّف دائم من البيانات\n<ul>\n  {todos.map(todo => (\n    <TodoItem\n      [[0|key={todo.id}]]\n      text={todo.text}\n    />\n  ))}\n</ul>",
+          "spots": [
+            {
+              "title": "مفتاح هوية البيانات",
+              "say": "حتى لو حذفت أول عنصر أو رتّبت القائمة، منى محتفظة بـ u102 وحالتها سليمة 100%."
+            }
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s2-1",
+          "type": "choice",
+          "prompt": "عندك قائمة مهام فيها [أحمد (متعلم صح)، منى (مش متعلم)] ومستخدم key={index}. حذفت «أحمد». إيه اللي هيظهر لـ «منى»؟",
+          "coach": "امشي ورا أرقام الـ index قبل وبعد الحذف.",
+          "hint": "منى هتاخد index = 0، وريآكت فاكرة إن key=0 لسه موجود ومحتفظ بالـ Checkbox بتاعه.",
+          "options": [
+            {
+              "t": "منى هتظهر متعلم عليها صح بالغلط لأنها ورثت key=0 والـ State بتاعة أحمد",
+              "why": "بالظبط! ريآكت ربطت حالة الـ Checkbox بـ key=0 فلما منى أخدت index 0 لبست حالة أحمد."
+            },
+            {
+              "t": "منى هتفضل مش متعلم عليها لأن ريآكت بتقارن الأسماء تلقائياً",
+              "why": "ريآكت ما بتقارنش النصوص عشان تحدد الهوية؛ هي بتعتمد على الـ key بس."
+            },
+            {
+              "t": "التطبيق هيعمل Crash ويرمي SyntaxError",
+              "why": "للأسف ما بيحصلش Crash! بيحصل Bug بصري صامت وخطير في الـ UI."
+            },
+            {
+              "t": "الاتنين هيتمسحوا من الشاشة",
+              "why": "لأ، عنصر واحد بس اللي اتمسح من المصفوفة، التاني هيفضل موجود بس بحالة غلط."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "s2-2",
+          "type": "order",
+          "prompt": "رتّب بالظبط إزاي بيحصل تسريب الـ State لما تحذف أول عنصر في قائمة بـ key={index}.",
+          "coach": "ابدأ من لحظة الحذف لحد ظهور الـ Bug البصري على الشاشة.",
+          "hint": "الأول الحذف -> تزحزح الـ index -> ريآكت تطابق key=0 -> تسريب الـ State.",
+          "items": [
+            "المستخدم يحذف العنصر الأول (index 0) من المصفوفة",
+            "العنصر التاني يتزحزح لفوق وياخد index 0 الجديد",
+            "ريآكت تقارن القائمتين بالـ keys وتلاقي key=0 لسه موجود",
+            "ريآكت تعيد استخدام نفس الـ DOM والـ State القديم للعنصر التاني بالغلط"
+          ],
+          "why": "ده التسلسل الكامل لكارثة key={index}: تغيير الموضع بيخدع خوارزمية المطابقة وينقل الـ State للعنصر الغلط."
+        },
+        {
+          "id": "s2-3",
+          "type": "buckets",
+          "layout": "columns",
+          "prompt": "صنّف كل قائمة: إمتى key={index} خطر وممنوع، وإمتى مقبول؟",
+          "coach": "اسأل نفسك: هل القائمة بتتغير (حذف/إضافة/ترتيب/فلترة) أو فيها State؟",
+          "hint": "أي قائمة ديناميكية أو فيها Inputs ممنوع فيها index؛ الثابتة تماماً بس هي المقبولة.",
+          "buckets": [
+            { "id": "danger", "label": "ممنوع key={index} ❌" },
+            { "id": "ok", "label": "مقبول key={index} ✅" }
+          ],
+          "items": [
+            {
+              "t": "قائمة مهام فيها Checkbox وحذف وإضافة",
+              "b": "danger",
+              "why": "الحذف والإضافة مع Checkbox هيسببوا تسريب State فوري!"
+            },
+            {
+              "t": "4 مستطيلات Skeleton Loading ثابتة بدون State",
+              "b": "ok",
+              "why": "قائمة عرض ثابتة ما بتتغيرش ولا بتترتب ومالهاش State، فـ index مقبول."
+            },
+            {
+              "t": "جدول منتجات بيتعمله Sort بالسعر وفلترة بالبحث",
+              "b": "danger",
+              "why": "الفرز والفلترة بيغيروا أرقام الـ index لكل الصفوف باستمرار."
+            },
+            {
+              "t": "قائمة تعليقات فيها زر Reply وحقل كتابة جوا كل تعليق",
+              "b": "danger",
+              "why": "لو اتضاف تعليق جديد فوق، كلام المستخدم في الـ Reply هيتنقل للتعليق الغلط!"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "lvl-3",
+      "num": 3,
+      "title": "فخ Math.random() وتوليد المفاتيح بأمان",
+      "en": "Math.random() Trap & crypto.randomUUID()",
+      "docs": [
+        {
+          "tab": "كارثة key={Math.random()}",
+          "heading": "إيه اللي يحصل لو ولّدت key عشوائي جوا map()؟",
+          "body": [
+            "سؤال تجريبي مهم جداً: واحد قال «طب ما أكتب <bdi>key={Math.random()}</bdi> جوا <bdi>map()</bdi> عشان يبقى فريد 100%»! إيه الكارثة اللي هتحصل؟",
+            "مع <strong>كل <bdi>Re-render</bdi></strong> للأب، <bdi>Math.random()</bdi> هيتنفذ من جديد ويطلع أرقام جديدة لكل عنصر! ريآكت هتشوف إن كل الـ <bdi>Keys</bdi> القديمة اختفت، فهتعمل <strong><bdi>Unmount</bdi></strong> وتهدّ كل عناصر الـ <bdi>DOM</bdi> وتبنيها من الصفر مع كل ضغطة زر!",
+            "النتيجة: الأداء بيتدمّر، الـ <bdi>Focus</bdi> بيطير من الـ <bdi>Input</bdi> مع كل حرف تكتبه، وكل الـ <bdi>CSS Transitions</bdi> والـ <bdi>State</bdi> الداخلية بتتمسح!"
+          ],
+          "callout": {
+            "kind": "warn",
+            "title": "لا تولّد مفاتيح أثناء الـ Render أبداً",
+            "text": "الـ <bdi>key</bdi> لازم يتولد <strong>مرة واحدة</strong> وقت إنشاء البيانات (<bdi>onAdd</bdi>) مش جوا دالة الرسم (<bdi>render / map</bdi>)!"
+          },
+          "filename": "random-trap.jsx",
+          "code": "// ❌ كارثة أداء و Focus: مفتاح جديد في كل Render!\nfunction BadList({ items }) {\n  return items.map(item => (\n    <Row [[0|key={Math.random()}]] item={item} />\n  ));\n}\n\n// ❌ نفس الكارثة حتى مع crypto.randomUUID() جوا map!\nfunction AlsoBad({ items }) {\n  return items.map(item => (\n    <Row [[1|key={crypto.randomUUID()}]] item={item} />\n  ));\n}",
+          "spots": [
+            {
+              "title": "تدمير الـ DOM في كل Render",
+              "say": "كل ما الأب يعمل Re-render، الرقم بيتغير فريآكت تمسح Row وتبنيه من الصفر."
+            },
+            {
+              "title": "المكان الغلط لـ randomUUID()",
+              "say": "حتى crypto.randomUUID() لو اتحطت جوا map() هتعمل نفس الكارثة! مكانها وقت إضافة العنصر للـ State."
+            }
+          ]
+        },
+        {
+          "tab": "التوليد الآمن بـ randomUUID()",
+          "heading": "إزاي تولّد Key آمن لعناصر جديدة قبل السيرفر؟",
+          "body": [
+            "لو المستخدم بيضيف عنصر جديد في الـ <bdi>Frontend</bdi> ولسه ملوش <bdi>id</bdi> من قاعدة البيانات، بنستخدم <bdi>crypto.randomUUID()</bdi> <strong>لحظة إنشاء العنصر</strong> جوا دالة الإضافة (<bdi>handleAdd</bdi>) ونخزّنه جوا الـ <bdi>State</bdi>.",
+            "بكده العنصر بياخد <bdi>id</bdi> فريد وثابت يفضل معاه طول حياته عبر كل الـ <bdi>Re-renders</bdi>!"
+          ],
+          "tip": "لو البيانات جاية من API أو Database، دايماً استخدم الـ <bdi>id</bdi> أو <bdi>_id</bdi> الأصلي بتاعها مباشرة.",
+          "filename": "safe-uuid.jsx",
+          "code": "function TodoApp() {\n  const [todos, setTodos] = useState([]);\n\n  function handleAdd(text) {\n    // ✅ نولّد الـ id مرة واحدة بس وقت الإنشاء!\n    [[0|const newTodo = { id: crypto.randomUUID(), text };]]\n    setTodos(prev => [...prev, newTodo]);\n  }\n\n  return todos.map(t => (\n    [[1|<TodoItem key={t.id} text={t.text} />]]\n  ));\n}",
+          "spots": [
+            {
+              "title": "توليد الـ ID وقت الحدث (Event)",
+              "say": "بيتولد مرة واحدة بس ويتخزن مع العنصر في الـ State."
+            },
+            {
+              "title": "استخدام ثابت جوا map()",
+              "say": "في كل Re-render، قيمة t.id ثابتة ما بتتغيرش."
+            }
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s3-1",
+          "type": "bughunt",
+          "prompt": "في الكود ده فيه غلطتين بيخلّوا المفاتيح غير مستقرة ويدمّروا الـ State. اصطادهم!",
+          "coach": "دوّر على أي دالة بتتولد جوا الـ Render أو key بيعتمد على index.",
+          "hint": "crypto.randomUUID() جوا map() و key={idx} الاتنين غلطات قاتلة.",
+          "code": "function NotesBoard({ notes, pinned }) {\n  return (\n    <div>\n      [[ok|<h3>الملاحظات المثبتة</h3>]]\n      [[0|{pinned.map(n => <Note key={crypto.randomUUID()} note={n} />)}]]\n      [[ok|<h3>كل الملاحظات</h3>]]\n      [[1|{notes.map((n, idx) => <Note key={idx} note={n} />)}]]\n    </div>\n  );\n}",
+          "bugs": [
+            {
+              "why": "استدعاء crypto.randomUUID() جوا map() بيولّد key جديد في كل Render ويجبر ريآكت تهدّ وتبني Note من الصفر! لازم الـ id يتولد وقت إنشاء الملاحظة."
+            },
+            {
+              "why": "استخدام idx كـ key في قائمة ملاحظات ديناميكية بيسبب تسريب State عند الحذف أو التعديل. استخدم key={n.id}."
+            }
+          ]
+        },
+        {
+          "id": "s3-2",
+          "type": "patch",
+          "lang": "js",
+          "prompt": "صلّح كود إضافة عنصر جديد: ولّد id بـ crypto.randomUUID() جوا addItem واستخدم item.id كـ key جوا map().",
+          "coach": "شيل Math.random() من الـ JSX وخلي الـ id يتولّد مرة واحدة في addItem.",
+          "hint": "أضف id: crypto.randomUUID() في الكائن الجديد، وعدّل key={item.id}.",
+          "start": "function ShoppingList({ items, setItems }) {\n  function addItem(name) {\n    setItems(prev => [...prev, { name }]);\n  }\n  return items.map(item => (\n    <li key={Math.random()}>{item.name}</li>\n  ));\n}",
+          "chips": [
+            "id: crypto.randomUUID(), name",
+            "key={item.id}"
+          ],
+          "checks": [
+            {
+              "label": "توليد id بـ crypto.randomUUID() وقت الإضافة",
+              "regex": "id\\s*:\\s*crypto\\.randomUUID\\(\\)",
+              "fail": "ولّد المعرّف جوا addItem باستخدام id: crypto.randomUUID()."
+            },
+            {
+              "label": "استخدام key={item.id} جوا map()",
+              "regex": "key=\\{item\\.id\\}",
+              "fail": "عدّل الـ key على الـ <li> عشان يبقى key={item.id}."
+            },
+            {
+              "label": "إزالة Math.random() تماماً",
+              "notRegex": "Math\\.random\\(",
+              "fail": "لسه فيه Math.random() في الكود! امسحها."
+            }
+          ],
+          "solution": "function ShoppingList({ items, setItems }) {\n  function addItem(name) {\n    setItems(prev => [...prev, { id: crypto.randomUUID(), name }]);\n  }\n  return items.map(item => (\n    <li key={item.id}>{item.name}</li>\n  ));\n}",
+          "why": "تمام التمام! كده الـ id بيتولد مرة واحدة وقت الإضافة وبيفضل ثابت طول عمر العنصر."
+        },
+        {
+          "id": "s3-3",
+          "type": "match",
+          "prompt": "وصّل كل طريقة لاختيار الـ key بالنتيجة الحقيقية بتاعتها في التطبيق.",
+          "coach": "افتكر تأثير كل مفتاح على الـ Focus والـ State والأداء.",
+          "hint": "Math.random() بيطير الـ Focus؛ index بيسرب State؛ db.id هو المثالي.",
+          "pairs": [
+            ["key={item.id}", "هوية ثابتة وأداء ممتاز O(n)"],
+            ["key={index}", "تسريب State عند الحذف أو الترتيب"],
+            ["key={Math.random()}", "Unmount كامل وتدمير Focus في كل Render"],
+            ["crypto.randomUUID() في onAdd", "مفتاح آمن لعنصر جديد قبل حفظه في DB"]
+          ]
+        }
+      ]
+    },
+    {
+      "id": "lvl-4",
+      "num": 4,
+      "title": "إعادة التهيئة القسرية بـ Key Reset",
+      "en": "Intentional Key Reset & Fiber Map Diffing",
+      "docs": [
+        {
+          "tab": "حيلة Key Reset للـ State",
+          "heading": "إزاي تصفّر State مكون بالكامل في سطر واحد؟",
+          "body": [
+            "مش دايماً الـ <bdi>key</bdi> للقوائم بس! فيه حيلة احترافية جداً في ريآكت اسمها <strong><bdi>Key Reset Pattern</bdi></strong>.",
+            "تخيل عندك صفحة بروفايل <bdi>&lt;ProfileEditor userId={selectedId} /&gt;</bdi> جواها <bdi>useState</bdi> لمسودة رسالة. لو المستخدم نقل من بروفايل «أحمد» لبروفايل «منى»، ريآكت بتشوف نفس المكون في نفس المكان فبتسيب المسودة القديمة مكتوبة!",
+            "بدل ما تكتب <bdi>useEffect</bdi> معقد يصفّر كل الحقول، بس مرّر <bdi>key={selectedId}</bdi>! أول ما <bdi>selectedId</bdi> يتغير، ريآكت بتعمل <bdi>Unmount</bdi> للنسخة القديمة وتبني نسخة جديدة تماماً بـ <bdi>State</bdi> متصفّرة من الصفر!"
+          ],
+          "callout": {
+            "kind": "tip",
+            "title": "أفضل من useEffect للتصفير",
+            "text": "توثيق ريآكت الرسمي بينصح بـ <bdi>&lt;Form key={userId} /&gt;</bdi> بدل تصفير الـ <bdi>State</bdi> جوا <bdi>useEffect</bdi>؛ أسرع، أنضف، وبدون Render إضافي فاضي!"
+          },
+          "filename": "key-reset.jsx",
+          "code": "function ChatWorkspace({ activeUserId }) {\n  return (\n    <main>\n      {/* 🔄 كل ما activeUserId يتغير، الشات يبدأ فريش بـ State مصفّرة */}\n      [[0|<ChatComposer key={activeUserId} userId={activeUserId} />]]\n    </main>\n  );\n}",
+          "spots": [
+            {
+              "title": "تغيير الهوية قسرياً (Key Reset)",
+              "say": "لما تنتقل لمحادثة تانية، المسودة القديمة بتتمسح تلقائياً من غير ولا سطر useEffect."
+            }
+          ]
+        },
+        {
+          "tab": "كواليس Fiber Child Reconciler",
+          "heading": "سؤال إنترفيو: إزاي Fiber بيطابق القوائم داخلياً؟",
+          "body": [
+            "في معمارية <strong><bdi>React Fiber</bdi></strong>، الشجرة متخزنة كـ <bdi>Singly Linked List</bdi> (كل عقدة ليها مؤشرات <bdi>child</bdi> و <bdi>sibling</bdi> و <bdi>return</bdi>).",
+            "لما القائمة الجديدة تتغير ترتيبها، الـ <bdi>Child Reconciler</bdi> بيبني <strong><bdi>Map</bdi> مؤقتة</strong> مفاتيحها هي الـ <bdi>keys</bdi> وقيمها هي عقد الـ <bdi>Fiber</bdi> القديمة.",
+            "وهو بيلف على العناصر الجديدة، بيعمل بحث سريع <bdi>O(1)</bdi> في الـ <bdi>Map</bdi> بالـ <bdi>key</bdi>. لو لقاها، بيعيد استخدام نفس عقدة الـ <bdi>Fiber</bdi> والـ <bdi>DOM Node</bdi> الحقيقي ويحرك مكانها بس (<bdi>Placement</bdi>)!"
+          ],
+          "cards": [
+            {
+              "title": "Map مؤقتة",
+              "code": "existingChildren.get(key)",
+              "desc": "بحث <bdi>O(1)</bdi> عن العقدة القديمة بنفس الـ <bdi>key</bdi>."
+            },
+            {
+              "title": "إعادة الاستخدام",
+              "code": "useFiber(oldFiber)",
+              "desc": "بيحتفظ بعقدة الـ <bdi>DOM</bdi> والـ <bdi>State</bdi> ويوفر تكلفة الإنشاء."
+            }
+          ],
+          "filename": "fiber-map-mental-model.js",
+          "code": "// النموذج الذهني لـ React Fiber Child Reconciler:\nconst oldFibers = new Map([\n  ['u101', fiberAhmed],\n  ['u102', fiberMona]\n]);\n\n// البحث عن العقدة الجديدة في O(1):\n[[0|const matched = oldFibers.get(newElement.key);]]\n[[1|if (matched) reuseFiberAndDom(matched);]]\nelse createNewFiber(newElement);",
+          "spots": [
+            {
+              "title": "بحث O(1) بالـ key",
+              "say": "بدل البحث الخطي، Fiber بيلاقي العقدة المطابقة في خطوة واحدة من الـ Map."
+            },
+            {
+              "title": "إعادة استخدام الـ DOM والـ State",
+              "say": "لو الـ key والنوع متطابقين، ريآكت بتعيد استخدام نفس العنصر وتحدث الـ props بس."
+            }
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s4-1",
+          "type": "explore",
+          "prompt": "افحص مثال حيلة الـ Key Reset واضغط على النقاط المضيئة عشان تفهم إزاي بتشتغل.",
+          "coach": "لاحظ إن المكون هنا مش جوا map() أصلاً، ومع ذلك key ليه دور قوي.",
+          "hint": "اضغط على النقطتين المتعلمين في الكود.",
+          "code": "function ProfilePage({ userId }) {\n  return (\n    <section>\n      <h2>تعديل بيانات الحساب</h2>\n      [[0|<EditProfileForm]]\n        [[1|key={userId}]]\n        userId={userId}\n      />\n    </section>\n  );\n}",
+          "spots": [
+            {
+              "title": "مكون واحد له State داخلية",
+              "say": "جوا EditProfileForm فيه حقول useState للاسم والإيميل."
+            },
+            {
+              "title": "إجبار إعادة التهيئة (Key Reset)",
+              "say": "أول ما userId يتغير، ريآكت بتلغي النسخة القديمة وتنشئ EditProfileForm جديد بحقول مصفّرة."
+            }
+          ]
+        },
+        {
+          "id": "s4-2",
+          "type": "choice",
+          "prompt": "في معمارية React Fiber، إزاي الـ Child Reconciler بيطابق قائمة عناصر اتغير ترتيبها بسرعة O(1) لكل عنصر؟",
+          "coach": "افتكر بنية البيانات المؤقتة اللي ريآكت بتبنيها من عقد الـ Fiber القديمة.",
+          "hint": "بتستخدم Map مفاتيحها هي الـ keys للبحث المباشر.",
+          "options": [
+            {
+              "t": "بيبني Map مؤقتة من الـ keys لعقد الـ Fiber القديمة ويدوّر فيها بـ O(1) ويعيد استخدام الـ DOM Node",
+              "why": "إجابة مهندس سينيور! الـ Map المؤقتة هي سر إعادة استخدام الـ Fiber والـ DOM بأعلى أداء."
+            },
+            {
+              "t": "بيمسح شجرة الـ DOM كلها ويبنيها من الصفر مع كل تغيير ترتيب",
+              "why": "ده اللي بيحصل بس لو استخدمت مفاتيح عشوائية! مع المفاتيح الثابتة ريآكت بتعيد استخدام العقد."
+            },
+            {
+              "t": "بيبعت القائمة للسيرفر عشان يرتبها ويرجع HTML جديد",
+              "why": "المطابقة بتحصل محلياً في المتصفح جوا محرك React Fiber."
+            },
+            {
+              "t": "بيقارن حجم النص بالبايت لكل عنصر",
+              "why": "لأ، المطابقة بتعتمد على الـ key ونوع العنصر (element.type)."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "s4-3",
+          "type": "slot",
+          "prompt": "كمّل كود Reset لمكون المعاينة عشان يتصفّر تلقائياً كل ما productId يتغير، مع تمرير productId كـ prop.",
+          "coach": "الـ key للتصفير والـ prop عشان المكون يقرأ البيانات.",
+          "hint": "استخدم key={productId} ومعاها id={productId}.",
+          "code": "function ProductDrawer({ productId }) {\n  return (\n    <aside>\n      <ReviewForm [[0]]={[[1]]} id={[[2]]} />\n    </aside>\n  );\n}",
+          "tokens": ["key", "productId", "productId", "index", "reset"],
+          "answer": ["key", "productId", "productId"],
+          "why": "تمرير key={productId} يجبر ReviewForm على إعادة التهيئة عند تبديل المنتج، و id={productId} يوصل المعرّف للمكون."
+        }
+      ]
+    },
+    {
+      "id": "lvl-5",
+      "num": 5,
+      "title": "ورشة القوائم والمفاتيح الاحترافية",
+      "en": "Fragments with Keys & Production Workshop",
+      "docs": [
+        {
+          "tab": "الـ Key مع React.Fragment",
+          "heading": "إزاي تحط key لما العنصر يرجّع تاجين جنب بعض؟",
+          "body": [
+            "أحياناً جوا <bdi>map()</bdi> بتحتاج ترجّع عنصرين أشقاء زي <bdi>&lt;dt&gt;</bdi> و <bdi>&lt;dd&gt;</bdi> جوا <bdi>&lt;dl&gt;</bdi> من غير ما تلفّهم بـ <bdi>&lt;div&gt;</bdi> يبوظ الـ <bdi>HTML</bdi>.",
+            "الصيغة المختصرة <bdi>&lt;&gt;...&lt;/&gt;</bdi> <strong>ما بتقبلش <bdi>key</bdi></strong>! في الحالة دي لازم تستورد وتكتب <bdi>&lt;Fragment key={item.id}&gt;...&lt;/Fragment&gt;</bdi> صراحة."
+          ],
+          "filename": "fragment-key.jsx",
+          "code": "import { Fragment } from 'react';\n\nfunction Glossary({ terms }) {\n  return (\n    <dl>\n      {terms.map(item => (\n        [[0|<Fragment key={item.id}>]]\n          <dt>{item.word}</dt>\n          <dd>{item.meaning}</dd>\n        </Fragment>\n      ))}\n    </dl>\n  );\n}",
+          "spots": [
+            {
+              "title": "Fragment صريح يقبل key",
+              "say": "الصيغة المختصرة <> لا تقبل attributes، عشان كده بنستخدم <Fragment key={...}>."
+            }
+          ]
+        },
+        {
+          "tab": "قواعد الإنتاج الذهبية",
+          "heading": "مراجعة سريعة قبل ما ترفع الكود",
+          "body": [
+            "قبل أي <bdi>Pull Request</bdi> فيه <bdi>.map()</bdi>، راجع الـ 4 نقط دول في 10 ثواني:"
+          ],
+          "table": {
+            "headers": ["القاعدة", "الصح ✅", "الغلط ❌"],
+            "rows": [
+              ["المصدر", "<code>item.id</code> أو <code>uuid</code> متخزن", "<code>index</code> في قائمة متغيرة أو <code>Math.random()</code>"],
+              ["المكان", "على العنصر المباشر جوا <code>map()</code>", "جوا المكون الابن"],
+              ["عناصر متعددة", "<code>&lt;Fragment key={id}&gt;</code>", "<code>&lt;&gt;...&lt;/&gt;</code> بدون key"],
+              ["تصفير مكون", "<code>&lt;Form key={userId} /&gt;</code>", "<code>useEffect</code> معقد لتصفير 10 states"]
+            ]
+          },
+          "filename": "checklist.jsx",
+          "code": "// ✅ مثال إنتاجي نظيف: Filter + Map + Fragment key\nfunction ActiveFaq({ faqs }) {\n  return (\n    <dl>\n      {faqs\n        .filter(f => f.active)\n        .map(f => (\n          <Fragment key={f.id}>\n            <dt>{f.q}</dt>\n            <dd>{f.a}</dd>\n          </Fragment>\n        ))}\n    </dl>\n  );\n}",
+          "spots": []
+        }
+      ],
+      "stages": [
+        {
+          "id": "s5-1",
+          "type": "patch",
+          "lang": "js",
+          "prompt": "عدّل مكون GlossaryList عشان يستخدم <Fragment key={term.id}> بدل <> المختصرة اللي ما بتقبلش key.",
+          "coach": "بدّل <> و </> بـ <Fragment key={term.id}> و </Fragment>.",
+          "hint": "اكتب <Fragment key={term.id}> في الفتح و </Fragment> في القفل.",
+          "start": "import { Fragment } from 'react';\n\nfunction GlossaryList({ terms }) {\n  return (\n    <dl>\n      {terms.map(term => (\n        <>\n          <dt>{term.word}</dt>\n          <dd>{term.def}</dd>\n        </>\n      ))}\n    </dl>\n  );\n}",
+          "chips": [
+            "<Fragment key={term.id}>",
+            "</Fragment>"
+          ],
+          "checks": [
+            {
+              "label": "استخدام <Fragment key={term.id}>",
+              "regex": "<Fragment\\s+key=\\{term\\.id\\}>",
+              "fail": "استخدم <Fragment key={term.id}> كعنصر خارجي مباشر في map()."
+            },
+            {
+              "label": "إغلاق </Fragment>",
+              "regex": "</Fragment>",
+              "fail": "لازم تقفل التاج بـ </Fragment>."
+            },
+            {
+              "label": "إزالة الصيغة المختصرة <>",
+              "notRegex": "<>|<\\/>",
+              "fail": "شيل <> و </> واستبدلهم بـ Fragment."
+            }
+          ],
+          "solution": "import { Fragment } from 'react';\n\nfunction GlossaryList({ terms }) {\n  return (\n    <dl>\n      {terms.map(term => (\n        <Fragment key={term.id}>\n          <dt>{term.word}</dt>\n          <dd>{term.def}</dd>\n        </Fragment>\n      ))}\n    </dl>\n  );\n}",
+          "why": "ممتاز! <Fragment key={term.id}> بيحافظ على هيكل <dl> سليم وبيدي ريآكت key ثابت."
+        },
+        {
+          "id": "s5-2",
+          "type": "buckets",
+          "layout": "columns",
+          "prompt": "فرّز كل ممارسة في القوائم: هل هي Best Practice ولا Anti-Pattern؟",
+          "coach": "ركز في الاستقرار والهوية ومكان الـ key.",
+          "hint": "الـ IDs الثابتة والـ Fragment key صح؛ العشوائي و index في قوائم متغيرة غلط.",
+          "buckets": [
+            { "id": "good", "label": "Best Practice ✅" },
+            { "id": "bad", "label": "Anti-Pattern ❌" }
+          ],
+          "items": [
+            {
+              "t": "key={user.id} على العنصر الراجع من map()",
+              "b": "good",
+              "why": "المعرّف الثابت في المكان الصح هو المعيار الذهبي."
+            },
+            {
+              "t": "قراءة props.key جوا المكون الابن",
+              "b": "bad",
+              "why": "ريآكت ما بتمررش key للابن وبترجع undefined."
+            },
+            {
+              "t": "<ProfileForm key={selectedUserId} /> لتصفير الفورم",
+              "b": "good",
+              "why": "نمط Key Reset الموصى به رسمياً لتصفير الـ State."
+            },
+            {
+              "t": "key={Date.now() + Math.random()} جوا map()",
+              "b": "bad",
+              "why": "بيتغير مع كل Render ويهدم الـ DOM ويمسح الـ Focus."
+            }
+          ]
+        },
+        {
+          "id": "s5-3",
+          "type": "match",
+          "prompt": "وصّل كل سيناريو بالحل المعماري الصح في ريآكت.",
+          "coach": "فكّر في كل مشكلة: Fragment، Key Reset، UUID، أو DB ID.",
+          "hint": "تاجين جنب بعض = Fragment؛ تصفير فورم = key={id}؛ عنصر محلي جديد = randomUUID في الحدث.",
+          "pairs": [
+            ["رسم <dt> و <dd> جوا map()", "<Fragment key={item.id}>"],
+            ["تصفير فورم عند تغيير المستخدم", "<Form key={userId} />"],
+            ["إضافة عنصر جديد قبل السيرفر", "crypto.randomUUID() في handleAdd"],
+            ["قائمة منتجات جاية من API", "key={product.id}"]
+          ]
+        }
+      ]
+    },
+    {
+      "id": "lvl-6",
+      "num": 6,
+      "title": "الامتحان النهائي — كابتن القوائم والـ Fiber",
+      "en": "Boss Challenge: Lists, Keys & Reconciliation",
+      "boss": true,
+      "stages": [
+        {
+          "id": "b1",
+          "type": "choice",
+          "prompt": "ليه استخدام index المصفوفة كـ key في القوائم الديناميكية يعتبر Anti-Pattern في ريآكت؟",
+          "coach": "افتكر اللي حصل للـ Checkbox في قائمة المهام بعد حذف أول عنصر.",
+          "hint": "الـ index بيتغير مع الحذف والترتيب، فبيكسر هوية المكون ويسرب الـ State.",
+          "options": [
+            {
+              "t": "بيكسر هوية المكون عند الحذف أو الإضافة أو الترتيب وبيسبب تسريب State ومشاكل بصرية",
+              "why": "صح 100%! الـ index مربوط بالموضع مش بالهوية."
+            },
+            {
+              "t": "ريآكت ما بتسمحش بالأرقام كـ keys أصلاً",
+              "why": "لأ، الأرقام مسموحة كـ keys (زي user.id الرقمي)؛ المشكلة في تغيّر قيمة الـ index."
+            },
+            {
+              "t": "بيزوّد حجم الـ Bundle بتاع التطبيق",
+              "why": "ملوش أي علاقة بحجم الـ Bundle."
+            },
+            {
+              "t": "مفاتيح الـ index بتشتغل في Class Components بس",
+              "why": "نفس المشكلة موجودة في Function و Class Components."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "b2",
+          "type": "choice",
+          "prompt": "إزاي تجبر مكون في ريآكت إنه يصفّر حالته الداخلية (Reset State) بالكامل من الصفر؟",
+          "coach": "افتكر حيلة <Form key={userId} />.",
+          "hint": "تغيير قيمة خاصية key على المكون نفسه.",
+          "options": [
+            {
+              "t": "تغيّر قيمة خاصية key بتاعته لقيمة جديدة زي <Form key={userId} />",
+              "why": "برافو! تغيير الـ key بيقول لريآكت امسحي النسخة القديمة وابني نسخة جديدة من الصفر."
+            },
+            {
+              "t": "تستدعي this.forceUpdate() من جوا Hook",
+              "why": "مفيش this.forceUpdate في Function Components، وكمان ما بتصفرش الـ State."
+            },
+            {
+              "t": "تبعت كل الـ props بقيمة undefined",
+              "why": "تغيير الـ props مش بيمسح الـ useState الداخلية للمكون."
+            },
+            {
+              "t": "تعمل Reload لتاب المتصفح كله",
+              "why": "ده بيهدم تجربة المستخدم والتطبيق كله!"
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "b3",
+          "type": "choice",
+          "prompt": "فين بالظبط لازم تحط خاصية key لما ترسم قائمة مكونات فرعية جوا map()؟",
+          "coach": "افتكر الفرق بين UserRow جوا map و <li> جوا UserRow.",
+          "hint": "على العنصر الخارجي المباشر اللي راجع من دالة map().",
+          "options": [
+            {
+              "t": "على العنصر الـ JSX الخارجي المباشر اللي راجع من الـ callback بتاع map()",
+              "why": "مظبوط! ده المكان الوحيد اللي ريآكت بتقرأ منه الـ key لمطابقة الأشقاء."
+            },
+            {
+              "t": "على الـ div الجذري جوا ملف المكون الابن",
+              "why": "ريآكت بتبص على عناصر المصفوفة الراجعة من map() مباشرة مش جوا الابن."
+            },
+            {
+              "t": "على الحاوية الأب <ul>",
+              "why": "الـ <ul> عنصر واحد بره القائمة مش شقيق جواها."
+            },
+            {
+              "t": "على كل تاج HTML جوا المكون الابن",
+              "why": "ملوش داعي ومش هيحل تحذير القائمة."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "b4",
+          "type": "choice",
+          "prompt": "إيه الشروط اللي بتخلي الـ key مثالي وصالح في مطابقة ريآكت؟",
+          "coach": "هل لازم يكون فريد على مستوى التطبيق كله ولا بين الأشقاء بس؟",
+          "hint": "فريد بين الأشقاء في نفس القائمة وثابت عبر كل الـ Re-renders.",
+          "options": [
+            {
+              "t": "فريد بين الأشقاء في نفس القائمة وثابت ما يتغيرش عبر الـ Re-renders لنفس العنصر",
+              "why": "10/10! مش محتاج يكون فريد على مستوى التطبيق كله، المهم بين أشقائه وثابت."
+            },
+            {
+              "t": "فريد على مستوى التطبيق كله في كل الصفحات",
+              "why": "لأ، قائمتين مختلفتين ينفع يشتركوا في نفس قيم الـ key عادي."
+            },
+            {
+              "t": "يكون نص عشوائي جديد بيتولد في كل Render",
+              "why": "ده بيدمر الأداء والـ State والـ Focus!"
+            },
+            {
+              "t": "لازم يطابق اسم دالة المكون",
+              "why": "لو طابق اسم المكون كل العناصر هيكون ليها نفس الـ key وده غلط."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "b5",
+          "type": "choice",
+          "prompt": "إيه اللي بيحصل لو كتبت key={Math.random()} جوا حلقة map() في JSX؟",
+          "coach": "فكّر إيه اللي ريآكت هتشوفه مع كل Re-render.",
+          "hint": "كل العناصر هتتعملها Unmount و Mount من جديد في كل Render.",
+          "options": [
+            {
+              "t": "كل عنصر بياخد key جديد في كل Render فريآكت بتعمل Unmount وتعيد بناء الـ DOM وتضيع الـ Focus والـ State",
+              "why": "معلم! فاهم تأثير عدم استقرار الـ key على الـ Fiber والـ DOM."
+            },
+            {
+              "t": "بيحسن الأداء لأن الأرقام العشوائية أسرع في المقارنة",
+              "why": "العكس تماماً؛ بيقتل الأداء لأنه يمنع إعادة استخدام أي عقدة DOM."
+            },
+            {
+              "t": "ريآكت بتخزن أول رقم عشوائي وتثبته تلقائياً",
+              "why": "لأ، Math.random() بيتنفذ في جافاسكريبت قبل ما ريآكت تشوف الناتج أصلاً."
+            },
+            {
+              "t": "بيشتغل عادي طالما المصفوفة أقل من 100 عنصر",
+              "why": "حتى لو عنصر واحد فيه Input، الـ Focus هيطير مع أول حرف تكتبه!"
+            }
+          ],
+          "answer": 0
+        }
+      ]
+    }
+  ],
+  "recall": [
+    {
+      "q": "ليه ريآكت بتستخدم key في القوائم؟",
+      "a": "عشان خوارزمية Reconciliation تطابق العناصر القديمة بالجديدة في O(n) وتعيد استخدام عقد الـ DOM وتحافظ على الـ State."
+    },
+    {
+      "q": "إيه مشكلة استخدام key={index} في قائمة ديناميكية؟",
+      "a": "مع الحذف أو الإضافة أو الترتيب بتتغير قيم الـ index، فريآكت تنقل الـ State الداخلية (زي Checkbox أو Input) للعنصر الغلط."
+    },
+    {
+      "q": "إمتى بس بيكون key={index} مقبول؟",
+      "a": "لو القائمة ثابتة تماماً (مفيش حذف/إضافة/ترتيب/فلترة) ومفيش State داخلية للعناصر، زي كروت Skeleton."
+    },
+    {
+      "q": "ليه key={Math.random()} أو key={crypto.randomUUID()} جوا map() كارثة؟",
+      "a": "لأنه بيولّد مفتاح جديد في كل Render فريآكت بتعمل Unmount و Mount لكل العناصر وتدمّر الـ Focus والـ Transitions والأداء."
+    },
+    {
+      "q": "فين الصح نستخدم crypto.randomUUID()؟",
+      "a": "مرة واحدة بس وقت إنشاء العنصر (مثلاً جوا handleAdd) ونخزّنه في الـ State."
+    },
+    {
+      "q": "إزاي نستخدم key لتصفير State مكون قسرياً (Key Reset)؟",
+      "a": "بإننا نغير قيمة key على المكون نفسه زي <ProfileForm key={userId} /> بدل تصفير الحقول بـ useEffect."
+    },
+    {
+      "q": "إزاي نحط key لما map() يرجّع عنصرين أشقاء بدون div إضافي؟",
+      "a": "نستخدم <Fragment key={item.id}>...</Fragment> لأن الصيغة المختصرة <> لا تقبل key."
+    }
+  ]
+}

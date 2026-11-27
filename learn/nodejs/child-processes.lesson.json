@@ -1,0 +1,891 @@
+{
+  "id": "nodejs-child-processes",
+  "title": "العمليات الفرعية (Child Processes) وخيوط العمل (Worker Threads)",
+  "subtitle": "استغلال تعدد الأنوية بـ spawn و fork و IPC و Worker Threads — بالعامية المصرية",
+  "accent": "#15808D",
+  "theme": "js",
+  "lang": "js",
+  "summary": [
+    "دالة spawn() بتشغل الأوامر وتمرر المخرجات كـ Streams بدون استهلاك الذاكرة، أما exec() فبتفتح Shell وتجمع الناتج في Buffer بحد افتراضي 1MB.",
+    "تمرير المعاملات كمصفوفة في spawn('cmd', args) بيمنع ثغرات Command Injection تماماً لإنه ما بيفتحش Shell.",
+    "دالة fork() بتنشئ عملية Node.js مستقلة بـ V8 Instance خاص وقناة IPC جاهزة لتبادل الرسائل بـ process.send().",
+    "وحدة node:worker_threads بتشغل المهام الحسابية الثقيلة (CPU-bound) بالتوازي داخل نفس العملية، ويُفضل استخدام Worker Pool لإعادة الاستخدام.",
+    "SharedArrayBuffer بيشارك الذاكرة بدون نسخ (Zero-Copy)، و Atomics بتمنع سباق الذاكرة (Race Conditions) على مستوى العتاد."
+  ],
+  "levels": [
+    {
+      "id": "lvl-1",
+      "num": 1,
+      "title": "العمليات الفرعية: spawn مقابل exec",
+      "en": "node:child_process: spawn vs exec & Security",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "الفرق بين spawn() و exec()",
+          "heading": "Streams متدفقة مقابل Shell Buffer",
+          "body": [
+            "خادم <bdi>Node.js</bdi> بيشتغل افتراضياً على خيط واحد (<bdi>Single Thread</bdi>). لو عندك مهمة تقيلة زي تحويل فيديو بـ <bdi>FFmpeg</bdi> أو تشغيل سكربت بايثون، وحدة <bdi>node:child_process</bdi> بتخليك تفوّض الشغل ده لعملية مستقلة في نظام التشغيل.",
+            "الفرق الجوهري: <code>spawn()</code> بتديك <code>stdout</code> و<code>stderr</code> كـ <bdi>Streams</bdi> فورية بدون ما تحجز الذاكرة (مثالية للملفات الكبيرة)، أما <code>exec()</code> فبتفتح <bdi>Shell</bdi> وتجمع الناتج كله في الذاكرة بحد افتراضي <code>1MB</code> (<code>maxBuffer</code>) ولو زاد بيضرب خطأ!"
+          ],
+          "table": {
+            "headers": [
+              "المقارنة",
+              "spawn()",
+              "exec()"
+            ],
+            "rows": [
+              [
+                "طريقة الناتج",
+                "Streams مستمرة (stdout / stderr)",
+                "Buffer واحد في الذاكرة (الافتراضي 1MB)"
+              ],
+              [
+                "فتح Shell",
+                "لا يفتح Shell افتراضياً (آمن وسريع)",
+                "يفتح /bin/sh أو cmd.exe"
+              ],
+              [
+                "أفضل استخدام",
+                "تحويل فيديو FFmpeg وبيانات ضخمة",
+                "أوامر نظام قصيرة جداً بناتج صغير"
+              ]
+            ]
+          },
+          "filename": "spawn-ffmpeg.mjs",
+          "code": "import { spawn } from \"node:child_process\";\n\nconst proc = [[0|spawn]](\"ffmpeg\", [\"-i\", \"in.mp4\", \"out.webm\"]);\n\n[[1|proc.stdout.on(\"data\", (chunk) => {]]\n  console.log(`Progress chunk: ${chunk.length} bytes`);\n});\n\nproc.on(\"[[2|close]]\", (code) => {\n  console.log(`FFmpeg finished with exit code: ${code}`);\n});",
+          "spots": [
+            {
+              "title": "spawn(cmd, args)",
+              "say": "بيشغل البرنامج التنفيذي مباشرة من غير Shell ويمرر الوسائط كمصفوفة آمنة."
+            },
+            {
+              "title": "تدفق stdout كـ Stream",
+              "say": "بنستقبل المخرجات أول بأول في الـ RAM من غير ما نستنى العملية تخلص أو نضرب maxBuffer."
+            },
+            {
+              "title": "حدث close",
+              "say": "بيشتغل بعد ما العملية تنتهي وتقفل كل قنوات الإدخال والإخراج بتاعتها."
+            }
+          ],
+          "console": [
+            "Progress chunk: 4096 bytes",
+            "FFmpeg finished with exit code: 0"
+          ]
+        },
+        {
+          "tab": "التحصين ضد Command Injection",
+          "heading": "ليه دمج مدخلات المستخدم في exec() كارثة؟",
+          "body": [
+            "لإن <code>exec()</code> بتشغل الأمر جوا <bdi>Shell</bdi> النظام، لو دمجت مدخل المستخدم زي <code>exec('ping -c 1 ' + host)</code>، المهاجم يقدر يبعت <code>google.com; cat /etc/passwd</code> والـ Shell هينفذ الأمرين ويسرق ملفات السيرفر!",
+            "الحل الأمني المعتمد هو استخدام <code>spawn()</code> أو <code>execFile()</code> وتمرير المعاملات في مصفوفة <code>args</code>. كده الرموز الخاصة زي <code>;</code> و<code>|</code> و<code>&&</code> بتتعامل كنص عادي خالص مش أوامر!"
+          ],
+          "warning": "إوعى تمرر مدخلات مستخدم مباشرة جوا <code>exec()</code> أو تحط <code>{ shell: true }</code> مع <code>spawn()</code> — دي ثغرة <bdi>Command Injection</bdi> حرجة!",
+          "filename": "safe-ping.mjs",
+          "code": "import { spawn } from \"node:child_process\";\n\nexport function safePing(host, res) {\n  // المدخل بيتعامل كنص خام مش أمر Shell\n  const ping = [[0|spawn]](\"ping\", [\"-c\", \"1\", host]);\n  [[1|ping.stdout.pipe(res)]];\n}",
+          "spots": [
+            {
+              "title": "تنفيذ مباشر بدون Shell",
+              "say": "spawn بتسلم host للبرنامج كمعامل نصي خام، فتمنع تنفيذ أي أمر مضاف بـ ; أو |."
+            },
+            {
+              "title": "pipe(res)",
+              "say": "بتوصل تدفق مخرجات الأمر مباشرة لتدفق رد الـ HTTP بكفاءة عالية."
+            }
+          ],
+          "console": [
+            "Safe ping executed: meta-characters treated as literal text"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s1-1",
+          "type": "explore",
+          "prompt": "افحص كود تشغيل أداة FFmpeg بـ spawn واضغط على النقاط المتلونة عشان تعرف دور كل سطر.",
+          "coach": "ركّز إزاي بنتعامل مع البيانات الكبيرة من غير ما نملى الذاكرة.",
+          "hint": "اضغط على الـ 3 علامات المظللة في الكود.",
+          "code": "import { spawn } from \"node:child_process\";\nconst job = [[0|spawn]](\"ffmpeg\", [\"-i\", input, output]);\n[[1|job.stdout.on(\"data\", onChunk)]];\njob.on(\"[[2|close]]\", (code) => console.log(\"Exit:\", code));",
+          "spots": [
+            {
+              "title": "spawn بدون Shell",
+              "say": "بيشغل البرنامج التنفيذي مباشرة ويمرر الوسائط في مصفوفة محمية من الـ Command Injection."
+            },
+            {
+              "title": "قراءة المخرجات كـ Stream",
+              "say": "بيستلم الناتج على دفعات (chunks) فما بيستهلكش RAM حتى لو الملف جيجابايت."
+            },
+            {
+              "title": "حدث close",
+              "say": "بيبلغك إن العملية خلصت ومعاك كود الخروج (0 يعني نجحت)."
+            }
+          ]
+        },
+        {
+          "id": "s1-2",
+          "type": "bughunt",
+          "prompt": "اقنص الثغرة الأمنية والغلطة المعمارية في كود الـ ping ده!",
+          "coach": "بص كويس على طريقة تشغيل الأمر وهل فيه Command Injection ولا لأ.",
+          "hint": "فيه exec مدموج فيها مدخل المستخدم، وفيه shell: true خطير.",
+          "code": "[[ok|import { exec, spawn } from \"node:child_process\";]]\nfunction pingBad(host) {\n  [[0|exec(\"ping -c 1 \" + host, (err, out) => console.log(out));]]\n}\nfunction pingAlsoBad(host) {\n  spawn(\"ping\", [\"-c\", \"1\", host], [[1|{ shell: true }]]);\n}",
+          "bugs": [
+            {
+              "why": "ثغرة Command Injection قاتلة! exec بتفتح Shell ولو host فيه '; rm -rf /' هيتنفذ."
+            },
+            {
+              "why": "إضافة { shell: true } لـ spawn بتلغي الحماية وتفتح ثغرة Command Injection تاني!"
+            }
+          ]
+        },
+        {
+          "id": "s1-3",
+          "type": "choice",
+          "prompt": "إيه الحد الأقصى الافتراضي لحجم مخرجات child_process.exec() قبل ما يرمي خطأ maxBuffer exceeded؟",
+          "coach": "افتكر ليه ما بنستخدمش exec مع الملفات أو السجلات الضخمة.",
+          "hint": "الحد الافتراضي في Node.js هو 1024 * 1024 بايت.",
+          "options": [
+            {
+              "t": "1 ميجابايت (1024 * 1024 بايت).",
+              "why": "صح! لو مخرجات الأمر زادت عن 1MB، دالة exec بتوقف العملية وترمي خطأ maxBuffer."
+            },
+            {
+              "t": "غير محدود (Unlimited).",
+              "why": "غلط، ده كان هيخلي أي أمر يبلع الـ RAM كلها؛ اللي بدون حد هو spawn بالـ Streams."
+            },
+            {
+              "t": "100 ميجابايت.",
+              "why": "لا، الافتراضي 1MB بس وتقدر تعدله في options لكن الأفضل تستخدم spawn."
+            },
+            {
+              "t": "64 كيلوبايت.",
+              "why": "64KB ده حجم chunk الـ Stream الافتراضي في بعض الحالات، مش maxBuffer بتاع exec."
+            }
+          ],
+          "answer": 0
+        }
+      ]
+    },
+    {
+      "id": "lvl-2",
+      "num": 2,
+      "title": "العمليات المتخصصة: fork و IPC",
+      "en": "fork() & Inter-Process Communication",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "ميزة fork() وقناة الـ IPC",
+          "heading": "عملية Node.js فرعية بتتكلم مع الأم بـ JSON",
+          "body": [
+            "دالة <code>fork()</code> هي نسخة مخصصة من <code>spawn()</code> لتشغيل ملفات <bdi>Node.js</bdi> فقط. الفرق السحري إنها بتنشئ تلقائياً قناة اتصال ثنائية الاتجاه اسمها <bdi>IPC</bdi> (<bdi>Inter-Process Communication</bdi>).",
+            "كل عملية معمولة بـ <code>fork()</code> بتمتلك <bdi>V8 Instance</bdi> مستقل وذاكرة <bdi>RAM</bdi> معزولة تماماً، فلو وقعت العملية الفرعية بسبب خطأ، السيرفر الرئيسي بيفضل شغال وزي الفل!"
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "فكّر فيها زي فرعين لشركة بينهم خط تليفون داخلي ☎️",
+            "text": "الفرع الرئيسي (السيرفر) والفرع الفرعي (<code>fork</code>) كل واحد في مبنى مستقل (ذاكرة معزولة)، وبينهم خط مباشر (<code>IPC</code>) يبعتوا عليه طلبات ونتايج بـ <code>send()</code>."
+          },
+          "filename": "parent.mjs",
+          "code": "import { fork } from \"node:child_process\";\n\nconst child = [[0|fork(\"./pdf-worker.mjs\")]];\n\n[[1|child.on(\"message\", (result) => {]]\n  console.log(\"PDF ready without blocking HTTP:\", result);\n});\n\n[[2|child.send({ taskId: \"PDF_101\", pages: 50 })]];",
+          "spots": [
+            {
+              "title": "fork('./pdf-worker.mjs')",
+              "say": "بينشئ عملية Node.js جديدة تماماً ويفتح بينها وبين العملية الأم قناة IPC أوتوماتيك."
+            },
+            {
+              "title": "child.on('message')",
+              "say": "بيستقبل الكائنات اللي العملية الفرعية بتبعتها عبر process.send()."
+            },
+            {
+              "title": "child.send(payload)",
+              "say": "بيبعت مهمة ككائن JavaScript للعملية الفرعية عبر قناة الـ IPC."
+            }
+          ],
+          "console": [
+            "Message sent via IPC: { taskId: 'PDF_101', pages: 50 }",
+            "PDF ready without blocking HTTP: { status: 'completed' }"
+          ]
+        },
+        {
+          "tab": "كود العملية الفرعية (Child)",
+          "heading": "الاستقبال والرد بـ process.send()",
+          "body": [
+            "جوا ملف العملية الفرعية (زي <code>pdf-worker.mjs</code>)، بتستمع للرسائل القادمة من الأب عن طريق <code>process.on('message')</code>، ولما تخلص الحسابات التقيلة بتبعت النتيجة للأب بـ <code>process.send(result)</code>.",
+            "خلي بالك: <code>process.send</code> بتبقى موجودة بس لو الملف اتشغل بـ <code>fork()</code> (أو <code>spawn</code> مع قناة <code>ipc</code>)، فلو شغلته مباشرة بـ <code>node pdf-worker.mjs</code> هتكون <code>undefined</code>!"
+          ],
+          "tip": "لو عايز تستغل كل أنوية المعالج لخدمة نفس بورت الـ HTTP، وحدة <code>node:cluster</code> مبنية أصلاً فوق <code>fork()</code>!",
+          "filename": "pdf-worker.mjs",
+          "code": "[[0|process.on(\"message\", (task) => {]]\n  const hash = `HASH_${task.taskId}_${task.pages}`;\n  [[1|process.send({ taskId: task.taskId, status: \"done\", hash })]];\n});",
+          "spots": [
+            {
+              "title": "process.on('message')",
+              "say": "نقطة استلام المهام جوا العملية الفرعية اللي اتعملت بـ fork()."
+            },
+            {
+              "title": "process.send()",
+              "say": "بيبعت الرد للعملية الأم عبر قناة الـ IPC بدون حظر الخيط الرئيسي."
+            }
+          ],
+          "console": [
+            "Child PID 20411 processed PDF_101 -> sent back via IPC"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s2-1",
+          "type": "slot",
+          "prompt": "كمّل كود العملية الأم عشان تشغل ملف عامل بـ fork وتستقبل رسالته وتبعتله مهمة.",
+          "coach": "افتكر دوال قناة الـ IPC في العملية الأم.",
+          "hint": "نستخدم fork، ونستمع لـ message، ونبعت بـ send.",
+          "code": "import { [[0]] } from \"node:child_process\";\nconst child = fork(\"./worker.mjs\");\nchild.on(\"[[1]]\", (res) => console.log(res));\nchild.[[2]]({ taskId: 42 });",
+          "tokens": [
+            "fork",
+            "message",
+            "send",
+            "exec",
+            "emit"
+          ],
+          "answer": [
+            "fork",
+            "message",
+            "send"
+          ],
+          "why": "دالة fork() بتفتح قناة IPC نقدر نسمع عليها بـ on('message') ونبعت عليها بـ send()."
+        },
+        {
+          "id": "s2-2",
+          "type": "order",
+          "prompt": "رتّب دورة حياة مهمة توليد PDF ثقيلة عبر fork() وقناة IPC بدون تجميد السيرفر.",
+          "coach": "تتبع الرسالة من لحظة خروجها من السيرفر لحد ما ترجع النتيجة.",
+          "hint": "ابدأ بإنشاء العملية بـ fork، ابعت الرسالة، عالجها في الـ Child، ثم ارجع بالنتيجة.",
+          "items": [
+            "العملية الأم تستدعي fork('./pdf-worker.mjs') لفتح عملية وقناة IPC",
+            "العملية الأم ترسل تفاصيل المهمة عبر child.send(taskPayload)",
+            "العملية الفرعية تستلم المهمة بـ process.on('message') وتنفذها في الخلفية",
+            "العملية الفرعية تعيد النتيجة عبر process.send(result) فتستلمها الأم"
+          ],
+          "why": "كده السيرفر الرئيسي بيفضل فاضي يخدم طلبات HTTP بينما العملية الفرعية شغالة على نواة تانية."
+        },
+        {
+          "id": "s2-3",
+          "type": "patch",
+          "lang": "js",
+          "prompt": "كمّل كود العملية الفرعية (Child): استقبل الرسالة بـ process.on('message') ورد على الأب بـ process.send().",
+          "coach": "اضغط على الـ chips السريعة أو اكتب الكود مباشرة.",
+          "hint": "لازم تستمع لـ 'message' وتستدعي process.send داخل الـ callback.",
+          "start": "// child-worker.mjs\n// استقبل المهمة هنا وابعت النتيجة للأب\n",
+          "chips": [
+            "process.on(\"message\", (msg) => {",
+            "  const result = { id: msg.id, ok: true };",
+            "  process.send(result);\n});"
+          ],
+          "checks": [
+            {
+              "label": "الاستماع لرسائل الأب عبر process.on('message')",
+              "regex": "process\\.on\\s*\\(\\s*['\"]message['\"]",
+              "fail": "لازم تستمع لحدث 'message' على كائن process."
+            },
+            {
+              "label": "إرسال النتيجة للأب بـ process.send()",
+              "regex": "process\\.send\\s*\\(",
+              "fail": "ابعت النتيجة للعملية الأم باستخدام process.send()."
+            }
+          ],
+          "solution": "process.on(\"message\", (msg) => {\n  const result = { id: msg.id, ok: true };\n  process.send(result);\n});",
+          "why": "ممتاز! دي الحلقة الكاملة للتراسل عبر IPC جوا العملية الفرعية."
+        }
+      ]
+    },
+    {
+      "id": "lvl-3",
+      "num": 3,
+      "title": "خيوط العمل المتعددة (Worker Threads)",
+      "en": "node:worker_threads & Worker Pools",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "التوازي الحقيقي بـ node:worker_threads",
+          "heading": "حل المهام الحسابية الثقيلة (CPU-bound)",
+          "body": [
+            "سيرفر <bdi>Node.js</bdi> صاروخ في مهام الـ <bdi>I/O</bdi> (الداتابيز والشبكة)، لكن لو شغلت معادلة حسابية تقيلة أو تصغير صور (<bdi>CPU-bound</bdi>) على الخيط الرئيسي، السيرفر هيتجمد تماماً عن كل المستخدمين!",
+            "وحدة <bdi>node:worker_threads</bdi> بتديك خيوط عمل حقيقية جوا <strong>نفس عملية الخادم</strong>، كل خيط ليه <bdi>V8 Isolate</bdi> مستقل وشغال على نواة معالج تانية، وبيتواصل مع الخيط الرئيسي عبر <code>workerData</code> و<code>parentPort.postMessage()</code>."
+          ],
+          "filename": "worker-demo.mjs",
+          "code": "import { Worker, isMainThread, parentPort, workerData }\n  from \"node:worker_threads\";\n\nif ([[0|isMainThread]]) {\n  const w = new [[1|Worker]](new URL(import.meta.url), {\n    workerData: { limit: 50000 }\n  });\n  w.on(\"message\", (res) => console.log(\"Primes:\", res));\n} else {\n  const count = countPrimes(workerData.limit);\n  [[2|parentPort.postMessage(count)]];\n}",
+          "spots": [
+            {
+              "title": "isMainThread",
+              "say": "بتكون true في الخيط الرئيسي و false جوا خيط العمل الفرعي، فبتقدر تكتب الكودين في نفس الملف."
+            },
+            {
+              "title": "new Worker(..., { workerData })",
+              "say": "بينشئ خيط عمل جديد بـ V8 Isolate مستقل ويمرر له البيانات الابتدائية في workerData."
+            },
+            {
+              "title": "parentPort.postMessage()",
+              "say": "بيبعت نتيجة الحسابات التقيلة للخيط الرئيسي من غير ما يعطل الـ Event Loop."
+            }
+          ],
+          "console": [
+            "Main Thread serving HTTP while Worker calculates...",
+            "Primes: 5133"
+          ]
+        },
+        {
+          "tab": "ليه لازم تستخدم Worker Pool؟",
+          "heading": "إعادة استخدام الخيوط بدل إنشائها كل طلب",
+          "body": [
+            "إنشاء <code>new Worker()</code> مع كل طلب <bdi>HTTP</bdi> فكرة سيئة جداً! لإن كل Worker جديد بيحتاج يبني <bdi>V8 Isolate</bdi> مستقل وياخد حوالي <code>~30MB</code> من الـ RAM ووقت إقلاع ملحوظ. لو جالك 500 طلب في الثانية، السيرفر هيقع فوراً!",
+            "الحل الاحترافي هو <strong>مجمع الخيوط (<bdi>Worker Thread Pool</bdi>)</strong> زي مكتبة <code>piscina</code>: بنجهز عدد ثابت من الخيوط (مثلاً بعدد أنوية المعالج 4 أو 8) ونعيد استخدامهم للمهام المتتابعة."
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "فكّر فيها زي مطبخ فيه 4 شيفات ثابتين 👨‍🍳",
+            "text": "بدل ما تعيّن شيف جديد لكل طلب بيتزا وتمشيه بعد 5 دقايق (<code>new Worker</code> كل طلب)، عندك طاقم ثابت من 4 شيفات (<code>Worker Pool</code>) ياخدوا الطلبات ورا بعض بسرعة!"
+          },
+          "filename": "pool-usage.mjs",
+          "code": "// بدل new Worker() جوا كل request:\napp.post(\"/resize-image\", async (req, res) => {\n  // تفويض المهمة لمجمع خيوط جاهز ومفتوح مسبقاً\n  const thumb = await [[0|workerPool.run]](req.body.image);\n  res.end(thumb);\n});",
+          "spots": [
+            {
+              "title": "workerPool.run()",
+              "say": "بيسلم المهمة لأول خيط فاضي في المجمع، ولو كلهم مشغولين بيحطها في طابور منظم."
+            }
+          ],
+          "console": [
+            "Worker Pool (4 threads) reused across 1,200 resize jobs"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s3-1",
+          "type": "explore",
+          "prompt": "افحص تشريح ملف Worker Thread واضغط على الـ 3 نقاط المظللة.",
+          "coach": "لاحظ إزاي الخيط الرئيسي والخيط الفرعي بيتكلموا مع بعض.",
+          "hint": "اضغط على isMainThread و workerData و parentPort.",
+          "code": "import { Worker, isMainThread, parentPort, workerData } from \"node:worker_threads\";\nif ([[0|isMainThread]]) {\n  const w = new Worker(file, { [[1|workerData]]: { n: 100 } });\n  w.on(\"message\", console.log);\n} else {\n  [[2|parentPort.postMessage]](heavyMath(workerData.n));\n}",
+          "spots": [
+            {
+              "title": "فحص الخيط الرئيسي",
+              "say": "يميز هل الكود شغال حالياً في الخيط الرئيسي ولا جوا Worker فرعي."
+            },
+            {
+              "title": "تمرير workerData",
+              "say": "نسخة من البيانات الابتدائية تتبعت للخيط لحظة إنشائه."
+            },
+            {
+              "title": "الرد عبر parentPort",
+              "say": "القناة اللي الخيط الفرعي بيبعت منها النتيجة للخيط الرئيسي."
+            }
+          ]
+        },
+        {
+          "id": "s3-2",
+          "type": "slot",
+          "prompt": "كمّل كود استيراد وإنشاء خيط العمل وإرسال النتيجة للخيط الرئيسي.",
+          "coach": "افتكر أسماء الأدوات في وحدة node:worker_threads.",
+          "hint": "بنستورد من node:worker_threads، ننشئ new Worker، ونبعت بـ parentPort.",
+          "code": "import { Worker, parentPort } from \"[[0]]\";\n// في الخيط الرئيسي:\nconst w = new [[1]](\"./calc.mjs\", { workerData: 50 });\n// في الخيط الفرعي:\n[[2]].postMessage({ done: true });",
+          "tokens": [
+            "node:worker_threads",
+            "Worker",
+            "parentPort",
+            "fork",
+            "process.send"
+          ],
+          "answer": [
+            "node:worker_threads",
+            "Worker",
+            "parentPort"
+          ],
+          "why": "وحدة node:worker_threads بتدينا كلاس Worker للخيط الرئيسي و parentPort للرد من الخيط الفرعي."
+        },
+        {
+          "id": "s3-3",
+          "type": "choice",
+          "prompt": "ليه يُنصح دايماً باستخدام Worker Pool بدل إنشاء new Worker() جديد مع كل طلب HTTP؟",
+          "coach": "فكّر في تكلفة بناء V8 Isolate جديد كل مرة.",
+          "hint": "الـ RAM وزمن الإقلاع لكل خيط جديد.",
+          "options": [
+            {
+              "t": "لإن إنشاء Worker جديد بيحجز V8 Isolate وذاكرة كبيرة (~30MB) ووقت إقلاع، فالمجمع بيعيد استخدام الخيوط.",
+              "why": "برافو! إعادة استخدام طاقم ثابت من الخيوط بيحافظ على الـ RAM ويديك استجابة فورية."
+            },
+            {
+              "t": "لإن نظام التشغيل ما بيسمحش غير بـ Worker واحد بس في اليوم.",
+              "why": "لا طبعاً، نظام التشغيل بيسمح بخيوط كتيرة، المشكلة في تكلفة الإنشاء والذاكرة."
+            },
+            {
+              "t": "لإن الـ Worker Pool بيقلل سرعة الإنترنت المستهلكة.",
+              "why": "ملوش علاقة بسرعة الإنترنت، ده خاص بأداء الـ CPU والـ RAM على السيرفر."
+            },
+            {
+              "t": "لإن new Worker() مش بتشتغل جوا دوال async.",
+              "why": "غلط، بتشتغل عادي في أي مكان لكنها مكلفة لو اتكررت مع كل طلب."
+            }
+          ],
+          "answer": 0
+        }
+      ]
+    },
+    {
+      "id": "lvl-4",
+      "num": 4,
+      "title": "الذاكرة المشتركة و Atomics",
+      "en": "SharedArrayBuffer, Atomics & Transferables",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "SharedArrayBuffer و Atomics",
+          "heading": "مشاركة الذاكرة بدون نسخ ومنع سباق البيانات",
+          "body": [
+            "الـ <code>postMessage()</code> العادية بتنسخ البيانات (<bdi>Structured Clone</bdi>) بين الخيوط. لكن لو عايز عدة خيوط يقرأوا ويكتبوا في <strong>نفس كتلة الـ RAM</strong> بسرعة الضوء بدون أي نسخ (<bdi>Zero-Copy</bdi>)، بنستخدم <code>SharedArrayBuffer</code>.",
+            "بس حاسب! لو خيطين قرأوا عداد قيمته <code>10</code> وزودوه في نفس اللحظة، الاتنين ممكن يكتبوا <code>11</code> بدل <code>12</code> (<bdi>Race Condition / Lost Update</bdi>). عشان كده بنستخدم <code>Atomics.add()</code> و<code>Atomics.load()</code> اللي بتضمن تنفيذ العملية في خطوة معالج ذرية واحدة لا تقبل المقاطعة!"
+          ],
+          "filename": "atomics.mjs",
+          "code": "const sab = new [[0|SharedArrayBuffer]](16);\nconst view = new Int32Array(sab);\n\n[[1|Atomics.store]](view, 0, 100);\n// زيادة ذرية آمنة حتى لو 8 خيوط شغالين مع بعض:\nconst prev = [[2|Atomics.add]](view, 0, 50);\n\nconsole.log(\"Previous:\", prev, \"Now:\", Atomics.load(view, 0));",
+          "spots": [
+            {
+              "title": "SharedArrayBuffer",
+              "say": "كتلة ذاكرة خام في الـ RAM تتشارك بين الخيط الرئيسي والـ Workers بدون أي نسخ (Zero-Copy)."
+            },
+            {
+              "title": "Atomics.store",
+              "say": "بتكتب قيمة بشكل ذري آمن في الخانة رقم 0 من الذاكرة المشتركة."
+            },
+            {
+              "title": "Atomics.add",
+              "say": "بتقرأ وتجمع وتكتب في دورة CPU واحدة غير قابلة للمقاطعة، فتمنع الـ Race Conditions."
+            }
+          ],
+          "console": [
+            "Previous: 100 Now: 150"
+          ]
+        },
+        {
+          "tab": "نقل الملكية بـ Transferable Objects",
+          "heading": "نقل 500MB بين الخيوط في 0ms بدون بايت إضافي",
+          "body": [
+            "ساعات مش بتبقى عايز ذاكرة مشتركة، لكن عندك <code>ArrayBuffer</code> ضخم (مثلاً صورة أو ملف <code>500MB</code>) وعايز تنقله للخيط الفرعي من غير ما تنسخه وتضاعف استهلاك الـ <bdi>RAM</bdi>.",
+            "الحل هو <bdi>Transferable Objects</bdi>: بتمرر الـ <code>buffer.buffer</code> في المعامل التاني لـ <code>postMessage(data, transferList)</code>. محرك <bdi>V8</bdi> بينقل ملكية مؤشر الذاكرة فوراً للخيط المستقبل ويفصله عن المرسل (<bdi>Detached</bdi>) في زمن <code>0ms</code>!"
+          ],
+          "callout": {
+            "kind": "tip",
+            "title": "معلومة إنترفيو ذهبية 🏆",
+            "text": "بعد نقل الـ <code>ArrayBuffer</code> عبر مصفوفة النقل في <code>postMessage</code>، طوله في الخيط المرسل بيبقى <code>0</code> (<bdi>Detached Buffer</bdi>) عشان نضمن إن مفيش خيطين يكتبوا فيه بالغلط!"
+          },
+          "filename": "transfer.mjs",
+          "code": "const bigData = new Uint8Array(1024 * 1024); // 1 MB\n\n// نقل ملكية مؤشر الذاكرة في 0ms بدون نسخ:\nworker.[[0|postMessage]]({ bigData }, [bigData.buffer]);\n\nconsole.log(\"Sender byteLength now:\", [[1|bigData.byteLength]]); // 0",
+          "spots": [
+            {
+              "title": "Transfer List في postMessage",
+              "say": "تمرير bigData.buffer في المصفوفة التانية ينقل الملكية فوراً بدون نسخ أي بايت."
+            },
+            {
+              "title": "Detached Buffer",
+              "say": "الـ Buffer اتفصل من الخيط المرسل وبقى ملك حصري للخيط المستقبل."
+            }
+          ],
+          "console": [
+            "Sender byteLength now: 0 (transferred in 0ms)"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s4-1",
+          "type": "match",
+          "prompt": "وصّل كل أداة من أدوات ذاكرة الـ Worker Threads بدورها الدقيق.",
+          "coach": "فرّق بين المشاركة المستمرة، الأمان الذري، ونقل الملكية.",
+          "hint": "SharedArrayBuffer للمشاركة، Atomics لمنع السباق، و Transfer List لنقل الملكية.",
+          "pairs": [
+            [
+              "SharedArrayBuffer",
+              "ذاكرة خام مشتركة بين عدة خيوط بدون نسخ (Zero-Copy)"
+            ],
+            [
+              "Atomics.add()",
+              "عملية حسابية ذرية على مستوى العتاد تمنع الـ Race Conditions"
+            ],
+            [
+              "Transferable Objects",
+              "نقل ملكية مؤشر ArrayBuffer لخيط تاني في 0ms بدون نسخ"
+            ],
+            [
+              "Detached Buffer",
+              "حالة الـ Buffer في الخيط المرسل بعد نقل ملكيته (طوله يصبح 0)"
+            ]
+          ]
+        },
+        {
+          "id": "s4-2",
+          "type": "bughunt",
+          "prompt": "اقنص الغلطتين اللي هيسببوا Race Condition أو نسخ مزدوج في كود الخيوط ده!",
+          "coach": "بص على تعديل الذاكرة المشتركة ونقل الـ ArrayBuffer الضخم.",
+          "hint": "تعديل view[0]++ مش ذري! وبعت bigBuf من غير transferList هيعمل نسخ كامل.",
+          "code": "[[ok|const sab = new SharedArrayBuffer(16);]]\nconst view = new Int32Array(sab);\n// تعديل غير ذري من عدة خيوط في نفس الوقت:\nconst cur = view.at(0);\n[[0|view.fill(cur + 1, 0, 1);]]\n// نقل 200MB للخيط الفرعي بدون نسخ:\nconst bigBuf = new Uint8Array(200 * 1024 * 1024);\n[[1|worker.postMessage({ bigBuf });]]",
+          "bugs": [
+            {
+              "why": "القراءة ثم التعديل بـ view.fill(cur + 1, 0, 1) غير ذرية وبتسبب Lost Update Race Condition! استخدم Atomics.add(view, 0, 1)."
+            },
+            {
+              "why": "نسيت تمرر [bigBuf.buffer] كمعامل تاني لـ postMessage! كده هينسخ 200MB في الـ RAM بدل ما ينقل الملكية في 0ms."
+            }
+          ]
+        },
+        {
+          "id": "s4-3",
+          "type": "patch",
+          "lang": "js",
+          "prompt": "صلّح الكود عشان ينشئ SharedArrayBuffer، يزود الخانة 0 بـ 5 باستخدام Atomics.add، ويقرأ النتيجة بـ Atomics.load.",
+          "coach": "اضغط على الـ chips السريعة وشوف علامات الصح بتنور.",
+          "hint": "استخدم SharedArrayBuffer و Atomics.add و Atomics.load.",
+          "start": "const sab = new ArrayBuffer(16);\nconst view = new Int32Array(sab);\nview[0] += 5;\nconsole.log(view[0]);",
+          "chips": [
+            "new SharedArrayBuffer(16)",
+            "Atomics.add(view, 0, 5);",
+            "Atomics.load(view, 0)"
+          ],
+          "checks": [
+            {
+              "label": "استخدام SharedArrayBuffer للذاكرة المشتركة",
+              "regex": "new\\s+SharedArrayBuffer\\s*\\(",
+              "fail": "استبدل ArrayBuffer بـ SharedArrayBuffer عشان الخيوط تقدر تتشاركه."
+            },
+            {
+              "label": "الزيادة الذرية بـ Atomics.add",
+              "regex": "Atomics\\.add\\s*\\(\\s*view\\s*,\\s*0\\s*,\\s*5\\s*\\)",
+              "fail": "استخدم Atomics.add(view, 0, 5) بدل الجمع العادي."
+            },
+            {
+              "label": "القراءة الذرية بـ Atomics.load",
+              "regex": "Atomics\\.load\\s*\\(\\s*view\\s*,\\s*0\\s*\\)",
+              "fail": "اقرأ القيمة الآمنة باستخدام Atomics.load(view, 0)."
+            }
+          ],
+          "solution": "const sab = new SharedArrayBuffer(16);\nconst view = new Int32Array(sab);\nAtomics.add(view, 0, 5);\nconsole.log(Atomics.load(view, 0));",
+          "why": "ممتاز! كده ضمنت مشاركة الذاكرة بدون نسخ وأمّنتها من تضارب الخيوط بعمليات Atomics."
+        }
+      ]
+    },
+    {
+      "id": "lvl-5",
+      "num": 5,
+      "title": "القرار المعماري: Child Process أم Worker Thread؟",
+      "en": "Child Processes vs Worker Threads vs Async I/O",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "جدول المقارنة المعمارية",
+          "heading": "إمتى تختار Child Process وإمتى Worker Thread؟",
+          "body": [
+            "ده من أشهر أسئلة الإنترفيو للمهندسين الكبار! الـ <bdi>Child Process</bdi> هي عملية نظام تشغيل منفصلة تماماً: ليها <bdi>PID</bdi> خاص، ذاكرة <bdi>RAM</bdi> معزولة، ولو وقعت ما بتوقعش السيرفر، والتواصل بيكون بـ <bdi>IPC Serialization</bdi>.",
+            "أما <bdi>Worker Thread</bdi> فبيشتغل جوا <strong>نفس العملية</strong> (<bdi>Same PID</bdi>): أخف وأسرع في الإنشاء، وبيقدر يشارك الذاكرة بـ <code>SharedArrayBuffer</code> — فممتاز للمهام الحسابية المتكررة زي تشفير الصور وحسابات المصفوفات."
+          ],
+          "table": {
+            "headers": [
+              "وجه المقارنة",
+              "Child Process (fork / spawn)",
+              "Worker Threads"
+            ],
+            "rows": [
+              [
+                "العملية والـ PID",
+                "عملية OS منفصلة بـ PID مستقل",
+                "خيط داخل نفس عملية الخادم"
+              ],
+              [
+                "عزل الأعطال",
+                "عزل كامل (انهيارها لا يوقف الأم)",
+                "مشترك (خطأ غير معالج قد يؤثر على العملية)"
+              ],
+              [
+                "مشاركة الذاكرة",
+                "ممنوعة (تبادل رسائل IPC فقط)",
+                "ممكنة بـ SharedArrayBuffer و Atomics"
+              ],
+              [
+                "أفضل استخدام",
+                "تشغيل برامج خارجية (FFmpeg / Python) أو عزل تام",
+                "مهام JS حسابية ثقيلة (CPU-bound) متكررة"
+              ]
+            ]
+          },
+          "filename": "architecture-pick.mjs",
+          "code": "// 1. استعلام DB أو قراءة ملف -> Async I/O عادي (Event Loop)\n// 2. تشغيل FFmpeg أو Python -> child_process.spawn()\n// 3. عزل خدمة Node مستقلة -> child_process.fork()\n// 4. ضغط صور أو تشفير أو مصفوفات -> worker_threads Pool\nconsole.log(\"Right concurrency tool for every workload!\");",
+          "spots": [],
+          "console": [
+            "Right concurrency tool for every workload!"
+          ]
+        },
+        {
+          "tab": "خريطة اختيار أداة التزامن",
+          "heading": "ما تعقّدش الحل لو الـ Event Loop مكفي!",
+          "body": [
+            "أكبر غلطة بيقع فيها المطورين بعد ما يتعلموا <bdi>Worker Threads</bdi> إنهم يستخدموها في قراءة ملف صغير أو استعلام <bdi>MongoDB</bdi>! عمليات الـ <bdi>I/O</bdi> في <bdi>Node.js</bdi> أصلاً لاتزامنية وسريعة جداً عبر <bdi>libuv</bdi> ومش محتاجة خيوط إضافية.",
+            "وفّر <bdi>Worker Threads</bdi> للـ <bdi>CPU-bound</bdi>، ووفّر <bdi>spawn</bdi> للبرامج الخارجية، ووفّر <bdi>fork</bdi> للعزل التام بين عمليات <bdi>Node.js</bdi>."
+          ],
+          "callout": {
+            "kind": "tip",
+            "title": "قاعدة الاختيار السريع 🎯",
+            "text": "اسأل سؤالين: هل المهمة <bdi>I/O</bdi>؟ خليك في <code>async/await</code>. هل هي <bdi>CPU</bdi> تقيل بـ JS؟ استخدم <code>Worker Pool</code>. هل هي برنامج خارجي زي <bdi>FFmpeg</bdi>؟ استخدم <code>spawn()</code>!"
+          },
+          "filename": "workload-check.mjs",
+          "code": "const workloads = {\n  dbQuery: \"Standard Async/Await (libuv I/O)\",\n  ffmpegVideo: \"child_process.spawn (Streams)\",\n  imageCrypto: \"worker_threads (Worker Pool)\"\n};\nconsole.table(workloads);",
+          "spots": [],
+          "console": [
+            "dbQuery -> Async/Await | ffmpegVideo -> spawn | imageCrypto -> worker_threads"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s5-1",
+          "type": "buckets",
+          "layout": "columns",
+          "prompt": "صنّف كل مهمة للأداة المعمارية الصح: Async I/O ولا Child Process ولا Worker Thread؟",
+          "coach": "افتكر قاعدة الاختيار السريع: I/O ولا برنامج خارجي ولا حسابات JS تقيلة؟",
+          "hint": "FFmpeg و Python للـ Child Process، حساب المصفوفات للـ Worker Threads، والداتابيز للـ Async I/O.",
+          "buckets": [
+            {
+              "id": "io",
+              "label": "Async I/O عادي"
+            },
+            {
+              "id": "cp",
+              "label": "Child Process (spawn/fork)"
+            },
+            {
+              "id": "wt",
+              "label": "Worker Threads"
+            }
+          ],
+          "items": [
+            {
+              "t": "استعلام قواعد بيانات MongoDB أو PostgreSQL",
+              "b": "io",
+              "why": "عمليات الشبكة والداتابيز I/O-bound و Node.js بيعالجها أصلياً بأعلى كفاءة بدون خيوط."
+            },
+            {
+              "t": "تحويل صيغة فيديو عبر برنامج FFmpeg الخارجي",
+              "b": "cp",
+              "why": "برنامج تنفيذي خارجي بينتج بيانات ضخمة — الأنسب ليه spawn() بالـ Streams."
+            },
+            {
+              "t": "حساب الأرقام الأولية أو معالجة مصفوفات ذكاء اصطناعي بـ JS",
+              "b": "wt",
+              "why": "مهمة CPU-bound بـ JavaScript هتجمّد الـ Event Loop لو اتشغلت على الخيط الرئيسي."
+            },
+            {
+              "t": "تشغيل سكربت Python لتحليل بيانات معزول",
+              "b": "cp",
+              "why": "تشغيل لغة/برنامج خارجي بيتم عبر child_process.spawn()."
+            },
+            {
+              "t": "معالجة صور مع مشاركة ذاكرة بـ SharedArrayBuffer",
+              "b": "wt",
+              "why": "الـ Worker Threads هي الوحيدة اللي بتدعم SharedArrayBuffer و Atomics داخل نفس العملية."
+            }
+          ]
+        },
+        {
+          "id": "s5-2",
+          "type": "match",
+          "prompt": "وصّل كل ميزة معمارية بالآلية اللي بتقدمها في Node.js.",
+          "coach": "راجع جدول المقارنة بين العمليات الفرعية وخيوط العمل.",
+          "hint": "العزل بـ PID مستقل للـ Child Process، ومشاركة الذاكرة للـ Worker Threads.",
+          "pairs": [
+            [
+              "Child Process (fork)",
+              "عملية OS منفصلة بـ PID مستقل وعزل كامل للأعطال"
+            ],
+            [
+              "Worker Thread",
+              "خيط متوازي داخل نفس العملية يدعم SharedArrayBuffer"
+            ],
+            [
+              "spawn() Streams",
+              "تمرير مخرجات برامج خارجية ضخمة بدون حجز الـ RAM"
+            ],
+            [
+              "Event Loop Async I/O",
+              "خدمة آلاف طلبات الشبكة وقواعد البيانات بدون إنشاء خيوط"
+            ]
+          ]
+        },
+        {
+          "id": "s5-3",
+          "type": "choice",
+          "prompt": "إيه الفرق المعماري الأدق بين child_process.fork() و worker_threads؟",
+          "coach": "سؤال إنترفيو سينيور حقيقي — اقرأ الاختيارات بدقة.",
+          "hint": "قارن بين Separate OS Process وبين Same Process + SharedArrayBuffer.",
+          "options": [
+            {
+              "t": "fork بتنشئ عملية OS مستقلة بذاكرة معزولة وتواصل IPC، أما Worker Threads فداخل نفس العملية وتتشارك الذاكرة بـ SharedArrayBuffer.",
+              "why": "إجابة مهندس سينيور 10/10! بالظبط ده الفارق الجوهري في العزل والأداء."
+            },
+            {
+              "t": "fork أسرع دايماً من Worker Threads وبتشارك نفس الذاكرة.",
+              "why": "العكس! Worker Threads أخف في الإنشاء وهي اللي بتشارك الذاكرة مش fork."
+            },
+            {
+              "t": "Worker Threads بتشغل أوامر Linux Shell زي bash و ffmpeg.",
+              "why": "غلط، تشغيل أوامر وبرامج نظام التشغيل من اختصاص child_process."
+            },
+            {
+              "t": "مفيش أي فرق بينهم غير الاسم فقط.",
+              "why": "لا طبعاً، فرق كبير جداً في العزل واستهلاك الذاكرة وطريقة التراسل."
+            }
+          ],
+          "answer": 0
+        }
+      ]
+    },
+    {
+      "id": "lvl-6",
+      "num": 6,
+      "title": "امتحان الكابتن: العمليات والخيوط",
+      "en": "Boss Exam: Child Processes & Worker Threads",
+      "boss": true,
+      "stages": [
+        {
+          "id": "b-1",
+          "type": "choice",
+          "prompt": "إيه الفرق الأساسي بين child_process.spawn() و child_process.exec()؟",
+          "coach": "أول سؤال في امتحان الكابتن — ركّز!",
+          "hint": "Streams مقابل Buffer في الذاكرة.",
+          "options": [
+            {
+              "t": "spawn بترجع Streams للتعامل مع المخرجات الضخمة فورياً؛ أما exec فبتجمع الناتج كله في Buffer بذاكرة محدودة.",
+              "why": "ممتاز! عشان كده spawn مثالية للملفات الكبيرة و exec للأوامر القصيرة بس."
+            },
+            {
+              "t": "spawn بتشغل ملفات Node.js فقط.",
+              "why": "غلط، اللي مخصصة لملفات Node.js هي fork() مش spawn()."
+            },
+            {
+              "t": "exec لاتزامنية بينما spawn بتجمّد الـ Event Loop.",
+              "why": "الاتنين لاتزامنيين! اللي بيجمد هو spawnSync و execSync."
+            },
+            {
+              "t": "spawn بتحتاج صلاحيات Root عشان تشتغل.",
+              "why": "لا طبعاً، بتشتغل بصلاحيات العملية العادية."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "b-2",
+          "type": "choice",
+          "prompt": "إزاي تمرير المعاملات كمصفوفة في spawn('ping', ['-c', '1', host]) بيحمي من ثغرة Command Injection؟",
+          "coach": "فكّر في دور الـ Shell.",
+          "hint": "هل الرموز زي ; و | بتتفسر كأوامر بدون Shell؟",
+          "options": [
+            {
+              "t": "بيعدي بدون فتح Shell، فبتتعامل مدخلات المستخدم والرموز زي ; و | كنصوص عادية مش أوامر.",
+              "why": "عاش! غياب الـ Shell بيقفل باب الـ Command Injection بنسبة 100%."
+            },
+            {
+              "t": "بيشفر المعاملات بـ AES-256 قبل التشغيل.",
+              "why": "لا، ملوش علاقة بالتشفير؛ الفكرة كلها في عدم استدعاء الـ Shell."
+            },
+            {
+              "t": "بيشغل الأمر جوا Virtual Machine معزولة.",
+              "why": "غلط، الأمر بيشتغل مباشرة في نظام التشغيل كعملية عادية."
+            },
+            {
+              "t": "بيمسح أي نص جاي من المستخدم تلقائياً.",
+              "why": "لا، هو بيمرر النص زي ما هو للبرنامج لكن كقيمة حرفية مش كأمر Shell."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "b-3",
+          "type": "choice",
+          "prompt": "إيه الميزة الحصرية اللي بتوفرها child_process.fork() مقارنة بـ spawn() العادية؟",
+          "coach": "افتكر إزاي عمليتين Node.js بيتكلموا سوا.",
+          "hint": "قناة تواصل مدمجة لتبادل الرسائل.",
+          "options": [
+            {
+              "t": "إنشاء عملية Node.js جديدة بقناة IPC مدمجة تلقائياً لتبادل الرسائل بـ process.send().",
+              "why": "صح! fork هي spawn متخصصة للـ Node.js ومعاها قناة IPC جاهزة."
+            },
+            {
+              "t": "تشغيل سكربتات Python أصلياً داخل V8.",
+              "why": "غلط، fork مخصصة لملفات JavaScript/Node.js فقط."
+            },
+            {
+              "t": "مشاركة نفس مساحة الذاكرة مع العملية الأم.",
+              "why": "لا، عمليات fork معزولة الذاكرة؛ اللي بيشارك الذاكرة هو Worker Threads."
+            },
+            {
+              "t": "تشغيل الكود من غير استهلاك CPU.",
+              "why": "لا طبعاً، أي كود بيحتاج CPU عشان يتنفذ."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "b-4",
+          "type": "choice",
+          "prompt": "إيه الدور الأساسي لواجهة Atomics لما تستخدم SharedArrayBuffer بين عدة Worker Threads؟",
+          "coach": "آخر سؤال في الامتحان — افتكر مشكلة الـ Lost Update!",
+          "hint": "عمليات ذرية على مستوى العتاد تمنع تضارب الخيوط.",
+          "options": [
+            {
+              "t": "توفير عمليات ذرية آمنة (Thread-Safe) على الذاكرة المشتركة لمنع سباق البيانات (Race Conditions).",
+              "why": "بطل! Atomics بتضمن إن القراءة والتعديل والكتابة تحصل كوحدة واحدة غير قابلة للمقاطعة."
+            },
+            {
+              "t": "ضغط مخرجات الخيوط لتقليل حجمها.",
+              "why": "لا، الضغط بيتم بـ node:zlib مش Atomics."
+            },
+            {
+              "t": "تشفير البيانات الموجودة في الـ RAM.",
+              "why": "غلط، Atomics للتزامن الذري مش للتشفير."
+            },
+            {
+              "t": "إنشاء خيوط جديدة تلقائياً لما الضغط يزيد.",
+              "why": "لا، إدارة عدد الخيوط دي وظيفة الـ Worker Pool."
+            }
+          ],
+          "answer": 0
+        }
+      ]
+    }
+  ],
+  "recall": [
+    {
+      "q": "إيه الفرق بين spawn() و exec() في node:child_process؟",
+      "a": "spawn() بترجع Streams فورية بدون حد للذاكرة وما بتفتحش Shell؛ أما exec() فبتفتح Shell وتجمع الناتج في Buffer بحد افتراضي 1MB."
+    },
+    {
+      "q": "إزاي تحمي السيرفر من ثغرة Command Injection؟",
+      "a": "استخدم spawn() أو execFile() مع تمرير الوسائط كمصفوفة args بدون shell: true، وإوعى تدمج مدخلات المستخدم جوا exec()."
+    },
+    {
+      "q": "إمتى نستخدم child_process.fork()؟",
+      "a": "لما نحتاج نشغل ملف Node.js في عملية معزولة تماماً (V8 و RAM مستقلين) مع قناة IPC جاهزة لتبادل الرسائل بـ send()."
+    },
+    {
+      "q": "إمتى نستخدم Worker Threads بدل Async/Await العادي؟",
+      "a": "للمهام الحسابية الثقيلة (CPU-bound) زي معالجة الصور والتشفير والمصفوفات عشان ما نجمدش الـ Event Loop."
+    },
+    {
+      "q": "ليه بنستخدم Worker Thread Pool بدل new Worker() كل طلب؟",
+      "a": "لإن بناء Worker جديد بيحجز V8 Isolate و ~30MB RAM ووقت إقلاع، فالمجمع بيعيد استخدام عدد ثابت من الخيوط الجاهزة."
+    },
+    {
+      "q": "إيه فايدة SharedArrayBuffer مع Worker Threads؟",
+      "a": "مشاركة نفس مساحة الـ RAM بين عدة خيوط بدون نسخ أو تسلسل البيانات (Zero-Copy)."
+    },
+    {
+      "q": "ليه لازم نستخدم Atomics مع SharedArrayBuffer؟",
+      "a": "عشان نضمن تنفيذ عمليات القراءة والتعديل والكتابة كخطوة ذرية واحدة على مستوى الـ CPU فنمنع سباق البيانات (Race Conditions)."
+    },
+    {
+      "q": "إزاي تنقل Buffer بحجم 500MB لـ Worker في 0ms بدون نسخ؟",
+      "a": "بـ Transferable Objects: مرر [buf.buffer] كمعامل تاني في postMessage({ buf }, [buf.buffer]) فينقل مؤشر الذاكرة فوراً ويفصله عن المرسل."
+    }
+  ]
+}

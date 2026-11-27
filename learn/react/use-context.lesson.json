@@ -1,0 +1,542 @@
+{
+  "id": "react-use-context",
+  "title": "واجهة Context API وتقسيم السياقات للأداء",
+  "subtitle": "القضاء على الـ Prop Drilling، نمط Context Splitting، وواجهة use() في React 19 بالعامية المصرية",
+  "accent": "#15808D",
+  "theme": "js",
+  "lang": "js",
+  "summary": [
+    "Context API بتحل مشكلة الـ Prop Drilling وتنقل البيانات العامة (Auth, Theme, Locale) لأي عمق في الشجرة.",
+    "غلّف الاستهلاك بـ Custom Hook زي useAuth() عشان يرمي خطأ واضح لو حد استدعاه بره الـ Provider.",
+    "إوعى تمرر كائن جديد مباشرة في value={{ theme, setTheme }} بدون useMemo وإلا هتعمل Re-render Cascade لكل المستهلكين.",
+    "نمط Context Splitting بيفصل StateContext عن DispatchContext عشان أزرار الأفعال متعملش Re-render لما الداتا تتغير.",
+    "واجهة use() في React 19 بتسمحلك تقرأ الـ Context شرطياً جوه if و loops، وخلي بالك: Context مش مناسب للحالات سريعة التغير (60fps)."
+  ],
+  "levels": [
+    {
+      "id": "lvl-1",
+      "num": 1,
+      "title": "وداعاً للـ Prop Drilling",
+      "en": "Prop Drilling & Context API Basics",
+      "docs": [
+        {
+          "tab": "معاناة الـ Prop Drilling",
+          "heading": "لما تمرر نفس الـ Prop عبر 6 مكونات مش محتاجينه",
+          "body": [
+            "في أي تطبيق ريآكت حقيقي، بيانات زي <bdi>Auth User</bdi> أو الـ <bdi>Theme</bdi> أو اللغة محتاجاها مكونات متفرقة في النافبار والسايدبار والفوتر.",
+            "لما تمرر <bdi>user={user}</bdi> من <bdi>App</bdi> عبر 5 مكونات وسيطة مش بتستخدمه أصلاً عشان بس توصله لابن في القاع، دي المعاناة اللي اسمها <strong><bdi>Prop Drilling</bdi></strong>."
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "المصعد الفضائي للبيانات 🛗",
+            "text": "بدل ما تطلع السلم 6 أدوار وتسلّم الطرد لكل دور عشان يوصله للدور اللي فوقه، <bdi>Context API</bdi> بتعمل أسانسير مباشر من الـ <bdi>Provider</bdi> للمستهلك <bdi>Consumer</bdi> في أي دور!"
+          },
+          "filename": "prop-drilling.jsx",
+          "code": "// ❌ Prop Drilling: Layout و Sidebar مش محتاجين user!\nfunction App({ user }) {\n  return [[0|<Layout user={user} />]];\n}\nfunction Layout({ user }) {\n  return <Sidebar [[1|user={user}]] />;\n}\nfunction Sidebar({ user }) {\n  return <Avatar user={user} />;\n}",
+          "spots": [
+            { "title": "بداية التمرير", "say": "App بيمرر user لـ Layout رغم إن Layout مش بيقرأه ولا بيحتاجه." },
+            { "title": "طبقات وسيطة ملوثة", "say": "لو غيرت اسم prop واحد هتضطر تعدل 5 ملفات وسطية ملهاش علاقة." }
+          ]
+        },
+        {
+          "tab": "createContext و Provider",
+          "heading": "إزاي تبني وتستهلك Context في 3 خطوات",
+          "body": [
+            "أولاً بتنشئ السياق بـ <bdi>createContext(defaultValue)</bdi> وتديله قيمة افتراضية آمنة للاختبارات المعزولة.",
+            "ثانياً بتغلف الشجرة بالـ <bdi>Provider</bdi> وتديله <bdi>value</bdi>، وثالثاً أي مكون في أي عمق يقرأ القيمة مباشرة بـ <bdi>useContext(ThemeContext)</bdi>."
+          ],
+          "filename": "basic-context.jsx",
+          "code": "import { createContext, useContext } from \"react\";\n\nconst ThemeContext = [[0|createContext(\"light\")]];\n\nfunction App() {\n  return (\n    [[1|<ThemeContext.Provider value=\"dark\">]]\n      <Toolbar />\n    </ThemeContext.Provider>\n  );\n}\nfunction ThemeBadge() {\n  const theme = [[2|useContext(ThemeContext)]];\n  return <span>{theme}</span>;\n}",
+          "spots": [
+            { "title": "إنشاء السياق", "say": "القيمة الافتراضية 'light' بتشتغل بس لو مفيش Provider فوق المكون." },
+            { "title": "تغليف الشجرة بالـ Provider", "say": "كل المكونات جوه الـ Provider تقدر تشوف القيمة 'dark' من غير أي Props." },
+            { "title": "قراءة السياق مباشرة", "say": "useContext بيطلع لأقرب Provider فوقه ويجيب القيمة فوراً." }
+          ],
+          "console": [
+            "ThemeBadge rendered with theme: 'dark' (zero prop drilling!)"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "uc-1-explore",
+          "type": "explore",
+          "prompt": "اضغط على الأجزاء التلاتة الأساسية لإنشاء وتوزيع واستهلاك Context في React.",
+          "coach": "شوف إزاي البيانات بتوصل من Provider لـ Avatar مباشرة بدون طبقات وسيطة.",
+          "hint": "اضغط على كل جزء تحته خط في الكود.",
+          "code": "const UserCtx = [[0|createContext(null)]];\n\nfunction App({ user }) {\n  return (\n    [[1|<UserCtx.Provider value={user}>]]\n      <Layout />\n    </UserCtx.Provider>\n  );\n}\nfunction Avatar() {\n  const user = [[2|useContext(UserCtx)]];\n  return <b>{user.name}</b>;\n}",
+          "spots": [
+            { "title": "تعريف الـ Context", "say": "createContext(null) بيعرف قناة الاتصال المشتركة وقيمتها الاحتياطية." },
+            { "title": "الـ Provider", "say": "بيوفر القيمة الفعلية user لكل الشجرة اللي تحته." },
+            { "title": "الاستهلاك المباشر", "say": "Avatar بيقرأ user مباشرة بدون ما Layout يعرف عنه حاجة." }
+          ]
+        },
+        {
+          "id": "uc-1-buckets",
+          "type": "buckets",
+          "layout": "columns",
+          "prompt": "صنّف كل نوع بيانات: هل مناسب لـ React Context ولا فخ أداء وممنوع منه؟",
+          "coach": "البيانات العامة اللي بتتغير قليل ممتازة لـ Context؛ البيانات اللي بتتغير 60 مرة في الثانية لأ!",
+          "hint": "اسأل نفسك: هل القيمة دي بتتغير كل مللي ثانية ولا كل فترة؟",
+          "buckets": [
+            { "id": "good", "label": "مناسب لـ Context" },
+            { "id": "bad", "label": "غير مناسب (فخ أداء)" }
+          ],
+          "items": [
+            { "t": "بيانات المستخدم المسجل (Auth User)", "b": "good", "why": "مطلوبة في كل التطبيق ومش بتتغير غير وقت الدخول والخروج." },
+            { "t": "إحداثيات مؤشر الماوس (mouseX, mouseY)", "b": "bad", "why": "بتتغير 60 مرة في الثانية وهتعمل Re-render لكل المستهلكين وتجمد الشاشة!" },
+            { "t": "الثيم الحالي (Dark / Light Theme)", "b": "good", "why": "حالة عامة منخفضة التكرار، Context مثالي ليها." },
+            { "t": "حروف الكتابة السريعة في حقل بحث (keystrokes)", "b": "bad", "why": "تحديثات سريعة جداً على كل حرف؛ الأفضل تفضل State محلي في المكون." },
+            { "t": "لغة الواجهة (ar / en Locale)", "b": "good", "why": "تُقرأ في كل الشاشات وبتتغير نادراً." }
+          ]
+        },
+        {
+          "id": "uc-1-choice",
+          "type": "choice",
+          "prompt": "إمتى بتستخدم React القيمة الافتراضية (defaultValue) الممررة لـ createContext(defaultValue)؟",
+          "coach": "فكّر في حالة إنك نسيت تحط Provider فوق المكون أو بتعمل Unit Test معزول.",
+          "hint": "هل الـ defaultValue بتشتغل لما value={undefined} ولا لما مفيش Provider أصلاً؟",
+          "options": [
+            { "t": "فقط لما ميكونش فيه Provider مطابق فوق المكون المستهلك في الشجرة", "why": "صح 100%! القيمة الافتراضية احتياطية لما المكون يترسم بره الـ Provider." },
+            { "t": "في أول Render بس وبعدها بتتغير تلقائياً", "why": "لأ، لو فيه Provider فوق المكون، React بتستخدم value بتاع الـ Provider من أول Render." },
+            { "t": "لما المستخدم يعمل Refresh للصفحة", "why": "الـ Refresh بيعيد تشغيل التطبيق كله والـ Provider هيرجع يمرر قيمته عادي." },
+            { "t": "ملهاش أي لازمة وبتتجاهلها React دايماً", "why": "لأ، بتفيد في الاختبارات المعزولة وكـ fallback آمن." }
+          ],
+          "answer": 0
+        }
+      ]
+    },
+    {
+      "id": "lvl-2",
+      "num": 2,
+      "title": "Custom Provider و Hook محمي",
+      "en": "Custom Providers & Fail-Fast Hooks",
+      "docs": [
+        {
+          "tab": "Custom Provider",
+          "heading": "غلّف الحالة والـ Provider في مكون مخصص",
+          "body": [
+            "في المشاريع الحقيقية، مش بنسيب <bdi>ThemeContext.Provider</bdi> مكشوف في <bdi>App.jsx</bdi>. بنعمل مكون مخصص زي <bdi>AuthProvider</bdi> يجمع الحالة ومنطق التحديث ويستقبل <bdi>{children}</bdi>.",
+            "ده بيطبق مبدأ <strong><bdi>Encapsulation</bdi></strong>: باقي التطبيق مش محتاج يعرف الحالة بتتخزن إزاي جوه الـ <bdi>Provider</bdi>."
+          ],
+          "filename": "auth-provider.jsx",
+          "code": "const AuthContext = createContext(null);\n\nexport function [[0|AuthProvider]]({ [[1|children]] }) {\n  const [user, setUser] = useState(null);\n  const value = useMemo(() => ({ user, setUser }), [user]);\n  return (\n    <AuthContext.Provider [[2|value={value}]]>\n      {children}\n    </AuthContext.Provider>\n  );\n}",
+          "spots": [
+            { "title": "المزود المخصص", "say": "بيخبي تفاصيل useState و useMemo جواه ويدي واجهة نظيفة للتطبيق." },
+            { "title": "نمط children", "say": "تمرير children بيخلي React متعيدش رسم المكونات اللي بره لو المزود اتحدث." },
+            { "title": "قيمة مثبتة", "say": "بنمرر value المعمولها useMemo عشان نمنع إعادة الرسم غير المبررة." }
+          ]
+        },
+        {
+          "tab": "Custom Hook المحمي",
+          "heading": "استهلاك السياق بـ Fail-Fast Custom Hook",
+          "body": [
+            "بدل ما كل ملف يعمل <bdi>import { useContext }</bdi> و <bdi>import { AuthContext }</bdi>، بنصدّر دالة <bdi>useAuth()</bdi> بسيطة.",
+            "أهم ميزة في <bdi>useAuth()</bdi> هي <strong>فحص الأمان (<bdi>Fail-Fast Guard</bdi>)</strong>: لو مطور نسي يغلف الشجرة بـ <bdi>AuthProvider</bdi>، الهوك بيرمي <bdi>Error</bdi> فوري برسالة واضحة بدل ما الكود يضرب بـ <bdi>Cannot read properties of null</bdi>!"
+          ],
+          "callout": {
+            "kind": "tip",
+            "title": "تجربة مطورين ممتازة (DX) 🛡️",
+            "text": "رسالة خطأ واضحة زي <bdi>\"useAuth must be used inside AuthProvider\"</bdi> بتوفر ساعات من الـ debugging."
+          },
+          "filename": "use-auth.js",
+          "code": "export function [[0|useAuth]]() {\n  const ctx = useContext(AuthContext);\n  [[1|if (!ctx) {]]\n    throw new Error(\"useAuth must be inside AuthProvider\");\n  }\n  [[2|return ctx;]]\n}",
+          "spots": [
+            { "title": "تغليف الاستهلاك", "say": "المستهلك بينادي useAuth() بس ومش محتاج يستورد AuthContext ولا useContext." },
+            { "title": "حارس الأمان", "say": "لو ctx طلع null معناه إن المكون اترسم بره الـ AuthProvider." },
+            { "title": "إرجاع مضمون", "say": "أي كود بعد السطر ده ضامن 100% إن ctx مش null." }
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "uc-2-slot",
+          "type": "slot",
+          "prompt": "كمّل الـ Custom Hook المحمي useTheme() عشان يرمي Error واضح لو استُخدم بره الـ Provider.",
+          "coach": "اقرأ السياق بـ useContext، افحص لو فاضي، وارمي Error واضح.",
+          "hint": "useContext -> !ctx -> return ctx.",
+          "code": "export function useTheme() {\n  const ctx = [[0]](ThemeContext);\n  if ([[1]]) {\n    throw new Error(\"useTheme requires ThemeProvider\");\n  }\n  return [[2]];\n}",
+          "tokens": ["useContext", "!ctx", "ctx", "createContext", "ThemeContext"],
+          "answer": ["useContext", "!ctx", "ctx"],
+          "why": "بنقرأ السياق بـ useContext، ونفحص !ctx عشان نكشف نسيان الـ Provider فوراً، وبعدها نرجع ctx."
+        },
+        {
+          "id": "uc-2-bughunt",
+          "type": "bughunt",
+          "prompt": "فيه غلطتين في الكود ده هيضربوا التطبيق لو حد استخدم useCart(). اصطادهم!",
+          "coach": "بص على القيمة اللي بتتبعت للـ Provider وعلى فحص الأمان جوه الهوك.",
+          "hint": "واحدة في نسيان children أو Provider، والتانية في شرط الـ if جوه useCart.",
+          "code": "export function CartProvider({ children }) {\n  const [items, setItems] = useState([]);\n  return (\n    <CartContext.Provider [[0|items={items}]]>\n      [[ok|{children}]]\n    </CartContext.Provider>\n  );\n}\nexport function useCart() {\n  const ctx = [[ok|useContext(CartContext)]];\n  if ([[1|ctx]]) throw new Error(\"Missing CartProvider\");\n  return ctx;\n}",
+          "bugs": [
+            { "why": "خاصية الـ Provider اسمها دايماً value مش items! لازم تكتب value={items}." },
+            { "why": "الشرط معكوس! if (ctx) هيرمي Error لما الـ Provider موجود! الصح if (!ctx)." }
+          ]
+        },
+        {
+          "id": "uc-2-order",
+          "type": "order",
+          "prompt": "رتّب خطوات بناء Context معماري نظيف ومحمي من الصفر.",
+          "coach": "ابدأ بإنشاء السياق لحد ما المستهلك يستخدمه في المكون.",
+          "hint": "createContext -> Custom Provider -> Custom Hook مع guard -> الاستهلاك.",
+          "items": [
+            "إنشاء السياق بـ createContext(null)",
+            "بناء Custom Provider يدير الحالة ويمرر value للـ children",
+            "تصدير Custom Hook يفحص وجود الـ Provider ويرمي Error لو ناقص",
+            "تغليف التطبيق بالـ Provider واستدعاء الـ Custom Hook في الأبناء"
+          ],
+          "why": "ده النمط الاحترافي المعتمد في كل مشاريع React الإنتاجية لحماية السياق وتسهيل الصيانة."
+        }
+      ]
+    },
+    {
+      "id": "lvl-3",
+      "num": 3,
+      "title": "فخ الأداء و useMemo",
+      "en": "The Re-render Cascade & useMemo",
+      "docs": [
+        {
+          "tab": "فخ الكائن الجديد",
+          "heading": "ليه value={{ theme, setTheme }} بيدمر الأداء؟",
+          "body": [
+            "كل مرة المكون اللي فيه الـ <bdi>Provider</bdi> بيعمل <bdi>Re-render</bdi> (حتى لو بسبب حالة تانية ملهاش علاقة!)، كتابة <bdi>value={{ theme, setTheme }}</bdi> بتخلق <strong>كائن جديد في الذاكرة</strong> بمرجع مختلف.",
+            "ريآكت بتقارن <bdi>oldValue</bdi> بـ <bdi>newValue</bdi> بـ <bdi>Object.is</bdi>، فتلاقيهم مختلفين، فتجبر <strong>كل المستهلكين</strong> في الشجرة على إعادة الرسم (<bdi>Re-render Cascade</bdi>) وتلغي فايدة <bdi>React.memo</bdi>!"
+          ],
+          "warning": "في جافاسكريبت <bdi>{ theme: 'dark' } !== { theme: 'dark' }</bdi> لأن كل كائن ليه مرجع مختلف في الذاكرة!",
+          "filename": "perf-trap.jsx",
+          "code": "function ThemeProvider({ children }) {\n  const [theme, setTheme] = useState(\"dark\");\n  return (\n    // ❌ كائن جديد بيتخلق مع كل Render!\n    [[0|<ThemeContext.Provider value={{ theme, setTheme }}>]]\n      {children}\n    </ThemeContext.Provider>\n  );\n}",
+          "spots": [
+            { "title": "فخ الـ Inline Object", "say": "كل Render بينشئ reference جديد، فيخلي كل المستهلكين يعملوا Re-render غصب عنهم." }
+          ]
+        },
+        {
+          "tab": "الحل بـ useMemo",
+          "heading": "تثبيت مرجع value + Component Composition",
+          "body": [
+            "الحل الأول: ثبّت مرجع الكائن بـ <bdi>useMemo(() => ({ theme, setTheme }), [theme])</bdi>. كده المرجع مش هيتغير غير لما <bdi>theme</bdi> فعلاً يتغير.",
+            "الحل التاني المعماري: استقبل الشجرة كـ <bdi>{children}</bdi> جوه الـ <bdi>Provider</bdi> بدل ما تكتب المكونات الثقيلة جواه مباشرة؛ لأن ريآكت مش بتعيد رسم الـ <bdi>children</bdi> اللي جايين من بره طالما مرجعهم متغيرش!"
+          ],
+          "table": {
+            "headers": ["التقنية", "بتحل إيه؟"],
+            "rows": [
+              ["<bdi>useMemo</bdi> على <bdi>value</bdi>", "بتثبت مرجع الكائن فالمستهلكين ميعيدوش الرسم غير عند التغيير الفعلي"],
+              ["تمرير <bdi>{children}</bdi>", "المكونات الوسيطة اللي مش مستهلكة للـ Context بتتخطى الـ Re-render"],
+              ["<bdi>Context Splitting</bdi>", "بتفصل البيانات المتغيرة عن دوال الإرسال الثابتة"]
+            ]
+          },
+          "filename": "memo-value.jsx",
+          "code": "function ThemeProvider({ children }) {\n  const [theme, setTheme] = useState(\"dark\");\n  const value = [[0|useMemo(() => ({ theme, setTheme }),]] [theme]);\n  return (\n    <ThemeContext.Provider [[1|value={value}]]>\n      {children}\n    </ThemeContext.Provider>\n  );\n}",
+          "spots": [
+            { "title": "تثبيت المرجع بـ useMemo", "say": "المرجع بيفضل ثابت 100% طول ما theme متغيرش، و setTheme ثابتة أصلاً." },
+            { "title": "تمرير المرجع الثابت", "say": "Object.is(oldVal, newVal) هتطلع true لو الـ Provider اتحدث لسبب تاني." }
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "uc-3-patch",
+          "type": "patch",
+          "lang": "js",
+          "prompt": "صلّح الـ Provider ده بثبيت مرجع الـ value باستخدام useMemo عشان تمنع الـ Re-render Cascade.",
+          "coach": "اعمل متغير value بـ useMemo واعتمده على [theme]، ومرره للـ Provider.",
+          "hint": "const value = useMemo(() => ({ theme, setTheme }), [theme]);",
+          "start": "function ThemeProvider({ children }) {\n  const [theme, setTheme] = useState(\"dark\");\n  return (\n    <ThemeContext.Provider value={{ theme, setTheme }}>\n      {children}\n    </ThemeContext.Provider>\n  );\n}",
+          "chips": [
+            "const value = useMemo(() => ({ theme, setTheme }), [theme]);",
+            "value={value}"
+          ],
+          "checks": [
+            { "label": "استخدام useMemo لتثبيت الكائن", "regex": "useMemo\\s*\\(", "fail": "لازم تغلف الكائن جوه useMemo." },
+            { "label": "تحديد [theme] في الـ deps", "regex": "\\[\\s*theme\\s*\\]", "fail": "حط [theme] في مصفوفة الاعتماديات عشان الكائن يتحدث بس لما theme يتغير." },
+            { "label": "عدم تمرير inline object في Provider", "notRegex": "value=\\{\\{", "fail": "لسه فيه كائن مباشر value={{ ... }} في الـ Provider! مرر value={value}." }
+          ],
+          "solution": "function ThemeProvider({ children }) {\n  const [theme, setTheme] = useState(\"dark\");\n  const value = useMemo(() => ({ theme, setTheme }), [theme]);\n  return (\n    <ThemeContext.Provider value={value}>\n      {children}\n    </ThemeContext.Provider>\n  );\n}",
+          "why": "كده مرجع value مش هيتغير إلا لما theme يتغير فعلاً، فتوقف موجات الـ Re-render الفاضية."
+        },
+        {
+          "id": "uc-3-choice",
+          "type": "choice",
+          "prompt": "ليه تمرير المكونات كـ {children} جوه Custom Provider بيحسّن الأداء؟",
+          "coach": "افتكر مين اللي بينشئ الـ React Element بتاع الـ children.",
+          "hint": "الـ children اتخلقوا في المكون الأب اللي فوق الـ Provider.",
+          "options": [
+            { "t": "لأن مرجع children اتخلق في الأب ومش بيتغير لما state الـ Provider تتحدث، فريآكت بتتخطى إعادة رسمه", "why": "برافو! المكونات الوسيطة مش بتتأثر؛ بس المستهلكين الفعليين للـ Context هم اللي بيعيدوا الرسم." },
+            { "t": "لأن React بتحول children لـ HTML ثابت للأبد", "why": "لأ، المستهلكين اللي جوه children بيعيدوا الرسم عادي لما الـ Context يتغير." },
+            { "t": "لأن children ممنوع يستخدموا useContext", "why": "بالعكس، هما بيستخدموا useContext عادي جداً." },
+            { "t": "ده مجرد شكل جمالي ومالوش علاقة بالأداء", "why": "لأ، ده نمط Component Composition حقيقي وبيوفر Re-renders كتير." }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "uc-3-match",
+          "type": "match",
+          "prompt": "وصّل كل مشكلة أداء في Context API بالحل المعماري المناسب ليها.",
+          "coach": "اربط كل سبب بالحل اللي بيعالجه بدقة.",
+          "hint": "inline object -> useMemo، أزرار أفعال -> Splitting، شجرة وسيطة -> children.",
+          "pairs": [
+            ["value={{ a, b }} بيتخلق كل Render", "تثبيت المرجع باستخدام useMemo"],
+            ["مكونات وسيطة بتعيد الرسم مع الـ Provider", "تمرير الشجرة بـ Component Composition ({children})"],
+            ["زرار إرسال أفعال بيعيد الرسم كل ما الداتا تتغير", "تطبيق Context Splitting (State vs Dispatch)"],
+            ["إحداثيات ماوس بتتغير 60 مرة في الثانية", "إبعادها عن Context واستخدام State محلي أو Store"]
+          ]
+        }
+      ]
+    },
+    {
+      "id": "lvl-4",
+      "num": 4,
+      "title": "تقسيم السياقات (Context Splitting)",
+      "en": "Context Splitting Pattern (State vs Dispatch)",
+      "docs": [
+        {
+          "tab": "ليه نقسّم السياق لاتنين؟",
+          "heading": "افصل البيانات المتغيرة عن دوال الإرسال الثابتة",
+          "body": [
+            "تخيّل عندك زرار <bdi>LogoutButton</bdi> أو <bdi>ThemeToggle</bdi> كل شغلته إنه ينادي <bdi>dispatch</bdi> ومش بيعرض أي بيانات من الـ <bdi>state</bdi>. لو حطيت <bdi>{ state, dispatch }</bdi> في سياق واحد، الزرار ده هيعيد الرسم مع <strong>كل تغيير في الداتا</strong>!",
+            "الحل الذكي هو <strong><bdi>Context Splitting</bdi></strong>: اعمل سياقين منفصلين — <bdi>AuthStateContext</bdi> للبيانات، و <bdi>AuthDispatchContext</bdi> لدالة <bdi>dispatch</bdi> الثابتة. كده الزرار يشترك في الـ <bdi>DispatchContext</bdi> بس ومش هيعيد الرسم أبداً!"
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "زي شاشة العرض والريموت 📺",
+            "text": "الشاشة محتاجة تتحدث كل ما القناة تتغير (<bdi>StateContext</bdi>)، لكن زراير الريموت (<bdi>DispatchContext</bdi>) مش محتاجة تتغير لما الصورة تتغير!"
+          },
+          "filename": "split-consumers.jsx",
+          "code": "function NavUser() {\n  const { user } = [[0|useAuthState()]]; // بيعيد الرسم لو user اتغير\n  return <span>{user}</span>;\n}\n\nfunction LogoutBtn() {\n  const dispatch = [[1|useAuthDispatch()]]; // مش بيعيد الرسم أبداً!\n  return <button onClick={() => dispatch({ type: \"OUT\" })}>خروج</button>;\n}",
+          "spots": [
+            { "title": "مستهلك الحالة", "say": "NavUser محتاج يعرض اسم المستخدم، فبيشترك في StateContext." },
+            { "title": "مستهلك الإرسال فقط", "say": "LogoutBtn بيحتاج dispatch بس؛ وبما إن dispatch ثابتة، عمره ما هيعمل Re-render!" }
+          ],
+          "console": [
+            "State updated -> NavUser re-rendered",
+            "LogoutBtn skipped re-render (Optimal Performance!)"
+          ]
+        },
+        {
+          "tab": "AuthProvider المزدوج",
+          "heading": "دمج useReducer مع Context Splitting",
+          "body": [
+            "لما تدمج <bdi>useReducer</bdi> مع <bdi>Context Splitting</bdi> بتاخد أقوى معمارية خفيفة في ريآكت من غير مكتبات خارجية.",
+            "بما إن <bdi>dispatch</bdi> اللي جاية من <bdi>useReducer</bdi> مرجعها ثابت دايماً، مش محتاج حتى تلفها بـ <bdi>useMemo</bdi>!"
+          ],
+          "cards": [
+            { "title": "AuthStateContext", "code": "value={state}", "desc": "بيوزع البيانات اللي بتتغير للمكونات اللي بتعرضها بس." },
+            { "title": "AuthDispatchContext", "code": "value={dispatch}", "desc": "بيوزع دالة <bdi>dispatch</bdi> الثابتة للأزرار والفورمز." }
+          ],
+          "filename": "dual-provider.jsx",
+          "code": "const AuthStateCtx = createContext(null);\nconst AuthDispatchCtx = createContext(null);\n\nexport function AuthProvider({ children }) {\n  const [state, dispatch] = [[0|useReducer(authReducer, init)]];\n  return (\n    [[1|<AuthStateCtx.Provider value={state}>]]\n      [[2|<AuthDispatchCtx.Provider value={dispatch}>]]\n        {children}\n      </AuthDispatchCtx.Provider>\n    </AuthStateCtx.Provider>\n  );\n}",
+          "spots": [
+            { "title": "useReducer للمركزية", "say": "بيدينا state متناسق و dispatch مرجعها ثابت 100%." },
+            { "title": "مزود الحالة", "say": "للمكونات اللي بتقرأ وتعرض الداتا." },
+            { "title": "مزود الإرسال", "say": "للمكونات اللي بتبعت Actions بس بدون ما تعيد الرسم." }
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "uc-4-explore",
+          "type": "explore",
+          "prompt": "افحص الـ Provider المزدوج ده وشوف إزاي بيفصل الحالة عن الإرسال.",
+          "coach": "اضغط على السياقين والـ Hook عشان تشوف كل جزء بيخدم مين.",
+          "hint": "دوس على التلات علامات في الكود.",
+          "code": "export function CartProvider({ children }) {\n  const [state, dispatch] = [[0|useReducer(cartReducer, init)]];\n  return (\n    [[1|<CartStateCtx.Provider value={state}>]]\n      [[2|<CartDispatchCtx.Provider value={dispatch}>]]\n        {children}\n      </CartDispatchCtx.Provider>\n    </CartStateCtx.Provider>\n  );\n}",
+          "spots": [
+            { "title": "محرك الحالة", "say": "useReducer بيدينا state و dispatch مستقرة الهوية." },
+            { "title": "سياق القراءة", "say": "المكونات اللي بتعرض عدد المنتجات بتشترك هنا." },
+            { "title": "سياق الأفعال", "say": "زرار «أضف للسلة» بيشترك هنا بس ومش بيتأثر بتغير السلة." }
+          ]
+        },
+        {
+          "id": "uc-4-slot",
+          "type": "slot",
+          "prompt": "ركّب الـ Context Splitting صح عشان AddToCartButton ميعيدش الرسم لما السلة تتغير.",
+          "coach": "الزرار محتاج سياق الإرسال بس، والـ Badge محتاج سياق الحالة.",
+          "hint": "CartStateCtx للحالة، CartDispatchCtx للإرسال.",
+          "code": "function CartBadge() {\n  const state = useContext([[0]]);\n  return <span>{state.count}</span>;\n}\nfunction AddBtn() {\n  const dispatch = useContext([[1]]);\n  return <button onClick={() => [[2]]({ type: \"ADD\" })}>+</button>;\n}",
+          "tokens": ["CartStateCtx", "CartDispatchCtx", "dispatch", "setState", "state"],
+          "answer": ["CartStateCtx", "CartDispatchCtx", "dispatch"],
+          "why": "CartBadge يقرأ من CartStateCtx، و AddBtn يقرأ من CartDispatchCtx وينادي dispatch عشان ميعملش Re-render."
+        },
+        {
+          "id": "uc-4-bughunt",
+          "type": "bughunt",
+          "prompt": "المطور حاول يطبق Context Splitting بس وقع في غلطة بوظت العزل تماماً. اصطادها!",
+          "coach": "بص على القيم اللي اتبعتت لكل Provider جوه AuthProvider.",
+          "hint": "هل ينفع نحط state جوه DispatchCtx؟",
+          "code": "export function AuthProvider({ children }) {\n  const [state, dispatch] = [[ok|useReducer(authReducer, init)]];\n  return (\n    <AuthStateCtx.Provider [[ok|value={state}]]>\n      <AuthDispatchCtx.Provider [[0|value={{ state, dispatch }}]]>\n        {children}\n      </AuthDispatchCtx.Provider>\n    </AuthStateCtx.Provider>\n  );\n}",
+          "bugs": [
+            { "why": "دمج state مع dispatch في كائن جديد جوه AuthDispatchCtx لغى فايدة التقسيم! المفروض value={dispatch} بس." }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "lvl-5",
+      "num": 5,
+      "title": "واجهة use() في React 19 وحدود Context",
+      "en": "React 19 use() API & Context Boundaries",
+      "docs": [
+        {
+          "tab": "واجهة use() في React 19",
+          "heading": "قراءة الـ Context شرطياً داخل if و loops!",
+          "body": [
+            "القواعد التقليدية للـ <bdi>Hooks</bdi> بتمنع إنك تنادي <bdi>useContext</bdi> جوه جملة <bdi>if</bdi> أو بعد <bdi>early return</bdi>.",
+            "لكن <strong><bdi>React 19</bdi></strong> قدّمت واجهة <bdi>use(Context)</bdi> الجديدة! تقدر تنادي <bdi>use(ThemeContext)</bdi> شرطياً جوه <bdi>if</bdi> أو جوه <bdi>loops</bdi> بكل أمان ومرونة، وبتشتغل كمان مع الـ <bdi>Promises</bdi>."
+          ],
+          "callout": {
+            "kind": "tip",
+            "title": "فرق جوهري في React 19 ⚡",
+            "text": "<bdi>use()</bdi> مش مقيدة بقواعد ترتيب الـ Hooks؛ لو الـ <bdi>Component</bdi> عمل <bdi>early return</bdi> بدري، مش هيقرأ الـ <bdi>Context</bdi> أصلاً!"
+          },
+          "filename": "react19-use.jsx",
+          "code": "import { [[0|use]] } from \"react\";\n\nfunction Banner({ show }) {\n  if (!show) return null;\n  // ✅ مسموح في React 19 بـ use()، وممنوع بـ useContext!\n  const theme = [[1|use(ThemeContext)]];\n  return <div className={theme}>أهلاً بك</div>;\n}",
+          "spots": [
+            { "title": "استيراد use من react", "say": "API جديدة رسمية في React 19 لقراءة Context أو Promises." },
+            { "title": "استدعاء شرطي آمن", "say": "جاءت بعد if (!show) return null بدون ما تكسر قواعد React." }
+          ]
+        },
+        {
+          "tab": "حدود الـ Context",
+          "heading": "ليه Context مش بديل لـ Zustand في الحالات السريعة؟",
+          "body": [
+            "السبب الهندسي البسيط: <bdi>React Context</bdi> مفيش فيه <strong>انتقاء دقيق (<bdi>Fine-grained Selectors</bdi>)</strong>. لو كائن السياق فيه 10 حقول وحقل واحد اتغير، كل مكون عامل <bdi>useContext</bdi> هيعيد الرسم حتى لو بيقرأ حقل تاني ماتغيرش.",
+            "عشان كده للحالات فائقة التكرار (زي إحداثيات الماوس أو أنيميشن 60fps أو جداول ضخمة بتتحدث كل ثانية) بنستخدم <bdi>Local State</bdi> أو <bdi>useRef</bdi> أو مكتبة <bdi>Store</bdi> بتدعم <bdi>Selectors</bdi> زي <bdi>Zustand</bdi>."
+          ],
+          "table": {
+            "headers": ["الاستخدام", "الأداة الأنسب"],
+            "rows": [
+              ["<bdi>Theme</bdi>, <bdi>Auth</bdi>, <bdi>Locale</bdi>", "<bdi>React Context</bdi> (+ <bdi>Splitting</bdi>)"],
+              ["حقل إدخال نصي أو مودال محلي", "<bdi>useState</bdi> محلي في المكون"],
+              ["حالة عالمية ضخمة سريعة التغير", "<bdi>Zustand</bdi> / <bdi>Redux Toolkit</bdi> مع <bdi>Selectors</bdi>"]
+            ]
+          },
+          "filename": "react19-provider.jsx",
+          "code": "// ✨ مكافأة React 19: تقدر تكتب <ThemeContext> مباشرة بدون .Provider!\nfunction App() {\n  return (\n    [[0|<ThemeContext value=\"dark\">]]\n      <Banner show={true} />\n    </ThemeContext>\n  );\n}",
+          "spots": [
+            { "title": "تبسيط React 19", "say": "في React 19 تقدر تستخدم <ThemeContext value=...> مباشرة بدل <ThemeContext.Provider>." }
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "uc-5-patch",
+          "type": "patch",
+          "lang": "js",
+          "prompt": "حدّث المكون ده لـ React 19 عشان يقرأ ThemeContext شرطياً بعد الـ early return باستخدام use().",
+          "coach": "استبدل useContext بـ use من react.",
+          "hint": "غيّر الاستيراد لـ use واستدعي use(ThemeContext).",
+          "start": "import { useContext } from \"react\";\n\nfunction Alert({ visible }) {\n  if (!visible) return null;\n  const theme = useContext(ThemeContext);\n  return <p className={theme}>تنبيه</p>;\n}",
+          "chips": [
+            "import { use } from \"react\";",
+            "use(ThemeContext)"
+          ],
+          "checks": [
+            { "label": "استيراد use من react", "regex": "import\\s*\\{\\s*use\\s*\\}\\s*from\\s*['\"]react['\"]", "fail": "استورد use من react بدل useContext." },
+            { "label": "استدعاء use(ThemeContext)", "regex": "use\\s*\\(\\s*ThemeContext\\s*\\)", "fail": "استخدم use(ThemeContext) لقراءة السياق شرطياً." },
+            { "label": "إزالة useContext الشرطي", "notRegex": "useContext", "fail": "امسح useContext لأنه ممنوع يتنادى بعد early return." }
+          ],
+          "solution": "import { use } from \"react\";\n\nfunction Alert({ visible }) {\n  if (!visible) return null;\n  const theme = use(ThemeContext);\n  return <p className={theme}>تنبيه</p>;\n}",
+          "why": "واجهة use() في React 19 مسموح باستدعائها شرطياً بعد if/return على عكس useContext."
+        },
+        {
+          "id": "uc-5-match",
+          "type": "match",
+          "prompt": "وصّل كل ميزة أو قيد في React 19 Context بالوصف الصح بتاعه.",
+          "coach": "فرّق بين use() و useContext وقيود الأداء.",
+          "hint": "use() شرطية، Context مفيهوش selectors.",
+          "pairs": [
+            ["use(MyContext)", "تُستدعى شرطياً داخل if و loops في React 19"],
+            ["<MyContext value={v}>", "صيغة React 19 المختصرة بدل MyContext.Provider"],
+            ["غياب Fine-grained Selectors", "سبب عدم ملاءمة Context للحالات فائقة التكرار"],
+            ["useContext(MyContext)", "لازم يتنادى في المستوى الأعلى للمكون بدون شروط"]
+          ]
+        },
+        {
+          "id": "uc-5-order",
+          "type": "order",
+          "prompt": "رتّب التدرج الصحيح لحل مشكلة بطء تطبيق بيستخدم Context ضخم بدون مكتبات خارجية.",
+          "coach": "ابدأ من أبسط تحسين لحد التقسيم المعماري الكامل.",
+          "hint": "ثبّت value -> مرر children -> اقسم State عن Dispatch -> لو لسه 60fps انقله بره Context.",
+          "items": [
+            "تثبيت مرجع كائن الـ value باستخدام useMemo",
+            "تمرير الشجرة الفرعية كـ {children} (Component Composition)",
+            "تطبيق Context Splitting بفصل StateContext عن DispatchContext",
+            "إبعاد الحالات فائقة التكرار (60fps) تماماً عن Context"
+          ],
+          "why": "التقنيات التلاتة الأولى بتحل 95% من مشاكل Context، والرابعة بتحميك من الفخاخ المستحيلة."
+        }
+      ]
+    },
+    {
+      "id": "lvl-boss",
+      "num": 6,
+      "title": "الاختبار النهائي: معماري Context API",
+      "en": "Boss Challenge: Context API Mastery",
+      "boss": true,
+      "stages": [
+        {
+          "id": "uc-boss-1",
+          "type": "choice",
+          "prompt": "إيه الدافع المعماري الأساسي لتطبيق نمط تقسيم السياقات (Context Splitting)؟",
+          "coach": "افتكر مثال الشاشة والريموت — عندك 3 قلوب!",
+          "hint": "فصل State عن Dispatch.",
+          "options": [
+            { "t": "فصل الحالة عن دوال الإرسال عشان المكونات اللي بتبعت أفعال بس متعملش Re-render لما الداتا تتغير", "why": "ممتاز! ده بيمنع إعادة رسم أزرار الأفعال مع كل تحديث للبيانات." },
+            { "t": "عشان التطبيق يدعم أكتر من ثيم في نفس الوقت", "why": "لأ، تعدد الثيمات مش محتاج تقسيم State عن Dispatch." },
+            { "t": "لأن TypeScript بتجبرنا على كده", "why": "TypeScript مش بتجبرك؛ ده قرار أداء ومعمارية." },
+            { "t": "عشان Context يشتغل على الموبايل", "why": "Context شغال على كل الأجهزة، التقسيم هدفه الأداء." }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "uc-boss-2",
+          "type": "choice",
+          "prompt": "إيه الإمكانية الجديدة اللي بتقدمها واجهة use() في React 19 لقراءة الـ Context؟",
+          "coach": "قارنها بقواعد استدعاء الـ Hooks التقليدية.",
+          "hint": "هل ينفع تتنادى جوه if؟",
+          "options": [
+            { "t": "ينفع تتنادى شرطياً جوه جمل if والحلقات على عكس الـ Hooks التقليدية", "why": "صح 100%! use() مش مقيدة بقاعدة الترتيب الثابت في أعلى المكون." },
+            { "t": "بتحول بيانات الـ Context لـ JSON تلقائياً", "why": "لأ، بترجع قيمة الـ Context زي ما هي." },
+            { "t": "بتلغي الحاجة لوجود Provider في التطبيق", "why": "لسه محتاج Provider عشان يمرر القيمة." },
+            { "t": "بتخزن البيانات في Redis", "why": "ملهاش علاقة بـ Redis خالص!" }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "uc-boss-3",
+          "type": "choice",
+          "prompt": "أي نوع من حالات التطبيق يعتبر الأقل ملاءمة للتخزين في React Context؟",
+          "coach": "فكّر في الـ Re-render Cascade والـ Frame Drops.",
+          "hint": "الحالة اللي بتتغير عشرات المرات في الثانية.",
+          "options": [
+            { "t": "حالة سريعة التغير جداً زي إحداثيات الماوس أو الكتابة السريعة أو الأنيميشن", "why": "برافو! Context بيعمل Re-render لكل المستهلكين مع كل تغيير، وده بيجمد الواجهة." },
+            { "t": "بيانات جلسة المستخدم المسجل حالياً (Auth)", "why": "Auth مثالي جداً لـ Context لأنه بيتغير نادراً." },
+            { "t": "الثيم العام للتطبيق (Dark/Light)", "why": "الثيم من أشهر وأفضل استخدامات Context." },
+            { "t": "لغة الواجهة الحالية (عربي / إنجليزي)", "why": "اللغة بتتغير قليل وممتازة في Context." }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "uc-boss-4",
+          "type": "choice",
+          "prompt": "إيه الفايدة الأساسية من تغليف استهلاك السياق جوه Custom Hook زي useAuth()؟",
+          "coach": "آخر سؤال في الاختبار — افتكر مبدأ Fail-Fast!",
+          "hint": "إيه اللي بيحصل لو نسيت تحط AuthProvider؟",
+          "options": [
+            { "t": "تغليف قراءة السياق ورمي خطأ واضح وفوري (Fail-Fast) لو استُخدم بره الـ Provider", "why": "عاش! بيدي رسالة واضحة للمطور ويخفي تفاصيل الـ Context الداخلية." },
+            { "t": "تزويد سرعة تحميل المكون من السيرفر", "why": "ملوش علاقة بسرعة التحميل من الشبكة." },
+            { "t": "تشفير التوكنز تلقائياً", "why": "الـ Custom Hook مش بيشفر بيانات." },
+            { "t": "تشغيل Context بدون Provider", "why": "لأ، هو بالعكس بيضمن إن الـ Provider موجود." }
+          ],
+          "answer": 0
+        }
+      ]
+    }
+  ],
+  "recall": [
+    { "q": "يعني إيه Prop Drilling؟", "a": "تمرير props عبر عدة مكونات وسيطة مش محتاجاها أصلاً لمجرد إيصالها لمكون عميق في الشجرة." },
+    { "q": "ليه value={{ theme, setTheme }} في الـ Provider فخ أداء؟", "a": "لأنه بينشئ كائن جديد بمرجع مختلف في كل Render فيجبر كل المستهلكين على إعادة الرسم (Re-render Cascade)." },
+    { "q": "إزاي نمنع فخ الكائن الجديد في الـ Provider؟", "a": "بتثبيت المرجع بـ useMemo(() => ({ theme, setTheme }), [theme]) وتمرير الشجرة كـ {children}." },
+    { "q": "يعني إيه Context Splitting؟", "a": "فصل السياق لاتنين: StateContext للبيانات و DispatchContext لدوال الإرسال الثابتة لمنع إعادة رسم الأزرار." },
+    { "q": "إيه الجديد في use() في React 19 لقراءة Context؟", "a": "تقدر تنادي use(MyContext) شرطياً داخل if أو loops أو بعد early return على عكس useContext." },
+    { "q": "ليه ممنوع نخزن إحداثيات الماوس في Context؟", "a": "لأن Context مفيهوش Fine-grained Selectors، فكل حركة ماوس بتعمل Re-render لكل المستهلكين وتسبب Frame Drops." }
+  ]
+}

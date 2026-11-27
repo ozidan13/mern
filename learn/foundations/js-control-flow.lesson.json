@@ -1,0 +1,921 @@
+{
+  "id": "foundations-js-control-flow",
+  "title": "التحكم في تدفق الكود والـ Iterators",
+  "subtitle": "من switch(true) لـ Symbol.iterator و Labeled Loops بدون تجميد المتصفح",
+  "accent": "#15808D",
+  "theme": "js",
+  "lang": "js",
+  "summary": [
+    "نمط switch(true) بيخلي الشروط المعقدة أنضف وأسهل في القراءة من سلاسل if-else if المتشعبة.",
+    "أي كائن جواه ميثود [Symbol.iterator]() بيبقى Iterable وبيرجع Iterator عنده next() بتطلع { value, done }.",
+    "دايماً استخدم for..of لقيم المصفوفات و for..in لمفاتيح الكائنات العادية عشان تتفادى فخ الـ Prototype.",
+    "الـ Labeled Loops بتسمحلك تخرج من حلقتين متداخلتين فوراً بـ break outer; من غير متغيرات Flags معقدة.",
+    "قسّم الحلقات التقيلة لدفعات أو استخدم Generators (function* و yield) عشان ماتجمّدش الـ Main Thread."
+  ],
+  "levels": [
+    {
+      "id": "lvl-1",
+      "num": 1,
+      "title": "قرارات نضيفة بـ switch(true) و Break/Continue",
+      "en": "Switch-True Pattern & Break vs Continue",
+      "docs": [
+        {
+          "tab": "نمط switch(true)",
+          "heading": "وداعاً لسلاسل if-else if الطويلة",
+          "body": [
+            "لما يكون عندك شروط رينجات زي درجات أو خصومات، سلسلة الـ <bdi>if / else if</bdi> بتكبر وتبقى صعبة القراءة. هنا بييجي نمط <bdi>switch(true)</bdi>.",
+            "الفكرة بسيطة: الـ <bdi>switch</bdi> بيقارن <bdi>true</bdi> مع كل <bdi>case</bdi> بمقارنة صارمة (<bdi>===</bdi>)، وأول شرط يطلع <bdi>true</bdi> هو اللي بيتنفذ."
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "فكّر فيها زي سويتش النور 💡",
+            "text": "أنت بتسأل مين في القايمة دي شغال (true)؟ أول واحد يرفع إيده بياخد الدور والـ break بيقفل السكة."
+          },
+          "filename": "switch-true.js",
+          "code": "const score = 88;\nlet grade;\n\n[[0|switch (true)]] {\n  [[1|case score >= 90:]]\n    grade = \"A\";\n    [[2|break;]]\n  case score >= 80:\n    grade = \"B\";\n    break;\n  [[3|default:]]\n    grade = \"C\";\n}\nconsole.log(\"Grade:\", grade);",
+          "spots": [
+            {
+              "title": "switch (true)",
+              "say": "بنمرر true عشان نختبر شروط منطقية كاملة جوا كل case بدل قيم ثابتة بس."
+            },
+            {
+              "title": "case score >= 90:",
+              "say": "الشرط بيتقيّم لـ true أو false، لو طابق الـ true اللي فوق بيتنفذ البلوك بتاعه."
+            },
+            {
+              "title": "break;",
+              "say": "مهم جداً! بيوقف التنفيذ جوا الـ switch عشان مايسرحش على الـ cases اللي تحتها."
+            },
+            {
+              "title": "default:",
+              "say": "الخطة البديلة لو ولا شرط من اللي فوق طلع true."
+            }
+          ],
+          "console": [
+            "Grade: B"
+          ]
+        },
+        {
+          "tab": "break ضد continue",
+          "heading": "إمتى تقفل الحلقة وإمتى تنط لفة؟",
+          "body": [
+            "جوا أي حلقة، عندك زرارين تحكم سحريين: <bdi>break</bdi> و <bdi>continue</bdi>. الفرق بينهم جوهري وبيوفر عليك لفات ملهاش لازمة.",
+            "<bdi>break</bdi> بيقفل الحلقة بالكامل ويخرج برّاها فوراً. أما <bdi>continue</bdi> فبيكنسل باقي السطور في اللفة الحالية بس، ويطلع على اللفة اللي بعدها."
+          ],
+          "table": {
+            "headers": [
+              "الأمر",
+              "تأثيره على الحلقة",
+              "أشهر استخدام"
+            ],
+            "rows": [
+              [
+                "<code>break</code>",
+                "ينهي الحلقة بالكامل فوراً",
+                "لما تلاقي العنصر اللي بتدور عليه"
+              ],
+              [
+                "<code>continue</code>",
+                "يتخطى اللفة الحالية ويروح للي بعدها",
+                "تجاهل عنصر غير صالح أو فاضي"
+              ]
+            ]
+          },
+          "warning": "لو نسيت break جوا switch بيحصل Fall-through وباقي الـ cases بتتنفذ ورا بعض غصب عنك!",
+          "filename": "break-continue.js",
+          "code": "const items = [10, -5, 20, 0, 30];\n\nfor (const n of items) {\n  if (n < 0) [[0|continue;]]\n  if (n === 0) [[1|break;]]\n  console.log(\"Valid:\", n);\n}",
+          "spots": [
+            {
+              "title": "continue;",
+              "say": "لما شاف -5 نطّ سطر الطباعة وكمل للفة اللي بعدها (20) من غير ما يقفل الحلقة."
+            },
+            {
+              "title": "break;",
+              "say": "لما وصل لـ 0 قفل الحلقة نهائياً، عشان كده 30 ماتطبعتش أصلاً."
+            }
+          ],
+          "console": [
+            "Valid: 10",
+            "Valid: 20"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "cf-1-1",
+          "type": "explore",
+          "prompt": "اضغط على الأجزاء المظللة في كود switch(true) عشان تشوف إزاي بيحسم الخصم بدقة.",
+          "coach": "ركّز على الترتيب ووجود break عشان مايحصلش Fall-through.",
+          "hint": "اضغط على كل الكلمات اللي تحتها خط في الكود.",
+          "code": "const total = 650;\n[[0|switch (true)]] {\n  case total >= 1000:\n    console.log(\"20% off\");\n    [[1|break;]]\n  [[2|case total >= 500:]]\n    console.log(\"10% off\");\n    break;\n  default:\n    console.log(\"No discount\");\n}",
+          "spots": [
+            {
+              "title": "switch (true)",
+              "say": "بيخلّينا نقارن كل شرط بـ true باستخدام مقارنة صارمة ===."
+            },
+            {
+              "title": "break;",
+              "say": "بيمنع التنفيذ إنه ينزل على الـ case اللي بعدها بعد ما يلاقي تطابق."
+            },
+            {
+              "title": "case total >= 500:",
+              "say": "الشرط ده بيتحقق لـ 650 فبيطبع 10% off ويوقف عند الـ break."
+            }
+          ]
+        },
+        {
+          "id": "cf-1-2",
+          "type": "choice",
+          "prompt": "إيه اللي هيطبع في الـ Console من الحلقة دي؟",
+          "coach": "تتبّع كل رقم وشوف continue و break هيعملوا فيه إيه.",
+          "hint": "continue بتفوّت اللفة الحالية بس، إنما break بتوقف الحلقة خالص.",
+          "code": "for (let i = 1; i <= 5; i++) {\n  if (i === 2) continue;\n  if (i === 4) break;\n  console.log(i);\n}",
+          "options": [
+            {
+              "t": "1 ثم 3",
+              "why": "برافو! طبع 1، نطّ 2 بسبب continue، طبع 3، وخرج نهائياً عند 4 بسبب break."
+            },
+            {
+              "t": "1 ثم 2 ثم 3",
+              "why": "لأ، عند i === 2 أمر continue تخطّى سطر console.log قبل ما يطبع 2."
+            },
+            {
+              "t": "1 ثم 3 ثم 5",
+              "why": "خد بالك! عند i === 4 فيه break مش continue، فالحلقة ماتت تماماً وماوصلتش لـ 5."
+            },
+            {
+              "t": "1 فقط",
+              "why": "continue مش بتقفل الحلقة، هي بس بتفوّت الرقم 2 وتكمل على 3."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "cf-1-3",
+          "type": "bughunt",
+          "prompt": "فيه غلطة Fall-through خطيرة في الـ switch ده! اصطاد السطر اللي ناقصه حاجة مهمة.",
+          "coach": "لو status = \"paid\"، إيه اللي هيخليه يكمل على الـ case اللي بعدها؟",
+          "hint": "بص على نهاية أول case، هل قفلناها بـ break؟",
+          "code": "const status = \"paid\";\n[[ok|switch (status)]] {\n  case \"paid\":\n    [[0|console.log(\"Ship order\");]]\n  case \"pending\":\n    [[ok|console.log(\"Wait for payment\");]]\n    break;\n  [[ok|default:]]\n    console.log(\"Unknown\");\n}",
+          "bugs": [
+            {
+              "why": "بالظبط! مفيش break بعد case \"paid\"، فالكود هيسرح ويطبع \"Wait for payment\" كمان (Fall-through bug)."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "lvl-2",
+      "num": 2,
+      "title": "بروتوكول التكرار — Iterable & Iterator",
+      "en": "Symbol.iterator & Iterator Protocol",
+      "docs": [
+        {
+          "tab": "يعني إيه Iterable؟",
+          "heading": "السر ورا for..of و Spread Operator",
+          "body": [
+            "عمرك سألت نفسك ليه <bdi>for..of</bdi> و <bdi>...spread</bdi> شغالين على الـ <bdi>Array</bdi> والـ <bdi>String</bdi> والـ <bdi>Set</bdi>، بس بيضربوا إيرور على الـ <bdi>Object</bdi> العادي؟",
+            "الإجابة هي الـ <bdi>Iterable Protocol</bdi>: أي كائن عنده ميثود بمفتاح <bdi>[Symbol.iterator]()</bdi> جافاسكريبت بتعتبره <bdi>Iterable</bdi> وتقدر تلف عليه."
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "فكّر فيها زي جهاز الكاسيت 📼",
+            "text": "الـ Iterable هو الشريط نفسه، والـ Iterator هو زرار الـ Next اللي بيطلّعلك أغنية ورا أغنية لحد ما الشريط يخلص."
+          },
+          "filename": "custom-iterable.js",
+          "code": "const range = {\n  from: 1,\n  to: 3,\n  [ [[0|Symbol.iterator]] ]() {\n    let cur = this.from;\n    const last = this.to;\n    return {\n      [[1|next()]] {\n        return cur <= last\n          ? [[2|{ value: cur++, done: false }]]\n          : [[3|{ done: true }]];\n      }\n    };\n  }\n};\nconsole.log([...range]);",
+          "spots": [
+            {
+              "title": "[Symbol.iterator]()",
+              "say": "المفتاح السحري اللي بيحوّل أي كائن عادي لـ Iterable يفهمه محرك جافاسكريبت."
+            },
+            {
+              "title": "next()",
+              "say": "الدالة اللي بيناديها الـ for..of في كل لفة عشان ياخد العنصر اللي عليه الدور."
+            },
+            {
+              "title": "{ value, done: false }",
+              "say": "معناها: خد القيمة دي، ولسه فيه عناصر تانية جاية في السكة."
+            },
+            {
+              "title": "{ done: true }",
+              "say": "إشارة النهاية! أول ما الـ for..of يشوف done: true بيوقف الحلقة فوراً."
+            }
+          ],
+          "console": [
+            "[1, 2, 3]"
+          ]
+        },
+        {
+          "tab": "مين بيدعم البروتوكول؟",
+          "heading": "كل ميزات ES6 اللي بتشتغل على الـ Iterator",
+          "body": [
+            "أول ما الكائن بتاعك يطبّق <bdi>[Symbol.iterator]()</bdi>، مش بس <bdi>for..of</bdi> اللي بتشتغل عليه — ده بياخد دعم تلقائي من نص لغة جافاسكريبت الحديثة!",
+            "الـ <bdi>Spread (...)</bdi> والـ <bdi>Array Destructuring</bdi> و <bdi>Array.from()</bdi> كلهم بينادوا نفس البروتوكول تحت الكبوت."
+          ],
+          "cards": [
+            {
+              "title": "Spread Operator",
+              "code": "[...range]",
+              "desc": "يفرد كل القيم في مصفوفة جديدة."
+            },
+            {
+              "title": "Destructuring",
+              "code": "const [a, b] = range;",
+              "desc": "يسحب أول قيمتين فقط ويوقف."
+            },
+            {
+              "title": "Built-in Iterables",
+              "code": "Array, String, Map, Set",
+              "desc": "كلهم جايين جاهزين بالبروتوكول."
+            }
+          ],
+          "tip": "الـ Plain Object ({ a: 1 }) مش Iterable افتراضياً، عشان كده بنستخدم Object.keys() أو Object.entries() لو عايزين نلف عليه بـ for..of.",
+          "filename": "protocol-consumers.js",
+          "code": "const word = \"JS\";\nconst it = word[ [[0|Symbol.iterator]] ]();\n\nconsole.log(it.next());\nconsole.log(it.next());\nconsole.log([[1|it.next()]]);",
+          "spots": [
+            {
+              "title": "word[Symbol.iterator]()",
+              "say": "حتى الـ String عنده Symbol.iterator، فبتقدر تمشي عليه حرف حرف."
+            },
+            {
+              "title": "آخر it.next()",
+              "say": "بعد ما الحروف تخلص بيرجع { value: undefined, done: true }."
+            }
+          ],
+          "console": [
+            "{ value: 'J', done: false }",
+            "{ value: 'S', done: false }",
+            "{ value: undefined, done: true }"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "cf-2-1",
+          "type": "slot",
+          "prompt": "كمّل الـ Custom Iterable ده عشان يشتغل مع for..of و Spread Operator.",
+          "coach": "افتكر اسم المفتاح السحري والدالة اللي بترجع { value, done }.",
+          "hint": "المفتاح هو Symbol.iterator والدالة هي next.",
+          "code": "const counter = {\n  [ [[0]] ]() {\n    let i = 1;\n    return {\n      [[1]]() {\n        return i <= 2\n          ? { value: i++, done: [[2]] }\n          : { done: true };\n      }\n    };\n  }\n};",
+          "tokens": [
+            "Symbol.iterator",
+            "next",
+            "false",
+            "Symbol.toPrimitive",
+            "hasNext"
+          ],
+          "answer": [
+            "Symbol.iterator",
+            "next",
+            "false"
+          ],
+          "why": "الـ Iterable Protocol بيحتاج [Symbol.iterator]() يرجّع كائن فيه next() بتطلع { value, done: false } لحد ما تخلص وترجع done: true."
+        },
+        {
+          "id": "cf-2-2",
+          "type": "order",
+          "prompt": "رتّب الخطوات اللي بيعملها محرك جافاسكريبت لما تنفذ حلقة for (const x of range).",
+          "coach": "ابدأ من أول ما الحلقة تبدأ لحد ما تخلص.",
+          "hint": "المحرك بيطلب الـ Iterator الأول قبل ما ينادي next().",
+          "items": [
+            "المحرك ينادي range[Symbol.iterator]() عشان ياخد كائن الـ Iterator",
+            "الحلقة تنادي iterator.next() في أول لفة",
+            "لو done === false بتحط value جوا x وتنفذ جسم الحلقة",
+            "تكرر next() لحد ما يرجع { done: true } فتنهي الحلقة"
+          ],
+          "why": "دي بالظبط آلية عمل for..of تحت الكبوت: يطلب الـ Iterator مرة واحدة، وبعدها ينادي next() في كل لفة لحد done: true."
+        },
+        {
+          "id": "cf-2-3",
+          "type": "match",
+          "prompt": "وصّل كل مفهوم في بروتوكول التكرار بدوره الصح.",
+          "coach": "اربط بين الاسم الإنجليزي ووظيفته الفعلية.",
+          "hint": "الـ Iterable هو الكائن، والـ Iterator هو اللي جواه next().",
+          "pairs": [
+            [
+              "Iterable",
+              "كائن عنده ميثود [Symbol.iterator]()"
+            ],
+            [
+              "Iterator",
+              "كائن عنده ميثود next() ترجع { value, done }"
+            ],
+            [
+              "done: true",
+              "إشارة للـ for..of إن العناصر خلصت خلاص"
+            ],
+            [
+              "[...obj]",
+              "بيستهلك الـ Iterator ويفرد القيم في مصفوفة"
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "id": "lvl-3",
+      "num": 3,
+      "title": "المعركة الحاسمة — for..of ضد for..in",
+      "en": "for..of vs for..in & Mutation Traps",
+      "docs": [
+        {
+          "tab": "for..of ضد for..in",
+          "heading": "ماتخلطش بين القيم والمفاتيح أبداً!",
+          "body": [
+            "من أشهر أخطاء المبرمجين استخدام <bdi>for..in</bdi> مع المصفوفات. الحقيقة إن <bdi>for..in</bdi> اتعملت عشان تلف على مفاتيح الـ <bdi>Object</bdi> القابلة للتعداد (<bdi>Enumerable Keys</bdi>).",
+            "المشكلة إن <bdi>for..in</bdi> بتلف كمان على أي خصائص موروثة من الـ <bdi>Prototype Chain</bdi> وبترجع المفاتيح كـ <bdi>String</bdi>! عشان كده للمصفوفات دايماً <bdi>for..of</bdi>."
+          ],
+          "table": {
+            "headers": [
+              "وجه المقارنة",
+              "for..of",
+              "for..in"
+            ],
+            "rows": [
+              [
+                "بترجع إيه؟",
+                "القيم الفعلية (Values)",
+                "المفاتيح كـ String (Keys)"
+              ],
+              [
+                "تشتغل على إيه؟",
+                "Arrays, Strings, Sets, Maps",
+                "Plain Objects"
+              ],
+              [
+                "سلسلة Prototype",
+                "بتتجاهلها (آمنة)",
+                "بتعدي على الموروث كمان!"
+              ]
+            ]
+          },
+          "filename": "for-of-vs-in.js",
+          "code": "const scores = [85, 92, 78];\n[[0|Array.prototype.extra = () => {};]]\n\n// ❌ فخ for..in\nfor (const k [[1|in]] scores) {\n  console.log(\"in:\", k);\n}\n\n// ✅ الحل الصح for..of\nfor (const s [[2|of]] scores) {\n  console.log(\"of:\", s);\n}",
+          "spots": [
+            {
+              "title": "تعديل Array.prototype",
+              "say": "أي مكتبة أو كود قديم يضيف خاصية على Array.prototype هتبوظلك كل حلقات for..in!"
+            },
+            {
+              "title": "for..in",
+              "say": "هيطبع \"0\", \"1\", \"2\" وكمان \"extra\" اللي موروثة من الـ Prototype."
+            },
+            {
+              "title": "for..of",
+              "say": "بتستدعي Symbol.iterator الخاص بالمصفوفة فبتطبع 85, 92, 78 وبس!"
+            }
+          ],
+          "console": [
+            "in: 0, 1, 2, extra",
+            "of: 85, 92, 78"
+          ]
+        },
+        {
+          "tab": "فخ التعديل أثناء اللف",
+          "heading": "إوعى تعمل push أو splice جوا for..of!",
+          "body": [
+            "سؤال مهم: يحصل إيه لو عدّلت المصفوفة بـ <bdi>push()</bdi> أو <bdi>splice()</bdi> وأنت لسه بتلف عليها بـ <bdi>for..of</bdi>؟",
+            "المصفوفة والـ <bdi>Iterator</bdi> بتاعها شغالين على مؤشر <bdi>index</bdi> حي! لو عملت <bdi>push</bdi> ممكن تدخل في <bdi>Infinite Loop</bdi>، ولو عملت <bdi>splice</bdi> هيحصل <bdi>Index Shift</bdi> وتنط عناصر من غير ما تعالجها."
+          ],
+          "warning": "القاعدة الذهبية: ماتغيّرش طول المصفوفة أثناء ما بتلف عليها — اعمل نسخة الأول بـ [...arr] أو استخدم filter().",
+          "filename": "mutation-trap.js",
+          "code": "const nums = [1, 2, 3, 4];\n\n// ✅ آمن: اعمل نسخة أو فلتر لمصفوفة جديدة\nconst kept = [];\nfor (const n of [ [[0|...nums]] ]) {\n  if (n % 2 === 0) [[1|kept.push(n)]];\n}\nconsole.log(\"Kept:\", kept);",
+          "spots": [
+            {
+              "title": "[...nums]",
+              "say": "نسخة منفصلة بنلف عليها بأمان من غير ما نلمس الأصل."
+            },
+            {
+              "title": "kept.push(n)",
+              "say": "بنجمع النتيجة في مصفوفة جديدة بدل ما نعمل splice على nums أثناء اللف."
+            }
+          ],
+          "console": [
+            "Kept: [2, 4]"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "cf-3-1",
+          "type": "buckets",
+          "layout": "columns",
+          "prompt": "فرّز كل حالة للاستخدام الصح: نستخدم معاها for..of ولا for..in؟",
+          "coach": "افتكر: for..of للقيم والـ Iterables، و for..in لمفاتيح الكائنات العادية.",
+          "hint": "المصفوفات والـ Set والـ Map والـ String كلهم Iterables.",
+          "buckets": [
+            {
+              "id": "of",
+              "label": "for..of (قيم Iterables)"
+            },
+            {
+              "id": "in",
+              "label": "for..in (مفاتيح Objects)"
+            }
+          ],
+          "items": [
+            {
+              "t": "اللف على درجات الطلاب في Array",
+              "b": "of",
+              "why": "المصفوفة Iterable و for..of بتديك القيم مباشرة وتتجاهل الـ Prototype."
+            },
+            {
+              "t": "قراءة أسماء الخصائص في Object إعدادات",
+              "b": "in",
+              "why": "الكائن العادي مش Iterable، و for..in مصممة للمرور على مفاتيحه."
+            },
+            {
+              "t": "المرور على عناصر Set بدون تكرار",
+              "b": "of",
+              "why": "الـ Set بيدعم Symbol.iterator و for..of بيجيب قيمه مباشرة."
+            },
+            {
+              "t": "اللف على حروف String واحد واحد",
+              "b": "of",
+              "why": "الـ String قابل للتكرار، و for..of بتلف على حروفه بشكل سليم."
+            },
+            {
+              "t": "فحص كل الـ Enumerable Keys لكائن",
+              "b": "in",
+              "why": "دي الوظيفة الأساسية لـ for..in مع فحص Object.hasOwn() للأمان."
+            }
+          ]
+        },
+        {
+          "id": "cf-3-2",
+          "type": "bughunt",
+          "prompt": "في الكود ده فيه غلطتين بيضربوا النتيجة مع المصفوفة. اصطادهم!",
+          "coach": "بص على نوع الحلقة وبص على التعديل جوا الحلقة.",
+          "hint": "هل بنستخدم for..in مع Array؟ وهل بنعمل push على نفس المصفوفة اللي بنلف عليها؟",
+          "code": "const prices = [100, 200];\n[[ok|const tax = 0.14;]]\n\nfor (const p [[0|in]] prices) {\n  [[ok|console.log(p);]]\n  [[1|prices.push(p * tax);]]\n}",
+          "bugs": [
+            {
+              "why": "for..in مع المصفوفات بترجع مفاتيح نصية وممكن تعدّي على الـ Prototype — استخدم for..of."
+            },
+            {
+              "why": "تعديل المصفوفة بـ push أثناء ما بتلف عليها بيعمل حلقة لا نهائية أو نتائج مشوهة!"
+            }
+          ]
+        },
+        {
+          "id": "cf-3-3",
+          "type": "patch",
+          "lang": "js",
+          "prompt": "صلّح الكود عشان يلف على قيم مصفوفة scores بأمان باستخدام for..of ويطبع كل score مباشرة.",
+          "coach": "غيّر in لـ of، واطبع المتغير score مباشرة بدل scores[key].",
+          "hint": "بدّل for (const key in scores) بـ for (const score of scores).",
+          "start": "const scores = [85, 92, 78];\nfor (const key in scores) {\n  console.log(scores[key]);\n}",
+          "chips": [
+            "for (const score of scores)",
+            "console.log(score);"
+          ],
+          "checks": [
+            {
+              "label": "استخدام for..of بدل for..in",
+              "regex": "for\\s*\\(\\s*(const|let)\\s+\\w+\\s+of\\s+scores\\s*\\)",
+              "fail": "لسه بتستخدم for..in — حوّلها لـ for (const score of scores)."
+            },
+            {
+              "label": "إزالة for..in تماماً",
+              "notRegex": "\\bin\\s+scores\\b",
+              "fail": "شيل كلمة in واستخدم of."
+            },
+            {
+              "label": "طباعة القيمة مباشرة",
+              "regex": "console\\.log\\(\\s*score\\s*\\)",
+              "fail": "مع for..of المتغير فيه القيمة نفسها، اطبع console.log(score)."
+            }
+          ],
+          "solution": "const scores = [85, 92, 78];\nfor (const score of scores) {\n  console.log(score);\n}",
+          "why": "عاش! كده for..of بتقرأ القيم مباشرة من Symbol.iterator وبتتجاهل أي خصائص مضافة على Array.prototype."
+        }
+      ]
+    },
+    {
+      "id": "lvl-4",
+      "num": 4,
+      "title": "الحلقات المسماة — Labeled Loops",
+      "en": "Labeled Break & Continue in Nested Loops",
+      "docs": [
+        {
+          "tab": "الخروج من حلقتين سوا",
+          "heading": "Labeled Break من غير Boolean Flags",
+          "body": [
+            "لو بتدور على عنصر جوا مصفوفة ثنائية (<bdi>Matrix / Grid</bdi>) باستخدام حلقتين جوا بعض، ولقيت الهدف، لو كتبت <bdi>break;</bdi> عادية هتخرج من الحلقة الداخلية بس والخارجية هتكمل لف!",
+            "الحل النظيف في جافاسكريبت هو <bdi>Labeled Statement</bdi>: بتسمّي الحلقة الخارجية (مثلاً <bdi>outerMatrix:</bdi>) وتكتب <bdi>break outerMatrix;</bdi> فتخرج من الحلقتين في لحظة واحدة."
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "فكّر فيها زي مخرج الطوارئ 🚪",
+            "text": "break العادية بتطلعك من الأوضة للطرقة؛ إنما break outerMatrix بتطلعك برّا المبنى كله مرة واحدة!"
+          },
+          "filename": "labeled-break.js",
+          "code": "[[0|outerMatrix:]] for (let r = 0; r < 3; r++) {\n  for (let c = 0; c < 3; c++) {\n    if (r === 1 && c === 1) {\n      console.log(\"Found at [1,1]!\");\n      [[1|break outerMatrix;]]\n    }\n    console.log(`Cell [${r},${c}]`);\n  }\n}",
+          "spots": [
+            {
+              "title": "outerMatrix:",
+              "say": "اسم (Label) بنحطه قبل الحلقة الخارجية مباشرة وبآخره نقطتين فوق بعض (:)."
+            },
+            {
+              "title": "break outerMatrix;",
+              "say": "بيكسر الحلقة الداخلية والخارجية معاً فوراً من غير متغير let found = false."
+            }
+          ],
+          "console": [
+            "Cell [0,0]",
+            "Cell [0,1]",
+            "Cell [0,2]",
+            "Cell [1,0]",
+            "Found at [1,1]!"
+          ]
+        },
+        {
+          "tab": "continue مع الـ Label",
+          "heading": "القفز للصف اللي بعده بـ continue outer",
+          "body": [
+            "مش بس <bdi>break</bdi> اللي بيشتغل مع الـ <bdi>Label</bdi>، كمان <bdi>continue</bdi> تقدر تستهدف بيه الحلقة الخارجية مباشرة.",
+            "لو صف كامل في جدول بيانات فيه قيمة مرفوضة، <bdi>continue rowLoop;</bdi> بتكنسل باقي أعمدة الصف ده وتنط فوراً للصف اللي بعده."
+          ],
+          "tip": "استخدم Labeled Loops بحكمة في الحلقات المتداخلة بس؛ لو الكود اتعقد أكتر، فصّل البحث في Function واستخدم return.",
+          "filename": "labeled-continue.js",
+          "code": "const rows = [[1, 2], [3, -1], [5, 6]];\n\n[[0|rowLoop:]] for (const row of rows) {\n  for (const val of row) {\n    if (val < 0) [[1|continue rowLoop;]]\n  }\n  console.log(\"Clean row:\", row);\n}",
+          "spots": [
+            {
+              "title": "rowLoop:",
+              "say": "اسم الحلقة الخارجية اللي بتلف على الصفوف."
+            },
+            {
+              "title": "continue rowLoop;",
+              "say": "أول ما لقى -1 في الصف التاني، نطّ سطر الطباعة وراح للصف التالت فوراً."
+            }
+          ],
+          "console": [
+            "Clean row: [1, 2]",
+            "Clean row: [5, 6]"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "cf-4-1",
+          "type": "explore",
+          "prompt": "افحص تشريح الـ Labeled Loop ده وشوف كل سطر بيعمل إيه لما نلاقي الهدف في الـ Grid.",
+          "coach": "اضغط على الأجزاء المظللة بالترتيب.",
+          "hint": "اضغط على كل العلامات في الكود.",
+          "code": "let found = null;\n[[0|outer:]] for (let i = 0; i < grid.length; i++) {\n  for (let j = 0; j < grid[i].length; j++) {\n    if (grid[i][j] === target) {\n      [[1|found = { i, j };]]\n      [[2|break outer;]]\n    }\n  }\n}",
+          "spots": [
+            {
+              "title": "outer:",
+              "say": "عرّفنا Label للحلقة الخارجية عشان نقدر نستهدفها من جوا الحلقة الداخلية."
+            },
+            {
+              "title": "found = { i, j };",
+              "say": "سجّلنا إحداثيات الصف والعمود قبل ما نخرج."
+            },
+            {
+              "title": "break outer;",
+              "say": "خرجنا من الحلقتين سوا في نفس اللحظة، ووفرنا باقي اللفات."
+            }
+          ]
+        },
+        {
+          "id": "cf-4-2",
+          "type": "slot",
+          "prompt": "كمّل الـ Labeled Loop عشان يخرج من الحلقتين أول ما يلاقي الرقم 5.",
+          "coach": "ركّز على النقطتين بعد اسم الـ Label واسم الـ Label بعد break.",
+          "hint": "الـ Label بيتكتب search: وبتخرج منه بـ break search;",
+          "code": "[[0]] for (let r = 0; r < 3; r++) {\n  for (let c = 0; c < 3; c++) {\n    if (matrix[r][c] === 5) {\n      [[1]] [[2]];\n    }\n  }\n}",
+          "tokens": [
+            "search:",
+            "break",
+            "search",
+            "continue",
+            "goto"
+          ],
+          "answer": [
+            "search:",
+            "break",
+            "search"
+          ],
+          "why": "ممتاز! search: بتسمّي الحلقة الخارجية، و break search; بتكسر الحلقتين معاً فوراً."
+        },
+        {
+          "id": "cf-4-3",
+          "type": "patch",
+          "lang": "js",
+          "prompt": "عدّل الكود بحيث يضيف Label باسم outer للحلقة الخارجية، ويستخدم break outer; جوا الـ if.",
+          "coach": "استخدم الـ Chips السريعة عشان ماتغلطش في الـ Syntax.",
+          "hint": "اكتب outer: قبل أول for، وعدّل break; لـ break outer;",
+          "start": "for (let r = 0; r < 3; r++) {\n  for (let c = 0; c < 3; c++) {\n    if (r === 1 && c === 1) {\n      break;\n    }\n  }\n}",
+          "chips": [
+            "outer: ",
+            "break outer;"
+          ],
+          "checks": [
+            {
+              "label": "إضافة Label باسم outer للحلقة الخارجية",
+              "regex": "outer\\s*:\\s*for\\s*\\(",
+              "fail": "حط outer: قبل أول حلقة for."
+            },
+            {
+              "label": "استدعاء break outer;",
+              "regex": "break\\s+outer\\s*;",
+              "fail": "عدّل break; عشان تبقى break outer;"
+            }
+          ],
+          "solution": "outer: for (let r = 0; r < 3; r++) {\n  for (let c = 0; c < 3; c++) {\n    if (r === 1 && c === 1) {\n      break outer;\n    }\n  }\n}",
+          "why": "الله ينور! كده أول ما توصل لـ [1, 1] الحلقتين بيقفوا فوراً بدون أي متغير إضافي."
+        }
+      ]
+    },
+    {
+      "id": "lvl-5",
+      "num": 5,
+      "title": "الأداء ومنع تجميد المتصفح + Generators",
+      "en": "Non-Blocking Iteration & Lazy Generators",
+      "docs": [
+        {
+          "tab": "منع تجميد الواجهة",
+          "heading": "إزاي تلف على 100 ألف عنصر من غير ما المتصفح يهنّج؟",
+          "body": [
+            "جافاسكريبت في المتصفح شغالة على خيط رئيسي واحد (<bdi>Single Main Thread</bdi>) مسؤول عن الكود والرسم والضغطات. لو كتبت حلقة تقيلة بتلف على 100,000 عنصر مرة واحدة، الصفحة هتتجمّد تماماً (<bdi>Blocking Event Loop</bdi>).",
+            "الحل الهندسي هو <bdi>Chunking</bdi>: نقسّم الشغل لدفعات صغيرة (مثلاً 1000 عنصر) ونسيب المتصفح يتنفس بين كل دفعة والتانية باستخدام <bdi>setTimeout(..., 0)</bdi> أو <bdi>requestIdleCallback</bdi>."
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "فكّر فيها زي كاشير السوبرماركت 🛒",
+            "text": "بدل ما تقف تحاسب على 500 منتج وتوقف الطابور كله، بتقسّمهم دفعات صغيرة عشان باقي الناس (الواجهة) تتحرك."
+          },
+          "filename": "chunked-loop.js",
+          "code": "function processChunks(items, start = 0) {\n  const end = Math.min(start + 1000, items.length);\n  for (let i = start; i < end; i++) {\n    // معالجة عنصر واحد\n  }\n  if (end < items.length) {\n    [[0|setTimeout]](() => [[1|processChunks(items, end)]], 0);\n  }\n}",
+          "spots": [
+            {
+              "title": "setTimeout(..., 0)",
+              "say": "بيأجل الدفعة الجاية لدورة الـ Event Loop القادمة، فيسيب المتصفح يرسم ويستجيب للمستخدم."
+            },
+            {
+              "title": "processChunks(items, end)",
+              "say": "بيكمّل من مكان ما وقف بالظبط لحد ما كل العناصر تخلص."
+            }
+          ],
+          "console": [
+            "UI stays responsive at 60 FPS!"
+          ]
+        },
+        {
+          "tab": "الـ Generators و Lazy Evaluation",
+          "heading": "عالج مليون سجل من غير ما تملّي الـ RAM!",
+          "body": [
+            "سؤال إنترفيو مشهور: إزاي تعالج <bdi>Stream</bdi> ضخم من البيانات من غير ما تحمّله كله في مصفوفة وتضرب الـ <bdi>RAM</bdi>؟ الإجابة هي الـ <bdi>Generator Functions</bdi>.",
+            "الدالة اللي بتتعرف بـ <bdi>function*</bdi> وتستخدم <bdi>yield</bdi> بتطبّق <bdi>Lazy Evaluation</bdi>: بتطلع عنصر واحد بس عند كل <bdi>next()</bdi> وتوقف تنفيذها في النص لحد ما تطلب العنصر اللي بعده."
+          ],
+          "cards": [
+            {
+              "title": "function*",
+              "code": "function* streamIds()",
+              "desc": "النجمة بتحوّل الدالة لمولّد Iterable جاهز."
+            },
+            {
+              "title": "yield",
+              "code": "yield current++;",
+              "desc": "بيطلع قيمة ويجمّد الدالة عند السطر ده."
+            },
+            {
+              "title": "Lazy RAM",
+              "code": "O(1) Memory",
+              "desc": "مش بيخزن المليون عنصر في مصفوفة أبداً."
+            }
+          ],
+          "filename": "lazy-generator.js",
+          "code": "[[0|function*]] idStream(limit) {\n  let id = 1;\n  while (id <= limit) {\n    [[1|yield id++;]]\n  }\n}\n\nconst gen = idStream(1_000_000);\nconsole.log(gen.next().value);\nconsole.log(gen.next().value);",
+          "spots": [
+            {
+              "title": "function*",
+              "say": "بتنشئ Generator Function؛ لما تناديها مش بتتنفذ فوراً، دي بترجع Iterator جاهز."
+            },
+            {
+              "title": "yield id++;",
+              "say": "بتطلع قيمة واحدة بس وتستنى لحد ما تنادي next() تاني — كده استهلاك الرام ثابت!"
+            }
+          ],
+          "console": [
+            "1",
+            "2"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "cf-5-1",
+          "type": "match",
+          "prompt": "وصّل كل تقنية أداء بالنتيجة اللي بتحققها في جافاسكريبت.",
+          "coach": "فرّق بين الحفاظ على سلاسة الواجهة والحفاظ على الـ RAM.",
+          "hint": "الـ Chunking للـ Event Loop، والـ Generator للـ Lazy Evaluation.",
+          "pairs": [
+            [
+              "Chunking بـ setTimeout",
+              "يمنع تجميد الـ Main Thread في الحلقات الضخمة"
+            ],
+            [
+              "function* + yield",
+              "ينتج عنصر واحد عند الطلب (Lazy Evaluation)"
+            ],
+            [
+              "Blocking Loop",
+              "يجمّد الضغطات والرسم لحد ما الحلقة تخلص"
+            ],
+            [
+              "requestIdleCallback",
+              "ينفذ الدفعات وقت فراغ المتصفح"
+            ]
+          ]
+        },
+        {
+          "id": "cf-5-2",
+          "type": "order",
+          "prompt": "رتّب دورة حياة الـ Generator Function من أول استدعائها لحد ما تطلع أول قيمتين.",
+          "coach": "افتكر إن استدعاء function* مش بيشغّل جسمها فوراً!",
+          "hint": "أول خطوة بترجع كائن الـ Generator بس بدون تنفيذ الكود اللي جواه.",
+          "items": [
+            "نستدعي const gen = idStream(3) فبيرجع كائن Generator بدون تنفيذ",
+            "ننادي gen.next() فيشتغل الكود ويوقف عند أول yield",
+            "يرجع { value: 1, done: false } ويحتفظ بحالة المتغيرات",
+            "ننادي gen.next() تاني فيكمّل من بعد الـ yield ويطلع 2"
+          ],
+          "why": "مظبوط! الـ Generator بيشتغل بالتقسيط (Lazy): بيقف عند كل yield ويحتفظ بحالته لحد الـ next() اللي بعدها."
+        },
+        {
+          "id": "cf-5-3",
+          "type": "choice",
+          "prompt": "عندك ملف فيه مليون سجل وعايز تعالجهم واحد واحد من غير ما تستهلك جيجابايت RAM. إيه أنسب أداة؟",
+          "coach": "فكّر في الـ Lazy Evaluation اللي اتعلمناها.",
+          "hint": "إيه الأداة اللي بتطلع عنصر واحد بس مع كل next()؟",
+          "options": [
+            {
+              "t": "Generator Function (function* و yield)",
+              "why": "صح جداً! الـ Generator بيطلع عنصر واحد عند الطلب ويحافظ على استهلاك RAM ثابت O(1)."
+            },
+            {
+              "t": "تحميلهم كلهم في Array واستخدام for..in",
+              "why": "تحميل مليون سجل مرة واحدة هيملّي الـ RAM، وكمان for..in غلط مع المصفوفات."
+            },
+            {
+              "t": "استخدام switch(true) جوا while(true)",
+              "why": "switch(true) لتنظيم الشروط بس، مش هيحل مشكلة استهلاك الذاكرة ولا الحلقات اللانهائية."
+            },
+            {
+              "t": "تعديل المصفوفة بـ splice جوا for..of",
+              "why": "تعديل المصفوفة أثناء اللف بيبوّظ المؤشر ومابيحلش مشكلة تحميل البيانات كلها."
+            }
+          ],
+          "answer": 0
+        }
+      ]
+    },
+    {
+      "id": "lvl-6",
+      "num": 6,
+      "title": "اختبار البوس — Control Flow & Iterators",
+      "en": "Final Boss Challenge",
+      "boss": true,
+      "stages": [
+        {
+          "id": "cf-b-1",
+          "type": "choice",
+          "prompt": "أي حلقة بتضمنلك تمر على قيم عناصر المصفوفة نفسها مش مفاتيح الخصائص ولا الـ Prototype؟",
+          "coach": "افتكر معركة الـ Array.",
+          "hint": "اللي بتستدعي Symbol.iterator.",
+          "options": [
+            {
+              "t": "for..of",
+              "why": "بالظبط! for..of بتستدعي بروتوكول التكرار وبترجع القيم الفعلية بس."
+            },
+            {
+              "t": "for..in",
+              "why": "for..in بترجع مفاتيح الخصائص كـ String وبتعدي على الـ Prototype."
+            },
+            {
+              "t": "for..each keyword",
+              "why": "مفيش keyword اسمها for..each في جافاسكريبت (فيه ميثود Array.prototype.forEach)."
+            },
+            {
+              "t": "while..in",
+              "why": "مفيش صيغة اسمها while..in في جافاسكريبت أصلاً."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "cf-b-2",
+          "type": "choice",
+          "prompt": "إيه الفايدة الأساسية من استخدام الحلقات المسماة (Labeled Statements) في جافاسكريبت؟",
+          "coach": "افتكر مثال الـ Matrix.",
+          "hint": "بتساعد break و continue في الحلقات المتداخلة.",
+          "options": [
+            {
+              "t": "تسمحلك تعمل break أو continue لحلقة خارجية محددة من جوا حلقة متداخلة",
+              "why": "صح 100%! بتديك مخرج مباشر من الحلقات المتداخلة من غير متغيرات Flags."
+            },
+            {
+              "t": "تسرّع تنفيذ الحلقة تلقائياً جوا محرك V8",
+              "why": "الـ Label مجرد معرّف للتحكم في التدفق مش أداة تسريع لمحرك V8."
+            },
+            {
+              "t": "تعمل Private Lexical Scope للمتغيرات",
+              "why": "الـ Scope بيتحدد بـ { } و let/const، مش بالـ Label."
+            },
+            {
+              "t": "تشغّل الحلقة في Background Thread تلقائياً",
+              "why": "جافاسكريبت Single-threaded؛ الخيوط الخلفية محتاجة Web Workers مش Labels."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "cf-b-3",
+          "type": "choice",
+          "prompt": "إيه اللي لازم الكائن ينفّذه عشان يشتغل مع الـ Spread Operator (...obj) وحلقة for..of؟",
+          "coach": "افتكر الـ Iterable Protocol.",
+          "hint": "ميثود بمفتاح Symbol مشهور.",
+          "options": [
+            {
+              "t": "ميثود [Symbol.iterator]()",
+              "why": "عاش! ده الشرط الأساسي للـ Iterable Protocol عشان يرجع Iterator فيه next()."
+            },
+            {
+              "t": "ميثود .toArray()",
+              "why": "جافاسكريبت مش بتبص على toArray() لما تستخدم Spread أو for..of."
+            },
+            {
+              "t": "خاصية .length فقط",
+              "why": "وجود length لوحده بيعمل Array-like object بس مش Iterable."
+            },
+            {
+              "t": "ميثود Symbol.toPrimitive",
+              "why": "Symbol.toPrimitive لتحويل الكائن لقيمة أولية (رقم/نص)، مش للتكرار."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "cf-b-4",
+          "type": "choice",
+          "prompt": "إيه الفرق الدقيق بين break و continue جوا أي حلقة تكرارية؟",
+          "coach": "سؤال البوس الأخير — ركّز!",
+          "hint": "واحد بيقفل الحلقة خالص والتاني بينط لفة واحدة.",
+          "options": [
+            {
+              "t": "break بتنهي الحلقة بالكامل؛ continue بتتخطى باقي اللفة الحالية وتروح للي بعدها",
+              "why": "برافو يا بطل! break بتخرج برّا الحلقة نهائياً، و continue بتكمل من اللفة الجاية."
+            },
+            {
+              "t": "break بتروح للفة الجاية؛ continue بتنهي الحلقة",
+              "why": "العكس تماماً! break هي اللي بتنهي الحلقة، و continue هي اللي بتكمّل."
+            },
+            {
+              "t": "break بتشتغل جوا switch بس",
+              "why": "لأ، break شغالة في switch وفي كل الحلقات (for, while, do..while)."
+            },
+            {
+              "t": "مفيش فرق بينهم في ES6+",
+              "why": "لأ طبعاً، الفرق بينهم أساسي في كل إصدارات جافاسكريبت."
+            }
+          ],
+          "answer": 0
+        }
+      ]
+    }
+  ],
+  "recall": [
+    {
+      "q": "إمتى نستخدم نمط switch(true)؟",
+      "a": "لما نحتاج نقيّم شروط منطقية أو رينجات (زي score >= 90) بشكل أنضف وأسهل في القراءة من سلاسل if-else if."
+    },
+    {
+      "q": "إيه اللي لازم يكون موجود في الكائن عشان يبقى Iterable؟",
+      "a": "ميثود بمفتاح [Symbol.iterator]() ترجع كائن Iterator عنده دالة next() بتطلع { value, done }."
+    },
+    {
+      "q": "ليه استخدام for..in مع المصفوفات فكرة سيئة؟",
+      "a": "لأنها بترجع المفاتيح كـ String وبتمر على الخصائص الموروثة من الـ Prototype Chain، فالأصح للمصفوفات دايماً for..of."
+    },
+    {
+      "q": "إيه خطر استخدام push() أو splice() جوا حلقة for..of؟",
+      "a": "الـ push ممكن يعمل حلقة لا نهائية، والـ splice بيعمل Index Shift ويخلي الحلقة تفوّت عناصر. اعمل نسخة [...arr] الأول."
+    },
+    {
+      "q": "إزاي تخرج من حلقتين متداخلتين في سطر واحد؟",
+      "a": "سمّي الحلقة الخارجية بـ Label زي outer: وبعدين استدعي break outer; من جوا الحلقة الداخلية."
+    },
+    {
+      "q": "إزاي تعالج 100 ألف عنصر من غير ما تجمّد واجهة المستخدم؟",
+      "a": "قسّمهم لدفعات صغيرة (Chunking) باستخدام setTimeout(..., 0) أو requestIdleCallback عشان تسيب الـ Event Loop يتنفس."
+    },
+    {
+      "q": "إيه ميزة الـ Generator Functions (function* + yield)؟",
+      "a": "بتنفّذ Lazy Evaluation فتنتج عنصر واحد بس عند كل next()، وده بيحافظ على الـ RAM ثابتة مع البيانات الضخمة."
+    }
+  ]
+}

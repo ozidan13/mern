@@ -1,0 +1,577 @@
+{
+  "id": "foundations-how-web-works",
+  "title": "إزاي الويب بيشتغل: HTTP/3 و DNS و TLS 1.3",
+  "subtitle": "مسار الأساسيات — الدرس الأول · شرح تفاعلي + لعبة تطبيق بالعامية المصرية",
+  "accent": "#15808D",
+  "theme": "it",
+  "lang": "js",
+  "summary": [
+    "دورة حياة الطلب (Request-Response Lifecycle) من لحظة كتابة الـ URL لحد استلام 200 OK، وإن الـ #hash Fragment بيفضل جوا الـ browser ومستحيل يتبعت للـ server.",
+    "شجرة الـ DNS (Local Cache → Recursive Resolver → Root → TLD → Authoritative) ودور الـ TTL والـ Connection Reuse (Keep-Alive) في منع تكرار الـ DNS Lookup في كل request.",
+    "ليه HTTP/3 فوق QUIC (UDP) قضى على مشكلة Head-of-Line Blocking الموجودة في HTTP/1.1 و HTTP/2 (TCP)، وازاي TLS 1.3 مع 0-RTT بيقلل زمن الاتصال بنسبة تصل لـ 65%.",
+    "تشريح رسالة الـ HTTP الخام (Request Line، وإجبارية Host header للـ Virtual Hosting، و Accept و Authorization) وأكواد الحالة (2xx, 3xx, 4xx, 5xx).",
+    "الفرق الهندسي في بيئة الإنتاج بين 127.0.0.1 (Loopback للجهاز فقط) و 0.0.0.0 (كل كروت الشبكة — ضروري داخل Docker والـ Cloud)."
+  ],
+  "levels": [
+    {
+      "id": "lvl-1",
+      "num": 1,
+      "title": "رحلة الطلب وتشريح الـ URL",
+      "en": "Request-Response Lifecycle & URL Anatomy",
+      "docs": [
+        {
+          "tab": "رحلة الطلب في الكواليس",
+          "heading": "إيه اللي بيحصل لما تكتب google.com وتدوس Enter؟",
+          "body": [
+            "في أجزاء من الثانية بعد ما تدوس Enter، الـ <bdi>browser</bdi> مش بيفتح الموقع بسحر — ده بيعمل رحلة شبكة منظّمة من ٤ محطات عشان يجيب الصفحة ويعرضها قدامك.",
+            "أولاً لازم يترجم اسم الموقع لرقم <bdi>IP</bdi>، وبعدين يأمن القناة بتشفير <bdi>TLS 1.3</bdi>، وبعدين يبعت طلب <bdi>HTTP/3</bdi> ويستلم الرد من الـ <bdi>server</bdi>."
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "فكّر فيها زي طلب أكل دليفري",
+            "text": "أنت حافظ اسم المطعم بس الشبكة متعرفش توصل بالاسم! الأول بتفتح دليل التليفون (<strong>DNS</strong>) تجيب الرقم والعنوان (<code>142.250.190.46</code>)، بعدين تتفقوا على شفرة سرية للدفع (<strong>TLS 1.3</strong>)، وأخيراً طيار <strong>HTTP/3 QUIC</strong> يجيب السندوتش والبطاطس والعصير في نفس الوقت من غير ما طلب يعطّل التاني."
+          },
+          "cards": [
+            { "title": "١. DNS Resolution", "desc": "تحويل اسم النطاق زي <code>google.com</code> لعنوان <bdi>IP</bdi> رقمي." },
+            { "title": "٢. QUIC + TLS 1.3", "desc": "فتح قناة اتصال مشفرة وسريعة (0-RTT أو 1-RTT)." },
+            { "title": "٣. HTTP/3 Request", "desc": "بعت طلب <code>GET /</code> مع الـ <bdi>Headers</bdi> للـ <bdi>server</bdi>." },
+            { "title": "٤. 200 OK & Render", "desc": "استلام تدفق الـ <bdi>HTML</bdi> ورسم الصفحة في الـ <bdi>browser</bdi>." }
+          ]
+        },
+        {
+          "tab": "تشريح الـ URL والـ #hash",
+          "heading": "إزاي الـ Browser بيفكّك عنوان الـ URL؟",
+          "body": [
+            "أي رابط بتكتبه بيتقسم لأجزاء قياسية: الـ <bdi>Protocol</bdi>، والـ <bdi>Hostname</bdi>، والـ <bdi>Port</bdi>، والـ <bdi>Pathname</bdi>، والـ <bdi>Query Params</bdi>، وأخيراً الـ <bdi>Hash Fragment</bdi>.",
+            "جوا JavaScript تقدر تفكّك أي رابط بدقة باستخدام كائن <code>new URL()</code> الجاهز في الـ <bdi>browser</bdi> و <bdi>Node.js</bdi>."
+          ],
+          "warning": "الـ Hash Fragment (زي <code>#reviews</code>) بيفضل جوا الـ browser بس عشان يسكروّل لقسم معين أو للـ Client-Side Routing — مستحيل يتبعت في الـ HTTP Request للـ server!",
+          "filename": "url-parser.js",
+          "lang": "js",
+          "code": "const u = new URL(\n  '[[0|https:]]//[[1|api.codehub.eg]]:[[2|443]]' +\n  '[[3|/v1/courses]][[4|?track=react]][[5|#reviews]]'\n);\nconsole.log(u.protocol, u.hostname, u.pathname);\nconsole.log(u.searchParams.get('track'), u.hash);",
+          "spots": [
+            { "title": "Protocol (https:)", "say": "بيحدد طريقة الاتصال — https معناها اتصال مشفر فوق TLS." },
+            { "title": "Hostname", "say": "اسم النطاق اللي هيتبعت للـ DNS عشان يتحول لعنوان IP." },
+            { "title": "Port (443)", "say": "البوابة الرقمية على السيرفر — 443 هو المنفذ الافتراضي لـ HTTPS." },
+            { "title": "Pathname", "say": "مسار المورد أو الـ API endpoint المطلوب جوا السيرفر." },
+            { "title": "Query String", "say": "معاملات الفلترة والبحث (key=value) وبتتبعت للـ server." },
+            { "title": "Hash (#reviews)", "say": "جزء محلي جوا الـ browser فقط — عمره ما بيوصل للـ server." }
+          ],
+          "console": [
+            "https: api.codehub.eg /v1/courses",
+            "react #reviews"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s1-1",
+          "type": "explore",
+          "lang": "js",
+          "prompt": "اضغط على كل جزء مظلّل في كود تفكيك الـ URL عشان تكشف دوره:",
+          "coach": "افحص كل قطعة كويس — واحدة منهم عمرها ما بتخرج من الـ browser للـ server!",
+          "code": "const u = new URL(\n  '[[0|https://api.codehub.eg]][[1|:443]]' +\n  '[[2|/v1/tracks]][[3|?level=1]][[4|#intro]]'\n);\nconsole.log(u.hostname, u.searchParams.get('level'));",
+          "spots": [
+            { "title": "Origin (Protocol + Host)", "say": "البروتوكول المشفر + اسم النطاق اللي الـ DNS هيترجمه لـ IP." },
+            { "title": "Port :443", "say": "المنفذ الافتراضي لـ HTTPS (ولو HTTP عادي بيبقى 80)." },
+            { "title": "Pathname", "say": "المسار اللي بيحدد أنهي Route على السيرفر هيعالج الطلب." },
+            { "title": "Query (?level=1)", "say": "بيانات إضافية للفلترة بتتبعت مع الطلب للـ server." },
+            { "title": "Hash (#intro)", "say": "مرجع داخلي للـ browser بس — مش بيتبعت في الـ HTTP Request." }
+          ],
+          "hint": "اضغط على الـ ٥ أجزاء المظللة بالترتيب عشان تكمل الفحص."
+        },
+        {
+          "id": "s1-2",
+          "type": "order",
+          "prompt": "رتّب محطات رحلة الـ Request من لحظة كتابة الموقع لحد ما الصفحة تظهر:",
+          "items": [
+            "فك اسم النطاق لعنوان IP عبر الـ DNS",
+            "فتح قناة مشفرة بمصافحة QUIC + TLS 1.3",
+            "إرسال طلب HTTP/3 GET مع الـ Headers للـ server",
+            "استلام رد 200 OK ورسم الـ HTML في الـ browser"
+          ],
+          "why": "الترتيب المنطقي: الأول نعرف العنوان (DNS) ← نأمن الخط (TLS 1.3) ← نبعت الطلب (GET) ← نستلم الرد ونعرضه.",
+          "hint": "قبل ما تكلم السيرفر لازم تعرف عنوانه الـ IP، وقبل ما تبعت طلبك لازم تشفر الاتصال."
+        },
+        {
+          "id": "s1-3",
+          "type": "choice",
+          "prompt": "لو فتحت http://example.com:8080/api?user=omar#bio — أنهي جزء مستحيل يتبعت للـ server؟",
+          "coach": "تحدي توقّع قبل التشغيل — ركّز على الجزء اللي بيخص الـ browser لوحده!",
+          "options": [
+            { "t": "#bio (Hash Fragment)", "why": "صح الصح! الـ Hash بيفضل جوا الـ browser للـ scrolling والـ client routing ومش بيتبعت أبداً للـ server." },
+            { "t": "?user=omar (Query String)", "why": "لأ، الـ Query String بيتبعت عادي في الـ Request Line عشان الـ backend يفلتر بيه البيانات." },
+            { "t": ":8080 (Port Number)", "why": "لأ، الـ Port أساسي عشان الشبكة تعرف توصل الطلب لأنهي بوابة على السيرفر." },
+            { "t": "/api (Pathname)", "why": "لأ، الـ Pathname هو اللي بيحدد الـ Route المطلوب على السيرفر." }
+          ],
+          "answer": 0,
+          "hint": "الجزء اللي بيبدأ بعلامة # بيشتغل جوا الصفحة في الـ browser بس."
+        }
+      ]
+    },
+    {
+      "id": "lvl-2",
+      "num": 2,
+      "title": "شجرة الـ DNS والـ Cache",
+      "en": "DNS Tree Resolution & TTL Caching",
+      "docs": [
+        {
+          "tab": "شجرة فك النطاقات",
+          "heading": "إزاي الـ DNS بيلاقي الـ IP في أجزاء من الثانية؟",
+          "body": [
+            "نظام الـ <bdi>DNS (Domain Name System)</bdi> مش سيرفر واحد كبير — ده شجرة هرمية موزّعة على مستوى العالم عشان تقدر ترد على مليارات الطلبات في الثانية.",
+            "لما الـ <bdi>browser</bdi> مبيلاقيش العنوان في الـ <bdi>Local Cache</bdi>، بيسأل الـ <bdi>Recursive Resolver</bdi> اللي بيمشي الشجرة خطوة بخطوة لحد ما يجيب الـ <bdi>IP</bdi> الحقيقي."
+          ],
+          "filename": "dns-trace.txt",
+          "lang": "plain",
+          "code": "[[0|1. Browser & OS Cache]]  -> miss (not cached yet)\n[[1|2. Recursive Resolver]]  -> asks Root Server (.)\n[[2|3. Root Server (.)]]     -> go ask .com TLD Server\n[[3|4. TLD Server (.com)]]   -> go ask Authoritative NS\n[[4|5. Authoritative Server]]-> A Record: 142.250.190.46 (TTL 300s)",
+          "spots": [
+            { "title": "Local Cache (Browser + OS)", "say": "أول مكان بنبص فيه — لو العنوان موجود بيتحل في 0ms من غير خروج للإنترنت." },
+            { "title": "Recursive Resolver", "say": "الوسيط الذكي (عند مزود الخدمة أو 1.1.1.1 / 8.8.8.8) اللي بيلف يجيبلك الـ IP." },
+            { "title": "Root Server (.)", "say": "قمة الشجرة — مبيعرفش الـ IP النهائي لكنه يدلك على سيرفر الامتداد (.com / .org)." },
+            { "title": "TLD Server (.com)", "say": "سيرفر الامتداد الأعلى — يدلك على الـ Authoritative Server المسؤول عن الدومين." },
+            { "title": "Authoritative Server", "say": "صاحب الكلمة الأخيرة — بيرجع سجل الـ A Record بالـ IP الحقيقي ومعاه مدة الـ TTL." }
+          ]
+        },
+        {
+          "tab": "الـ TTL وكاش الـ DNS",
+          "heading": "هل كل fetch() بيعمل DNS Lookup كامل من الأول؟",
+          "body": [
+            "غلطة ناس كتير بتفتكرها: إن كل مرة تعمل <code>fetch()</code> المتصفح أو <bdi>Node.js</bdi> بيلف شجرة الـ <bdi>DNS</bdi> كلها من الصفر!",
+            "الحقيقة إن حوالي <strong>٩٠٪</strong> من استعلامات الـ <bdi>DNS</bdi> بتتحل محلياً في <code>0ms</code> بـ <code>O(1)</code> من الـ <bdi>Cache</bdi> لمدة يحددها الـ <bdi>TTL (Time To Live)</bdi>، وكمان المتصفح والسيرفر بيعيدوا استخدام نفس الـ <bdi>Socket</bdi> المفتوح بـ <bdi>Keep-Alive</bdi>."
+          ],
+          "tip": "تقنية <strong>Connection Reuse (Keep-Alive)</strong> بتوفر وقت الـ DNS ووقت الـ Handshake لمئات الطلبات المتتالية على نفس الـ origin.",
+          "table": {
+            "headers": ["طبقة الكاش", "الزمن التقريبي", "الوظيفة"],
+            "rows": [
+              ["<code>Browser Cache</code>", "0 ms", "أسرع فحص جوا ذاكرة المتصفح نفسه"],
+              ["<code>OS Resolver</code>", "1 ms", "كاش نظام التشغيل المشترك لكل البرامج"],
+              ["<code>ISP / 1.1.1.1</code>", "5–20 ms", "كاش مشترك لآلاف المستخدمين في نفس المنطقة"],
+              ["<code>Full Tree Lookup</code>", "40–120 ms", "بيحصل بس لما الكاش يخلص (TTL expired)"]
+            ]
+          }
+        }
+      ],
+      "stages": [
+        {
+          "id": "s2-1",
+          "type": "order",
+          "prompt": "رتّب خطوات فك اسم النطاق (DNS Resolution) من الأقرب لجهازك للأبعد:",
+          "items": [
+            "فحص كاش المتصفح ونظام التشغيل (Local Cache)",
+            "سؤال الـ Recursive Resolver عند مزود الخدمة",
+            "التوجيه من سيرفر الـ Root (.) إلى الامتداد",
+            "سؤال سيرفر الـ TLD (.com) عن السيرفر المختص",
+            "الحصول على الـ IP النهائي من الـ Authoritative Server"
+          ],
+          "why": "المسار دايماً من الأقرب للأبعد: Local Cache ← Recursive Resolver ← Root ← TLD ← Authoritative.",
+          "hint": "ابدأ بالبحث جوا جهازك الأول، واختم بالسيرفر صاحب سجل الـ IP الرسمي."
+        },
+        {
+          "id": "s2-2",
+          "type": "match",
+          "prompt": "وصّل كل مصطلح في منظومة الـ DNS بدوره المظبوط:",
+          "pairs": [
+            ["Recursive Resolver", "الوسيط اللي بيلف الشجرة ويجيب الـ IP"],
+            ["TLD Server (.com)", "بيدلك على سيرفر الدومين حسب الامتداد"],
+            ["Authoritative Server", "بيرجع الـ IP النهائي الرسمي للموقع"],
+            ["TTL (Time To Live)", "مدة حفظ الـ IP في الكاش قبل ما يتجدد"]
+          ],
+          "hint": "فكّر في معنى كل اسم: TLD = Top-Level Domain، و TTL = مدة الحياة في الكاش."
+        },
+        {
+          "id": "s2-3",
+          "type": "bughunt",
+          "lang": "js",
+          "prompt": "اصطاد السطر الغلط في إعدادات الـ HTTP Agent اللي هيقتل الأداء ويضيع الـ Connection Reuse:",
+          "coach": "بص كويس على خيار إعادة استخدام الاتصال في Node.js!",
+          "code": "const agent = new https.Agent({\n  [[ok|maxSockets: 50,]]\n  [[0|keepAlive: false,]]\n  [[ok|timeout: 5000]]\n});",
+          "bugs": [
+            { "why": "لما تخلي keepAlive: false بتجبر Node.js يقفل الـ Socket ويعمل Handshake جديد مع كل طلب! لازم تكون true." }
+          ],
+          "hint": "دور على الخاصية المسؤولة عن إبقاء الاتصال مفتوحاً للطلبات الجاية."
+        }
+      ]
+    },
+    {
+      "id": "lvl-3",
+      "num": 3,
+      "title": "ثورة HTTP/3 و QUIC و TLS 1.3",
+      "en": "HTTP/1.1 → HTTP/2 → HTTP/3 & 0-RTT",
+      "docs": [
+        {
+          "tab": "ليه HTTP/3 جه؟",
+          "heading": "القضاء على كابوس Head-of-Line Blocking",
+          "body": [
+            "في <bdi>HTTP/1.1</bdi> القديم، عشان تحمل ٥٠ صورة لازم تستنى كل ملف يخلص قبل التاني على نفس الاتصال (أو تفتح ٦ اتصالات <bdi>TCP</bdi> بس)، وده كان بيعمل اختناق اسمه <strong>Head-of-Line (HoL) Blocking</strong>.",
+            "في <bdi>HTTP/2</bdi> قدرنا نبعت ملفات كتير بالتوازي (<bdi>Multiplexing</bdi>) على اتصال واحد، بس عشان لسه شغال فوق <bdi>TCP</bdi>، لو باقة واحدة ضاعت في السكة، كل الملفات التانية بتقف مستنية إعادة إرسالها!",
+            "هنا جت ثورة <strong>HTTP/3</strong> المبني على بروتوكول <strong>QUIC فوق UDP</strong>: كل <bdi>Stream</bdi> مستقل تماماً — لو باقة ضاعت في صورة، باقي ملفات الـ CSS والـ JS بتكمّل عادي من غير أي تعطيل."
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "تشبيه حارات المرور",
+            "text": "<strong>HTTP/2 فوق TCP</strong> زي طريق حارة واحدة — لو عربية واحدة عطلت، الشارع كله بيقف. <strong>HTTP/3 فوق QUIC</strong> زي طريق ٦ حارات منفصلة — لو عربية وقفت في حارة، باقي الحارات بتجري زي الصاروخ!"
+          },
+          "table": {
+            "headers": ["البروتوكول", "طبقة النقل", "الميزة / المشكلة الأساسية"],
+            "rows": [
+              ["<code>HTTP/1.1</code>", "TCP", "اختناق على مستوى الـ HTTP (ملف ورا ملف)"],
+              ["<code>HTTP/2</code>", "TCP", "Multiplexing لكن TCP HoL Blocking لو باقة ضاعت"],
+              ["<code>HTTP/3</code>", "QUIC (UDP)", "Streams مستقلة + 0-RTT + لا يتأثر بتغيير الشبكة"]
+            ]
+          }
+        },
+        {
+          "tab": "TLS 1.3 و 0-RTT",
+          "heading": "مصافحة مشفرة في رحلة واحدة أو صفر رحلات!",
+          "body": [
+            "زمان في <bdi>TCP + TLS 1.2</bdi> كنت بتضيع ٣ رحلات رايح جاي (<bdi>3-RTT</bdi>) قبل ما تبعت أول بايت بيانات! ده على شبكة موبايل بطيئة يعني تأخير ملحوظ جداً.",
+            "بروتوكول <strong>QUIC</strong> بيدمج فتح الاتصال مع تشفير <strong>TLS 1.3</strong> إجبارياً في رحلة واحدة (<code>1-RTT</code>) أول مرة، وفي <code>0-RTT</code> لو زرت الموقع قبل كده — يعني توفير يصل لـ <strong>٦٥٪</strong> من زمن بدء الاتصال."
+          ],
+          "tip": "ميزة <strong>Connection Migration</strong> في QUIC بتخلي الاتصال ميتقطعش لما تخرج من بيتك وموبايلك ينقل من الـ Wi-Fi للـ 5G لأن الاتصال متعرّف بـ Connection ID مش بالـ IP!",
+          "filename": "handshake.txt",
+          "lang": "plain",
+          "code": "TCP + TLS 1.2 : [[0|SYN -> SYN-ACK -> ACK]] + [[1|TLS Hello -> Key Exchange]] (3-RTT)\nQUIC + TLS 1.3: [[2|Initial + TLS 1.3 Hello]] -> Server Reply (1-RTT)\nReturning User: [[3|0-RTT Encrypted Request]] -> Instant 200 OK Stream",
+          "spots": [
+            { "title": "TCP 3-Way Handshake", "say": "رحلة كاملة بس عشان تفتح الاتصال قبل ما تبدأ التشفير أصلاً." },
+            { "title": "Separate TLS 1.2", "say": "رحلتين زيادة عشان تتفقوا على مفاتيح التشفير — الإجمالي 3-RTT." },
+            { "title": "QUIC 1-RTT", "say": "دمج فتح الاتصال والتشفير في رحلة واحدة أول مرة تزور الموقع." },
+            { "title": "0-RTT Resume", "say": "لو عندك جلسة سابقة، بتبعت أول طلب مشفر فوراً من غير انتظار!" }
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s3-1",
+          "type": "buckets",
+          "layout": "columns",
+          "prompt": "صنّف كل ميزة أو عيب تحت البروتوكول الصح (HTTP/1.1 vs HTTP/2 vs HTTP/3):",
+          "buckets": [
+            { "id": "h1", "label": "HTTP/1.1" },
+            { "id": "h2", "label": "HTTP/2 (TCP)" },
+            { "id": "h3", "label": "HTTP/3 (QUIC)" }
+          ],
+          "items": [
+            { "t": "يفتح اتصالات TCP متعددة عشان يحمل الصور", "b": "h1", "why": "HTTP/1.1 مكانش فيه Multiplexing فالمتصفح بيفتح حتى 6 اتصالات متوازية." },
+            { "t": "Multiplexing لكن ضياع باقة يوقف كل الـ Streams", "b": "h2", "why": "دي بالظبط مشكلة TCP Head-of-Line Blocking في HTTP/2." },
+            { "t": "مبني فوق UDP مع Streams مستقلة تماماً", "b": "h3", "why": "QUIC فوق UDP بيخلي كل Stream مستقل فلا يعطّل غيره." },
+            { "t": "يدعم 0-RTT و Connection Migration بين Wi-Fi و 5G", "b": "h3", "why": "QUIC بيستخدم Connection ID فالاتصال بيكمّل حتى لو الـ IP اتغير." },
+            { "t": "أول إصدار قدّم Multiplexing على اتصال TCP واحد", "b": "h2", "why": "HTTP/2 حل اختناق الـ HTTP لكنه فضل محكوم بقيود TCP." },
+            { "t": "أقدم إصدار وبيطلب ملف ورا ملف على نفس الخط", "b": "h1", "why": "في HTTP/1.1 كل Request على الاتصال يستنى اللي قبله يخلص." }
+          ],
+          "hint": "افتكر: HTTP/1.1 ملف ورا ملف، HTTP/2 متوازي بس فوق TCP، HTTP/3 فوق UDP/QUIC."
+        },
+        {
+          "id": "s3-2",
+          "type": "choice",
+          "prompt": "أنت راكب مواصلات وشبكة الـ 4G ضيّعت باقة (Packet) واحدة من ملف صورة. إيه اللي هيحصل في HTTP/3؟",
+          "options": [
+            { "t": "الـ Stream بتاع الصورة بس هو اللي يعيد إرسال الباقة وباقي ملفات JS و CSS تكمّل عادي", "why": "مظبوط! QUIC بيعزل كل Stream عن التاني، فمفيش تعطيل لباقي الصفحة." },
+            { "t": "الاتصال كله يقف ويتجمّد لحد ما الباقة ترجع زي TCP", "why": "ده اللي بيحصل في HTTP/2 فوق TCP — مش في HTTP/3!" },
+            { "t": "البراوزر يلغي تشفير TLS عشان يسرّع التحميل", "why": "لا طبعاً! في HTTP/3 التشفير بـ TLS 1.3 إجباري ومينفعش يتلغي." },
+            { "t": "المتصفح يعيد عمل DNS Lookup من الأول", "why": "ضياع باقة في النقل ملوش علاقة بالـ DNS — الـ IP لسه معروف ومتكاش." }
+          ],
+          "answer": 0,
+          "hint": "افتكر تشبيه الطريق اللي فيه ٦ حارات منفصلة."
+        },
+        {
+          "id": "s3-3",
+          "type": "slot",
+          "lang": "plain",
+          "prompt": "كمّل ترويسة الترقية لـ HTTP/3 ومواصفات الاتصال بسحب القطع الصح:",
+          "code": "Alt-Svc: [[0]]=\":443\"; ma=86400\nTransport: [[1]] over [[2]] ([[3]] ready)",
+          "tokens": ["h3", "QUIC", "UDP", "0-RTT", "TCP", "FTP"],
+          "answer": ["h3", "QUIC", "UDP", "0-RTT"],
+          "why": "السيرفر بيعلن عن دعم HTTP/3 بترويسة Alt-Svc: h3=\":443\" فوق بروتوكول QUIC المعتمد على UDP ويدعم 0-RTT.",
+          "hint": "اختصار HTTP/3 في الهيدر هو h3، و QUIC بيشتغل فوق UDP."
+        }
+      ]
+    },
+    {
+      "id": "lvl-4",
+      "num": 4,
+      "title": "تشريح رسالة الـ HTTP الخام",
+      "en": "Raw HTTP/3 Request Anatomy & Fetch",
+      "docs": [
+        {
+          "tab": "تشريح الـ Request",
+          "heading": "شكل رسالة الـ HTTP اللي بتتسافر على الشبكة",
+          "body": [
+            "سواء كتبت <code>fetch()</code> في React أو فتحت رابط في الـ <bdi>browser</bdi>، في النهاية بيتبعت للـ <bdi>server</bdi> رسالة نصية/ثنائية منظمة بتتكون من <strong>Request Line</strong> وتحتها <strong>Headers</strong> (واختيارياً <strong>Body</strong>).",
+            "اضغط على كل سطر في الرسالة على الشمال عشان تفهم ليه كل هيدر مهم ومينفعش تستغنى عنه."
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "ليه Host Header إجباري؟",
+            "text": "تخيل عمارة واحدة (نفس الـ <code>IP</code>) فيها ١٠ شركات مختلفة (<strong>Virtual Hosting</strong>). لما جواب يوصل للعمارة من غير اسم الشركة على الظرف (<code>Host</code>)، البواب مش هيعرف يسلمه لمين!"
+          },
+          "filename": "request.http",
+          "lang": "plain",
+          "code": "[[0|GET /api/v1/users?page=2 HTTP/3]]\n[[1|Host: api.fullstack.academy]]\n[[2|User-Agent: Mozilla/5.0 Chrome/128.0]]\n[[3|Accept: application/json]]\n[[4|Authorization: Bearer eyJhbGciOi...]]",
+          "spots": [
+            { "title": "Request Line", "say": "بيحدد الفعل (GET) + مسار المورد والـ query + إصدار البروتوكول (HTTP/3)." },
+            { "title": "Host Header (إجباري)", "say": "بيحدد أنهي دومين بتطلبه لو نفس الـ IP مستضيف أكتر من موقع (Virtual Hosting)." },
+            { "title": "User-Agent", "say": "بيعرّف السيرفر نوع المتصفح أو التطبيق اللي باعت الطلب." },
+            { "title": "Accept", "say": "بيقول للسيرفر: أنا مستني الرد بصيغة JSON مش HTML." },
+            { "title": "Authorization", "say": "بيحمل الـ Bearer Token (زي JWT) لإثبات هوية المستخدم." }
+          ],
+          "console": [
+            "HTTP/3 200 OK",
+            "content-type: application/json; charset=utf-8",
+            "cache-control: private, max-age=60"
+          ]
+        },
+        {
+          "tab": "أكواد الحالة و Fetch",
+          "heading": "عائلات الـ Status Codes وإزاي تبعت طلب صح",
+          "body": [
+            "السيرفر دايماً بيرد بكود من ٣ أرقام (<bdi>Status Code</bdi>) يلخصلك إيه اللي حصل في ثانية من غير ما تفتح الـ <bdi>Body</bdi>.",
+            "لما تكتب <code>fetch()</code> في الكود، لازم دايماً تحدد <code>Accept</code> و <code>Authorization</code> لو الـ endpoint محمي، وتفحص <code>res.ok</code>."
+          ],
+          "tip": "كود <code>401 Unauthorized</code> معناه «إنت مش مسجل دخول أصلاً»، بينما <code>403 Forbidden</code> معناه «أنا عارفك بس معندكش صلاحية».",
+          "table": {
+            "headers": ["العائلة", "أشهر مثال", "المعنى بالبلدي"],
+            "rows": [
+              ["<code>2xx</code>", "<code>200 OK</code> / <code>201 Created</code>", "كله تمام والطلب نجح"],
+              ["<code>3xx</code>", "<code>301</code> / <code>304 Not Modified</code>", "تحويل لرابط تاني أو استخدم الكاش"],
+              ["<code>4xx</code>", "<code>401</code> / <code>403</code> / <code>404</code>", "غلطة من ناحية الـ Client (طلب أو صلاحية)"],
+              ["<code>5xx</code>", "<code>500</code> / <code>502 Bad Gateway</code>", "السيرفر نفسه وقع أو فيه عطل داخلي"]
+            ]
+          }
+        }
+      ],
+      "stages": [
+        {
+          "id": "s4-1",
+          "type": "explore",
+          "lang": "plain",
+          "prompt": "افحص الـ ٥ سطور في رسالة الـ HTTP/3 الخام دي عشان تتأكد إنك فاهم كل هيدر:",
+          "code": "[[0|GET /api/v1/courses?track=mern HTTP/3]]\n[[1|Host: api.fullstack.academy]]\n[[2|Accept: application/json]]\n[[3|Authorization: Bearer token_99]]\n[[4|Cache-Control: no-cache]]",
+          "spots": [
+            { "title": "Request Line", "say": "طلب قراءة GET لمسار الكورسات مع فلتر track=mern عبر HTTP/3." },
+            { "title": "Host", "say": "إجباري لتمييز الدومين المطلوب على السيرفر (Virtual Hosting)." },
+            { "title": "Accept", "say": "بيطلب من السيرفر يرجّع البيانات بصيغة JSON." },
+            { "title": "Authorization", "say": "تمرير توكن المصادقة للوصول لبيانات محمية." },
+            { "title": "Cache-Control", "say": "بيتحكم في سياسة التخزين المؤقت للطلب والرد." }
+          ],
+          "hint": "اضغط على كل سطر مظلّل بالترتيب لحد ما العداد يوصل ٥/٥."
+        },
+        {
+          "id": "s4-2",
+          "type": "slot",
+          "lang": "plain",
+          "prompt": "ركّب رسالة HTTP/3 سليمة بتطلب قائمة المستخدمين بصيغة JSON:",
+          "code": "[[0]] /api/v1/users HTTP/3\n[[1]]: api.fullstack.academy\n[[2]]: application/json\n[[3]]: Bearer eyJ123",
+          "tokens": ["GET", "Host", "Accept", "Authorization", "DROP", "Hash"],
+          "answer": ["GET", "Host", "Accept", "Authorization"],
+          "why": "رسالة القراءة تبدأ بـ GET، وتحتاج Host للدومين، و Accept لنوع الرد، و Authorization للتوكن.",
+          "hint": "السطر الأول فيه الفعل GET، والتاني دايماً Host."
+        },
+        {
+          "id": "s4-3",
+          "type": "patch",
+          "lang": "js",
+          "prompt": "صلّح كود الـ fetch ده: حوّله لـ https، شيل الـ #hash من الرابط، وضيف هيدر Accept للـ JSON:",
+          "coach": "استخدم الأزرار الجاهزة فوق المحرر لو عايز تسرّع الكتابة!",
+          "start": "const res = await fetch('http://api.codehub.eg/v1/users#top', {\n  headers: {\n    Authorization: 'Bearer tok'\n  }\n});",
+          "chips": ["https://", "Accept: 'application/json',"],
+          "checks": [
+            { "label": "استخدام بروتوكول https المشفر", "regex": "https://api\\.codehub\\.eg/v1/users", "fail": "لسه الرابط بيستخدم http مشفرش — غيّره لـ https://api.codehub.eg/v1/users." },
+            { "label": "حذف #top لأن الـ Hash مش بيتبعت للسيرفر", "notRegex": "#top", "fail": "شيل #top من رابط الـ API لأن الـ Hash fragment مبيتبعتش للسيرفر!" },
+            { "label": "إضافة هيدر Accept بصيغة application/json", "regex": "Accept['\"]?\\s*:\\s*['\"]application/json['\"]", "fail": "ضيف هيدر Accept: 'application/json' جوا كائن headers." }
+          ],
+          "solution": "const res = await fetch('https://api.codehub.eg/v1/users', {\n  headers: {\n    Accept: 'application/json',\n    Authorization: 'Bearer tok'\n  }\n});",
+          "why": "عاش! رابط HTTPS نضيف من غير Hash وهيدر Accept مظبوط.",
+          "hint": "غيّر http لـ https، امسح #top، وزوّد سطر Accept: 'application/json' جوا headers."
+        }
+      ]
+    },
+    {
+      "id": "lvl-5",
+      "num": 5,
+      "title": "شبكات الإنتاج وأسئلة الإنترفيو",
+      "en": "Production Networking: 127.0.0.1 vs 0.0.0.0",
+      "docs": [
+        {
+          "tab": "127.0.0.1 ولا 0.0.0.0؟",
+          "heading": "سؤال الإنترفيو الأشهر في Node.js و Docker",
+          "body": [
+            "سؤال سينيور بيتسأل كتير: «شغّلت سيرفر Express جوا <bdi>Docker Container</bdi> وشغال جوا الكونتينر تمام، بس لما أفتحه من برا بيديني <code>Connection Refused</code> — ليه؟»",
+            "السر في عنوان الربط (<bdi>Bind Address</bdi>): عنوان <code>127.0.0.1</code> (<bdi>Loopback</bdi>) بيسمع للجهاز أو الكونتينر من جواه بس، أما <code>0.0.0.0</code> (<bdi>All Interfaces</bdi>) بيسمع على كل كروت الشبكة فيسمح لـ Docker أو الـ Load Balancer يوصلوله."
+          ],
+          "warning": "في التطوير المحلي (زي قاعدة بيانات Postgres على لابتوبك) اربطها بـ <code>127.0.0.1</code> بس — فتحها على <code>0.0.0.0</code> من غير Firewall ممكن يعرضها لكل الأجهزة اللي معاك على نفس الـ Wi-Fi!",
+          "filename": "server.js",
+          "lang": "js",
+          "code": "import http from 'node:http';\nconst server = http.createServer((req, res) => res.end('OK'));\n\n// [[0|127.0.0.1]]: جوا جهازك بس (تطوير محلي آمن)\n// [[1|0.0.0.0]]: كل كروت الشبكة (إجباري في Docker والـ Cloud)\nconst HOST = process.env.NODE_ENV === 'production' ? '[[2|0.0.0.0]]' : '127.0.0.1';\nserver.listen(3000, HOST, () => console.log('Listening on', HOST));",
+          "spots": [
+            { "title": "127.0.0.1 (Loopback)", "say": "عنوان داخلي محلي — محدش من برا الجهاز أو الكونتينر يقدر يتصل بيه." },
+            { "title": "0.0.0.0 (Wildcard)", "say": "بيسمع على كل الـ network interfaces — ضروري في Docker والـ Cloud." },
+            { "title": "Environment-Aware Host", "say": "أفضل ممارسة: 0.0.0.0 في الإنتاج و 127.0.0.1 في التطوير المحلي." }
+          ],
+          "console": [
+            "Listening on 0.0.0.0"
+          ]
+        },
+        {
+          "tab": "القاموس والمنافذ القياسية",
+          "heading": "أهم المصطلحات والـ Ports اللي لازم تحفظها",
+          "body": [
+            "قبل ما تدخل اختبار الوحش النهائي، راجع بسرعة أشهر المنافذ (<bdi>Ports</bdi>) والمصطلحات الأساسية اللي هتقابلك يومياً كمهندس <bdi>Full-Stack</bdi>."
+          ],
+          "cards": [
+            { "title": "DNS", "desc": "دليل الإنترنت اللي بيترجم الدومين لـ <bdi>IP</bdi>." },
+            { "title": "TLS 1.3", "desc": "أحدث بروتوكول تشفير وتأمين اتصال سريع." },
+            { "title": "QUIC", "desc": "بروتوكول النقل السريع فوق <bdi>UDP</bdi> المشغّل لـ <bdi>HTTP/3</bdi>." },
+            { "title": "Virtual Hosting", "desc": "استضافة كذا موقع على نفس الـ <bdi>IP</bdi> وتمييزهم بـ <code>Host</code>." }
+          ],
+          "table": {
+            "headers": ["المنفذ (Port)", "البروتوكول / الخدمة", "الاستخدام"],
+            "rows": [
+              ["<code>53</code>", "DNS", "استعلامات فك النطاقات (UDP/TCP)"],
+              ["<code>80</code>", "HTTP", "تصفح غير مشفر (يُحوّل غالباً لـ 443)"],
+              ["<code>443</code>", "HTTPS / HTTP/3", "تصفح مشفر (TCP و UDP/QUIC)"],
+              ["<code>5432</code>", "PostgreSQL", "الاتصال الافتراضي بقاعدة بوستجرس"],
+              ["<code>27017</code>", "MongoDB", "الاتصال الافتراضي بقاعدة مونجو"]
+            ]
+          }
+        }
+      ],
+      "stages": [
+        {
+          "id": "s5-1",
+          "type": "bughunt",
+          "lang": "js",
+          "prompt": "اصطاد الغلطتين في كود الـ Docker Production Server ده (واحدة في عنوان الربط والتانية في البروتوكول):",
+          "code": "const API_URL = '[[0|http://api.shop.eg]]';\n[[ok|const PORT = process.env.PORT || 3000;]]\nserver.listen(PORT, '[[1|127.0.0.1]]', () => {\n  [[ok|console.log('Server ready');]]\n});",
+          "bugs": [
+            { "why": "استخدام http:// غير مشفر في الإنتاج بيعرض البيانات للتجسس — استخدم https:// دايماً." },
+            { "why": "الربط بـ 127.0.0.1 جوا Docker بيمنع أي طلب خارجي يوصل للسيرفر — لازم 0.0.0.0." }
+          ],
+          "hint": "دور على رابط غير مشفر وعنوان Loopback محلي يمنع اتصالات Docker الخارجية."
+        },
+        {
+          "id": "s5-2",
+          "type": "buckets",
+          "layout": "columns",
+          "prompt": "صنّف كل سيناريو: تستخدم 127.0.0.1 ولا 0.0.0.0؟",
+          "buckets": [
+            { "id": "loop", "label": "127.0.0.1 (Loopback)" },
+            { "id": "all", "label": "0.0.0.0 (All Interfaces)" }
+          ],
+          "items": [
+            { "t": "سيرفر Express شغال جوا Docker Container في الإنتاج", "b": "all", "why": "Docker بيحتاج السيرفر يسمع على 0.0.0.0 عشان الـ Port Forwarding يشتغل." },
+            { "t": "قاعدة بيانات محلية للتطوير على لابتوبك بس", "b": "loop", "why": "127.0.0.1 بيحمي قاعدة البيانات المحلية من باقي الأجهزة على الـ Wi-Fi." },
+            { "t": "سيرفر Cloud مستني ترافيك من Load Balancer خارجي", "b": "all", "why": "الـ Load Balancer بيتصل عبر كارت الشبكة الخارجي فمحتاج 0.0.0.0." },
+            { "t": "أداة فحص Debug شغالة ليك إنت بس على نفس الجهاز", "b": "loop", "why": "أدوات الـ Debug لازم تفضل مقفولة على 127.0.0.1 للأمان." },
+            { "t": "عايز تفتح الموقع من موبايلك على نفس شبكة الـ Wi-Fi", "b": "all", "why": "عشان الموبايل يوصل للابتوب لازم السيرفر يسمع على 0.0.0.0." },
+            { "t": "خدمة داخلية مبتتكلمش غير مع برامج على نفس السيرفر", "b": "loop", "why": "طالما الاتصال داخلي فقط، 127.0.0.1 هو الخيار الآمن." }
+          ],
+          "hint": "اسأل نفسك: هل في جهاز أو كونتينر تاني محتاج يوصل للسيرفر ده؟ لو آه يبقى 0.0.0.0."
+        },
+        {
+          "id": "s5-3",
+          "type": "match",
+          "prompt": "وصّل كل منفذ أو مفهوم بالبروتوكول المناسب ليه:",
+          "pairs": [
+            ["Port 443", "HTTPS و HTTP/3 المشفر"],
+            ["Port 53", "استعلامات الـ DNS"],
+            ["Port 80", "HTTP العادي غير المشفر"],
+            ["0-RTT", "إرسال أول طلب مشفر فوراً مع QUIC"]
+          ],
+          "hint": "443 للمشفر، 80 لغير المشفر، و 53 لدليل النطاقات."
+        }
+      ]
+    },
+    {
+      "id": "lvl-boss",
+      "num": 6,
+      "title": "اختبار الوحش النهائي",
+      "en": "Final Boss: HTTP/3 & DNS Mastery",
+      "boss": true,
+      "stages": [
+        {
+          "id": "boss-1",
+          "type": "choice",
+          "prompt": "ليه بروتوكول HTTP/3 بيشتغل فوق QUIC (UDP) بدل TCP التقليدي؟",
+          "options": [
+            { "t": "عشان يلغي اختناق Head-of-Line Blocking على مستوى النقل ويدعم 0-RTT و Connection Migration", "why": "معلّم! ده السبب الهندسي الجوهري وراء HTTP/3." },
+            { "t": "عشان UDP بيلغي الحاجة للتشفير تماماً", "why": "بالعكس! التشفير بـ TLS 1.3 إجباري ومدمج جوا QUIC." },
+            { "t": "عشان باقات TCP مش بتشتغل على شبكات الموبايل", "why": "TCP بيشتغل على الموبايل عادي لكنه أبطأ وأكثر حساسية لضياع الباقات وتغيير الـ IP." }
+          ],
+          "answer": 0,
+          "hint": "فكّر في مشكلة توقف كل الـ Streams لما باقة واحدة تضيع في TCP."
+        },
+        {
+          "id": "boss-2",
+          "type": "order",
+          "prompt": "رتّب دورة فك نطاق DNS الكاملة لو العنوان مش موجود في الـ Cache:",
+          "items": [
+            "Browser & OS Local Cache",
+            "Recursive DNS Resolver",
+            "Root Server (.)",
+            "TLD Server (.com)",
+            "Authoritative Nameserver"
+          ],
+          "why": "الترتيب القياسي لشجرة الـ DNS من جهازك لحد السيرفر صاحب سجل الـ IP.",
+          "hint": "ابدأ بالـ Local Cache واختم بالـ Authoritative."
+        },
+        {
+          "id": "boss-3",
+          "type": "bughunt",
+          "lang": "plain",
+          "prompt": "اصطاد الغلطة في رسالة الـ HTTP الخام دي اللي هتخلي الـ Server يرجّع 400 Bad Request:",
+          "code": "[[ok|GET /api/v1/orders HTTP/3]]\n[[0|GET-Hash: #checkout]]\n[[ok|Accept: application/json]]\n[[ok|Authorization: Bearer jwt_123]]",
+          "bugs": [
+            { "why": "الرسالة ناسية هيدر Host الإجباري وحاطة بدل منه Hash مش بيتبعت للسيرفر أصلاً!" }
+          ],
+          "hint": "بص على السطر التاني — فين الهيدر الإجباري اللي بيحدد اسم الدومين؟"
+        },
+        {
+          "id": "boss-4",
+          "type": "slot",
+          "lang": "js",
+          "prompt": "كمّل كود قراءة معامل البحث والجزء المحلي من الـ URL:",
+          "code": "const u = new [[0]]('https://shop.eg/items?sort=price#faq');\nconst sortBy = u.[[1]].get('sort');\nconst localOnly = u.[[2]];",
+          "tokens": ["URL", "searchParams", "hash", "dns", "host"],
+          "answer": ["URL", "searchParams", "hash"],
+          "why": "كائن URL بيديك searchParams لقراءة الـ Query و hash للجزء المحلي اللي مش بيتبعت للسيرفر.",
+          "hint": "بنستخدم new URL() ثم searchParams و hash."
+        },
+        {
+          "id": "boss-5",
+          "type": "match",
+          "prompt": "وصّل كل كود حالة HTTP بمعناه الحقيقي:",
+          "pairs": [
+            ["200 OK", "الطلب نجح والبيانات رجعت سليمة"],
+            ["304 Not Modified", "النسخة اللي في الكاش لسه جديدة"],
+            ["401 Unauthorized", "محتاج تسجل دخول الأول (توكن ناقص)"],
+            ["403 Forbidden", "مسجل دخول لكن معندكش صلاحية"]
+          ],
+          "hint": "فرّق كويس بين 401 (هوية غير معروفة) و 403 (صلاحية مرفوضة)."
+        },
+        {
+          "id": "boss-6",
+          "type": "choice",
+          "prompt": "رفعت تطبيق Express جوا Docker بس الطلبات الخارجية بتفشل بـ Connection Refused. إيه الحل الصح؟",
+          "options": [
+            { "t": "تغيير عنوان الربط في app.listen من 127.0.0.1 إلى 0.0.0.0", "why": "بالظبط! 0.0.0.0 بيخلي السيرفر يسمع على كل كروت الشبكة جوا الكونتينر." },
+            { "t": "تقليل الـ DNS TTL لصفر ثانية", "why": "المشكلة مش في الـ DNS — الاتصال وصل للكونتينر بس اترفض عشان السيرفر بيسمع للـ Loopback بس." },
+            { "t": "تغيير البورت من 3000 إلى 53", "why": "بورت 53 محجوز للـ DNS ومش هيحل مشكلة الربط على 127.0.0.1." }
+          ],
+          "answer": 0,
+          "hint": "افتكر الفرق بين Loopback و All Interfaces جوا Docker."
+        }
+      ]
+    }
+  ],
+  "recall": [
+    { "q": "أنهي جزء من الـ URL عمره ما بيتبعت في الـ HTTP Request للـ server؟", "a": "الـ Hash Fragment (زي #reviews) — بيفضل محلي جوا الـ browser للـ scrolling والـ Client-Side Routing." },
+    { "q": "إيه ترتيب شجرة الـ DNS لما الـ IP ميكونش في الكاش؟", "a": "Browser/OS Cache → Recursive Resolver → Root (.) → TLD (.com) → Authoritative Server." },
+    { "q": "ليه كل fetch() مش بيعمل DNS Lookup كامل من الأول؟", "a": "بسبب الـ DNS Caching المعتمد على الـ TTL (90% بتتحل في 0ms محلياً) وإعادة استخدام الاتصال (Keep-Alive)." },
+    { "q": "إيه الفرق الجوهري بين HTTP/2 و HTTP/3 عند ضياع باقة (Packet Loss)؟", "a": "HTTP/2 فوق TCP بيوقف كل الـ Streams (TCP HoL Blocking)، بينما HTTP/3 فوق QUIC/UDP بيعزل كل Stream فميعطلش غيره." },
+    { "q": "إزاي QUIC + TLS 1.3 بيسرّع بدء الاتصال مقارنة بـ TCP + TLS 1.2؟", "a": "بيدمج المصافحة والتشفير في 1-RTT (أو 0-RTT عند العودة) بدل 3-RTT — يعني أسرع بنسبة تصل لـ 65%." },
+    { "q": "ليه هيدر Host إجباري في رسائل HTTP؟", "a": "عشان الـ Virtual Hosting: لما نفس السيرفر والـ IP يستضيفوا أكتر من دومين، هيدر Host بيحدد أنهي موقع مطلوب." },
+    { "q": "إيه الفرق بين 401 Unauthorized و 403 Forbidden؟", "a": "401 معناها مش مسجل دخول أو التوكن ناقص/منتهي؛ 403 معناها هويتك معروفة بس معندكش صلاحية." },
+    { "q": "إيه الفرق بين 127.0.0.1 و 0.0.0.0 عند تشغيل السيرفر؟", "a": "127.0.0.1 (Loopback) بيسمع لجهازك فقط؛ 0.0.0.0 (All Interfaces) بيسمع لكل كروت الشبكة وضروري في Docker والـ Cloud." }
+  ]
+}

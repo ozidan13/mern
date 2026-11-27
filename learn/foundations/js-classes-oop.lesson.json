@@ -1,0 +1,591 @@
+{
+  "id": "foundations-js-classes-oop",
+  "title": "فئات ES6 Classes والحقول الخاصة (#) والتوريث والـ Mixins",
+  "subtitle": "مسار الأساسيات — الدرس العاشر · شرح تفاعلي + لعبة تطبيق بالعامية المصرية",
+  "accent": "#15808D",
+  "theme": "js",
+  "lang": "js",
+  "summary": [
+    "فئات ES6 Classes هي غلاف أنيق (Syntactic Sugar) فوق نموذج الـ Prototypal Inheritance: الميثودز بتتخزن على Class.prototype والـ constructor بيهيئ كل نسخة جديدة.",
+    "الحقول والأساليب الخاصة برمز # (#balance) بتوفر كبسلة حقيقية صارمة على مستوى محرك V8، ومحاولة الوصول ليها من بره الكلاس بترمي SyntaxError.",
+    "في التوريث باستخدام extends، لازم تنادي super() قبل استخدام this جوا الـ constructor لأن الكلاس الأب هو اللي بيخصص ذاكرة كائن this.",
+    "الخصائص والميثودز الساكنة (static) وكتل التهيئة static { ... } في ES2022 بتتبع الكلاس نفسه مش النسخ، ومثالية للـ Factory Methods والعدادات المشتركة.",
+    "نمط Mixins (Composition over Inheritance) بيحل مشكلة شجرة التوريث الصلبة (Fragile Base Class) بتركيب السلوكيات بمرونة عبر دوال مصنعية."
+  ],
+  "levels": [
+    {
+      "id": "lvl-1",
+      "num": 1,
+      "title": "تشريح الـ Class والـ Constructor تحت الغطاء",
+      "en": "ES6 Classes as Syntactic Sugar & Constructor",
+      "docs": [
+        {
+          "tab": "هل JS بقت لغة كلاسيكية؟",
+          "heading": "الـ ES6 Class مجرد غلاف أنيق فوق الـ Prototype!",
+          "body": [
+            "لما <bdi>ES6</bdi> أضافت كلمة <code>class</code>، ناس كتير افتكروا إن <bdi>JavaScript</bdi> غيّرت نظامها وبقت زي <bdi>Java</bdi>. الحقيقة إن الـ <code>class</code> مجرد <strong>Syntactic Sugar</strong> فوق الـ <bdi>Prototypal Inheritance</bdi>!",
+            "لو فحصت <code>typeof BankAccount</code> هتلاقيه <code>\"function\"</code>! وكل ميثود تكتبها جوا الكلاس بتتحط تلقائياً على <code>BankAccount.prototype</code> عشان كل النسخ تشاركها في الـ <bdi>RAM</bdi>."
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "عربية حديثة بنفس الموتور العبقري",
+            "text": "الـ <code>class</code> هو تابلوه عصري وشيك وسهل القيادة، لكن لو فتحت الكبوت هتلاقي نفس موتور الـ <strong>Prototype Chain</strong> شغال تحت الغطاء بكفاءة."
+          },
+          "cards": [
+            { "title": "constructor()", "code": "new User('Ali')", "desc": "المكان المخصص لتهيئة خصائص النسخة الجديدة وقت الإنشاء." },
+            { "title": "Prototype Methods", "code": "User.prototype", "desc": "الميثودز العادية بتتخزن هنا مرة واحدة وتُشارك بين كل النسخ." },
+            { "title": "Strict Mode تلقائي", "code": "always strict", "desc": "كل كود جوا الـ Class بيتنفذ في Strict Mode تلقائياً بدون إعلان." }
+          ]
+        },
+        {
+          "tab": "تشريح كلاس عملي",
+          "heading": "إزاي الـ Constructor و الـ Getters بيشتغلوا سوا؟",
+          "body": [
+            "دالة <code>constructor()</code> بتشتغل تلقائياً لحظة ما تنادي الكلاس بـ <code>new</code>، ولو نسيت <code>new</code> هيرمي <code>TypeError</code> فوراً عشان يحميك من الأخطاء الصامتة.",
+            "كمان تقدر تعرّف <code>get</code> (<bdi>Getter</bdi>) عشان تقدم قراءة ذكية أو مقنّعة لخصائص الكائن وكأنها خاصية عادية."
+          ],
+          "filename": "class-anatomy.js",
+          "lang": "js",
+          "code": "class [[0|Course]] {\n  [[1|constructor]](title, hours) {\n    this.title = title;\n    this.hours = hours;\n  }\n  [[2|summary]]() {\n    return `${this.title} (${this.hours}h)`;\n  }\n  [[3|get label]]() {\n    return `[CodeHub] ${this.title}`;\n  }\n}\nconst c = new Course('JS OOP', 4);\nconsole.log(typeof Course, c.label);",
+          "spots": [
+            { "title": "تعريف الـ Class", "say": "تحت الغطاء هو Constructor Function لكن مش بيحصل له Hoisting زي function العادية." },
+            { "title": "دالة constructor()", "say": "بتتهيأ فيها خصائص كل Instance جديد عند استدعاء new Course()." },
+            { "title": "Prototype Method", "say": "ميثود summary بتتخزن على Course.prototype مش جوا كل نسخة." },
+            { "title": "Getter (get label)", "say": "بتتقري كخاصية c.label من غير أقواس () وبتحسب قيمتها ديناميكياً." }
+          ],
+          "console": [
+            "function [CodeHub] JS OOP"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s1-1",
+          "type": "explore",
+          "lang": "js",
+          "prompt": "اضغط على الأجزاء المظللة في الكلاس عشان تشوف كل جزء بيروح فين تحت الغطاء:",
+          "code": "class [[0|Player]] {\n  [[1|constructor]](name) {\n    this.name = name;\n  }\n  [[2|greet]]() {\n    return `Ahlan ${this.name}`;\n  }\n}\nconst p = [[3|new Player('Ziad')]];",
+          "spots": [
+            { "title": "class Player", "say": "تحت الغطاء نوعها function ومينفعش تناديها قبل سطر تعريفها (TDZ)." },
+            { "title": "constructor(name)", "say": "المكان المخصص لتهيئة خصائص النسخة الجديدة this.name." },
+            { "title": "greet()", "say": "ميثود مشتركة بتتخزن على Player.prototype لتوفير الذاكرة." },
+            { "title": "new Player('Ziad')", "say": "ينشئ كائن جديد مربوط بـ Player.prototype ويشغل constructor." }
+          ],
+          "hint": "اضغط على الـ ٤ أجزاء المظللة في الكود."
+        },
+        {
+          "id": "s1-2",
+          "type": "choice",
+          "lang": "js",
+          "prompt": "لو طبعت typeof User بعد تعريف class User {}، إيه اللي هيظهر في الـ Console؟",
+          "options": [
+            { "t": "\"function\"", "why": "برافو! الـ ES6 Class هو Syntactic Sugar فوق الـ Constructor Function." },
+            { "t": "\"class\"", "why": "مفيش نوع بيانات في typeof اسمه class — جافاسكريبت بتعامله كـ function." },
+            { "t": "\"object\"", "why": "النسخة الناتجة عن new User() هي اللي object، أما الكلاس نفسه فـ function." },
+            { "t": "\"prototype\"", "why": "typeof عمره ما بيرجع prototype." }
+          ],
+          "answer": 0,
+          "hint": "افتكر إن الـ Class تحت الغطاء هو Constructor Function."
+        },
+        {
+          "id": "s1-3",
+          "type": "order",
+          "prompt": "رتّب اللي بيحصل بالظبط لما تنفّذ السطر const u = new User('Nour'):",
+          "items": [
+            "ينشئ المحرك كائناً جديداً فارغاً في الذاكرة",
+            "يربط [[Prototype]] الخاص بالكائن الجديد بـ User.prototype",
+            "ينفذ دالة constructor() ويربط كلمة this بالكائن الجديد",
+            "يرجع الكائن المهيأ ويخزّنه في المتغير u"
+          ],
+          "why": "دي الأربع خطوات السحرية اللي معامل new بينفذها تلقائياً في كل مرة تبني Instance من كلاس.",
+          "hint": "الأول إنشاء الكائن ← ربطه بالـ Prototype ← تشغيل constructor ← إرجاعه."
+        }
+      ]
+    },
+    {
+      "id": "lvl-2",
+      "num": 2,
+      "title": "الحقول الخاصة الحقيقية (#Private Fields)",
+      "en": "True Encapsulation with # Private Identifiers",
+      "docs": [
+        {
+          "tab": "وداعاً لشرطة _password",
+          "heading": "ليه رمز # عمل ثورة في الـ Encapsulation؟",
+          "body": [
+            "قبل <bdi>ES2022</bdi>، المبرمجين كانوا بيكتبوا شرطة سفلية زي <code>this._balance</code> كـ \"اتفاق أدبي\" بس إن الحقل خاص — لكن أي كود بره الكلاس كان يقدر يقرأه ويعدله بسهولة!",
+            "مع الحقول الخاصة الحقيقية برمز <code>#</code> (زي <code>#balance</code>)، الحماية بقت <strong>صارمة على مستوى محرك V8 نفسه</strong>. محدش يقدر يقرأها أو يعدلها من بره الكلاس، حتى بـ <code>account['#balance']</code>، وأي محاولة مباشرة بترمي <code>SyntaxError</code>!"
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "لافتة \"ممنوع الدخول\" مقابل خزنة ببصمة",
+            "text": "الشرطة السفلية <code>_balance</code> زي ورقة مكتوب عليها «لو سمحت متلمسش الفلوس». أما <code>#balance</code> فهي خزنة فولاذ مقفولة على مستوى المحرك — مفيش غير ميثودز الكلاس اللي معاها المفتاح!"
+          },
+          "table": {
+            "headers": ["الطريقة", "نوع الحماية", "الوصول من الخارج"],
+            "rows": [
+              ["<code>_balance</code>", "عرف شكلي فقط", "مفتوح بالكامل لأي كود"],
+              ["<code>Symbol()</code>", "شبه مخفي", "ممكن ينكشف بـ <code>getOwnPropertySymbols</code>"],
+              ["<code>#balance</code>", "صارمة (Hard Private)", "ممنوع تماماً — يرمي <code>SyntaxError</code>"]
+            ]
+          }
+        },
+        {
+          "tab": "مثال BankAccount المحمي",
+          "heading": "حماية رصيد البنك وكشف البيانات بأمان عبر Getter",
+          "body": [
+            "لازم تعلن عن أي حقل خاص <code>#balance</code> في أعلى جسم الكلاس قبل ما تستخدمه جوا <code>constructor</code> أو أي ميثود تانية.",
+            "كمان تقدر تستخدم <code>get</code> عشان تعرض نسخة آمنة أو مقنّعة من البيانات الحساسة (زي عرض أول ٤ أرقام بس من <code>#apiKey</code>)."
+          ],
+          "warning": "أوعى تنسى تعرّف #field في جسم الكلاس نفسه! لو كتبت this.#x = 1 جوا الـ constructor من غير تعريف مسبق هيرمي SyntaxError.",
+          "filename": "bank-account.js",
+          "lang": "js",
+          "code": "class BankAccount {\n  [[0|#balance = 0]];\n  [[1|#accountNumber]];\n\n  constructor(accNum, initial = 0) {\n    this.#accountNumber = accNum;\n    this.#balance = initial;\n  }\n  deposit(amount) {\n    if (amount <= 0) throw new Error('Invalid');\n    [[2|this.#balance += amount]];\n  }\n  [[3|get maskedId]]() {\n    return this.#accountNumber.slice(0, 4) + '****';\n  }\n}\nconst acc = new BankAccount('ACC-9011', 500);\nacc.deposit(250);\nconsole.log(acc.maskedId);",
+          "spots": [
+            { "title": "حقل خاص بقيمة مبدئية", "say": "#balance محمي على مستوى المحرك ومستحيل يتعدل من بره الكلاس." },
+            { "title": "إعلان إلزامي للحقل الخاص", "say": "لازم يتعرّف في أعلى الكلاس قبل تعيينه في constructor." },
+            { "title": "تعديل آمن بشروط", "say": "التعديل بيتم فقط عبر ميثود deposit بعد التحقق إن المبلغ موجب." },
+            { "title": "قراءة مقنّعة (Masked Getter)", "say": "بتكشف جزء آمن بس من رقم الحساب من غير تسريب الرقم الكامل." }
+          ],
+          "console": [
+            "ACC-****"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s2-1",
+          "type": "bughunt",
+          "lang": "js",
+          "prompt": "اقنص الغلطتين اللي هيرموا SyntaxError في كود الحقول الخاصة ده:",
+          "coach": "ركّز في إعلان الحقل الخاص جوا الكلاس وفي محاولة الوصول ليه من بره.",
+          "code": "class Vault {\n  [[ok|#pin = '1234';]]\n  constructor(owner) {\n    [[0|this.#owner = owner;]]\n  }\n  [[ok|check(p) { return p === this.#pin; }]]\n}\nconst v = new Vault('Mona');\n[[1|console.log(v.#pin);]]",
+          "bugs": [
+            { "why": "الحقل الخاص #owner لازم يُعلن عنه الأول في جسم الكلاس فوق الـ constructor وإلا يرمي SyntaxError." },
+            { "why": "الوصول المباشر لـ v.#pin من خارج الكلاس ممنوع تماماً على مستوى المحرك ويرمي SyntaxError." }
+          ],
+          "hint": "الحقل الخاص لازم يتعرّف فوق، وممنوع تماماً تقرأه من بره الكلاس."
+        },
+        {
+          "id": "s2-2",
+          "type": "slot",
+          "lang": "js",
+          "prompt": "كمّل كلاس ApiClient عشان يحمي #apiKey ويرجع نسخة مقنّعة عبر Getter:",
+          "code": "class ApiClient {\n  [[0]];\n  constructor(key) { this.[[1]] = key; }\n  [[2]] key() { return this.#apiKey.slice(0, 4) + '****'; }\n}",
+          "tokens": ["#apiKey", "#apiKey", "get", "_apiKey", "static"],
+          "answer": ["#apiKey", "#apiKey", "get"],
+          "why": "بنعلن #apiKey في جسم الكلاس، ونعيّنه بـ this.#apiKey، ونستخدم get key() لقراءة مقنّعة وآمنة.",
+          "hint": "رمز الحقول الخاصة هو #، وكلمة الـ Getter هي get."
+        },
+        {
+          "id": "s2-3",
+          "type": "patch",
+          "lang": "js",
+          "prompt": "حوّل الحقل المكشوف _balance لحقل خاص حقيقي #balance جوا كلاس Wallet:",
+          "coach": "عرّف #balance = 0 فوق، وحدّثه جوا add() و read() عشان ميفضلش أي _balance.",
+          "start": "class Wallet {\n  _balance = 0;\n  add(n) { this._balance += n; }\n  read() { return this._balance; }\n}",
+          "chips": [
+            "#balance = 0;",
+            "this.#balance"
+          ],
+          "checks": [
+            {
+              "label": "إعلان الحقل الخاص #balance",
+              "regex": "#balance\\s*=\\s*0",
+              "fail": "عرّف #balance = 0 في أعلى الكلاس."
+            },
+            {
+              "label": "استخدام this.#balance جوا الميثودز",
+              "regex": "this\\.#balance\\s*\\+=\\s*n",
+              "fail": "عدّل ميثود add عشان تستخدم this.#balance += n."
+            },
+            {
+              "label": "التخلص تماماً من _balance المكشوفة",
+              "notRegex": "_balance",
+              "fail": "لسه في بقايا _balance في الكود — استبدلها كلها بـ #balance."
+            }
+          ],
+          "solution": "class Wallet {\n  #balance = 0;\n  add(n) { this.#balance += n; }\n  read() { return this.#balance; }\n}",
+          "why": "تحويل _balance إلى #balance بيحمي الرصيد بكبسلة حقيقية على مستوى محرك V8.",
+          "hint": "استبدل كل _balance بـ #balance في الثلاث سطور."
+        }
+      ]
+    },
+    {
+      "id": "lvl-3",
+      "num": 3,
+      "title": "التوريث عبر extends واستدعاء super()",
+      "en": "Class Inheritance, extends & super() Lifecycle",
+      "docs": [
+        {
+          "tab": "قانون super() قبل this",
+          "heading": "ليه المحرك بيرمي ReferenceError لو استخدمت this قبل super()؟",
+          "body": [
+            "لما كلاس فرعي يرث من كلاس أب باستخدام <code>extends</code>، الكلاس الفرعي <strong>مش بيخصص الذاكرة</strong> لكائن <code>this</code> بنفسه! الكلاس الأب هو المسؤول عن إنشاء كائن <code>this</code>.",
+            "عشان كده لو كتبت <code>this.role = 'admin'</code> قبل ما تنادي <code>super()</code> في الـ <code>constructor</code>، محرك جافاسكريبت هيرمي <code>ReferenceError</code> فوراً لأن <code>this</code> لسه متولدش أصلاً!"
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "لازم تبني الأساس قبل ما تدهن الشقة!",
+            "text": "<code>super()</code> هي اللي بتبني الهيكل الأساسي للشقة (الكلاس الأب). لو حاولت تعلّق التكييف (<code>this.role</code>) قبل ما تستدعي <code>super()</code>، هتعلّقه في الهوا فيرمي خطأ فوراً!"
+          },
+          "warning": "حتى لو الكلاس الأب مش محتاج باراميترز، وجود constructor في الكلاس الفرعي بيفرض عليك تنادي super() قبل أي استخدام لـ this."
+        },
+        {
+          "tab": "Override واستدعاء ميثود الأب",
+          "heading": "توسيع سلوك الكلاس الأب بـ super.method()",
+          "body": [
+            "مش بس في الـ <code>constructor</code>: تقدر تستخدم <code>super.describe()</code> جوا أي ميثود في الكلاس الفرعي عشان تنفذ منطق الأب وتزوّد عليه بدل ما تنسخ الكود.",
+            "تحت الغطاء، <code>extends</code> بتربط <code>Admin.prototype</code> بـ <code>User.prototype</code> عبر سلسلة الـ <bdi>Prototype Chain</bdi>."
+          ],
+          "filename": "inheritance.js",
+          "lang": "js",
+          "code": "class User {\n  constructor(name) { this.name = name; }\n  describe() { return `User: ${this.name}`; }\n}\nclass Admin [[0|extends User]] {\n  constructor(name, level) {\n    [[1|super(name)]];\n    [[2|this.level = level]];\n  }\n  describe() {\n    return `${[[3|super.describe()]]} [L${this.level}]`;\n  }\n}\nconst a = new Admin('Karim', 3);\nconsole.log(a.describe());",
+          "spots": [
+            { "title": "extends User", "say": "يربط سلسلة توريث Admin.prototype بـ User.prototype." },
+            { "title": "super(name) أولاً", "say": "يشغّل constructor الأب ويهيئ كائن this قبل أي سطر تاني." },
+            { "title": "تهيئة خصائص الابن", "say": "دلوقتي بس تقدر تستخدم this بأمان وتضيف level." },
+            { "title": "super.describe()", "say": "يعيد استخدام ميثود الأب ويبني فوق نتيجتها بدون تكرار كود." }
+          ],
+          "console": [
+            "User: Karim [L3]"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s3-1",
+          "type": "choice",
+          "lang": "js",
+          "prompt": "إيه اللي هيحصل لما تشغّل الكود ده؟",
+          "coach": "بُص كويس على ترتيب super() و this جوا constructor الكلاس الفرعي!",
+          "code": "class Animal { constructor(n) { this.name = n; } }\nclass Dog extends Animal {\n  constructor(n) {\n    this.bark = true;\n    super(n);\n  }\n}\nnew Dog('Rex');",
+          "options": [
+            { "t": "يرمي ReferenceError لأن this استُخدمت قبل استدعاء super()", "why": "بالظبط! في الكلاس الفرعي، this متبقاش مهيأة لحد ما super() يخلص." },
+            { "t": "يشتغل عادي وينشئ كائن فيه name و bark", "why": "لأ — استخدام this قبل super() ممنوع تماماً في جافاسكريبت وبيرمي ReferenceError." },
+            { "t": "يرمي SyntaxError قبل التشغيل", "why": "هو خطأ وقت تشغيل (ReferenceError) مش SyntaxError." },
+            { "t": "يتجاهل this.bark ويحتفظ بـ name بس", "why": "المحرك مش بيتجاهلها؛ بيوقف التنفيذ فوراً بخطأ ReferenceError." }
+          ],
+          "answer": 0,
+          "hint": "مين المسؤول عن إنشاء كائن this في الكلاس الفرعي؟"
+        },
+        {
+          "id": "s3-2",
+          "type": "bughunt",
+          "lang": "js",
+          "prompt": "في غلطة واضحة في كلاس Mentor اللي بيرث من User — اقنصها!",
+          "code": "class User {\n  [[ok|constructor(name) { this.name = name; }]]\n}\nclass Mentor [[ok|extends User]] {\n  constructor(name, track) {\n    [[0|this.track = track;]]\n    super(name);\n  }\n}",
+          "bugs": [
+            { "why": "كتابة this.track قبل super(name) هترمي ReferenceError! لازم تنادي super(name) في السطر الأول." }
+          ],
+          "hint": "دور على السطر اللي لمس this قبل ما يستدعي مشيد الأب."
+        },
+        {
+          "id": "s3-3",
+          "type": "slot",
+          "lang": "js",
+          "prompt": "كمّل كلاس ProAccount عشان يرث من Account ويستدعي مشيد الأب وميثود الأب:",
+          "code": "class ProAccount [[0]] Account {\n  constructor(name, tier) {\n    [[1]](name);\n    this.tier = tier;\n  }\n  info() { return [[2]].info() + ' PRO'; }\n}",
+          "tokens": ["extends", "super", "super", "implements", "this"],
+          "answer": ["extends", "super", "super"],
+          "why": "extends للتوريث، super(name) لاستدعاء مشيد الأب، و super.info() لاستدعاء ميثود الأب.",
+          "hint": "التوريث بـ extends، والنداء على الأب (مشيد أو ميثود) دايماً بـ super."
+        }
+      ]
+    },
+    {
+      "id": "lvl-4",
+      "num": 4,
+      "title": "الخصائص والكتل الساكنة (Static Fields & Blocks)",
+      "en": "Static Members, Factory Methods & ES2022 Static Blocks",
+      "docs": [
+        {
+          "tab": "Static مقابل Instance",
+          "heading": "إمتى تخلي الخاصية أو الميثود static؟",
+          "body": [
+            "أي خاصية أو ميثود عليها كلمة <code>static</code> بتتخزن <strong>على الكلاس نفسه</strong> (زي <code>Service.instanceCount</code>)، ومش بتتكرر على كل نسخة (<bdi>Instance</bdi>).",
+            "لو حاولت تنادي ميثود <code>static</code> من نسخة زي <code>const s = new Service(); s.createDefault()</code> هيديك <code>TypeError</code>! لأنها بتتنادى من اسم الكلاس مباشرة: <code>Service.createDefault()</code>."
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "عداد المصنع مقابل عداد العربية",
+            "text": "كل عربية ليها عداد كيلومترات خاص بيها (<strong>Instance Property</strong>). لكن «إجمالي عدد العربيات اللي المصنع أنتجها» دي معلومة على المصنع نفسه (<strong>Static Property</strong>)."
+          },
+          "cards": [
+            { "title": "Instance Member", "code": "this.name", "desc": "خاص بكل نسخة لوحدها وبيتغير لكل كائن مستقل." },
+            { "title": "Static Member", "code": "Service.count", "desc": "مشترك على مستوى الكلاس كله ومش موجود على النسخ." },
+            { "title": "Factory Method", "code": "static fromJSON()", "desc": "أشهر استخدام لـ static: بناء نسخ جاهزة من صيغ بيانات مختلفة." }
+          ]
+        },
+        {
+          "tab": "كتل التهيئة الساكنة (ES2022)",
+          "heading": "ليه ES2022 أضافت static { ... }؟",
+          "body": [
+            "زمان كان صعب تكتب كود تهيئة معقد (فيه <code>try/catch</code> أو فحص متغيرات بيئة) على مستوى الكلاس وقت تحميله. عشان كده <bdi>ES2022</bdi> أضافت <strong>Static Initialization Blocks</strong>: <code>static { ... }</code>.",
+            "الكتلة دي بتشتغل <strong>مرة واحدة فقط</strong> لحظة تعريف الكلاس، وكمان بتقدر توصل للحقول الخاصة <code>#private</code> جوا الكلاس بأمان!"
+          ],
+          "tip": "ده سؤال إنترفيو سينيور مشهور: static { ... } حلت مشكلة التهيئة متعددة الأسطر مع try/catch ومشاركة الحقول الخاصة #private بأمان أثناء تحميل الكلاس.",
+          "filename": "static-blocks.js",
+          "lang": "js",
+          "code": "class Service {\n  #apiKey;\n  [[0|static instanceCount = 0]];\n  [[1|static mode]];\n\n  [[2|static]] {\n    try { this.mode = 'production'; }\n    catch { this.mode = 'fallback'; }\n  }\n  constructor(key) {\n    this.#apiKey = key;\n    [[3|Service.instanceCount++]];\n  }\n}\nnew Service('K1');\nnew Service('K2');\nconsole.log(Service.mode, Service.instanceCount);",
+          "spots": [
+            { "title": "Static Field", "say": "عداد مشترك على الكلاس نفسه لحساب عدد النسخ المنشأة." },
+            { "title": "Static Config", "say": "قيمة إعدادات عامة هيتم تهيئتها جوا الكتلة الساكنة." },
+            { "title": "Static Block (ES2022)", "say": "تتنفذ مرة واحدة وقت تحميل الكلاس وتدعم try/catch ومنطق معقد." },
+            { "title": "تحديث العداد الساكن", "say": "في كل new Service() بنزود العداد على الكلاس نفسه مش على this." }
+          ],
+          "console": [
+            "production 2"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s4-1",
+          "type": "buckets",
+          "layout": "columns",
+          "prompt": "صنّف كل عنصر في مكانه الصح: هل يخص الكلاس نفسه (Static) ولا النسخة (Instance)؟",
+          "buckets": [
+            { "id": "static", "label": "على الكلاس نفسه (Static)" },
+            { "id": "instance", "label": "على كل نسخة (Instance)" }
+          ],
+          "items": [
+            { "t": "Service.instanceCount (عداد إجمالي النسخ)", "b": "static", "why": "معلومة عامة على مستوى الكلاس كله مش نسخة واحدة." },
+            { "t": "User.fromJSON(str) (Factory Method)", "b": "static", "why": "الـ Factory Methods بتتنادى من الكلاس نفسه لإنشاء نسخة جديدة." },
+            { "t": "this.#balance (رصيد حساب محدد)", "b": "instance", "why": "كل حساب بنكي ليه رصيده المستقل عن باقي الحسابات." },
+            { "t": "static { ... } (تهيئة لمرة واحدة)", "b": "static", "why": "الكتلة الساكنة بتشتغل مرة واحدة وقت تحميل الكلاس." }
+          ],
+          "hint": "اسأل نفسك: هل دي معلومة تخص كائن واحد ولا الكلاس كله؟"
+        },
+        {
+          "id": "s4-2",
+          "type": "explore",
+          "lang": "js",
+          "prompt": "اضغط على الأجزاء المظللة في كود الـ Static Factory والـ Static Block:",
+          "code": "class Config {\n  [[0|static env = 'dev']];\n  [[1|static]] {\n    this.env = 'prod';\n  }\n  [[2|static create]]() {\n    return new Config();\n  }\n}\nconst c = [[3|Config.create()]];",
+          "spots": [
+            { "title": "خاصية ساكنة", "say": "بتتخزن على Config مباشرة ومش موجودة على c." },
+            { "title": "Static Block", "say": "بتشتغل مرة واحدة فقط أثناء تقييم الكلاس." },
+            { "title": "Factory Method", "say": "طريقة نظيفة لبناء نسخة من الكلاس عبر Config.create()." },
+            { "title": "الاستدعاء من الكلاس", "say": "الميثود الساكنة بتتنادى من Config مش من c." }
+          ],
+          "hint": "اضغط على الأجزاء الأربعة عشان تراجع دور كل قطعة."
+        },
+        {
+          "id": "s4-3",
+          "type": "match",
+          "prompt": "وصّل كل ميزة حديثة في الـ Classes بالمشكلة اللي حلتها:",
+          "pairs": [
+            ["#privateField", "حماية البيانات على مستوى المحرك بدل شرطة _ الشكلية"],
+            ["static { ... }", "تهيئة ساكنة متعددة الأسطر مع try/catch وقت تحميل الكلاس"],
+            ["static fromJSON()", "إنشاء نسخ جاهزة عبر Factory Method على الكلاس"],
+            ["get key()", "تقديم قراءة محسوبة أو مقنّعة لبيانات حساسة"]
+          ],
+          "hint": "اربط كل صيغة بالوظيفة المعمارية بتاعتها."
+        }
+      ]
+    },
+    {
+      "id": "lvl-5",
+      "num": 5,
+      "title": "نمط Mixins والتركيب بدل التوريث الصلب",
+      "en": "Mixins Pattern & Composition over Inheritance",
+      "docs": [
+        {
+          "tab": "فخ شجرة التوريث الصلبة",
+          "heading": "ليه التوريث العميق (Deep Inheritance) بيكسر المشاريع؟",
+          "body": [
+            "لو بنيت شجرة توريث عميقة زي <code>Animal → Mammal → FlyingMammal → Bat</code>، وبعدين احتجت تضيف «بطريق» (طائر لا يطير) أو «روبوت طائر»، هتلاقي الشجرة كلها اتكسرت! دي مشكلة هندسية مشهورة اسمها <strong>Fragile Base Class Problem</strong>.",
+            "الحل الاحترافي هو مبدأ <strong>Composition over Inheritance</strong>: بدل ما تحبس الكائن في شجرة نسب جامدة، ركّب له السلوكيات اللي محتاجها زي مكعبات الليجو!"
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "مكعبات الليجو بدل الشجرة المتحجرة",
+            "text": "بدل ما تعمل شجرة نسب معقدة، اعمل قدرات مستقلة زي <code>CanFly</code> و <code>CanEcho</code> و <code>CanSwim</code>، وأي كائن ياخد القدرات اللي تناسبه بالظبط!"
+          },
+          "warning": "جافاسكريبت بتدعم التوريث الأحادي بس (class A extends B) — مفيش class A extends B, C. عشان كده الـ Mixins هي الطريقة القياسية لدمج أكتر من سلوك."
+        },
+        {
+          "tab": "بناء Mixin Factory حديثة",
+          "heading": "دالة تستقبل Class وترجع Class موسّع بالسلوك",
+          "body": [
+            "في <bdi>JavaScript</bdi> الحديثة، الـ <strong>Mixin</strong> هو دالة مصنعية (<bdi>Factory Function</bdi>) بتاخد كلاس أساس <code>Base</code> وترجع كلاس جديد بيرث منه (<code>class extends Base</code>) ومضاف ليه ميثودز معينة.",
+            "بالطريقة دي تقدر تركّب أكتر من سلوك في سطر واحد نظيف: <code>class Bat extends CanFly(CanEcho(Object)) {}</code>."
+          ],
+          "filename": "mixins.js",
+          "lang": "js",
+          "code": "const [[0|CanFly]] = (Base) => class extends Base {\n  fly() { return `${this.name} is flying!`; }\n};\nconst [[1|CanEcho]] = (Base) => class extends Base {\n  echo() { return 'Sonar active!'; }\n};\n\nclass Animal {\n  constructor(name) { this.name = name; }\n}\nclass Bat extends [[2|CanFly(CanEcho(Animal))]] {}\n\nconst b = new Bat('Bruce');\nconsole.log(b.fly(), '|', b.echo());",
+          "spots": [
+            { "title": "Mixin الأول: CanFly", "say": "دالة بتاخد أي كلاس Base وترجع كلاس جديد معاه قدرة fly()." },
+            { "title": "Mixin التاني: CanEcho", "say": "سلوك مستقل تماماً نقدر نركّبه لأي كائن محتاج سونار." },
+            { "title": "تركيب السلوكيات (Composition)", "say": "Bat ورث Animal + CanEcho + CanFly بمرونة بدون شجرة توريث صلبة!" }
+          ],
+          "console": [
+            "Bruce is flying! | Sonar active!"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s5-1",
+          "type": "choice",
+          "prompt": "ليه المهندسين بيفضّلوا Mixins (Composition) على شجرة توريث من 5 طبقات؟",
+          "options": [
+            { "t": "لأنها تتيح تركيب سلوكيات مستقلة بمرونة وتتفادى مشكلة Fragile Base Class", "why": "برافو! تقدر تجمع أي قدرات مع بعض من غير ما تتقيد بشجرة توريث جامدة." },
+            { "t": "لأن جافاسكريبت تدعم التوريث المتعدد class A extends B, C", "why": "جافاسكريبت مش بتدعم التوريث المتعدد بالصيغة دي أصلاً." },
+            { "t": "لأن الـ Mixins بتلغي استخدام الـ Prototype Chain تماماً", "why": "الـ Mixins الحديثة (class extends Base) لسه مبنية على الـ Prototype Chain بس بمرونة." },
+            { "t": "لأن الـ Mixins بتشتغل جوا Web Workers تلقائياً", "why": "الـ Mixins نمط تصميم OOP ومالهوش علاقة بـ Web Workers." }
+          ],
+          "answer": 0,
+          "hint": "افتكر تشبيه مكعبات الليجو ومشكلة شجرة التوريث الصلبة."
+        },
+        {
+          "id": "s5-2",
+          "type": "slot",
+          "lang": "js",
+          "prompt": "كمّل Mixin اسمه CanLog وركّبه على كلاس Order:",
+          "code": "const CanLog = ([[0]]) => class [[1]] Base {\n  log(msg) { console.log(msg); }\n};\nclass Order extends [[2]](Object) {}",
+          "tokens": ["Base", "extends", "CanLog", "super", "static"],
+          "answer": ["Base", "extends", "CanLog"],
+          "why": "الـ Mixin دالة تستقبل Base، ترجع class extends Base، وبعدها نركّبها بـ extends CanLog(Object).",
+          "hint": "الباراميتر اسمه Base، والوراثة بـ extends، واسم الـ Mixin هو CanLog."
+        },
+        {
+          "id": "s5-3",
+          "type": "patch",
+          "lang": "js",
+          "prompt": "اعمل Mixin اسمه CanSwim يضيف ميثود swim() وركّبه على كلاس Duck:",
+          "coach": "اكتب دالة CanSwim = (Base) => class extends Base { ... } وخلّي Duck يرث منها.",
+          "start": "// اكتب Mixin باسم CanSwim هنا\n\nclass Duck extends Object {}",
+          "chips": [
+            "const CanSwim = (Base) => class extends Base { swim() { return 'Swim!'; } };",
+            "class Duck extends CanSwim(Object) {}"
+          ],
+          "checks": [
+            {
+              "label": "تعريف Mixin باسم CanSwim يرجع class extends Base",
+              "regex": "CanSwim\\s*=\\s*\\(\\s*Base\\s*\\)\\s*=>\\s*class\\s+extends\\s+Base",
+              "fail": "عرّف const CanSwim = (Base) => class extends Base { ... }."
+            },
+            {
+              "label": "وجود ميثود swim() جوا الـ Mixin",
+              "regex": "swim\\s*\\(\\s*\\)",
+              "fail": "ضيف ميثود swim() جوا الكلاس اللي بيرجعه CanSwim."
+            },
+            {
+              "label": "تركيب CanSwim على كلاس Duck",
+              "regex": "class\\s+Duck\\s+extends\\s+CanSwim\\s*\\(",
+              "fail": "خلّي class Duck extends CanSwim(Object) {}."
+            }
+          ],
+          "solution": "const CanSwim = (Base) => class extends Base {\n  swim() { return 'Swim!'; }\n};\nclass Duck extends CanSwim(Object) {}",
+          "why": "كده بنيت Mixin قابل لإعادة الاستخدام وتقدر تركّبه على أي كلاس تاني بسهولة.",
+          "hint": "استخدم الكبسولتين الجاهزتين تحت الكود للتنفيذ السريع."
+        }
+      ]
+    },
+    {
+      "id": "lvl-6",
+      "num": 6,
+      "title": "تحدي الزعيم — OOP Architect",
+      "en": "Final Boss Exam",
+      "boss": true,
+      "stages": [
+        {
+          "id": "b-1",
+          "type": "choice",
+          "prompt": "إيه آلية الحماية الفعلية للحقول الخاصة المعلنة برمز # في جافاسكريبت؟",
+          "options": [
+            { "t": "كبسلة صارمة على مستوى محرك JS؛ محاولة الوصول من الخارج ترمي SyntaxError", "why": "ممتاز! الحقول الخاصة بـ # محمية برمجياً على مستوى المحرك مش مجرد تسمية." },
+            { "t": "مجرد عرف تسمية ويمكن قراءتها بسهولة عبر الأقواس المربعة", "why": "ده كان حال الشرطة السفلية _field، مش رمز # الحديث." },
+            { "t": "تتحول إلى Symbols يمكن قراءتها بـ Object.getOwnPropertySymbols", "why": "لأ — الحقول الخاصة بـ # مش Symbols ومستحيل تتكشف بالطريقة دي." },
+            { "t": "تشتغل في TypeScript فقط مش في JavaScript", "why": "دي ميزة قياسية أصلية في JavaScript منذ ES2022." }
+          ],
+          "answer": 0,
+          "hint": "فكّر في الفرق بين الحماية الصارمة على مستوى المحرك والعرف الشكلي."
+        },
+        {
+          "id": "b-2",
+          "type": "choice",
+          "prompt": "ليه لازم تنادي super() قبل استخدام this في constructor الكلاس الفرعي؟",
+          "options": [
+            { "t": "لأن مشيد الكلاس الأب هو المسؤول عن إنشاء وتهيئة كائن this", "why": "صح ١٠٠٪! قبل super()، كائن this بيكون غير مهيأ فأي لمس ليه يرمي ReferenceError." },
+            { "t": "لأن super() بتفضّي الـ Call Stack", "why": "super() مش بتفضّي الـ Call Stack، دي بتستدعي مشيد الأب لتهيئة this." },
+            { "t": "مجرد أسلوب تنسيق اختياري مش إجباري", "why": "إجباري تماماً — لو معملتوش المحرك هيرمي ReferenceError." },
+            { "t": "عشان تمنع الـ Memory Leaks", "why": "السبب هو تهيئة كائن this مش الـ Memory Leaks." }
+          ],
+          "answer": 0,
+          "hint": "مين اللي بيخصص الذاكرة لكائن this في الكلاس الفرعي؟"
+        },
+        {
+          "id": "b-3",
+          "type": "choice",
+          "prompt": "الميثود الساكنة (static method) في فئات ES6 بتتبع مين بالظبط؟",
+          "options": [
+            { "t": "دالة الكلاس (Constructor) نفسها مباشرة، مش النسخ (Instances)", "why": "برافو! بتتنادى من اسم الكلاس مباشرة زي User.fromJSON()." },
+            { "t": "كل النسخ الفرعية عن طريق الـ Prototype", "why": "الميثودز العادية هي اللي على الـ Prototype؛ أما static فعلى الكلاس نفسه." },
+            { "t": "كائن window العام", "why": "الـ static method جوا نطاق الكلاس نفسه مش على window." },
+            { "t": "Object.prototype", "why": "مالهوش علاقة بـ Object.prototype." }
+          ],
+          "answer": 0,
+          "hint": "بنناديها من اسم الكلاس نفسه ولا من النسخة؟"
+        },
+        {
+          "id": "b-4",
+          "type": "choice",
+          "prompt": "إزاي بيشتغل نمط الـ Mixin في جافاسكريبت الحديثة؟",
+          "options": [
+            { "t": "دالة مصنعية تستقبل كلاس أساس وترجع كلاس فرعي جديد مضاف ليه سلوكيات محددة", "why": "بالظبط! ده بيديك Composition مرن بدون شجرة توريث جامدة." },
+            { "t": "بصيغة التوريث المتعدد class A extends B, C", "why": "جافاسكريبت مش بتدعم التوريث المتعدد بالفاصلة." },
+            { "t": "باستخدام Web Workers لتشغيل الكلاسات بالتوازي", "why": "الـ Mixin نمط تصميم كود ومالهوش علاقة بـ Web Workers." },
+            { "t": "بنسخ الكود يدوياً في كل كلاس", "why": "الـ Mixin معمول أصلاً عشان يمنع تكرار الكود!" }
+          ],
+          "answer": 0,
+          "hint": "افتكر شكل الدالة: (Base) => class extends Base { ... }."
+        },
+        {
+          "id": "b-5",
+          "type": "choice",
+          "prompt": "سؤال إنترفيو: إيه المشكلة اللي حلتها الكتل الساكنة static { ... } في ES2022؟",
+          "options": [
+            { "t": "تنفيذ منطق تهيئة معقد (مثل try/catch) وقت تحميل الكلاس والوصول الآمن للحقول الخاصة #private", "why": "إجابة ممتازة! قبل ES2022 مكنش ينفع تكتب منطق متعدد الأسطر لتهيئة الـ static fields." },
+            { "t": "تحويل كل ميثودز الكلاس إلى async تلقائياً", "why": "الكتل الساكنة مش بتحوّل الميثودز لـ async." },
+            { "t": "إلغاء الحاجة لدالة constructor() في الكلاسات", "why": "الكتل الساكنة للكلاس نفسه مرة واحدة، أما constructor فلتهيئة كل Instance." },
+            { "t": "تجميد الكلاس بـ Object.freeze() تلقائياً", "why": "مش بتجمّد الكلاس تلقائياً." }
+          ],
+          "answer": 0,
+          "hint": "فكّر في تهيئة البيانات الساكنة وقت تحميل الكلاس مع try/catch."
+        }
+      ]
+    }
+  ],
+  "recall": [
+    {
+      "q": "إيه حقيقة ES6 Classes تحت الغطاء؟",
+      "a": "هي Syntactic Sugar فوق الـ Prototypal Inheritance؛ typeof Class يساوي 'function' والميثودز بتتخزن على Class.prototype."
+    },
+    {
+      "q": "إيه الفرق بين _field و #field في الكلاسات؟",
+      "a": "_field مجرد عرف شكلي ومكشوف للكل، أما #field فحقل خاص حقيقي محمي على مستوى المحرك وأي وصول خارجي ليه يرمي SyntaxError."
+    },
+    {
+      "q": "ليه استخدام this قبل super() في كلاس فرعي يرمي ReferenceError؟",
+      "a": "لأن مشيد الكلاس الأب هو المسؤول عن إنشاء كائن this، وبالتالي this تظل غير مهيأة حتى ينتهي تنفيذ super()."
+    },
+    {
+      "q": "فين بتتخزن الـ static methods وإزاي تتنادى؟",
+      "a": "بتتخزن على دالة الكلاس نفسها مش على الـ prototype، وبتتنادى مباشرة من اسم الكلاس زي Service.create()."
+    },
+    {
+      "q": "إيه فايدة الكتل الساكنة static { ... } في ES2022؟",
+      "a": "تسمح بتنفيذ منطق تهيئة معقد (مثل try/catch) مرة واحدة وقت تحميل الكلاس مع وصول آمن للحقول الخاصة #private."
+    },
+    {
+      "q": "يعني إيه Mixin في جافاسكريبت الحديثة؟",
+      "a": "دالة مصنعية تستقبل كلاس أساس (Base) وترجع كلاس جديد extends Base مضاف ليه سلوكيات محددة لتحقيق Composition over Inheritance."
+    },
+    {
+      "q": "ليه بنستخدم Getter (get) مع الحقول الخاصة؟",
+      "a": "عشان نوفر قراءة آمنة أو مقنّعة (Masked) للبيانات الحساسة (زي عرض أول ٤ حروف من الـ API Key فقط) بدون كشف الحقل الخاص."
+    }
+  ]
+}

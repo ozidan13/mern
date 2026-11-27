@@ -1,0 +1,579 @@
+{
+  "id": "foundations-js-async-await",
+  "title": "التحكم في Async/Await: المتسلسل مقابل المتوازي و Promise Combinators",
+  "subtitle": "مسار الأساسيات — الدرس الثاني عشر · شرح تفاعلي + لعبة تطبيق بالعامية المصرية",
+  "accent": "#15808D",
+  "theme": "js",
+  "lang": "js",
+  "summary": [
+    "أي دالة مسبوقة بكلمة async بترجع Promise دايماً، وحتى لو رجّعت رقم عادي زي 42 بتتغلف تلقائياً في Promise.resolve(42).",
+    "كلمة await بتعلّق الدالة الحالية مؤقتاً وتسيب الـ Event Loop يكمل شغله، ولما الـ Promise يخلص بتستأنف كـ Microtask (ومع V8 الحديث فيه Zero-Cost Async Stack Traces).",
+    "تجنّب فخ الشلال البطيء (Async Waterfall): لو الطلبات مستقلة، أطلقها بالتوازي عبر Promise.all() بدل await ورا بعض عشان توفر ثلثين زمن التحميل.",
+    "مجمّعات الوعود الأربعة: Promise.all (Fail-Fast)، و Promise.allSettled (تقرير كامل بالناجح والفاشل)، و Promise.race (لنمط Timeout)، و Promise.any (أول نجاح أو AggregateError).",
+    "دالة forEach لا تنتظر await أبداً — استخدم for..of للتسلسل أو Promise.all(arr.map(...)) للتوازي، وغلّف عملياتك بـ try/catch/finally."
+  ],
+  "levels": [
+    {
+      "id": "lvl-1",
+      "num": 1,
+      "title": "تشريح async/await والـ Microtask Queue",
+      "en": "Async Return Contract, await & Microtasks",
+      "docs": [
+        {
+          "tab": "عقد الدالة اللاتزامنية",
+          "heading": "إيه اللي بيحصل تحت الغطاء مع async و await؟",
+          "body": [
+            "كلمة <code>async/await</code> مش سحر جديد — هي <strong>Syntactic Sugar</strong> فوق الـ <bdi>Promises</bdi> والـ <bdi>Microtask Queue</bdi> عشان تكتب كود لاتزامني واضح بعيد عن <bdi>Callback Hell</bdi>.",
+            "القاعدة الذهبية: أي دالة عليها <code>async</code> <strong>ترجع Promise دايماً</strong>! لو كتبت <code>return 42</code>، جافاسكريبت بتغلفها تلقائياً في <code>Promise.resolve(42)</code>."
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "فكّر في await زي بيجر المطعم",
+            "text": "لما تطلب أكل وتاخد بيجر (<code>await</code>)، إنت مش بتوقف الطابور كله وراك! بتقف على جنب (تعليق الدالة الحالية) والكاشير (الـ <strong>Event Loop</strong>) يخدم باقي الزباين، ولما طلبك يجهز البيجر يرن فتستأنف فوراً في الـ <strong>Microtask Queue</strong>."
+          },
+          "cards": [
+            { "title": "async function", "code": "Promise<T>", "desc": "ترجع Promise دايماً مهما كانت نوع القيمة المرجعة." },
+            { "title": "await expr", "code": "Microtask", "desc": "تعلّق الدالة الحالية بس من غير ما تجمّد خيط التنفيذ." },
+            { "title": "Zero-Cost Traces", "code": "V8 Engine", "desc": "يحفظ مسار تتبع الأخطاء عبر await بدون استهلاك ذاكرة إضافي وقت النجاح." }
+          ]
+        },
+        {
+          "tab": "تتبّع ترتيب التنفيذ",
+          "heading": "إزاي await بتشتغل مع الـ Event Loop؟",
+          "body": [
+            "الكود اللي قبل أول <code>await</code> بيتنفذ <strong>بشكل تزامني فوراً</strong>. أول ما المحرك يوصل لـ <code>await</code>، بيعلّق باقي الدالة ويكمل السطور التزامنية اللي براها.",
+            "بعد ما الـ Call Stack يفضى، بيدخل استئناف الدالة اللاتزامنية في طابور الـ <bdi>Microtask Queue</bdi> اللي ليه أولوية أعلى من <code>setTimeout</code>!"
+          ],
+          "filename": "async-microtask.js",
+          "lang": "js",
+          "code": "[[0|async function getAnswer()]] {\n  console.log('1: start');\n  const val = [[1|await Promise.resolve(42)]];\n  console.log('3: resumed ->', val);\n  [[2|return val]];\n}\n\nconst p = getAnswer();\nconsole.log('2: sync outside');\np.then((n) => console.log('4: promise ->', n));",
+          "spots": [
+            { "title": "async function", "say": "تضمن إن الدالة هترجع Promise حتى لو رجّعت رقم عادي." },
+            { "title": "نقطة التعليق (await)", "say": "تعلّق الدالة وترجع التحكم لبره؛ الاستئناف بيتحط في Microtask Queue." },
+            { "title": "تغليف القيمة", "say": "return 42 بتخلي الوعد p يتحقق بقيمة 42 (Promise<number>)." }
+          ],
+          "console": [
+            "1: start",
+            "2: sync outside",
+            "3: resumed -> 42",
+            "4: promise -> 42"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s1-1",
+          "type": "explore",
+          "lang": "js",
+          "prompt": "اضغط على الأجزاء المظللة في الكود عشان تفهم دورة حياة async/await:",
+          "code": "[[0|async]] function loadScore() {\n  const base = [[1|await Promise.resolve(40)]];\n  [[2|return base + 2]];\n}\n[[3|loadScore().then(v => console.log(v))]];",
+          "spots": [
+            { "title": "كلمة async", "say": "تسمح باستخدام await جوا الدالة وتجبرها ترجع Promise دايماً." },
+            { "title": "await", "say": "تفك قيمة الـ Promise وتستأنف الدالة كـ Microtask." },
+            { "title": "return base + 2", "say": "بتتغلف تلقائياً في Promise.resolve(42)." },
+            { "title": ".then()", "say": "بما إن loadScore() رجّعت Promise، نقدر نستقبل 42 بـ .then أو await." }
+          ],
+          "hint": "اضغط على الأجزاء الأربعة عشان تكمل الفحص."
+        },
+        {
+          "id": "s1-2",
+          "type": "order",
+          "prompt": "رتّب خطوات تنفيذ محرك V8 لما ينادي دالة async فيها سطر await:",
+          "items": [
+            "ينفذ الكود التزامني الموجود قبل سطر await فوراً",
+            "يعلّق تنفيذ الدالة عند await ويرجّع التحكم للـ Event Loop",
+            "يدرج استئناف الدالة في طابور الـ Microtask Queue عند اكتمال الوعد",
+            "يستأنف الدالة ويغلّف القيمة المرجعة في Promise.resolve()"
+          ],
+          "why": "الكود قبل await بيشتغل تزامني، وبعدين تعليق، ثم استئناف في الـ Microtask Queue، وأخيراً تغليف النتيجة في Promise.",
+          "hint": "ابدأ بالجزء التزامني وانتهي بتغليف النتيجة المرجعة."
+        },
+        {
+          "id": "s1-3",
+          "type": "choice",
+          "lang": "js",
+          "prompt": "إيه نوع القيمة اللي هترجعها الدالة async function getNum() { return 42; }؟",
+          "options": [
+            { "t": "Promise يتحقق (Resolves) بالقيمة 42", "why": "برافو! أي دالة async بتغلف القيمة المرجعة جوا Promise تلقائياً." },
+            { "t": "الرقم 42 مباشرة كقيمة تزامنية", "why": "لأ — كلمة async بتخلي الدالة ترجع Promise دايماً حتى لو مفيش await جواها." },
+            { "t": "undefined لأن مفيش await جوا الدالة", "why": "الدالة فيها return 42 فهترجع Promise قيمته 42 مش undefined." },
+            { "t": "Generator Object", "why": "الـ async functions بترجع Promises مش Generators." }
+          ],
+          "answer": 0,
+          "hint": "افتكر القاعدة الذهبية لـ Async Return Contract."
+        }
+      ]
+    },
+    {
+      "id": "lvl-2",
+      "num": 2,
+      "title": "فخ الشلال البطيء (Waterfall) مقابل التنفيذ المتوازي",
+      "en": "Sequential Waterfall vs Parallel Execution & Loops",
+      "docs": [
+        {
+          "tab": "الشلال البطيء vs التوازي",
+          "heading": "إزاي توفّر 66% من زمن تحميل الصفحة بسطر واحد؟",
+          "body": [
+            "أكبر فخ بيقع فيه مطورين <bdi>async/await</bdi> هو <strong>Async Waterfall Anti-Pattern</strong>: إنك تكتب 3 سطور <code>await</code> ورا بعض لطلبات مستقلة تماماً عن بعض!",
+            "لو كل طلب بياخد <code>300ms</code>، التنفيذ المتسلسل هيخلّي المستخدم يستنى <code>900ms</code>! أما لو أطلقتهم سوا بـ <code>Promise.all([...])</code> هيخلصوا كلهم في <code>300ms</code> بس!"
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "تجهيز الفطار في المطبخ",
+            "text": "لو غليت الشاي (٣ دقايق) واستنيت يخلص، وبعدين حمّصت العيش (٣ دقايق) واستنيت يخلص، هتاخد ٦ دقايق (<strong>Waterfall</strong>). لكن لو شغّلت الكاتل والتوستر مع بعض (<strong>Promise.all</strong>)، فطارك جاهز في ٣ دقايق بس!"
+          },
+          "filename": "parallel-vs-waterfall.js",
+          "lang": "js",
+          "code": "// بطيء (Waterfall: 900ms)\n// const p = await fetchProfile(id);\n// const f = await fetchFriends(id);\n// const s = await fetchSettings(id);\n\n// سريع (Parallel: 300ms للكل!)\nasync function loadUserData(id) {\n  const [profile, friends, settings] = [[0|await]] [[1|Promise.all]]([ \n    fetchProfile(id),\n    fetchFriends(id),\n    fetchSettings(id)\n  ]);\n  return { profile, friends, settings };\n}",
+          "spots": [
+            { "title": "await + Destructuring", "say": "يستقبل النتائج بالترتيب نفسه مهما اختلف وقت استجابة كل سيرفر." },
+            { "title": "Promise.all([...])", "say": "يطلق الـ ٣ طلبات في نفس اللحظة وينتظر أبطأ واحد بس (300ms بدل 900ms)." }
+          ],
+          "console": [
+            "Parallel load finished in ~300ms (3x faster!)"
+          ]
+        },
+        {
+          "tab": "فخ forEach مع await",
+          "heading": "ليه array.forEach(async ...) مش بتستنى الـ await؟",
+          "body": [
+            "واحدة من أشهر أخطاء جافاسكريبت: <code>items.forEach(async (item) => { await save(item); })</code>! دالة <code>forEach</code> مصممة للعمل التزامني و<strong>لا تنتظر الـ Promises</strong>؛ بتشغل كل الـ Callbacks مرة واحدة وتكمل الكود اللي بعدها فوراً!",
+            "الحل حسب احتياجك: لو عايز تنفيذ <strong>متسلسل بالترتيب</strong> استخدم <code>for (const item of items) { await save(item); }</code>، ولو عايز <strong>توازي</strong> استخدم <code>await Promise.all(items.map(save))</code>."
+          ],
+          "warning": "أوعى تستخدم async/await جوا Array.prototype.forEach — الكود اللي بعد اللوب هيتنفذ قبل ما أي طلب يخلص!"
+        }
+      ],
+      "stages": [
+        {
+          "id": "s2-1",
+          "type": "bughunt",
+          "lang": "js",
+          "prompt": "في مشكلتين أداء/منطق في الكود ده (Waterfall غير مبرر + فخ forEach) — اقنصهم!",
+          "coach": "دور على الانتظار المتسلسل لطلبات مستقلة، وعلى حلقة مش بتستنى await.",
+          "code": "async function syncAll(id, ids) {\n  [[ok|const user = await fetchUser(id);]]\n  [[0|const notifs = await fetchNotifs(id); // مستقل عن user!]]\n  [[1|ids.forEach(async (x) => { await ping(x); });]]\n  [[ok|return { user, notifs };]]\n}",
+          "bugs": [
+            { "why": "fetchNotifs(id) مستقل عن user، فانتظاره بعد fetchUser بيعمل Waterfall بطيء؛ المفروض يتطلقوا سوا في Promise.all." },
+            { "why": "forEach لا تنتظر الـ Promises! لازم تستخدم for..of للتسلسل أو Promise.all(ids.map(ping)) للتوازي." }
+          ],
+          "hint": "السطر الأول والأخير سليمين؛ المشكلة في السطر اللي عمل Waterfall وفي forEach."
+        },
+        {
+          "id": "s2-2",
+          "type": "buckets",
+          "layout": "columns",
+          "prompt": "صنّف كل سيناريو: يحتاج تنفيذ متسلسل (Sequential) ولا متوازي (Parallel)؟",
+          "buckets": [
+            { "id": "seq", "label": "متسلسل (await ورا بعض / for..of)" },
+            { "id": "par", "label": "متوازي (Promise.all)" }
+          ],
+          "items": [
+            { "t": "جلب بيانات المستخدم + الإشعارات + الإعدادات بنفس userId", "b": "par", "why": "التلات طلبات مستقلين عن بعض، فيتطلقوا بالتوازي بـ Promise.all." },
+            { "t": "تسجيل الدخول للحصول على token ثم استخدام الـ token لجلب البروفايل", "b": "seq", "why": "الطلب التاني معتمد على ناتج الطلب الأول (token)، فلازم يتنفذ بعده." },
+            { "t": "جلب أسعار العملات من 3 APIs مستقلة لعرضها في لوحة واحدة", "b": "par", "why": "مفيش اعتمادية بينهم، فالتوازي بيوفر وقت كبير." },
+            { "t": "تنفيذ خطوات دفع بنكي بالترتيب: خصم الرصيد ثم إصدار الفاتورة", "b": "seq", "why": "إصدار الفاتورة لازم يستنى تأكيد خصم الرصيد أولاً." }
+          ],
+          "hint": "اسأل نفسك: هل الخطوة التانية محتاجة نتيجة الخطوة الأولى عشان تبدأ؟"
+        },
+        {
+          "id": "s2-3",
+          "type": "patch",
+          "lang": "js",
+          "prompt": "حوّل الـ Waterfall البطيء ده لتنفيذ متوازي باستخدام Promise.all و Array Destructuring:",
+          "coach": "أطلق fetchProfile(id) و fetchOrders(id) سوا جوا Promise.all([ ... ]).",
+          "start": "async function loadPage(id) {\n  const profile = await fetchProfile(id);\n  const orders = await fetchOrders(id);\n  return { profile, orders };\n}",
+          "chips": [
+            "const [profile, orders] = await Promise.all([",
+            "fetchProfile(id), fetchOrders(id)"
+          ],
+          "checks": [
+            {
+              "label": "استخدام await Promise.all([...])",
+              "regex": "await\\s+Promise\\.all\\s*\\(\\s*\\[",
+              "fail": "استخدم await Promise.all([ ... ]) لإطلاق الطلبين بالتوازي."
+            },
+            {
+              "label": "استقبال النتيجتين عبر Array Destructuring",
+              "regex": "\\[\\s*profile\\s*,\\s*orders\\s*\\]",
+              "fail": "فك النتيجة بـ const [profile, orders] = await Promise.all([...])."
+            },
+            {
+              "label": "إزالة الـ await المتسلسل القديم",
+              "notRegex": "await\\s+fetchOrders",
+              "fail": "شيّل await من قدام fetchOrders عشان متبقاش Waterfall."
+            }
+          ],
+          "solution": "async function loadPage(id) {\n  const [profile, orders] = await Promise.all([\n    fetchProfile(id),\n    fetchOrders(id)\n  ]);\n  return { profile, orders };\n}",
+          "why": "إطلاق الطلبين المستقلين في Promise.all بيلغي الـ Waterfall ويقلل زمن الانتظار للنص!",
+          "hint": "اكتب const [profile, orders] = await Promise.all([fetchProfile(id), fetchOrders(id)]);"
+        }
+      ]
+    },
+    {
+      "id": "lvl-3",
+      "num": 3,
+      "title": "مجمّعات الوعود: Promise.all مقابل Promise.allSettled",
+      "en": "Promise.all (Fail-Fast) vs Promise.allSettled (Full Report)",
+      "docs": [
+        {
+          "tab": "Fail-Fast مقابل التقرير الكامل",
+          "heading": "إمتى تستخدم Promise.all وإمتى Promise.allSettled؟",
+          "body": [
+            "<code>Promise.all()</code> شغالة بمبدأ <strong>Fail-Fast</strong>: لو طلب واحد بس من أصل ٥ فشل (Rejected)، الـ <code>Promise.all</code> كلها بتفشل فوراً وترمي الخطأ وتتجاهل نتائج الباقي!",
+            "أما <code>Promise.allSettled()</code> فبتستنى <strong>كل الوعود تخلص</strong> سواء نجحت أو فشلت، وترجّع مصفوفة تقارير فيها <code>status: 'fulfilled'</code> مع <code>value</code>، أو <code>status: 'rejected'</code> مع <code>reason</code>."
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "فحص ما قبل الإقلاع مقابل تقرير داشبورد",
+            "text": "لو طيارة بتفحص الموتور والرادار والوقود، أي عطل واحد لازم يوقف الإقلاع فوراً (<strong>Promise.all</strong>). لكن لو داشبورد بتحمل البروفايل والطقس والتحليلات، لو التحليلات وقعت باقي الداشبورد لازم تفتح عادي (<strong>Promise.allSettled</strong>)!"
+          },
+          "table": {
+            "headers": ["المجمّع", "لو وعد واحد فشل", "شكل القيمة المرجعة"],
+            "rows": [
+              ["<code>Promise.all</code>", "يرفض الكل فوراً (Fail-Fast)", "مصفوفة القيم <code>[v1, v2]</code>"],
+              ["<code>Promise.allSettled</code>", "يكمّل الباقي عادي ولا يرفض أبداً", "مصفوفة <code>{ status, value / reason }</code>"]
+            ]
+          }
+        },
+        {
+          "tab": "تطبيق Promise.allSettled عملياً",
+          "heading": "معالجة النجاح والفشل الجزئي في الداشبورد",
+          "body": [
+            "لما تستخدم <code>Promise.allSettled()</code>، الكود بتاعك بيكون مرن ضد الأعطال الجزئية: بتفحص <code>res.status === 'fulfilled'</code> عشان تاخد <code>res.value</code>، وإلا تقرأ سبب الفشل من <code>res.reason</code>.",
+            "لاحظ إن <code>Promise.allSettled()</code> نفسها عمرها ما بتعمل Reject (إلا لو مررت لها قيمة غير Iterable)."
+          ],
+          "filename": "all-settled.js",
+          "lang": "js",
+          "code": "const results = await [[0|Promise.allSettled]]([ \n  fetchProfile(),\n  fetchNotifications(),\n  fetchAnalytics() // فشل عمداً\n]);\n\nresults.forEach((res, i) => {\n  if ([[1|res.status === 'fulfilled']]) {\n    console.log(`Task ${i + 1} OK:`, [[2|res.value]]);\n  } else {\n    console.warn(`Task ${i + 1} Fail:`, [[3|res.reason.message]]);\n  }\n});",
+          "spots": [
+            { "title": "Promise.allSettled()", "say": "ينتظر كل المهام تخلص بدون ما يفشل الكل لو واحدة وقعت." },
+            { "title": "فحص الحالة (status)", "say": "القيمة إما 'fulfilled' عند النجاح أو 'rejected' عند الفشل." },
+            { "title": "res.value", "say": "موجودة فقط لما يكون status === 'fulfilled'." },
+            { "title": "res.reason", "say": "كائن الخطأ وموجود فقط لما يكون status === 'rejected'." }
+          ],
+          "console": [
+            "Task 1 OK: ProfileData",
+            "Task 2 OK: NotifList",
+            "Task 3 Fail: Analytics timeout"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s3-1",
+          "type": "choice",
+          "lang": "js",
+          "prompt": "إيه اللي هيحصل لو واحد من الـ ٣ وعود جوا Promise.all([p1, p2, p3]) عمل Reject بعد 50ms؟",
+          "options": [
+            { "t": "Promise.all كلها ترفض فوراً بالخطأ ده (Fail-Fast) من غير ما تستنى الباقي", "why": "بالظبط! ده سلوك Fail-Fast في Promise.all." },
+            { "t": "تتجاهل الفاشل وترجّع نتايج p1 و p3 بس", "why": "ده مش سلوك Promise.all؛ لو عايز نتايج الناجح رغم فشل جزء استخدم Promise.allSettled." },
+            { "t": "تعيد محاولة الطلب الفاشل ٣ مرات تلقائياً", "why": "مفيش Retry تلقائي في Promise.all." },
+            { "t": "ترجّع [val1, undefined, val3]", "why": "Promise.all مش بتستبدل الفاشل بـ undefined؛ بترفض فوراً." }
+          ],
+          "answer": 0,
+          "hint": "افتكر مبدأ Fail-Fast!"
+        },
+        {
+          "id": "s3-2",
+          "type": "slot",
+          "lang": "js",
+          "prompt": "كمّل معالجة نتائج Promise.allSettled عشان تطبع القيمة عند النجاح والسبب عند الفشل:",
+          "code": "const res = await Promise.[[0]]([p1, p2]);\nfor (const r of res) {\n  if (r.status === '[[1]]') console.log(r.value);\n  else console.warn(r.[[2]]);\n}",
+          "tokens": ["allSettled", "fulfilled", "reason", "all", "error"],
+          "answer": ["allSettled", "fulfilled", "reason"],
+          "why": "Promise.allSettled ترجع كائنات فيها status ('fulfilled' أو 'rejected') و value للناجح و reason للفاشل.",
+          "hint": "اسم الحالة الناجحة 'fulfilled'، واسم خاصية سبب الفشل 'reason'."
+        },
+        {
+          "id": "s3-3",
+          "type": "explore",
+          "lang": "js",
+          "prompt": "اضغط على الأجزاء المظللة عشان تشوف الفرق بين Promise.all و Promise.allSettled:",
+          "code": "const pOk = Promise.resolve('Data');\nconst pErr = Promise.reject(new Error('500'));\nconst tasks = [pOk, pErr];\n[[0|Promise.all(tasks)]].catch(e => console.log('All:', e.message));\n[[1|Promise.allSettled(tasks)]].then(r => console.log('Settled:', [[2|r.length]]));",
+          "spots": [
+            { "title": "Promise.all (Fail-Fast)", "say": "فشلت فوراً ودخلت .catch() بسبب pErr حتى لو pOk نجح." },
+            { "title": "Promise.allSettled", "say": "دخلت .then() عادي ورجعت تقرير مفصل للوعدين." },
+            { "title": "r.length === 2", "say": "المصفوفة فيها عنصرين: واحد fulfilled والتاني rejected." }
+          ],
+          "hint": "اضغط على الـ ٣ أجزاء المظللة للمقارنة."
+        }
+      ]
+    },
+    {
+      "id": "lvl-4",
+      "num": 4,
+      "title": "السباق والمهلة الزمنية: Promise.race و Promise.any",
+      "en": "Promise.race (Timeouts) & Promise.any (Fallback CDNs)",
+      "docs": [
+        {
+          "tab": "Promise.race ونمط Timeout",
+          "heading": "إزاي تحط مهلة زمنية صارمة لأي طلب Fetch؟",
+          "body": [
+            "<code>Promise.race()</code> بترجع نتيجة <strong>أول Promise يخلص</strong> — سواء خلص بنجاح (<bdi>Fulfilled</bdi>) أو بفشل (<bdi>Rejected</bdi>)!",
+            "أشهر استخدام إنتاجي ليها هو <strong>Request Timeout Pattern</strong>: بتدخل طلب الـ <code>fetch()</code> في سباق ضد مؤقت <code>setTimeout</code> بيرمي خطأ بعد 3 ثواني. لو السيرفر اتأخر، المؤقت بيكسب السباق ويرمي Timeout Error!"
+          ],
+          "filename": "race-timeout.js",
+          "lang": "js",
+          "code": "const [[0|timeout]] = (ms) => new Promise((_, reject) =>\n  setTimeout(() => reject(new Error('Timeout!')), ms)\n);\n\nasync function fetchWithTimeout(url, ms) {\n  return [[1|Promise.race]]([ \n    fetch(url),\n    [[2|timeout(ms)]]\n  ]);\n}\n// لو fetch اتأخر أكتر من 2000ms -> المؤقت يكسب ويرمي Timeout!",
+          "spots": [
+            { "title": "دالة المؤقت timeout(ms)", "say": "بتنشئ Promise يعمل Reject تلقائياً بعد ms ملي ثانية." },
+            { "title": "Promise.race([...])", "say": "أول وعد يخلص (نجاح أو فشل) هو اللي بيحسم النتيجة." },
+            { "title": "سباق ضد الوقت", "say": "لو fetch رد في 400ms يكسب؛ لو عدى 2000ms المؤقت يكسب ويلغي الانتظار." }
+          ],
+          "console": [
+            "Error: Timeout! (if server > 2000ms)"
+          ]
+        },
+        {
+          "tab": "Promise.any والـ Fallback CDNs",
+          "heading": "إمتى نحتاج أول وعد ينجح بس ونتجاهل الفاشل؟",
+          "body": [
+            "تخيل بتجيب ملف مهم من ٣ سيرفرات <bdi>CDN</bdi> بديلة. لو استخدمت <code>Promise.race</code> وسيرفر منهم وقع بسرعة (في 10ms)، السباق كله هيفشل! هنا ييجي دور <code>Promise.any()</code>.",
+            "<code>Promise.any()</code> بتتجاهل الأخطاء وترجّع <strong>أول Promise ينجح بنجاح</strong>! ومش بترفض إلا لو <strong>كل الوعود فشلت</strong>، وساعتها بترمي خطأ خاص اسمه <code>AggregateError</code> فيه كل الأسباب."
+          ],
+          "callout": {
+            "kind": "tip",
+            "title": "الفرق السريع بين race و any",
+            "text": "<strong>Promise.race</strong>: أول واحد يخلص (نجاح أو فشل). <strong>Promise.any</strong>: أول واحد <strong>ينجح</strong> (ويتجاهل الفشل إلا لو الكل فشل فيرمي <code>AggregateError</code>)."
+          }
+        }
+      ],
+      "stages": [
+        {
+          "id": "s4-1",
+          "type": "match",
+          "prompt": "وصّل كل Promise Combinator بالسيناريو الإنتاجي الأنسب ليه:",
+          "pairs": [
+            ["Promise.all()", "عمليات متوازية لازم كلها تنجح مع بعض (Fail-Fast)"],
+            ["Promise.allSettled()", "تقرير كامل بكل النتائج حتى لو بعض الطلبات فشلت"],
+            ["Promise.race()", "نمط المهلة الزمنية (Request Timeout) بسباق ضد مؤقت"],
+            ["Promise.any()", "أسرع سيرفر CDN ينجح مع تجاهل السيرفرات الواقعة"]
+          ],
+          "hint": "اربط كل مجمّع بسلوكه المميز: Fail-Fast، تقرير كامل، سباق، أو أول نجاح."
+        },
+        {
+          "id": "s4-2",
+          "type": "choice",
+          "prompt": "إيه اللي بترميه Promise.any([p1, p2, p3]) لو كل الوعود التلاتة فشلت (Rejected)؟",
+          "options": [
+            { "t": "AggregateError بيحتوي على مصفوفة بكل الأخطاء (errors)", "why": "برافو! AggregateError هو الخطأ القياسي اللي بيجمع أسباب فشل كل الوعود." },
+            { "t": "ترجّع null بدون رمي أي خطأ", "why": "لو كل الوعود فشلت، Promise.any بترفض وبترمي AggregateError مش null." },
+            { "t": "ترمي خطأ أول وعد فشل بس", "why": "ده سلوك Promise.race أو Promise.all، أما Promise.any فبتجمعهم في AggregateError." },
+            { "t": "ترجّع مصفوفة فاضية []", "why": "بتعمل Reject بـ AggregateError." }
+          ],
+          "answer": 0,
+          "hint": "اسمه بالإنجليزي معناه «خطأ مجمّع»."
+        },
+        {
+          "id": "s4-3",
+          "type": "patch",
+          "lang": "js",
+          "prompt": "طبّق نمط Request Timeout باستخدام Promise.race بين req و timer:",
+          "coach": "رجّع Promise.race([req, timer]) جوا الدالة withTimeout.",
+          "start": "function withTimeout(req, ms) {\n  const timer = new Promise((_, rej) =>\n    setTimeout(() => rej(new Error('Timeout')), ms)\n  );\n  // أضف السباق هنا\n}",
+          "chips": [
+            "return Promise.race([req, timer]);"
+          ],
+          "checks": [
+            {
+              "label": "استخدام Promise.race",
+              "regex": "Promise\\.race\\s*\\(",
+              "fail": "استخدم Promise.race() لعمل السباق."
+            },
+            {
+              "label": "تمرير [req, timer] وإرجاع النتيجة",
+              "regex": "return\\s+Promise\\.race\\s*\\(\\s*\\[\\s*req\\s*,\\s*timer\\s*\\]\\s*\\)",
+              "fail": "رجّع return Promise.race([req, timer]);"
+            }
+          ],
+          "solution": "function withTimeout(req, ms) {\n  const timer = new Promise((_, rej) =>\n    setTimeout(() => rej(new Error('Timeout')), ms)\n  );\n  return Promise.race([req, timer]);\n}",
+          "why": "Promise.race([req, timer]) بتضمن إن أول وعد يخلص يحسم النتيجة، فلو الطلب اتأخر عن ms المؤقت بيرمي Timeout.",
+          "hint": "اكتب السطر: return Promise.race([req, timer]);"
+        }
+      ]
+    },
+    {
+      "id": "lvl-5",
+      "num": 5,
+      "title": "حدود الأخطاء (Error Boundaries) و try/catch/finally",
+      "en": "Error Boundaries, try/catch/finally & Unhandled Rejections",
+      "docs": [
+        {
+          "tab": "بناء Error Boundary منيع",
+          "heading": "إزاي تمسك الأخطاء وتقفل الـ Loading دايماً؟",
+          "body": [
+            "مع <code>async/await</code>، تقدر تمسك أي Promise مرفوض باستخدام <code>try / catch / finally</code> العادية وكأنك بتكتب كود تزامني!",
+            "لو سبت Promise يفشل من غير <code>try/catch</code> أو <code>.catch()</code>، بيحصل <strong>Unhandled Promise Rejection</strong> اللي ممكن يوقع عملية <bdi>Node.js</bdi> بالكامل في الإنتاج!"
+          ],
+          "callout": {
+            "kind": "warn",
+            "title": "فخ return بدون await جوا try/catch!",
+            "text": "لو كتبت <code>try { return fetchUser(); } catch (e) { ... }</code> من غير <code>await</code>، كتلة <code>catch</code> <strong>مش هتمسك الخطأ أبداً</strong> لأن الدالة رجّعت الـ Promise ومشيت قبل ما يفشل! لازم تكتب <code>return await fetchUser();</code> جوا <code>try</code>."
+          },
+          "filename": "error-boundary.js",
+          "lang": "js",
+          "code": "async function fetchDashboard(userId) {\n  let loading = true;\n  [[0|try]] {\n    const [user, stats] = await Promise.all([\n      fetchUser(userId),\n      fetchStats(userId)\n    ]);\n    return { user, stats };\n  } [[1|catch (error)]] {\n    console.error('Dashboard failed:', error.message);\n    [[2|throw error]]; // إعادة رمي للطبقة الأعلى\n  } [[3|finally]] {\n    loading = false; // بتتنفذ دايماً نجاح أو فشل\n  }\n}",
+          "spots": [
+            { "title": "كتلة try", "say": "تحمي كل عمليات await اللي جواها وتمسك أي Rejection." },
+            { "title": "كتلة catch (error)", "say": "تلتقط الخطأ وتسجّله في الـ Logger بدل ما يوقع التطبيق." },
+            { "title": "Re-throw (throw error)", "say": "تسجّل الخطأ وتبلّغ الطبقة الأعلى (UI أو Express handler) إنه حصل فشل." },
+            { "title": "كتلة finally", "say": "مثالية لإغلاق الـ Spinner أو اتصال الداتابيز لأنها بتشتغل في كل الأحوال." }
+          ],
+          "console": [
+            "finally -> loading = false (always runs!)"
+          ]
+        },
+        {
+          "tab": "التسجيل وإعادة الرمي",
+          "heading": "إمتى تبلع الخطأ وإمتى تعيد رميه (throw error)؟",
+          "body": [
+            "خطأ شائع في <bdi>catch</bdi> هو «بلع الخطأ في صمت» (Swallowing Errors): تعمل <code>console.log</code> وبس وترجع <code>undefined</code>! ده بيخلي الواجهة تفتكر العملية نجحت وتعرض شاشة فاضية.",
+            "الصح هندسياً: إما تعالج الخطأ وتقدّم قيمة بديلة (Fallback) واضحة، أو تسجّله في الـ <bdi>Logger</bdi> وتعمل <code>throw error</code> عشان الطبقة الأعلى تعرض رسالة خطأ للمستخدم."
+          ],
+          "tip": "في Node.js، دايماً اختبر حالات الفشل (Network Error / 500) وتأكد إن مفيش UnhandledRejection بيطلع في الـ Console."
+        }
+      ],
+      "stages": [
+        {
+          "id": "s5-1",
+          "type": "bughunt",
+          "lang": "js",
+          "prompt": "ليه كتلة catch في الكود ده مش هتمسك خطأ fetchUser()؟ اقنص السطر الغلط!",
+          "coach": "ركّز في سطر الـ return جوا try!",
+          "code": "async function safeGetUser(id) {\n  [[ok|try {]]\n    [[0|return fetchUser(id);]]\n  } [[ok|catch (err) {]]\n    console.error('Caught:', err.message);\n    return null;\n  }\n}",
+          "bugs": [
+            { "why": "رجوع fetchUser(id) بدون await بيخلّي الدالة تخرج من كتلة try فوراً قبل ما الوعد يرفض! لازم تكتب return await fetchUser(id)." }
+          ],
+          "hint": "عشان try/catch تمسك خطأ الـ Promise لازم تستناه بـ await جوا الـ try."
+        },
+        {
+          "id": "s5-2",
+          "type": "slot",
+          "lang": "js",
+          "prompt": "كمّل حدود الأخطاء في الدالة عشان تمسك الخطأ وتقفل الـ spinner في كل الأحوال:",
+          "code": "async function run() {\n  try {\n    return [[0]] fetchData();\n  } [[1]] (err) {\n    logError(err);\n    throw err;\n  } [[2]] {\n    hideSpinner();\n  }\n}",
+          "tokens": ["await", "catch", "finally", "then", "else"],
+          "answer": ["await", "catch", "finally"],
+          "why": "return await عشان catch يمسك الرفض، catch للتسجيل وإعادة الرمي، و finally لقفل الـ Spinner دايماً.",
+          "hint": "الـ ٣ كلمات بالترتيب: await ثم catch ثم finally."
+        },
+        {
+          "id": "s5-3",
+          "type": "choice",
+          "prompt": "إيه فايدة كتلة finally في دالة async فيها try/catch؟",
+          "options": [
+            { "t": "بتتنفذ دايماً سواء العملية نجحت أو فشلت — مثالية لقفل الـ Loading Spinner أو تنظيف الموارد", "why": "برافو! finally بتضمن إن التنظيف يحصل في كل المسارات بدون تكرار كود." },
+            { "t": "بتتنفذ بس لو كتلة try نجحت بدون أخطاء", "why": "لأ — finally بتشتغل سواء try نجحت أو catch اشتغلت." },
+            { "t": "بتمسك الأخطاء اللي كتلة catch فشلت في مسكها", "why": "مسك الأخطاء دور catch بس، أما finally فلتنظيف الموارد دايماً." },
+            { "t": "بتلغي الـ Promise وتوقفه قبل ما يخلص", "why": "finally مش بتلغي الـ Promise." }
+          ],
+          "answer": 0,
+          "hint": "بتشتغل في حالة النجاح بس، ولا الفشل بس، ولا الاتنين؟"
+        }
+      ]
+    },
+    {
+      "id": "lvl-6",
+      "num": 6,
+      "title": "تحدي الزعيم — Async Concurrency Master",
+      "en": "Final Boss Exam",
+      "boss": true,
+      "stages": [
+        {
+          "id": "b-1",
+          "type": "choice",
+          "prompt": "أنهي Promise Combinator تختاره لو محتاج نتائج كل الطلبات حتى لو بعضها فشل؟",
+          "options": [
+            { "t": "Promise.allSettled()", "why": "ممتاز! بترجع تقرير بحالة كل وعد سواء fulfilled أو rejected." },
+            { "t": "Promise.all()", "why": "Promise.all بتفشل كلها فوراً لو وعد واحد رفض (Fail-Fast)." },
+            { "t": "Promise.race()", "why": "Promise.race بترجع أول وعد يخلص بس وتتجاهل الباقي." },
+            { "t": "Promise.any()", "why": "Promise.any بترجع أول وعد ينجح بس مش كل النتائج." }
+          ],
+          "answer": 0,
+          "hint": "اسمه فيه كلمة Settled (يعني الكل استقر سواء نجاح أو فشل)."
+        },
+        {
+          "id": "b-2",
+          "type": "choice",
+          "prompt": "إيه اللي بيحصل لو وعد واحد بس (Rejected) فشل جوا مصفوفة Promise.all()؟",
+          "options": [
+            { "t": "Promise.all بالكامل بترفض فوراً بالخطأ ده (Fail-Fast)", "why": "صح ١٠٠٪! ده سلوك Fail-Fast." },
+            { "t": "بتتجاهل الخطأ وترجّع النتائج الناجحة بس", "why": "لأ — Promise.all مش بتتجاهل أي خطأ." },
+            { "t": "بتعيد المحاولة ٣ مرات", "why": "مفيش إعادة محاولة تلقائية." },
+            { "t": "بترجع undefined", "why": "بترفض الوعد المجمع بالخطأ نفسه." }
+          ],
+          "answer": 0,
+          "hint": "افتكر مصطلح Fail-Fast."
+        },
+        {
+          "id": "b-3",
+          "type": "choice",
+          "prompt": "إيه اللي بترجعه دالة معلنة بكلمة async لو عملت return 42؟",
+          "options": [
+            { "t": "Promise يتحقق بالقيمة 42 (Promise<number>)", "why": "برافو! الدوال اللاتزامنية بتغلف أي قيمة مرجعة في Promise." },
+            { "t": "الرقم 42 مباشرة", "why": "الدالة الـ async عمرها ما بترجع قيمة غير Promise." },
+            { "t": "undefined", "why": "بترجع Promise قيمته 42 مش undefined." },
+            { "t": "Synchronous Generator", "why": "بترجع Promise مش Generator." }
+          ],
+          "answer": 0,
+          "hint": "عقد الـ async: دايماً Promise!"
+        },
+        {
+          "id": "b-4",
+          "type": "choice",
+          "prompt": "إزاي تطبق نمط المهلة الزمنية (Request Timeout) باستخدام Promise.race؟",
+          "options": [
+            { "t": "تعمل سباق بين طلب الـ fetch و Promise مؤقت يعمل Reject بعد X ملي ثانية", "why": "بالظبط! أول واحد يخلص بيكسب السباق." },
+            { "t": "تمرر المهلة كباراميتر تاني: Promise.race(fetch(), 2000)", "why": "Promise.race بتاخد مصفوفة وعود واحدة بس، مفيهاش باراميتر للوقت." },
+            { "t": "تستخدم setInterval جوا دالة fetch", "why": "ده مش نمط Timeout ولا ليه علاقة بـ Promise.race." },
+            { "t": "تستخدم Promise.any مع setTimeout", "why": "Promise.any بتتجاهل الفشل، فمش هتنفع للمؤقت اللي بيرمي خطأ!" }
+          ],
+          "answer": 0,
+          "hint": "سباق بين وعد الشبكة ووعد مؤقت بيرفض بعد مدة محددة."
+        },
+        {
+          "id": "b-5",
+          "type": "choice",
+          "prompt": "سؤال إنترفيو: إزاي محرك V8 بينفّذ await على مستوى الـ Microtask Queue وإيه فايدة Zero-Cost Async Stack Traces؟",
+          "options": [
+            { "t": "يعلّق الدالة ويرجّع التحكم للـ Event Loop ثم يستأنفها كـ Microtask، مع حفظ Stack Trace عند الخطأ بدون تكلفة ذاكرة وقت التشغيل العادي", "why": "إجابة مهندس سينيور! ده بيحافظ على الأداء العالي وسهولة تتبع الأخطاء اللاتزامنية." },
+            { "t": "بيوقف الـ Main Thread بالكامل لحد ما الـ Promise يخلص", "why": "await مش بتجمّد الـ Main Thread؛ دي بتعلّق الدالة الحالية بس." },
+            { "t": "بيحط استئناف الدالة في الـ Macrotask Queue بعد setTimeout", "why": "استئناف await بيروح للـ Microtask Queue (أولوية أعلى من setTimeout)." },
+            { "t": "بيلغي الـ Stack Trace تماماً في الدوال الـ async لتوفير الذاكرة", "why": "العكس! V8 الحديث بيحتفظ بالـ Stack Trace عبر await بدون تكلفة إضافية وقت النجاح." }
+          ],
+          "answer": 0,
+          "hint": "افتكر: تعليق ← Event Loop ← Microtask Queue ← تتبع أخطاء بدون تكلفة وقت النجاح."
+        }
+      ]
+    }
+  ],
+  "recall": [
+    {
+      "q": "إيه اللي بترجعه أي دالة مسبوقة بكلمة async؟",
+      "a": "بترجع Promise دايماً؛ ولو رجّعت قيمة عادية زي 42 بتتغلف تلقائياً في Promise.resolve(42)."
+    },
+    {
+      "q": "إيه هو فخ الشلال البطيء (Async Waterfall) وإزاي نحله؟",
+      "a": "انتظار طلبات مستقلة ورا بعض بـ await متسلسل مما يضاعف وقت التحميل. الحل: إطلاقها بالتوازي عبر Promise.all()."
+    },
+    {
+      "q": "ليه Array.prototype.forEach مش بتشتغل صح مع await؟",
+      "a": "لأن forEach لا تنتظر الـ Promises وتطلق كل الـ Callbacks دفعة واحدة. البديل: for..of للتسلسل أو Promise.all(arr.map(...)) للتوازي."
+    },
+    {
+      "q": "إيه الفرق بين Promise.all() و Promise.allSettled()؟",
+      "a": "Promise.all تطبق Fail-Fast (أول خطأ يرفض الكل)، بينما Promise.allSettled تنتظر الكل وترجع مصفوفة { status, value / reason }."
+    },
+    {
+      "q": "إيه الفرق بين Promise.race() و Promise.any()؟",
+      "a": "Promise.race ترجع أول وعد يخلص (نجاح أو فشل — مثالية للـ Timeout)، بينما Promise.any ترجع أول وعد ينجح وتتجاهل الأخطاء حتى يفشل الكل فترمي AggregateError."
+    },
+    {
+      "q": "ليه لازم تكتب return await promise جوا كتلة try/catch؟",
+      "a": "لأن return بدون await بتخرج من كتلة try قبل ما الوعد يرفض، فـ catch مش هيمسك الخطأ!"
+    },
+    {
+      "q": "يعني إيه Zero-Cost Async Stack Traces في محرك V8؟",
+      "a": "آلية تحفظ سلسلة تتبع الأخطاء عبر عمليات await المتعددة بدون أي استهلاك إضافي للذاكرة أثناء التشغيل العادي الخالي من الأخطاء."
+    }
+  ]
+}

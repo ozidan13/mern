@@ -1,0 +1,908 @@
+{
+  "id": "nodejs-security-node",
+  "title": "أمان Node.js: التشفير و Helmet وتنقية المدخلات و Rate Limiting و CSRF",
+  "subtitle": "تجزئة كلمات المرور بـ Scrypt/Argon2، تشفير AES-256-GCM، توقيع HMAC، رؤوس Helmet وصد Injection و CSRF",
+  "accent": "#15808D",
+  "theme": "js",
+  "lang": "js",
+  "summary": [
+    "استخدام خوارزميات بطيئة ومكلفة للذاكرة مثل Scrypt و Argon2id مع Salt فريد بدل MD5 و SHA-256.",
+    "تشفير البيانات الحساسة بـ AES-256-GCM (مع IV فريد و Auth Tag) وتوقيع الـ Webhooks بـ HMAC و timingSafeEqual.",
+    "تحصين رؤوس الـ HTTP باستخدام Helmet (CSP، HSTS، X-Frame-Options) وإخفاء X-Powered-By.",
+    "منع NoSQL Injection و XSS وهجمات Brute-Force عبر التحقق الصارم من المدخلات و Rate Limiting وتحديد حجم الـ Body.",
+    "صد ثغرات CSRF بخصائص الكوكيز الآمنة (HttpOnly, Secure, SameSite) وتطبيق Envelope Encryption لتدوير المفاتيح."
+  ],
+  "levels": [
+    {
+      "id": "lvl-1",
+      "num": 1,
+      "title": "تجزئة كلمات المرور (Scrypt & Argon2)",
+      "en": "Password Hashing, Unique Salt & CSPRNG",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "ليه SHA-256 كارثة؟",
+          "heading": "الفرق بين التجزئة السريعة وخوارزميات كلمات المرور",
+          "body": [
+            "أكبر كارثة ممكن تدمر سمعة أي شركة هي تسريب قاعدة البيانات واكتشاف إن كلمات المرور متخزنة كنص صريح (<bdi>Plaintext</bdi>) أو مجزّأة بخوارزمية سريعة زي <code>MD5</code> أو <code>SHA-256</code>!",
+            "خوارزمية <bdi>SHA-256</bdi> مصممة لفحص سلامة الملفات بسرعة رهيبة. كروت الشاشة الحديثة (<bdi>GPUs</bdi>) تقدر تجرب أكتر من <strong>10 مليار تجزئة في الثانية</strong> وتكسر ملايين الباسوردات في دقائق. عشان كده كلمات المرور لازم تستخدم دوال <strong>بطيئة ومستهلكة للذاكرة عمداً (<bdi>Memory-Hard KDFs</bdi>)</strong> زي <strong><bdi>Argon2id</bdi></strong> أو <strong><bdi>Scrypt</bdi></strong> المدمجة في <code>node:crypto</code>."
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "فكّر فيها زي قفل خزنة تقيل",
+            "text": "<bdi>SHA-256</bdi> زي باب بيفتح بمليار محاولة في الثانية؛ إنما <bdi>Scrypt</bdi> و <bdi>Argon2id</bdi> زي باب خزنة محتاج مجهود ووقت لكل محاولة، فبيشلّ هجمات الـ <bdi>Brute-Force</bdi>!"
+          },
+          "table": {
+            "headers": [
+              "الطريقة",
+              "الاستخدام الصح",
+              "أمان كلمات المرور"
+            ],
+            "rows": [
+              [
+                "<code>SHA-256</code>",
+                "فحص سلامة الملفات والـ <bdi>Checksums</bdi>",
+                "غير آمن (سريع جداً على الـ <bdi>GPU</bdi>)"
+              ],
+              [
+                "<code>AES-256-GCM</code>",
+                "تشفير بيانات محتاج تفكها لاحقاً",
+                "غلط (الباسورد يُجزّأ ولا يُشفّر)"
+              ],
+              [
+                "<code>Scrypt / Argon2id</code>",
+                "تجزئة كلمات المرور + <bdi>Salt</bdi> فريد",
+                "آمن ومعتمد عالمياً"
+              ]
+            ]
+          },
+          "filename": "bad-vs-good-hash.js",
+          "code": "import crypto from \"node:crypto\";\n\n// كارثة أمنية: سريع جداً وبدون Salt!\n// crypto.createHash(\"sha256\").update(pass).digest(\"hex\");\n\n// الحل الآمن: Salt عشوائي فريد + scrypt\nconst salt = [[0|crypto.randomBytes(16)]].toString(\"hex\");\n[[1|crypto.scrypt]](password, salt, 64, (err, key) => {\n  const stored = `${salt}:${key.toString(\"hex\")}`;\n});",
+          "spots": [
+            {
+              "title": "توليد Salt عشوائي (CSPRNG)",
+              "say": "crypto.randomBytes بيولّد بايتات عشوائية مشفرة تمنع جداول Rainbow Tables حتى لو مستخدمين حطوا نفس الباسورد."
+            },
+            {
+              "title": "خوارزمية Scrypt المدمجة",
+              "say": "مقاومة لهجمات الـ GPU لأنها بطيئة ومكلفة للذاكرة عمداً وموجودة أصلاً في node:crypto."
+            }
+          ],
+          "console": [
+            "Stored format: <32-hex-salt>:<128-hex-scrypt-key>"
+          ]
+        },
+        {
+          "tab": "سر الـ Salt و CSPRNG",
+          "heading": "إوعى تستخدم Math.random() للأمان!",
+          "body": [
+            "دالة <code>Math.random()</code> مش عشوائية حقيقية (<bdi>PRNG</bdi>) وممكن توقّع أرقامها بسهولة؛ ممنوع تستخدمها لتوليد <bdi>Salt</bdi> أو <bdi>Reset Token</bdi> أو <bdi>API Key</bdi>. دايماً استخدم <code>crypto.randomBytes(32)</code> أو <code>crypto.randomUUID()</code> (<bdi>CSPRNG</bdi>).",
+            "وكل مستخدم لازم ياخد <strong><bdi>Salt</bdi> فريد خاص بيه</strong> يتخزّن جنب الـ <bdi>Hash</bdi>. كده لو اتنين مستخدمين اختاروا نفس الباسورد <code>123456</code>، الـ <bdi>Hash</bdi> بتاع كل واحد هيطلع مختلف تماماً وتبطّل فعالية قواميس <bdi>Rainbow Tables</bdi>."
+          ],
+          "tip": "عند التحقق من تسجيل الدخول، افصل الـ <code>salt</code> من القيمة المخزّنة، احسب <code>scrypt</code> بنفس الـ <code>salt</code>، وقارن النتيجة بـ <code>crypto.timingSafeEqual()</code>.",
+          "filename": "verify-password.js",
+          "code": "import crypto from \"node:crypto\";\nimport { promisify } from \"node:util\";\nconst scryptAsync = promisify(crypto.scrypt);\n\nexport async function verifyPass(input, stored) {\n  const [salt, keyHex] = stored.split(\":\");\n  const derived = await scryptAsync(input, salt, 64);\n  const saved = Buffer.from(keyHex, \"hex\");\n  return [[0|crypto.timingSafeEqual(derived, saved)]];\n}",
+          "spots": [
+            {
+              "title": "مقارنة في زمن ثابت",
+              "say": "timingSafeEqual تمنع تسريب أي معلومة عن عدد البايتات المتطابقة عبر فرق التوقيت."
+            }
+          ],
+          "console": [
+            "Password verified safely in constant time: true"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s1-1",
+          "type": "choice",
+          "prompt": "ليه استخدام SHA-256 لوحدها لتخزين كلمات مرور المستخدمين يعتبر ثغرة أمنية خطيرة؟",
+          "coach": "فكر في سرعة كروت الشاشة (GPUs) الحديثة قدام SHA-256.",
+          "hint": "SHA-256 مصممة إنها تكون سريعة جداً، وده عيب قاتل مع كلمات المرور.",
+          "options": [
+            {
+              "t": "لأنها سريعة جداً حسابياً، فكروت الشاشة بتقدر تجرب مليارات الباسوردات في الثانية بـ Brute-Force",
+              "why": "ممتاز! عشان كده بنستخدم Scrypt أو Argon2id البطيئة والمكلفة للذاكرة."
+            },
+            {
+              "t": "لأن SHA-256 ينفع يتفك تشفيرها وترجع للنص الأصلي بسهولة",
+              "why": "SHA-256 تجزئة أحادية الاتجاه لا تُفك؛ مشكلتها إنها سريعة جداً قدام التخمين."
+            },
+            {
+              "t": "لأن Node.js مابيدعمش SHA-256",
+              "why": "Node.js بيدعمها طبعاً، بس لفحص سلامة الملفات مش لكلمات المرور."
+            },
+            {
+              "t": "لأنها بتقبل باسورد بحد أقصى 8 حروف بس",
+              "why": "SHA-256 بتقبل نصوص بأي طول؛ المشكلة الحقيقية هي سرعتها العالية."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "s1-2",
+          "type": "bughunt",
+          "prompt": "في دالة تسجيل المستخدم دي غلطتين أمنيتين كبار بيسهّلوا كسر الباسوردات. اصطادهم!",
+          "coach": "بص على طريقة توليد الـ Salt وعلى خوارزمية التجزئة المستخدمة.",
+          "hint": "الـ Salt الثابت و Math.random و sha256 كلهم غير آمنين لكلمات المرور.",
+          "code": "import crypto from \"node:crypto\";\nexport function hashPassword(password) {\n  [[0|const salt = \"static-app-salt-123\";]]\n  [[1|const hash = crypto.createHash(\"sha256\")]]\n    .update(password + salt).digest(\"hex\");\n  [[ok|return `${salt}:${hash}`;]]\n}",
+          "bugs": [
+            {
+              "why": "برافو! الـ Salt الثابت بيخلي أي مستخدمين بنفس الباسورد يطلعوا نفس الـ Hash؛ لازم crypto.randomBytes(16) فريد لكل مستخدم."
+            },
+            {
+              "why": "عاش! sha256 سريعة جداً على الـ GPU؛ لازم نستخدم crypto.scrypt أو Argon2id."
+            }
+          ]
+        },
+        {
+          "id": "s1-3",
+          "type": "slot",
+          "prompt": "كمّل كود تجزئة كلمة المرور الآمن في Node.js باستخدام CSPRNG و Scrypt:",
+          "coach": "اسحب الدوال الصح لمكانها في الكود.",
+          "hint": "توليد الـ Salt بـ randomBytes والتجزئة بـ scrypt.",
+          "code": "import crypto from \"node:crypto\";\nconst salt = crypto.[[0]](16).toString(\"hex\");\ncrypto.[[1]](password, [[2]], 64, (err, key) => {\n  console.log(`${salt}:${key.toString(\"hex\")}`);\n});",
+          "tokens": [
+            "randomBytes",
+            "scrypt",
+            "salt",
+            "createHash",
+            "random"
+          ],
+          "answer": [
+            "randomBytes",
+            "scrypt",
+            "salt"
+          ],
+          "why": "شغل نظيف! Salt فريد من crypto.randomBytes + خوارزمية crypto.scrypt المقاومة للـ GPU."
+        }
+      ]
+    },
+    {
+      "id": "lvl-2",
+      "num": 2,
+      "title": "تشفير AES-256-GCM وتوقيع HMAC",
+      "en": "Authenticated Encryption (IV + Auth Tag) & timingSafeEqual",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "التشفير بـ AES-256-GCM",
+          "heading": "تشفير البيانات الحساسة + التحقق من عدم التلاعب",
+          "body": [
+            "عكس كلمات المرور، فيه بيانات حساسة (زي أرقام الكروت أو مفاتيح الـ <bdi>OAuth</bdi>) محتاج تخزّنها مشفرة وتفك تشفيرها بعدين. المعيار الذهبي في <bdi>Node.js</bdi> هو <strong><bdi>AES-256-GCM</bdi></strong> (<bdi>Authenticated Encryption</bdi>).",
+            "لازم تولّد <strong><bdi>IV</bdi> (<bdi>Initialization Vector</bdi>)</strong> فريد بحجم 12 بايت لكل عملية تشفير، عشان لو شفّرت نفس النص مرتين يطلع ناتج مختلف تماماً ويمنع كشف الأنماط. وكمان نمط <bdi>GCM</bdi> بيطلع <strong><bdi>Auth Tag</bdi></strong> (شارة مصادقة) تفشل فك التشفير فوراً لو مهاجم عدّل بايت واحد في النص المشفّر!"
+          ],
+          "filename": "aes-gcm.js",
+          "code": "import crypto from \"node:crypto\";\n\nexport function encryptAesGcm(text, key32) {\n  const iv = [[0|crypto.randomBytes(12)]];\n  const cipher = crypto.createCipheriv(\"aes-256-gcm\", key32, iv);\n  let enc = cipher.update(text, \"utf8\", \"hex\");\n  enc += cipher.final(\"hex\");\n  const authTag = [[1|cipher.getAuthTag()]].toString(\"hex\");\n  return { iv: iv.toString(\"hex\"), enc, authTag };\n}",
+          "spots": [
+            {
+              "title": "متجه تهيئة فريد (96-bit IV)",
+              "say": "بيضمن إن نفس النص الصريح يطلع نص مشفر عشوائي مختلف في كل مرة."
+            },
+            {
+              "title": "شارة المصادقة (Auth Tag)",
+              "say": "بتثبت سلامة البيانات وتكشف أي تلاعب في النص المشفر قبل فكه."
+            }
+          ],
+          "console": [
+            "{ iv: 'a1b2...', enc: '9f8e...', authTag: 'c4d5...' }"
+          ]
+        },
+        {
+          "tab": "توقيع HMAC و Timing Attacks",
+          "heading": "إزاي توثّق الـ Webhooks وتصد هجمات التوقيت؟",
+          "body": [
+            "لما تستقبل <bdi>Webhook</bdi> من بوابة دفع زي <bdi>Stripe</bdi>، إزاي تتأكد إن الطلب جاي من <bdi>Stripe</bdi> فعلاً ومحدش زوّر مبلغ الدفع؟ بتحسب بصمة <strong><bdi>HMAC-SHA256</bdi></strong> للـ <bdi>Payload</bdi> بالمفتاح السري المشترك وتقارنها بالتوقيع المبعوت في الهيدر.",
+            "بس إوعى تقارن التوقيع بعلامة <code>===</code> العادية! لأن <code>===</code> بتوقف عند أول حرف غلط (<bdi>Early Exit</bdi>)، فالمهاجم يقدر يقيس الفارق بالنانوثانية ويستنتج التوقيع حرف بحرف (<strong><bdi>Timing Attack</bdi></strong>). الحل الإجباري هو <code>crypto.timingSafeEqual(bufA, bufB)</code> اللي بتاخد زمن ثابت دايماً."
+          ],
+          "warning": "دالة <code>crypto.timingSafeEqual(a, b)</code> بترمي خطأ لو طول الـ <bdi>Buffer</bdi> الأول مختلف عن التاني! دايماً شيك على <code>a.length === b.length</code> قبل ما تناديها.",
+          "filename": "webhook-hmac.js",
+          "code": "import crypto from \"node:crypto\";\n\nexport function verifyWebhook(payload, sigHex, secret) {\n  const expected = [[0|crypto.createHmac(\"sha256\", secret)]]\n    .update(payload).digest();\n  const received = Buffer.from(sigHex, \"hex\");\n  if (received.length !== expected.length) return false;\n  return [[1|crypto.timingSafeEqual(received, expected)]];\n}",
+          "spots": [
+            {
+              "title": "بصمة HMAC-SHA256",
+              "say": "بتدمج المفتاح السري مع جسم الرسالة فتمنع أي تزوير أو تعديل."
+            },
+            {
+              "title": "مقارنة ضد Timing Attacks",
+              "say": "بتفحص كل البايتات في زمن ثابت تماماً بدون خروج مبكر."
+            }
+          ],
+          "console": [
+            "Webhook signature valid: true"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s2-1",
+          "type": "explore",
+          "prompt": "افحص دالة التشفير AES-256-GCM واضغط على كل جزء عشان تفهم دور الـ IV والـ Cipher والـ Auth Tag.",
+          "coach": "دوس على الـ 3 نقاط المضيئة جوه الدالة.",
+          "hint": "بص على randomBytes(12) و createCipheriv و getAuthTag.",
+          "code": "export function encryptData(text, key) {\n  const iv = [[0|crypto.randomBytes(12)]];\n  const cipher = [[1|crypto.createCipheriv(\"aes-256-gcm\", key, iv)]];\n  let enc = cipher.update(text, \"utf8\", \"hex\") + cipher.final(\"hex\");\n  const tag = [[2|cipher.getAuthTag().toString(\"hex\")]];\n  return { iv: iv.toString(\"hex\"), enc, tag };\n}",
+          "spots": [
+            {
+              "title": "متجه التهيئة IV (12 بايت)",
+              "say": "الحجم القياسي لنمط GCM، ولازم يكون فريد لكل عملية تشفير عشان يمنع تكرار الأنماط."
+            },
+            {
+              "title": "إنشاء كائن التشفير",
+              "say": "aes-256-gcm بيجمع بين السرية (التشفير) وسلامة البيانات (المصادقة)."
+            },
+            {
+              "title": "استخراج الـ Auth Tag",
+              "say": "لازم نخزّن الـ Auth Tag مع النص المشفر والـ IV عشان نتحقق منه وقت فك التشفير."
+            }
+          ]
+        },
+        {
+          "id": "s2-2",
+          "type": "match",
+          "prompt": "وصّل كل عنصر تشفيري بالوظيفة الأمنية الدقيقة بتاعته:",
+          "coach": "اضغط على المصطلح يمين ووظيفته شمال.",
+          "hint": "IV لمنع تكرار الأنماط، Auth Tag لكشف التلاعب، و timingSafeEqual لصد Timing Attacks.",
+          "pairs": [
+            [
+              "IV (Initialization Vector)",
+              "يضمن اختلاف النص المشفر لنفس النص الصريح في كل مرة"
+            ],
+            [
+              "Auth Tag في AES-GCM",
+              "يثبت إن النص المشفر متمّش التلاعب فيه أثناء النقل"
+            ],
+            [
+              "HMAC-SHA256",
+              "توقيع الـ Webhooks والرسائل بمفتاح سري لمنع التزوير"
+            ],
+            [
+              "crypto.timingSafeEqual()",
+              "مقارنة التوقيعات في زمن ثابت لمنع Timing Attacks"
+            ]
+          ]
+        },
+        {
+          "id": "s2-3",
+          "type": "patch",
+          "lang": "js",
+          "prompt": "أصلح دالة التحقق من توقيع الـ Webhook: استخدم crypto.createHmac(\"sha256\", secret) بدل createHash، واستخدم crypto.timingSafeEqual بدل ===.",
+          "coach": "عدّل الكود وتابع قائمة التحقق لحد ما تنوّر كلها أخضر.",
+          "hint": "لازم تشيل === وتستخدم crypto.createHmac(\"sha256\", secret) و crypto.timingSafeEqual.",
+          "start": "import crypto from \"node:crypto\";\nexport function verifySig(body, sigHex, secret) {\n  const exp = crypto.createHash(\"sha256\").update(body).digest();\n  const rec = Buffer.from(sigHex, \"hex\");\n  if (rec.length !== exp.length) return false;\n  return rec.toString(\"hex\") === exp.toString(\"hex\");\n}",
+          "chips": [
+            "crypto.createHmac(\"sha256\", secret)",
+            "crypto.timingSafeEqual(rec, exp)"
+          ],
+          "checks": [
+            {
+              "label": "استخدام crypto.createHmac(\"sha256\", secret)",
+              "regex": "crypto\\.createHmac\\(\\s*[\"']sha256[\"']\\s*,\\s*secret\\s*\\)",
+              "fail": "استبدل createHash بـ crypto.createHmac(\"sha256\", secret)."
+            },
+            {
+              "label": "استخدام crypto.timingSafeEqual للمقارنة",
+              "regex": "crypto\\.timingSafeEqual\\(",
+              "fail": "استخدم crypto.timingSafeEqual(rec, exp) لمنع Timing Attacks."
+            },
+            {
+              "label": "إزالة المقارنة غير الآمنة ===",
+              "notRegex": "===",
+              "fail": "امسح المقارنة بـ === واستبدلها بـ crypto.timingSafeEqual."
+            }
+          ],
+          "solution": "import crypto from \"node:crypto\";\nexport function verifySig(body, sigHex, secret) {\n  const exp = crypto.createHmac(\"sha256\", secret).update(body).digest();\n  const rec = Buffer.from(sigHex, \"hex\");\n  if (rec.length !== exp.length) return false;\n  return crypto.timingSafeEqual(rec, exp);\n}",
+          "why": "تحصين ممتاز! كده توقيع الـ Webhook مربوط بالمفتاح السري ومقارن في زمن ثابت تماماً."
+        }
+      ]
+    },
+    {
+      "id": "lvl-3",
+      "num": 3,
+      "title": "تحصين رؤوس الـ HTTP بـ Helmet",
+      "en": "Helmet Security Headers (CSP, HSTS, X-Frame-Options)",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "درع Helmet في Express",
+          "heading": "ليه Express الافتراضي محتاج Helmet فوراً؟",
+          "body": [
+            "أول ما تشغّل سيرفر <bdi>Express</bdi> عادي، بيبعت في كل استجابة هيدر اسمه <code>X-Powered-By: Express</code> بيقول للمهاجمين \"أنا شغال بـ Express\"! والأخطر إنه مبيبعتش رؤوس الحماية اللي بتأمر المتصفح يمنع <bdi>XSS</bdi> و <bdi>Clickjacking</bdi>.",
+            "مكتبة <strong><bdi>helmet</bdi></strong> عبارة عن <bdi>Middleware</bdi> واحد بتضيفه في أول التطبيق بسطر واحد <code>app.use(helmet())</code>، فيظبطلك أكتر من 12 هيدر أمني فوراً ويخفي <code>X-Powered-By</code>."
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "زي قفل الأمان التلقائي للعمارة",
+            "text": "<bdi>Helmet</bdi> بيبعت تعليمات صارمة للمتصفح: \"متشغّلش سكريبتات غريبة، متفتحش موقعي جوه <bdi>iframe</bdi>، وماتكلمنيش غير <bdi>HTTPS</bdi>\"."
+          },
+          "filename": "helmet-setup.js",
+          "code": "import express from \"express\";\nimport helmet from \"helmet\";\n\nconst app = express();\n[[0|app.disable(\"x-powered-by\")]];\napp.use([[1|helmet()]]); // يفعل CSP و HSTS و nosniff فوراً",
+          "spots": [
+            {
+              "title": "إخفاء هوية السيرفر",
+              "say": "بيمنع تسريب نوع الـ Framework للمهاجمين اللي بيعملوا Fingerprint للسيرفرات."
+            },
+            {
+              "title": "تفعيل سياسة CSP",
+              "say": "Content-Security-Policy بيقيد تحميل السكريبتات لمصدر موقعك فقط ('self') ويقتل هجمات XSS."
+            }
+          ],
+          "console": [
+            "Headers active: CSP, HSTS, X-Frame-Options, nosniff"
+          ]
+        },
+        {
+          "tab": "أهم رؤوس الحماية",
+          "heading": "كل هيدر في Helmet بيصد أنهي هجوم؟",
+          "body": [
+            "مش كفاية تكتب <code>app.use(helmet())</code> وبس، كمهندس <bdi>Backend</bdi> لازم تفهم كل هيدر بيعمل إيه عشان لو احتجت تخصّصه في الإنتاج (خصوصاً <bdi>CSP</bdi> مع الصور أو الخطوط الخارجية)."
+          ],
+          "table": {
+            "headers": [
+              "الهيدر الأمني",
+              "الهجوم اللي بيصدّه"
+            ],
+            "rows": [
+              [
+                "<code>Content-Security-Policy (CSP)</code>",
+                "منع حقن السكريبتات الضارة (<bdi>XSS</bdi>)"
+              ],
+              [
+                "<code>Strict-Transport-Security (HSTS)</code>",
+                "إجبار <bdi>HTTPS</bdi> ومنع هجمات <bdi>MITM Downgrade</bdi>"
+              ],
+              [
+                "<code>X-Frame-Options: DENY</code>",
+                "منع تضمين الموقع في <bdi>iframe</bdi> (<bdi>Clickjacking</bdi>)"
+              ],
+              [
+                "<code>X-Content-Type-Options: nosniff</code>",
+                "منع المتصفح من تخمين نوع الملفات (<bdi>MIME Sniffing</bdi>)"
+              ]
+            ]
+          },
+          "filename": "headers-check.txt",
+          "code": "HTTP/1.1 200 OK\n[[0|Content-Security-Policy: default-src 'self']]\n[[1|Strict-Transport-Security: max-age=31536000; includeSubDomains]]\nX-Frame-Options: SAMEORIGIN\nX-Content-Type-Options: nosniff",
+          "spots": [
+            {
+              "title": "درع CSP",
+              "say": "حتى لو مهاجم نجح يحقن <script>، المتصفح بيرفض ينفّذه بفضل CSP."
+            },
+            {
+              "title": "درع HSTS",
+              "say": "بيخلي المتصفح يحفظ لمدة سنة إنه ممنوع يفتح الموقع بـ HTTP غير المشفر."
+            }
+          ],
+          "console": [
+            "Security Grade: A+ (All critical headers present)"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s3-1",
+          "type": "explore",
+          "prompt": "افحص إعدادات Helmet في تطبيق Express واضغط على النقاط المضيئة عشان تعرف وظيفة كل إعداد.",
+          "coach": "دوس على الأجزاء المتحددة بالترتيب.",
+          "hint": "بص على disable x-powered-by و frameguard و hsts.",
+          "code": "app.[[0|disable(\"x-powered-by\")]];\napp.use(helmet({\n  [[1|frameguard: { action: \"deny\" }]],\n  [[2|hsts: { maxAge: 31536000, includeSubDomains: true }]]\n}));",
+          "spots": [
+            {
+              "title": "إخفاء X-Powered-By",
+              "say": "بيشيل هيدر Express الافتراضي عشان متسهلش على المهاجمين استطلاع نوع السيرفر."
+            },
+            {
+              "title": "حماية Clickjacking",
+              "say": "بيبعت X-Frame-Options: DENY فمحدش يقدر يحط موقعك جوه iframe خفي."
+            },
+            {
+              "title": "تفعيل HSTS لسنة كاملة",
+              "say": "بيجبر المتصفح على استخدام HTTPS دايماً ويمنع هجمات خفض البروتوكول."
+            }
+          ]
+        },
+        {
+          "id": "s3-2",
+          "type": "buckets",
+          "layout": "columns",
+          "prompt": "صنّف كل هيدر أمني من Helmet مع نوع الهجوم اللي بيحميك منه:",
+          "coach": "اربط كل هيدر بالتهديد الصح بتاعه.",
+          "hint": "CSP ضد XSS، و X-Frame-Options ضد Clickjacking، و HSTS ضد MITM.",
+          "buckets": [
+            {
+              "id": "xss",
+              "label": "صد XSS و MIME Sniffing"
+            },
+            {
+              "id": "frame",
+              "label": "صد Clickjacking"
+            },
+            {
+              "id": "https",
+              "label": "إجبار HTTPS (ضد MITM)"
+            }
+          ],
+          "items": [
+            {
+              "t": "Content-Security-Policy: default-src 'self'",
+              "b": "xss",
+              "why": "CSP بيقيد مصادر السكريبتات ويمنع تنفيذ كود XSS المحقون."
+            },
+            {
+              "t": "X-Frame-Options: DENY",
+              "b": "frame",
+              "why": "يمنع تضمين صفحتك داخل iframe مخفي لخداع المستخدم (Clickjacking)."
+            },
+            {
+              "t": "Strict-Transport-Security (HSTS)",
+              "b": "https",
+              "why": "يجبر المتصفح على الاتصال بـ HTTPS فقط ويصد هجمات MITM Downgrade."
+            },
+            {
+              "t": "X-Content-Type-Options: nosniff",
+              "b": "xss",
+              "why": "يمنع المتصفح من تشغيل ملف مرفوع كصورة على إنه JavaScript خبيث."
+            }
+          ]
+        },
+        {
+          "id": "s3-3",
+          "type": "choice",
+          "prompt": "إيه اللي بيحصل فعلياً لما تضيف app.use(helmet()) في أول تطبيق Express؟",
+          "coach": "فكر في وظيفة Helmet الأساسية في دورة الـ HTTP Response.",
+          "hint": "Helmet بيتعامل مع HTTP Response Headers.",
+          "options": [
+            {
+              "t": "بيشفّر قاعدة بيانات MongoDB تلقائياً",
+              "why": "Helmet ملهوش علاقة بقاعدة البيانات؛ هو بيظبط رؤوس استجابة الـ HTTP."
+            },
+            {
+              "t": "بيضيف رؤوس HTTP أمنية (زي CSP و HSTS و nosniff) ويخفي X-Powered-By لحماية المتصفح والسيرفر",
+              "why": "بالظبط! Helmet خط الدفاع الأول على مستوى رؤوس الـ HTTP."
+            },
+            {
+              "t": "بيعمل Rate Limiting تلقائي لكل مستخدم على 10 طلبات",
+              "why": "الـ Rate Limiting محتاج مكتبة مخصصة زي express-rate-limit مش Helmet."
+            },
+            {
+              "t": "بيمنع هجمات SQL Injection جوه الاستعلامات",
+              "why": "SQL Injection بيتمنع بالـ Parameterized Queries وتنقية المدخلات مش برؤوس الـ HTTP."
+            }
+          ],
+          "answer": 1
+        }
+      ]
+    },
+    {
+      "id": "lvl-4",
+      "num": 4,
+      "title": "تنقية المدخلات و Rate Limiting",
+      "en": "Input Sanitization, NoSQL/XSS Defense & Rate Limiting",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "تنقية المدخلات (Sanitization)",
+          "heading": "إوعى تثق في req.body أو req.query أبداً!",
+          "body": [
+            "القاعدة الذهبية في أمن الـ <bdi>Backend</bdi>: <strong>كل مدخل جاي من العميل (<bdi>req.body, req.query, req.params</bdi>) يُعتبر خبيث لحد ما تثبت العكس!</strong> في <bdi>MongoDB</bdi>، لو مررت <code>req.body.password</code> مباشرة لـ <code>User.findOne()</code>، مهاجم يقدر يبعت كائن <code>{ \"$ne\": null }</code> ويتخطى تسجيل الدخول (<strong><bdi>NoSQL Injection</bdi></strong>)!",
+            "الحل الصارم هو التحقق بالـ <bdi>Schema</bdi> (زي <code>zod</code>) لضمان إن القيمة <code>string</code> نضيفة، وتحديد حجم الـ <bdi>JSON Body</bdi> بـ <code>express.json({ limit: \"10kb\" })</code> لمنع هجمات إغراق الذاكرة (<bdi>Payload DoS</bdi>)."
+          ],
+          "warning": "تمرير <code>req.body</code> مباشرة لدوال قواعد البيانات بيفتح ثغرات <bdi>NoSQL Injection</bdi> و <bdi>Mass Assignment</bdi> (إن المستخدم يبعت <code>role: \"admin\"</code> مع بيانات التسجيل!). دايماً اختار الحقول المسموحة بس.",
+          "filename": "sanitize-zod.js",
+          "code": "import { z } from \"zod\";\n\nconst loginSchema = z.object({\n  email: z.string().email(),\n  password: z.string().min(8)\n});\n\nexport function parseLogin(body) {\n  // يرفض أي كائن خبيث زي { $ne: null } فوراً!\n  return [[0|loginSchema.parse(body)]];\n}",
+          "spots": [
+            {
+              "title": "تحقق صارم بالنوع والـ Schema",
+              "say": "Zod بيضمن إن email و password نصوص صافية، وبيرمي أي حقول زيادة زي role: admin."
+            }
+          ],
+          "console": [
+            "Blocked NoSQL payload { $ne: null } -> ZodError"
+          ]
+        },
+        {
+          "tab": "الحد من المعدل (Rate Limiting)",
+          "heading": "إيقاف هجمات Brute-Force و DoS بـ Rate Limiting",
+          "body": [
+            "حتى لو كلمة المرور مجزّأة بـ <bdi>Scrypt</bdi>، لو سبت مسار <code>/api/login</code> مفتوح بدون حد لعدد الطلبات، مهاجم يقدر يبعت آلاف المحاولات في الدقيقة فيخترق حسابات ضعيفة أو يستهلك 100% من الـ <bdi>CPU</bdi> (<strong><bdi>Brute-Force / DoS</bdi></strong>).",
+            "باستخدام <strong><bdi>Rate Limiter</bdi></strong> (زي <code>express-rate-limit</code> مع مخزن <bdi>Redis</bdi> في الإنتاج)، بنحدد مثلاً 5 محاولات بس كل 15 دقيقة لمسار تسجيل الدخول، والطلب السادس يرجع كود <code>429 Too Many Requests</code>."
+          ],
+          "tip": "لو السيرفر شغال ورا <bdi>Reverse Proxy</bdi> زي <bdi>Nginx</bdi> أو <bdi>Cloudflare</bdi>، لازم تظبط <code>app.set(\"trust proxy\", 1)</code> عشان الـ <bdi>Rate Limiter</bdi> يقرأ الـ <bdi>IP</bdi> الحقيقي لكل مستخدم مش <bdi>IP</bdi> الـ <bdi>Proxy</bdi>!",
+          "filename": "rate-limit.js",
+          "code": "import rateLimit from \"express-rate-limit\";\n\nexport const loginLimiter = rateLimit({\n  windowMs: 15 * 60 * 1000, // 15 دقيقة\n  [[0|limit: 5]], // 5 محاولات فقط لكل IP\n  standardHeaders: \"draft-7\",\n  message: { error: \"محاولات كتير، جرّب تاني بعد 15 دقيقة\" }\n});\n\napp.post(\"/api/login\", [[1|loginLimiter]], loginHandler);",
+          "spots": [
+            {
+              "title": "سقف المحاولات",
+              "say": "بعد 5 محاولات فاشلة، السيرفر بيرجع 429 Too Many Requests فوراً."
+            },
+            {
+              "title": "تطبيق مشدّد على مسار الدخول",
+              "say": "بنحط حد صارم على /login و /forgot-password وحد أوسع لباقي الـ API."
+            }
+          ],
+          "console": [
+            "POST /api/login (6th try) -> 429 Too Many Requests"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s4-1",
+          "type": "bughunt",
+          "prompt": "في كود الـ Express ده ثغرتين خطيرتين (Payload DoS و NoSQL Injection). اصطاد السطرين المصابين!",
+          "coach": "بص على حجم الـ JSON المسموح وعلى الطريقة اللي بيتبعت بيها req.body لقاعدة البيانات.",
+          "hint": "express.json() بدون limit معرض لـ DoS، وتمرير req.body مباشرة لـ findOne معرض لـ NoSQL Injection.",
+          "code": "[[ok|app.use(helmet());]]\n[[0|app.use(express.json());]]\n\napp.post(\"/login\", async (req, res) => {\n  [[1|const user = await User.findOne(req.body);]]\n  [[ok|res.json({ ok: Boolean(user) });]]\n});",
+          "bugs": [
+            {
+              "why": "ممتاز! express.json() بدون limit بيسمح بأجسام ضخمة ترهق الذاكرة؛ لازم تحدد حد زي express.json({ limit: \"10kb\" })."
+            },
+            {
+              "why": "عاش! تمرير req.body مباشرة لـ User.findOne بيسمح للمهاجم يبعت { password: { $ne: null } } ويتخطى الدخول!"
+            }
+          ]
+        },
+        {
+          "id": "s4-2",
+          "type": "order",
+          "prompt": "رتّب طبقات الحماية (Middleware Pipeline) في Express من أول ما الطلب يوصل لحد معالج المسار:",
+          "coach": "اللي يصد الطلبات الخبيثة بدري قبل ما نستهلك CPU في تحليل الـ JSON ييجي الأول!",
+          "hint": "Helmet و Rate Limiter ييجوا قبل تحليل الـ JSON، والتحقق من المدخلات قبل تنفيذ الـ Handler.",
+          "items": [
+            "تطبيق رؤوس الأمان عبر helmet()",
+            "تطبيق Rate Limiter لرفض الطلبات المتكررة بكود 429",
+            "تحليل الـ Body بحد أقصى عبر express.json({ limit: \"10kb\" })",
+            "التحقق من نوع المدخلات وتنقيتها عبر Zod Schema",
+            "تنفيذ Route Handler واستعلام قاعدة البيانات"
+          ],
+          "why": "ترتيب هندسي مظبوط 100%! بترفض الطلبات الزائدة قبل ما تصرف موارد في فك الـ JSON أو ضرب قاعدة البيانات."
+        },
+        {
+          "id": "s4-3",
+          "type": "patch",
+          "lang": "js",
+          "prompt": "حصّن السيرفر ده: أضف حد \"10kb\" لـ express.json، وحط loginLimiter على مسار /api/login، وتأكد إن typeof email === \"string\".",
+          "coach": "استخدم الشرائح السريعة تحت المحرر عشان تكمل التحصين بدقة.",
+          "hint": "عدّل express.json({ limit: \"10kb\" })، ومرّر loginLimiter في app.post، وافحص typeof email === \"string\".",
+          "start": "app.use(express.json());\n\napp.post(\"/api/login\", (req, res) => {\n  const { email } = req.body;\n  res.json({ email });\n});",
+          "chips": [
+            "{ limit: \"10kb\" }",
+            "loginLimiter,",
+            "if (typeof email !== \"string\") return res.status(400).end();"
+          ],
+          "checks": [
+            {
+              "label": "تحديد limit لحجم الـ JSON بـ 10kb",
+              "regex": "express\\.json\\(\\s*\\{[^}]*limit\\s*:\\s*[\"']10kb[\"']",
+              "fail": "أضف { limit: \"10kb\" } جوه express.json()."
+            },
+            {
+              "label": "حماية مسار /api/login بـ loginLimiter",
+              "regex": "app\\.post\\(\\s*[\"']/api/login[\"']\\s*,\\s*loginLimiter",
+              "fail": "مرّر loginLimiter كـ Middleware قبل المعالج في app.post(\"/api/login\", ...)."
+            },
+            {
+              "label": "التحقق إن email نوعها string لمنع NoSQL Injection",
+              "regex": "typeof\\s+email\\s*(!==|===)\\s*[\"']string[\"']",
+              "fail": "تحقق من نوع email باستخدام typeof email !== \"string\"."
+            }
+          ],
+          "solution": "app.use(express.json({ limit: \"10kb\" }));\n\napp.post(\"/api/login\", loginLimiter, (req, res) => {\n  const { email } = req.body;\n  if (typeof email !== \"string\") return res.status(400).end();\n  res.json({ email });\n});",
+          "why": "تحصين ممتاز! قفلت Payload DoS و Brute-Force و NoSQL Injection في 3 خطوات."
+        }
+      ]
+    },
+    {
+      "id": "lvl-5",
+      "num": 5,
+      "title": "الحماية من CSRF وتدوير المفاتيح",
+      "en": "CSRF Protection (SameSite Cookies) & KMS Key Rotation",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "صد ثغرات CSRF",
+          "heading": "إزاي تحمي الجلسات من Cross-Site Request Forgery؟",
+          "body": [
+            "ثغرة <strong><bdi>CSRF</bdi></strong> بتحصل لما مستخدم يكون مسجل دخول في موقعك (عنده <bdi>Session Cookie</bdi>) ويزور موقع خبيث تاني يبعت طلب <bdi>POST</bdi> خفي لموقعك، فالمتصفح يبعت الكوكي تلقائياً وينفّذ تحويل فلوس أو تغيير باسورد بدون علم المستخدم!",
+            "خط الدفاع الحديث يتكون من طبقتين: أولاً تظبيط الكوكي بـ <code>httpOnly: true</code> (يمنع <bdi>JS</bdi> من قراءته ضد <bdi>XSS</bdi>)، و <code>secure: true</code> (<bdi>HTTPS</bdi> فقط)، و <code>sameSite: \"lax\"</code> أو <code>\"strict\"</code> (يمنع إرسال الكوكي في طلبات <bdi>POST</bdi> من مواقع خارجية). ثانياً استخدام <strong><bdi>CSRF Token</bdi></strong> (زي نمط <bdi>Double-Submit Cookie</bdi>) في كل طلبات التعديل."
+          ],
+          "filename": "csrf-cookie.js",
+          "code": "res.cookie(\"sid\", sessionId, {\n  [[0|httpOnly: true]],  // ممنوع document.cookie يقرأها\n  [[1|secure: true]],    // تتبعت عبر HTTPS فقط\n  [[2|sameSite: \"strict\"]], // ممنوع تتبعت من موقع خارجي\n  maxAge: 3600_000\n});",
+          "spots": [
+            {
+              "title": "حماية HttpOnly",
+              "say": "حتى لو حصل XSS، الكود الخبيث مش هيقدر يسرق كوكي الجلسة من document.cookie."
+            },
+            {
+              "title": "حماية Secure",
+              "say": "يضمن إن الكوكي متتبعتش أبداً على شبكة HTTP غير مشفرة."
+            },
+            {
+              "title": "حماية SameSite",
+              "say": "بيمنع المتصفح من إرسال الكوكي مع الطلبات العابرة للمواقع فبيصد هجمات CSRF."
+            }
+          ],
+          "console": [
+            "Set-Cookie: sid=...; HttpOnly; Secure; SameSite=Strict"
+          ]
+        },
+        {
+          "tab": "تدوير المفاتيح (Envelope Encryption)",
+          "heading": "سؤال إنترفيو سينيور: إزاي تدوّر مفاتيح التشفير بدون فقدان البيانات؟",
+          "body": [
+            "لو بتشفّر بيانات حساسة في قاعدة البيانات بمفتاح واحد ثابت، وخايف يتسرب أو محتاج تعمل <strong><bdi>Key Rotation</bdi></strong> (تدوير للمفاتيح)، إزاي تغيّر المفتاح من غير ما البيانات القديمة تضيع؟",
+            "الحل المعماري هو <strong><bdi>Envelope Encryption</bdi></strong>: بتولّد <bdi>Data Encryption Key (DEK)</bdi> لتشفير البيانات، وتشفّر الـ <bdi>DEK</bdi> نفسه بمفتاح رئيسي (<bdi>Master Key</bdi>) محفوظ في <bdi>KMS</bdi> خارجي (زي <bdi>AWS KMS</bdi> أو <bdi>HashiCorp Vault</bdi>)، وتخزّن <strong>رقم إصدار المفتاح</strong> (<code>keyVersion: \"v1\"</code>) جنب كل سجل. لما تدوّر لـ <code>v2</code>، السجلات القديمة تتقرأ بـ <code>v1</code> وتتشفّر تدريجياً بـ <code>v2</code> في الخلفية بدون توقف!"
+          ],
+          "callout": {
+            "kind": "tip",
+            "title": "لا تخزّن مفاتيح التشفير في الكود ولا Git!",
+            "text": "دايماً اسحب المفاتيح من <bdi>KMS</bdi> أو <bdi>Secrets Manager</bdi> أو متغيرات البيئة الآمنة، واربط كل سجل مشفّر بـ <code>keyVersion</code> عشان تقدر تعمل <bdi>Zero-Downtime Key Rotation</bdi>."
+          },
+          "filename": "envelope-kms.js",
+          "code": "const record = {\n  [[0|keyVersion: \"v2\"]],\n  encryptedDek: \"kms_wrapped_dek_v2...\",\n  iv: \"a9f1...\",\n  ciphertext: \"7c3d...\",\n  authTag: \"e2b4...\"\n};",
+          "spots": [
+            {
+              "title": "رقم إصدار المفتاح (Key Version)",
+              "say": "بيسمح للسيرفر يفك السجلات القديمة بـ v1 ويشفر الجديدة بـ v2 بسلاسة تامة."
+            }
+          ],
+          "console": [
+            "Decrypted with keyVersion=v1 -> re-encrypted with v2"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s5-1",
+          "type": "match",
+          "prompt": "وصّل كل خاصية أمان في الكوكيز والجلسات بالدور اللي بتعمله:",
+          "coach": "فرّق كويس بين الحماية من XSS والحماية من CSRF والحماية على الشبكة.",
+          "hint": "HttpOnly ضد سرقة JS، و Secure للـ HTTPS، و SameSite ضد CSRF.",
+          "pairs": [
+            [
+              "httpOnly: true",
+              "يمنع كود JavaScript (document.cookie) من قراءة الكوكي"
+            ],
+            [
+              "secure: true",
+              "يسمح بإرسال الكوكي عبر اتصال HTTPS مشفر فقط"
+            ],
+            [
+              "sameSite: \"strict\"",
+              "يمنع إرسال الكوكي في الطلبات القادمة من مواقع خارجية (CSRF)"
+            ],
+            [
+              "keyVersion في Envelope Encryption",
+              "يتيح تدوير مفاتيح التشفير بدون فقدان قراءة البيانات القديمة"
+            ]
+          ]
+        },
+        {
+          "id": "s5-2",
+          "type": "buckets",
+          "layout": "columns",
+          "prompt": "صنّف كل وسيلة حماية: هل هي موجهة لصد CSRF أم لصد XSS وأمن التشفير؟",
+          "coach": "اسحب كل عنصر لخانته الصح.",
+          "hint": "SameSite و CSRF Token مخصصين للـ CSRF؛ أما CSP و HttpOnly و Scrypt فدول ضد XSS وكسر التشفير.",
+          "buckets": [
+            {
+              "id": "csrf",
+              "label": "صد ثغرات CSRF"
+            },
+            {
+              "id": "other",
+              "label": "صد XSS / أمن التشفير"
+            }
+          ],
+          "items": [
+            {
+              "t": "خاصية SameSite=Strict على كوكي الجلسة",
+              "b": "csrf",
+              "why": "بتمنع المتصفح من إرفاق الكوكي مع الطلبات العابرة للمواقع."
+            },
+            {
+              "t": "التحقق من CSRF Token في هيدر X-CSRF-Token",
+              "b": "csrf",
+              "why": "الموقع الخبيث لا يستطيع قراءة التوكن ولا إرساله في الهيدر."
+            },
+            {
+              "t": "هيدر Content-Security-Policy (CSP)",
+              "b": "other",
+              "why": "بيمنع تنفيذ سكريبتات XSS المحقونة في المتصفح."
+            },
+            {
+              "t": "تجزئة كلمات المرور بـ Scrypt + Salt فريد",
+              "b": "other",
+              "why": "بيحمي كلمات المرور المخزنة في قاعدة البيانات من الكسر."
+            }
+          ]
+        },
+        {
+          "id": "s5-3",
+          "type": "slot",
+          "prompt": "كمّل إعدادات كوكي الجلسة الآمنة في Express عشان تصد XSS و MITM و CSRF مع بعض:",
+          "coach": "اختر القيم التلاتة الصح من الشرائح.",
+          "hint": "httpOnly و secure لازم true، و sameSite تبقى \"strict\".",
+          "code": "res.cookie(\"sid\", token, {\n  httpOnly: [[0]],\n  secure: [[1]],\n  sameSite: \"[[2]]\"\n});",
+          "tokens": [
+            "true",
+            "true",
+            "strict",
+            "false",
+            "none"
+          ],
+          "answer": [
+            "true",
+            "true",
+            "strict"
+          ],
+          "why": "ممتاز! الثلاثي الذهبي (HttpOnly + Secure + SameSite=Strict) بيقفل أغلب ثغرات سرقة الجلسات والـ CSRF."
+        }
+      ]
+    },
+    {
+      "id": "lvl-6",
+      "num": 6,
+      "title": "اختبار الكابتن النهائي",
+      "en": "Boss Exam: Node.js Security & Hardening",
+      "boss": true,
+      "stages": [
+        {
+          "id": "boss-1",
+          "type": "choice",
+          "prompt": "إيه الدور الأساسي لمتجه التهيئة (IV) في التشفير المتماثل بـ AES-256-GCM؟",
+          "coach": "تخيّل إنك بتشفّر نفس الكلمة مرتين بنفس المفتاح.",
+          "hint": "الـ IV بيخلي الناتج عشوائي ومختلف في كل مرة.",
+          "options": [
+            {
+              "t": "يضمن إن تشفير نفس النص الصريح عدة مرات ينتج دائماً نصوصاً مشفرة مختلفة تماماً لمنع كشف الأنماط",
+              "why": "صح 100%! بدون IV فريد المهاجم يقدر يعرف إن نصين مشفرين أصلهم واحد."
+            },
+            {
+              "t": "يعمل كمفتاح فك التشفير السري الرئيسي",
+              "why": "المفتاح السري شيء والـ IV شيء تاني (الـ IV بيتخزن عادي جنب النص المشفر)."
+            },
+            {
+              "t": "يضغط حجم البيانات المشفرة لتوفير المساحة",
+              "why": "الـ IV مالوش علاقة بالضغط."
+            },
+            {
+              "t": "يحدد تاريخ انتهاء صلاحية البيانات",
+              "why": "ده مش Timestamp انتهاء صلاحية؛ ده قيمة عشوائية فريدة للتشفير."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "boss-2",
+          "type": "choice",
+          "prompt": "ليه لازم نستخدم crypto.timingSafeEqual() عند مقارنة تواقيع الـ HMAC في الـ APIs؟",
+          "coach": "افتكر الفرق بين === و timingSafeEqual.",
+          "hint": "المقارنة في زمن ثابت بتمنع استنتاج الحروف بقياس النانوثانية.",
+          "options": [
+            {
+              "t": "عشان تخلي المقارنة أسرع 100 مرة",
+              "why": "الهدف هو ثبات الزمن للأمان مش السرعة."
+            },
+            {
+              "t": "لمنع هجمات التوقيت (Timing Attacks) عبر ضمان تنفيذ المقارنة في زمن ثابت بغض النظر عن مكان الاختلاف",
+              "why": "برافو! ده بيقفل ثغرة قياس فرق النانوثانية تماماً."
+            },
+            {
+              "t": "للتحقق من صحة البريد الإلكتروني",
+              "why": "ملهاش علاقة بالبريد الإلكتروني."
+            },
+            {
+              "t": "لتجزئة النص تلقائياً قبل المقارنة",
+              "why": "هي بتقارن Buffers جاهزة، مبتعملش Hash بنفسها."
+            }
+          ],
+          "answer": 1
+        },
+        {
+          "id": "boss-3",
+          "type": "choice",
+          "prompt": "ما الذي تتحقق منه شارة المصادقة (Auth Tag) في نمط AES-256-GCM؟",
+          "coach": "نمط GCM اسمه Authenticated Encryption.",
+          "hint": "بتضمن إن النص المشفّر ماتعدّلش ولا اتلعب فيه.",
+          "options": [
+            {
+              "t": "التحقق من عنوان IP الخاص بالمستخدم",
+              "why": "ملهاش علاقة بـ IP المستخدم."
+            },
+            {
+              "t": "ضمان سلامة البيانات (Integrity) وإثبات إن النص المشفّر متمّش التلاعب به أثناء النقل",
+              "why": "ممتاز! لو بايت واحد اتعدل في النص المشفّر، فك التشفير هيفشل فوراً."
+            },
+            {
+              "t": "تشفير الـ Salt الخاص بكلمة المرور",
+              "why": "الـ Salt مبيتشفّرش أصلاً."
+            },
+            {
+              "t": "تحديد صلاحيات تسجيل دخول المستخدم",
+              "why": "دي وظيفة الـ Authorization مش Auth Tag في AES-GCM."
+            }
+          ],
+          "answer": 1
+        },
+        {
+          "id": "boss-4",
+          "type": "choice",
+          "prompt": "ليه تعتبر SHA-256 وحدها غير آمنة لتخزين كلمات مرور المستخدمين؟",
+          "coach": "سؤال التأسيس الأمني الأهم في الباك إند!",
+          "hint": "السرعة العالية مع كروت الشاشة الحديثة.",
+          "options": [
+            {
+              "t": "لأنها سريعة جداً حسابياً مما يسمح لكروت الشاشة بتجربة مليارات الاحتمالات في الثانية عبر Brute-Force",
+              "why": "إجابة سينيور 100%! كلمات المرور تحتاج Scrypt أو Argon2id البطيئة والمكلفة للذاكرة."
+            },
+            {
+              "t": "لأنها بتسمح بفك التشفير واسترجاع كلمة المرور",
+              "why": "SHA-256 لا تُفك؛ مشكلتها هي السرعة الفائقة قدام هجمات التخمين."
+            },
+            {
+              "t": "لأنها غير مدعومة في Node.js 24",
+              "why": "مدعومة عادي، بس استخدامها غلط مع كلمات المرور."
+            },
+            {
+              "t": "لأنها بتقصر كلمة المرور لـ 8 حروف",
+              "why": "غير صحيح؛ مفيش حد 8 حروف."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "boss-5",
+          "type": "slot",
+          "prompt": "التحدي الختامي: كمّل خط تحصين Express في الإنتاج (Helmet + حد حجم الـ Body + Rate Limiter):",
+          "coach": "اجمع طبقات الحماية التلاتة الصح في السطور دي.",
+          "hint": "helmet() للرؤوس، limit: \"10kb\" للـ JSON، و loginLimiter لمسار الدخول.",
+          "code": "app.use([[0]]());\napp.use(express.json({ limit: \"[[1]]\" }));\napp.post(\"/api/login\", [[2]], handleLogin);",
+          "tokens": [
+            "helmet",
+            "10kb",
+            "loginLimiter",
+            "cors",
+            "500mb"
+          ],
+          "answer": [
+            "helmet",
+            "10kb",
+            "loginLimiter"
+          ],
+          "why": "أداء عالمي يا بطل! كده طبقت التشفير السليم وتحصين الإنتاج الكامل في Node.js 24."
+        }
+      ]
+    }
+  ],
+  "recall": [
+    {
+      "q": "ليه ممنوع نستخدم SHA-256 أو MD5 لكلمات المرور وإيه البديل الصح؟",
+      "a": "لأنها سريعة جداً وبتتكسر بالمليارات في الثانية على الـ GPU. البديل هو خوارزميات بطيئة ومكلفة للذاكرة زي Argon2id أو Scrypt مع Salt فريد."
+    },
+    {
+      "q": "إيه دور كل من الـ IV والـ Auth Tag في تشفير AES-256-GCM؟",
+      "a": "الـ IV الفريد بيخلي نفس النص يطلع تشفير مختلف كل مرة، والـ Auth Tag بتكشف أي تلاعب في النص المشفر وتفشل فك التشفير فوراً."
+    },
+    {
+      "q": "ليه بنستخدم crypto.timingSafeEqual() بدل === في مقارنة تواقيع HMAC؟",
+      "a": "لأن === بتخرج عند أول حرف غلط مما يفتح ثغرة Timing Attack، أما timingSafeEqual فبتقارن في زمن ثابت دايماً."
+    },
+    {
+      "q": "إيه أهم الرؤوس الأمنية اللي بتوفرها مكتبة Helmet في Express؟",
+      "a": "Content-Security-Policy (ضد XSS)، و HSTS (إجبار HTTPS)، و X-Frame-Options (ضد Clickjacking)، و nosniff، مع إخفاء X-Powered-By."
+    },
+    {
+      "q": "إزاي تحمي مسار تسجيل الدخول من NoSQL Injection و Brute-Force و Payload DoS؟",
+      "a": "بالتحقق الصارم من الأنواع عبر Zod Schema، وتطبيق Rate Limiter (كود 429)، وتحديد حجم الجسم بـ express.json({ limit: \"10kb\" })."
+    },
+    {
+      "q": "إيه الثلاثي الذهبي لخصائص كوكي الجلسة للوقاية من XSS و MITM و CSRF؟",
+      "a": "httpOnly: true (ضد سرقة JS)، و secure: true (HTTPS فقط)، و sameSite: \"strict\" أو \"lax\" (ضد إرسال الكوكي من مواقع خارجية)."
+    },
+    {
+      "q": "إزاي تعمل Key Rotation لمفاتيح التشفير بدون فقدان البيانات القديمة؟",
+      "a": "بمعمارية Envelope Encryption: تخزين keyVersion مع كل سجل مشفر وربط الـ DEK بـ Master Key في KMS، فتقرأ القديم بـ v1 وتعيد تشفيره تدريجياً بـ v2."
+    }
+  ]
+}

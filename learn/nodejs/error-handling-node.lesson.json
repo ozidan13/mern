@@ -1,0 +1,873 @@
+{
+  "id": "nodejs-error-handling-node",
+  "title": "هندسة الأخطاء وحماية السيرفر — Error Handling in Node.js",
+  "subtitle": "Operational vs Programmer Errors، كلاس AppError، وحماية الـ Process في Node.js 24",
+  "accent": "#15808D",
+  "theme": "js",
+  "lang": "js",
+  "summary": [
+    "فرّق دايماً بين Operational Errors المتوقعة (تتعالج وترجع Response نضيف) و Programmer Errors (باجز في الكود تستدعي ريستارت فوري).",
+    "ابني كلاس AppError موحّد فيه statusCode و isOperational واستخدم Error.cause عشان تحافظ على أصل الخطأ والـ Stack Trace.",
+    "جوا أي try/catch في دالة async، اكتب return await عشان تمسك الـ Rejection قبل ما يطير بره البلوك.",
+    "في Node.js 24 أي unhandledRejection بيوقع البروسيس أوتوماتيك؛ اوعى تبلع uncaughtException وتكمّل شغل بـ State بايظة.",
+    "نفّذ Graceful Shutdown نضيف: اوقف استقبال Requests جديدة بـ server.close()، اقفل الـ DB، واعمل Timeout بـ .unref() عشان تخرج بـ exit(1)."
+  ],
+  "levels": [
+    {
+      "id": "lvl-1",
+      "num": 1,
+      "title": "أنواع الأخطاء: متوقعة ولا باجز؟",
+      "en": "Operational vs Programmer Errors",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "Operational vs Programmer",
+          "heading": "أول قرار معماري: الخطأ ده متوقع ولا غلطة كود؟",
+          "body": [
+            "في <bdi>Node.js</bdi> مش كل الأخطاء زي بعض. لو اتعاملت مع كل <bdi>Error</bdi> بنفس الطريقة، يا إما هتوقع السيرفر على أتفه سبب، يا إما هتسيبه شغال وهو بيخرّف ويبوظ داتا العملاء!",
+            "المهندسين الكبار بيقسموا الأخطاء لنوعين أساسيين: <strong><bdi>Operational Errors</bdi></strong> (أخطاء تشغيلية متوقعة زي شبكة وقعت أو يوزر بعت <bdi>JSON</bdi> غلط) و <strong><bdi>Programmer Errors</bdi></strong> (باجز في الكود نفسه زي <bdi>TypeError</bdi> أو قراءة خاصية من <bdi>undefined</bdi>)."
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "فكّر فيها زي مطعم شغّال 🍽️",
+            "text": "لو زبون طلب أكلة خلصت من المطبخ، ده <bdi>Operational Error</bdi>: الجرسون بيعتذرله بأدب والمطعم بيكمّل شغل عادي. إنما لو أنبوبة الغاز بتسرّب في المطبخ، ده <bdi>Programmer Error</bdi>: لازم تخلي المكان وتقفل المحبس فوراً قبل ما تحصل كارثة!"
+          },
+          "table": {
+            "headers": ["المقارنة", "Operational Error", "Programmer Error"],
+            "rows": [
+              ["السبب", "البيئة الخارجية أو إدخال اليوزر", "باج أو نسيان في كود المبرمج"],
+              ["أمثلة شائعة", "<bdi>ECONNREFUSED</bdi>، Timeout، 404", "<bdi>TypeError</bdi>، <bdi>ReferenceError</bdi>"],
+              ["التصرف الصح", "عالج الخطأ ورجّع رسالة واضحة", "سجّل الخطأ واقفل الـ <bdi>Process</bdi> للريستارت"]
+            ]
+          },
+          "filename": "classify-errors.js",
+          "code": "// Operational: متوقع وقت التشغيل\nasync function loadProfile(id) {\n  [[0|if (!id)]] {\n    const err = new Error('User ID required');\n    [[1|err.isOperational = true]];\n    throw err;\n  }\n  return { id, name: 'Omar' };\n}\n\n// Programmer: باج في الكود\nfunction formatName(user) {\n  return [[2|user.name.toUpperCase()]];\n}",
+          "spots": [
+            {
+              "title": "فحص الإدخال (Validation)",
+              "say": "إدخال اليوزر دايماً غير مضمون؛ لما يبعت id فاضي ده خطأ تشغيلي متوقع ومش باج في السيرفر."
+            },
+            {
+              "title": "علامة isOperational",
+              "say": "بنعلّم الخطأ المتوقع بـ isOperational = true عشان الـ Error Handler يعرف إنه آمن يكمل شغل السيرفر."
+            },
+            {
+              "title": "باج قراءة من undefined",
+              "say": "لو user وصلت null أو undefined، السطر ده هيضرب TypeError — وده Programmer Error محتاج تصليح في الكود."
+            }
+          ],
+          "console": [
+            "[Operational] 400 -> User ID required (Server stays UP)",
+            "[Programmer]  TypeError: Cannot read properties of null"
+          ]
+        },
+        {
+          "tab": "ليه التفرقة دي مصيرية؟",
+          "heading": "خطورة إنك تبلع Programmer Error وتكمّل!",
+          "body": [
+            "في <bdi>Node.js</bdi>، السيرفر كله شغال على <bdi>Single Process</bdi> بـ <bdi>Shared Memory</bdi>. يعني كل الـ <bdi>Requests</bdi> بتشارك نفس الـ <bdi>Cache</bdi> ونفس الـ <bdi>Connection Pools</bdi>.",
+            "لما يحصل <bdi>Programmer Error</bdi> غير متوقع، إنت مش ضامن هل الداتا اللي في الـ <bdi>Memory</bdi> لسه سليمة ولا اتلوثت نص تعديل (<bdi>Corrupted State</bdi>). عشان كده القاعدة الذهبية: <strong><bdi>Let it crash</bdi></strong> وسيب <bdi>Docker</bdi> أو <bdi>PM2</bdi> يقوم نسخة نضيفة."
+          ],
+          "cards": [
+            {
+              "title": "متى تكمل شغل؟",
+              "code": "isOperational === true",
+              "desc": "الخطأ معروف ومحصور في <bdi>Request</bdi> واحد (زي 400 أو 404 أو Timeout من API خارجي)."
+            },
+            {
+              "title": "متى تعمل Restart؟",
+              "code": "isOperational !== true",
+              "desc": "باج غير متوقع في الكود ممكن يسيب <bdi>Memory Leak</bdi> أو <bdi>State</bdi> مكسورة."
+            }
+          ],
+          "warning": "أكبر غلطة في الـ Production هي إنك تحط <code>try/catch</code> فاضي يبلع كل الأخطاء! ده بيخبي الباجز ويخلي السيرفر شغال زي الزومبي بيطلّع نتائج غلط.",
+          "filename": "decision.js",
+          "code": "function handleError(err) {\n  console.error('Log:', err.message);\n\n  [[0|if (err.isOperational)]] {\n    return 'Handled safely — keep serving';\n  }\n\n  // Programmer Error: أوقف البروسيس\n  [[1|process.exitCode = 1]];\n  return 'Fatal bug — trigger restart';\n}\n\nconsole.log(handleError({ message: 'Not found', isOperational: true }));\nconsole.log(handleError(new TypeError('null ref')));",
+          "spots": [
+            {
+              "title": "البوابة الفاصلة",
+              "say": "الشرط ده هو اللي بيقرر مصير السيرفر: لو الخطأ Operational بنكمّل عادي، غير كده نبدأ إغلاق آمن."
+            },
+            {
+              "title": "تحديد exitCode بدل القتل الفجائي",
+              "say": "تعيين process.exitCode = 1 بيبلغ الـ OS و PM2 إن البروسيس خرج بسبب خطأ عشان يعملوله Restart."
+            }
+          ],
+          "console": [
+            "Log: Not found",
+            "Handled safely — keep serving",
+            "Log: null ref",
+            "Fatal bug — trigger restart"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s1-explore",
+          "type": "explore",
+          "prompt": "افحص الكود ده واضغط على العلامات عشان تكتشف الفرق بين الخطأ التشغيلي وباج الكود.",
+          "coach": "ركّز على إيه اللي جاي من بره السيرفر وإيه اللي غلطة في كتابة الدالة نفسها.",
+          "hint": "اضغط على كل جزء تحته خط في الكود عشان تقرأ تحليله.",
+          "code": "async function getOrder(id) {\n  [[0|if (typeof id !== 'string')]] {\n    const e = new Error('Invalid order ID');\n    [[1|e.isOperational = true]];\n    throw e;\n  }\n  const order = await db.find(id);\n  return [[2|order.total.toFixed(2)]];\n}",
+          "spots": [
+            {
+              "title": "التحقق من المدخلات",
+              "say": "فحص نوع الـ id بيحمينا من بيانات غلط جاية من اليوزر — ده Operational Error."
+            },
+            {
+              "title": "وسم الخطأ كـ Operational",
+              "say": "بنضيف isOperational = true عشان الـ Error Handler المركزي يرجّع 400 من غير ما يوقع السيرفر."
+            },
+            {
+              "title": "فخ الـ Null Pointer",
+              "say": "لو db.find رجّع null، السطر ده هيضرب TypeError — وده Programmer Error لأننا نسينا نفحص لو order مش موجود!"
+            }
+          ]
+        },
+        {
+          "id": "s1-buckets",
+          "type": "buckets",
+          "layout": "columns",
+          "prompt": "صنّف كل خطأ من دول: هل هو Operational Error متوقع ولا Programmer Error (باج في الكود)؟",
+          "coach": "اسأل نفسك: هل الخطأ ده سببه البيئة/اليوزر ولا المبرمج نسي حاجة في الكود؟",
+          "hint": "الشبكة والداتا بيز ومدخلات اليوزر Operational، أما TypeError و ReferenceError فهي Programmer.",
+          "buckets": [
+            { "id": "op", "label": "Operational Error (متوقع)" },
+            { "id": "prog", "label": "Programmer Error (باج)" }
+          ],
+          "items": [
+            {
+              "t": "ECONNREFUSED: داتا بيز PostgreSQL واقعة مؤقتاً",
+              "b": "op",
+              "why": "انقطاع الاتصال بـ DB خارجية مشكلة بنية تحتية متوقعة (Operational)، بنعملها Retry أو نرجّع 503."
+            },
+            {
+              "t": "TypeError: Cannot read properties of undefined",
+              "b": "prog",
+              "why": "قراءة خاصية من undefined معناها المبرمج نسي يفحص القيمة — ده Programmer Error."
+            },
+            {
+              "t": "اليوزر بعت إيميل بصيغة غلط في طلب التسجيل",
+              "b": "op",
+              "why": "إدخال اليوزر الغلط أمر يومي متوقع (Operational)، بنرد بـ 400 Bad Request."
+            },
+            {
+              "t": "ReferenceError: totalPrice is not defined",
+              "b": "prog",
+              "why": "استخدام متغير مش متعرّف ده باج واضح في الكود (Programmer Error)."
+            },
+            {
+              "t": "Request Timeout بعد 5 ثواني من بوابة الدفع",
+              "b": "op",
+              "why": "تأخر API خارجي ظرف تشغيلي متوقع (Operational) ومش معناه إن السيرفر بتاعك باظ."
+            },
+            {
+              "t": "RangeError: Maximum call stack size exceeded",
+              "b": "prog",
+              "why": "Recursion لا نهائية في الدالة ده باج منطقي في الكود (Programmer Error)."
+            }
+          ]
+        },
+        {
+          "id": "s1-choice",
+          "type": "choice",
+          "prompt": "حصل TypeError مفاجئ جوا كود بيعدل الـ In-Memory Cache المشترك بين كل اليوزرز. إيه أخطر تصرف ممكن تعمله؟",
+          "coach": "افتكر إن Node.js شغال بـ Single Process وكل الطلبات شايفة نفس الذاكرة.",
+          "hint": "هل ينفع تكمل شغل عادي وإنت مش عارف الـ Cache اتلخبطت ولا لأ؟",
+          "options": [
+            {
+              "t": "تبلع الخطأ وتكمّل تشغيل السيرفر عادي عشان الـ Uptime ميقلّش",
+              "why": "بالظبط! ده أخطر تصرف لأن الـ Shared State ممكن تكون باظت فتبدأ تسرّب داتا يوزر ليوزر تاني!"
+            },
+            {
+              "t": "تسجّل الـ Stack Trace في الـ Logger وتقفل البروسيس يعمل Restart",
+              "why": "لأ، ده التصرف الصح والموصى به للـ Programmer Errors عشان نبدأ بـ State نضيفة."
+            },
+            {
+              "t": "توقف استقبال الطلبات الجديدة الأول وبعدها تخرج بـ exitCode 1",
+              "why": "لأ، ده الـ Graceful Shutdown المثالي ومش تصرف خطير خالص."
+            }
+          ],
+          "answer": 0
+        }
+      ]
+    },
+    {
+      "id": "lvl-2",
+      "num": 2,
+      "title": "كلاس AppError و Error.cause",
+      "en": "Custom AppError Hierarchy & Error.cause",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "تصميم AppError",
+          "heading": "ابني هرمية أخطاء نضيفة بدل ما ترمي نصوص عشوائية",
+          "body": [
+            "في مشاريع <bdi>Node.js</bdi> الحقيقية، مبنرميش <code>throw 'Error!'</code> ولا حتى <code>new Error()</code> حاف. بنعمل كلاس أساسي اسمه <strong><bdi>AppError</bdi></strong> بيورث من <bdi>Error</bdi>.",
+            "الكلاس ده بيحمل 3 معلومات ذهبية: <bdi>statusCode</bdi> (زي 404 أو 400)، و <bdi>code</bdi> ثابت للـ Frontend (زي <code>USER_NOT_FOUND</code>)، و <bdi>isOperational = true</bdi> عشان نفرّقه عن الباجز."
+          ],
+          "callout": {
+            "kind": "tip",
+            "title": "ليه بننادي Error.captureStackTrace؟",
+            "text": "في محرك <bdi>V8</bdi> بتاع <bdi>Node.js</bdi>، استدعاء <code>Error.captureStackTrace(this, this.constructor)</code> بينضّف الـ <bdi>Stack Trace</bdi> ويشيل منه سطر الـ <bdi>Constructor</bdi> بتاع <bdi>AppError</bdi> عشان يوديك فوراً على السطر اللي رمى الخطأ!"
+          },
+          "filename": "app-error.js",
+          "code": "export class AppError extends Error {\n  constructor(message, statusCode = 500, code = 'INTERNAL') {\n    [[0|super(message)]];\n    this.name = this.constructor.name;\n    this.statusCode = statusCode;\n    this.code = code;\n    [[1|this.isOperational = true]];\n    [[2|Error.captureStackTrace(this, this.constructor)]];\n  }\n}\n\nexport class NotFoundError extends AppError {\n  constructor(resource = 'Resource') {\n    super(`${resource} not found`, 404, 'NOT_FOUND');\n  }\n}",
+          "spots": [
+            {
+              "title": "super(message)",
+              "say": "إجباري تنادي super(message) قبل أي استخدام لـ this، وهي اللي بتضبط خاصية message في كلاس Error الأصلي."
+            },
+            {
+              "title": "علم التشغيل isOperational",
+              "say": "أي خطأ ناتج من AppError أو ولاده (زي NotFoundError) بيكون Operational بشكل تلقائي."
+            },
+            {
+              "title": "تنظيف الـ Stack Trace",
+              "say": "بتخفي تفاصيل بناء الكلاس من الـ Stack Trace وتخليك تشوف مكان الخطأ الفعلي في الكود."
+            }
+          ],
+          "console": [
+            "NotFoundError: Order not found",
+            "  statusCode: 404, code: 'NOT_FOUND', isOperational: true"
+          ]
+        },
+        {
+          "tab": "سلسلة Error.cause",
+          "heading": "اوعى تضيّع أصل المشكلة — استخدم Error.cause",
+          "body": [
+            "تخيّل دالة الداتا بيز رمت خطأ <bdi>ECONNRESET</bdi>، وإنت مسكته ورميت بداله <bdi>AppError('Database failed')</bdi> جديد. لو محفظتش الخطأ الأصلي، هتقعد ساعات تدور في الـ Logs إيه اللي وقّع الداتا بيز أصلاً!",
+            "من أول <bdi>Node.js 16.9</bdi> وطالع (ومدعومة بالكامل في <bdi>Node.js 24</bdi>)، كلاس <bdi>Error</bdi> القياسي بياخد أوبشن تاني <code>{ cause }</code> عشان يربط الخطأ الجديد بالخطأ الأصلي من غير ما تضيع الـ <bdi>Stack Trace</bdi>."
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "زي سلسلة التحقيقات 🕵️",
+            "text": "الـ <bdi>AppError</bdi> هو التقرير المختصر اللي بتسلمه للـ Frontend، أما <code>err.cause</code> فهو ملف الأدلة الكامل اللي بيفيد المهندسين في الـ Logs!"
+          },
+          "tip": "في <bdi>Node.js 24</bdi>، لما تطبع خطأ فيه <code>cause</code> بـ <code>console.error(err)</code>، نود بتطبع الـ <bdi>Stack Trace</bdi> بتاع الخطأين ورا بعض بشكل منظم أوتوماتيك.",
+          "filename": "error-cause.js",
+          "code": "export class AppError extends Error {\n  constructor(message, opts = {}) {\n    [[0|super(message, { cause: opts.cause })]];\n    this.statusCode = opts.statusCode ?? 500;\n    this.isOperational = true;\n  }\n}\n\nasync function fetchUser(id) {\n  try {\n    throw new Error('ECONNRESET on socket 5432');\n  } catch (dbErr) {\n    throw new AppError('Service busy', {\n      statusCode: 503,\n      [[1|cause: dbErr]]\n    });\n  }\n}",
+          "spots": [
+            {
+              "title": "تمرير cause لـ super",
+              "say": "كلاس Error القياسي بياخد { cause } كبارامتر تاني ويحفظه في خاصية err.cause بشكل معياري."
+            },
+            {
+              "title": "تغليف الخطأ الأصلي",
+              "say": "بنبعت dbErr كـ cause عشان اليوزر يشوف 'Service busy' نضيفة، وإحنا في الـ Logs نشوف ECONNRESET."
+            }
+          ],
+          "console": [
+            "AppError: Service busy",
+            "  [cause]: Error: ECONNRESET on socket 5432"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s2-slot",
+          "type": "slot",
+          "prompt": "كمّل كلاس AppError عشان يدعم Error.cause ويعلّم الخطأ إنه Operational.",
+          "coach": "اسحب كل قطعة لمكانها الصح عشان الـ Constructor يشتغل من غير أخطاء.",
+          "hint": "نادي super الأول ومعاها { cause }، وبعدين اضبط isOperational.",
+          "code": "class AppError extends [[0]] {\n  constructor(msg, statusCode, cause) {\n    [[1]](msg, { [[2]] });\n    this.statusCode = statusCode;\n    this.[[3]] = true;\n  }\n}",
+          "tokens": [
+            "Error",
+            "super",
+            "cause",
+            "isOperational",
+            "Object",
+            "this"
+          ],
+          "answer": [
+            "Error",
+            "super",
+            "cause",
+            "isOperational"
+          ],
+          "why": "كلاس AppError بيورث من Error، وبينادي super(msg, { cause }) عشان يحفظ الرسالة والسبب الأصلي، وبعدين بيضبط this.isOperational = true."
+        },
+        {
+          "id": "s2-bughunt",
+          "type": "bughunt",
+          "prompt": "في الكود ده غلطتين هيخلوا كلاس ValidationError يضرب أو يضيّع أصل الخطأ. اصطادهم!",
+          "coach": "راجع ترتيب استدعاء super وتمرير الـ cause.",
+          "hint": "هل ينفع تستخدم this قبل super؟ وهل الخطأ الأصلي اتحفظ؟",
+          "code": "class ValidationError extends AppError {\n  constructor(msg, cause) {\n    [[0|this.field = 'email';]]\n    [[ok|super(msg, 400);]]\n    [[1|this.cause = undefined;]]\n  }\n}",
+          "bugs": [
+            {
+              "why": "في JavaScript ممنوع تستخدم this قبل استدعاء super() جوا Constructor بيورث من كلاس تاني — هيضرب ReferenceError!"
+            },
+            {
+              "why": "تصفير this.cause بـ undefined بيضيّع الخطأ الأصلي اللي اتبعت في البارامتر cause — الصح تمرره لـ super(msg, 400, cause)."
+            }
+          ]
+        },
+        {
+          "id": "s2-patch",
+          "type": "patch",
+          "lang": "js",
+          "prompt": "عدّل كلاس PaymentError عشان يمرر { cause } لـ super() ويضبط this.isOperational = true.",
+          "coach": "استخدم الـ Chips السريعة أو اكتب التعديل بإيدك، وتابع قائمة الـ Checks لحد ما تنوّر أخضر.",
+          "hint": "خلّي super تستقبل (msg, { cause }) واضف سطر this.isOperational = true.",
+          "start": "export class PaymentError extends Error {\n  constructor(msg, cause) {\n    super(msg);\n    this.statusCode = 402;\n  }\n}",
+          "chips": [
+            "super(msg, { cause });",
+            "this.isOperational = true;"
+          ],
+          "checks": [
+            {
+              "label": "تمرير { cause } داخل super()",
+              "regex": "super\\s*\\(\\s*msg\\s*,\\s*\\{\\s*cause\\s*\\}\\s*\\)",
+              "fail": "لسه ممررتش { cause } كبارامتر تاني في super(msg, { cause })."
+            },
+            {
+              "label": "تعيين this.isOperational = true",
+              "regex": "this\\.isOperational\\s*=\\s*true",
+              "fail": "لازم تضيف this.isOperational = true عشان نفرّقه عن الباجز."
+            }
+          ],
+          "solution": "export class PaymentError extends Error {\n  constructor(msg, cause) {\n    super(msg, { cause });\n    this.statusCode = 402;\n    this.isOperational = true;\n  }\n}",
+          "why": "كده PaymentError بيحفظ أصل الخطأ القياسي عبر Error.cause وبيعرّف الـ Error Handler إنه خطأ تشغيلي."
+        }
+      ]
+    },
+    {
+      "id": "lvl-3",
+      "num": 3,
+      "title": "فخاخ الـ Async وتمرير الأخطاء",
+      "en": "Async Error Propagation & Traps",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "فخ return بدون await",
+          "heading": "ليه return await جوا try/catch مش رفاهية؟",
+          "body": [
+            "واحدة من أشهر غلطات الـ <bdi>Mid-level Developers</bdi> في <bdi>Node.js</bdi>: تكتب <code>return fetchUser(id)</code> جوا بلوك <code>try/catch</code> وتفتكر إن الـ <code>catch</code> هيمسك الخطأ لو الـ <bdi>Promise</bdi> اترفض!",
+            "الحقيقة إن الدالة بترجّع الـ <bdi>Promise</bdi> فوراً وتخرج من بلوك <code>try</code> قبل ما الـ <bdi>Promise</bdi> يخلص أصلاً؛ فالـ <code>catch</code> عمره ما هيشتغل! الحل دايماً جوا <code>try</code>: اكتب <strong><code>return await</code></strong>."
+          ],
+          "callout": {
+            "kind": "warn",
+            "title": "خلي بالك من ESLint القديم!",
+            "text": "بعض الناس بتفتكر إن <code>return await</code> غلط دايماً. هو بس غير ضروري بره <code>try/catch</code>، لكن جوا <code>try/catch</code> هو <strong>إجباري</strong> لو عايز تمسك الخطأ محلياً!"
+          },
+          "filename": "return-await.js",
+          "code": "async function getInvoice(id) {\n  try {\n    // غلط: الـ catch مش هيمسك الـ Rejection\n    // return db.findInvoice(id);\n\n    // صح: بنستنى النتيجة جوا الـ try\n    [[0|return await db.findInvoice(id)]];\n  } catch (err) {\n    [[1|throw new AppError('Invoice lookup failed', { cause: err })]];\n  }\n}",
+          "spots": [
+            {
+              "title": "return await داخل try",
+              "say": "وجود await بيجبر الدالة تستنى الـ Promise جوا بلوك try، فلو حصل Rejection الـ catch هيمسكه فوراً."
+            },
+            {
+              "title": "تغليف الخطأ قبل إعادة رميه",
+              "say": "بعد ما مسكنا خطأ الداتا بيز، غلفناه بـ AppError ومعاه cause عشان نمرره للطبقة الأعلى بنضافة."
+            }
+          ],
+          "console": [
+            "Caught inside getInvoice -> AppError: Invoice lookup failed"
+          ]
+        },
+        {
+          "tab": "EventEmitter & Callbacks",
+          "heading": "أخطاء الـ EventEmitter والـ Error-First Callbacks",
+          "body": [
+            "في <bdi>Node.js</bdi> مش كل حاجة <bdi>Promise</bdi>. الـ <bdi>Streams</bdi> والـ <bdi>HTTP Servers</bdi> مبنية على <strong><bdi>EventEmitter</bdi></strong>. لو حصل <code>emit('error', err)</code> ومفيش ولا مستمع (<code>.on('error', ...)</code>)، نود بتعتبره <bdi>Uncaught Exception</bdi> وتوقع السيرفر فوراً!",
+            "كمان في الـ <bdi>Callbacks</bdi> القديمة، القاعدة هي <strong><bdi>Error-First Callback</bdi></strong>: أول بارامتر دايماً <code>err</code>، ولازم تفحصه وتعمل <code>return</code> عشان متكمّلش تنفيذ الكود."
+          ],
+          "cards": [
+            {
+              "title": "EventEmitter Rule",
+              "code": "stream.on('error', handler)",
+              "desc": "أي <bdi>Stream</bdi> أو <bdi>Emitter</bdi> لازم يكون ليه listener لحدث <code>error</code> أو تستخدم <code>stream/promises</code>."
+            },
+            {
+              "title": "Error-First Callback",
+              "code": "if (err) return cb(err);",
+              "desc": "لو نسيت كلمة <code>return</code>، الدالة هتكمل وتنادي الـ callback مرتين وتضرب السيرفر."
+            }
+          ],
+          "filename": "emitter-error.js",
+          "code": "import { createReadStream } from 'node:fs';\n\nconst stream = createReadStream('missing.txt');\n\n// بدون السطر ده البروسيس هيقع فوراً!\n[[0|stream.on('error', (err) => {]]\n  console.error('Stream failed:', err.code);\n});\n\n// في Node 24: استخدم pipeline من stream/promises\n// عشان تمسك أخطاء كل الـ streams بـ try/catch واحد",
+          "spots": [
+            {
+              "title": "مستمع حدث error",
+              "say": "تسجيل listener على حدث 'error' بيحمي البروسيس من إنه ينهار لما ملف ميكونش موجود (ENOENT)."
+            }
+          ],
+          "console": [
+            "Stream failed: ENOENT"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s3-bughunt",
+          "type": "bughunt",
+          "prompt": "اصطاد الغلطتين في كود الـ Async ده اللي هيخلوا الأخطاء تهرب وتوقع البروسيس!",
+          "coach": "دور على الـ Promise اللي هرب من try/catch وعلى الـ Stream اللي ملوش حماية.",
+          "hint": "بص على سطر الـ return جوا try، وبص على createReadStream هل ليه listener لـ error؟",
+          "code": "async function readConfig(path) {\n  try {\n    [[0|return fs.promises.readFile(path, 'utf8');]]\n  } catch (err) {\n    [[ok|throw new AppError('Read failed', { cause: err });]]\n  }\n}\n\nconst s = [[1|createReadStream('data.csv')]];\n[[ok|s.on('data', (chunk) => processChunk(chunk));]]",
+          "bugs": [
+            {
+              "why": "نقص await هنا بيخلي الـ Promise يرجع قبل ما يترفض، فبلوك catch عمره ما هيمسك الخطأ! الصح: return await fs.promises.readFile(...)."
+            },
+            {
+              "why": "الـ ReadStream ده ملوش .on('error', ...) — لو الملف مش موجود هيطلق حدث error غير معالج ويوقع الـ Process فوراً!"
+            }
+          ]
+        },
+        {
+          "id": "s3-match",
+          "type": "match",
+          "prompt": "وصل كل نمط كود Async بالنتيجة اللي هتحصل وقت التشغيل في Node.js 24.",
+          "coach": "فكّر في كل حالة: هل الخطأ اتمسك ولا هرب للـ Process؟",
+          "hint": "الـ throw جوا setTimeout مبيتمسكش بـ try/catch خارجي لأن الـ Call Stack بتكون فضيت.",
+          "pairs": [
+            [
+              "return await fn() داخل try/catch",
+              "الـ catch يمسك الـ Rejection بنجاح"
+            ],
+            [
+              "throw new Error() داخل setTimeout",
+              "يهرب من try/catch الخارجي ويبقى uncaughtException"
+            ],
+            [
+              "emitter.emit('error', err) بدون listener",
+              "يوقع البروسيس فوراً كـ Uncaught Exception"
+            ],
+            [
+              "if (err) cb(err); بدون return",
+              "الكود يكمل وينادي الـ callback مرتين"
+            ]
+          ]
+        },
+        {
+          "id": "s3-choice",
+          "type": "choice",
+          "prompt": "إيه اللي هيحصل لما الدالة دي تتنادي و db.get(id) يرجّع Rejected Promise؟",
+          "coach": "اقرأ سطر الـ return كويس جداً قبل ما تختار.",
+          "hint": "في غياب await، الدالة بتخرج من try قبل ما الـ Promise يخلص.",
+          "code": "async function load(id) {\n  try {\n    return db.get(id);\n  } catch (e) {\n    return { fallback: true };\n  }\n}",
+          "options": [
+            {
+              "t": "الدالة هترجّع { fallback: true } بهدوء",
+              "why": "لأ! لأن مفيش await قبل db.get(id)، بلوك try خلص ورجّع الـ Promise قبل ما يترفض أصلاً."
+            },
+            {
+              "t": "بلوك catch مش هيشتغل والـ Rejection هيهرب للي نادى load()",
+              "why": "مظبوط! من غير return await، الـ catch مش بيشوف الـ Rejection والخطأ بيطلع مباشرة للـ Caller."
+            },
+            {
+              "t": "Node.js هيرمي SyntaxError وقت التشغيل",
+              "why": "الكود سليم كـ Syntax في JavaScript، المشكلة منطقية في توقيت خروجنا من بلوك try."
+            }
+          ],
+          "answer": 1
+        }
+      ]
+    },
+    {
+      "id": "lvl-4",
+      "num": 4,
+      "title": "حماية البروسيس: Uncaught vs Unhandled",
+      "en": "uncaughtException vs unhandledRejection",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "Uncaught vs Unhandled",
+          "heading": "إيه اللي بيحصل لما خطأ يهرب من الكود كله؟",
+          "body": [
+            "لو خطأ Synchronous هرب من غير <code>try/catch</code> لحد أعلى الـ <bdi>Call Stack</bdi>، نود بتطلق حدث <strong><bdi>uncaughtException</bdi></strong> على الـ <code>process</code>. أما لو <bdi>Promise</bdi> اترفض ومحدش عمله <code>.catch()</code> أو <code>await</code> جوا <code>try/catch</code>، فده <strong><bdi>unhandledRejection</bdi></strong>.",
+            "زمان قبل <bdi>Node.js 15</bdi>، الـ <bdi>unhandledRejection</bdi> كان بيطبع تحذير بس ويسيب السيرفر شغال. لكن في <strong><bdi>Node.js 24</bdi></strong>، الافتراضي (<code>--unhandled-rejections=throw</code>) إنه بيتحول لـ <bdi>Uncaught Exception</bdi> ويقفل البروسيس فوراً بـ <code>exitCode = 1</code>!"
+          ],
+          "table": {
+            "headers": ["الحدث", "مصدره", "سلوكه الافتراضي في Node.js 24"],
+            "rows": [
+              ["<code>uncaughtException</code>", "خطأ Sync أو EventEmitter error بدون listener", "يطبع الـ Stack ويخرج فوراً بـ <code>exit(1)</code>"],
+              ["<code>unhandledRejection</code>", "Promise مرفوض بدون <code>catch</code> أو <code>try/catch</code>", "يتحول لـ Uncaught Exception ويخرج بـ <code>exit(1)</code>"],
+              ["<code>uncaughtExceptionMonitor</code>", "مراقبة فقط قبل الخروج", "يسمحلك تسجّل اللوج من غير ما تمنع الخروج الآمن"]
+            ]
+          },
+          "filename": "process-events.js",
+          "code": "// الـ Monitor بيسجّل الخطأ من غير ما يعطّل خروج Node الطبيعي\n[[0|process.on('uncaughtExceptionMonitor', (err, origin) => {]]\n  console.error('Fatal crash:', origin, err.message);\n});\n\n// مثال على Unhandled Rejection\nasync function riskyJob() {\n  throw new Error('Lost payment webhook');\n}\n\n[[1|riskyJob()]]; // مفيش await ولا .catch() -> هيوقع البروسيس!",
+          "spots": [
+            {
+              "title": "uncaughtExceptionMonitor",
+              "say": "أفضل طريقة لمراقبة الـ Crashes لو مش محتاج Async cleanup: بتسجّل الخطأ وتسيب Node يقفل طبيعي بـ exit code غير صفري."
+            },
+            {
+              "title": "Floating Promise خطير",
+              "say": "مناداة دالة async من غير await ولا .catch() بتعمل Unhandled Rejection بيقفل السيرفر في Node.js 24."
+            }
+          ],
+          "console": [
+            "Fatal crash: unhandledRejection Lost payment webhook",
+            "Process exited with code 1"
+          ]
+        },
+        {
+          "tab": "ممنوع تبلع وتكمّل!",
+          "heading": "القاعدة الذهبية في توثيق Node.js الرسمي",
+          "body": [
+            "مستندات <bdi>Node.js</bdi> الرسمية بتحذر بوضوح: <strong>استخدام <code>uncaughtException</code> عشان تستأنف الشغل عادي تصرف غير آمن بالمرة!</strong>",
+            "ليه؟ لأن لحظة وقوع الـ <bdi>Uncaught Exception</bdi>، ممكن تكون في نص معاملة (<bdi>Transaction</bdi>) أو فاتح ملفات أو قافل <bdi>Mutex</bdi>. الاستخدام الصح الوحيد لـ <code>process.on('uncaughtException')</code> هو: سجّل الخطأ + اعمل تنظيف سريع + اقفل البروسيس (<code>process.exit(1)</code>)."
+          ],
+          "callout": {
+            "kind": "warn",
+            "title": "انتبه لـ origin parameter!",
+            "text": "في <bdi>Node.js 24</bdi>، الـ listener بتاع <code>uncaughtException</code> بيستقبل بارامتر تاني اسمه <code>origin</code> قيمته إما <code>'uncaughtException'</code> أو <code>'unhandledRejection'</code> — وده بيساعدك تفرّق مصدر الكراش في الـ Logs."
+          },
+          "filename": "never-swallow.js",
+          "code": "// ❌ كارثة: بلع الخطأ وتكملة الشغل\n// process.on('uncaughtException', (err) => console.log(err));\n\n// ✅ الصح: تسجيل متزامن + إغلاق فوري\nprocess.on('uncaughtException', (err, origin) => {\n  [[0|fs.writeSync(process.stderr.fd, `Fatal (${origin}): ${err}\\n`)]];\n  [[1|process.exit(1)]];\n});",
+          "spots": [
+            {
+              "title": "الكتابة المتزامنة للـ stderr",
+              "say": "بنستخدم writeSync أو logger متزامن عشان نضمن إن رسالة الخطأ اتكتبت قبل ما البروسيس يقفل."
+            },
+            {
+              "title": "خروج إجباري بـ exit(1)",
+              "say": "Exit code 1 معناه خروج بسبب خطأ، عشان Kubernetes أو PM2 يعرفوا إنهم لازم يعيدوا تشغيل الخدمة."
+            }
+          ],
+          "console": [
+            "Fatal (uncaughtException): TypeError: bad state",
+            "Process exited with code 1"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s4-order",
+          "type": "order",
+          "prompt": "رتّب اللي بيحصل بالظبط في Node.js 24 لما Promise يترفض من غير .catch() أو try/catch.",
+          "coach": "افتكر إن Node.js 24 بتتعامل مع الـ unhandledRejection بحزم كـ Fatal Error.",
+          "hint": "بتبدأ بـ Promise مرفوض، ثم حدث unhandledRejection، ثم تحويله لـ uncaughtException وأخيراً خروج البروسيس.",
+          "items": [
+            "Promise يترفض من غير .catch() أو await داخل try/catch",
+            "نود تطلق حدث unhandledRejection على الـ process",
+            "السلوك الافتراضي (throw) يحوّله لـ uncaughtException",
+            "البروسيس يطبع الـ Stack Trace ويخرج بـ exitCode 1"
+          ],
+          "why": "في Node.js 15+ (ومعاها Node.js 24)، أي unhandledRejection بيتحول تلقائياً لـ uncaughtException ويقفل البروسيس بـ exit code 1 عشان ميفضلش شغال بـ State مكسورة."
+        },
+        {
+          "id": "s4-slot",
+          "type": "slot",
+          "prompt": "كمّل كود مراقبة الأخطاء القاتلة عشان يسجّل المصدر ويخرج بـ Exit Code سليم.",
+          "coach": "اختار اسم الحدث الصح والبارامتر التاني وكود الخروج بتاع الفشل.",
+          "hint": "الحدث اللي مش بيمنع الخروج هو uncaughtExceptionMonitor، أو لو استخدمت uncaughtException بتخرج بـ 1.",
+          "code": "process.on('[[0]]', (err, [[1]]) => {\n  logger.fatal({ err, source: origin });\n  process.[[2]]([[3]]);\n});",
+          "tokens": [
+            "uncaughtException",
+            "origin",
+            "exit",
+            "1",
+            "0",
+            "warning"
+          ],
+          "answer": [
+            "uncaughtException",
+            "origin",
+            "exit",
+            "1"
+          ],
+          "why": "الحدث uncaughtException بيديك (err, origin)، وبعد تسجيل الخطأ لازم تنادي process.exit(1) عشان الـ Process Manager يعيد تشغيل السيرفر."
+        },
+        {
+          "id": "s4-choice",
+          "type": "choice",
+          "prompt": "إمتى تفضّل تستخدم process.on('uncaughtExceptionMonitor') بدل process.on('uncaughtException')؟",
+          "coach": "فكّر في الفرق بين إنك تراقب الكراش بس وبين إنك توقّف سلوك الخروج الافتراضي لـ Node.",
+          "hint": "الـ Monitor بيسيب Node يكمل الخروج الطبيعي بتاعه أوتوماتيك.",
+          "options": [
+            {
+              "t": "لما تكون عايز تسجّل الخطأ في الـ Telemetry وتسيب Node يقفل طبيعي من غير ما تلغي الـ Crash",
+              "why": "برافو! uncaughtExceptionMonitor معمولة بالظبط للتسجيل والمراقبة من غير ما تغيّر سلوك Node الافتراضي في إنهاء البروسيس."
+            },
+            {
+              "t": "لما تكون عايز تمنع السيرفر إنه يقفل وتكمّل استقبال Requests عادي",
+              "why": "بالعكس! uncaughtExceptionMonitor أصلاً مش بتمنع السيرفر من الخروج، وتكملة الشغل بعد uncaughtException غلط معماري."
+            },
+            {
+              "t": "لما تكون عايز تمسك أخطاء Express Routes بدل الـ Error Middleware",
+              "why": "لأ طبعاً، أخطاء الـ Routes التشغيلية مكانها الـ Express Error Middleware مش أحداث الـ process."
+            }
+          ],
+          "answer": 0
+        }
+      ]
+    },
+    {
+      "id": "lvl-5",
+      "num": 5,
+      "title": "الإغلاق الآمن وأسرار الـ Senior Interviews",
+      "en": "Graceful Shutdown & Process Safety",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "Graceful Shutdown",
+          "heading": "إزاي تقفل السيرفر بنضافة من غير ما تقطع على العملاء؟",
+          "body": [
+            "لما يحصل <bdi>SIGTERM</bdi> (وقت Deploy جديد) أو <bdi>Fatal Error</bdi>، لو عملت <code>process.exit(1)</code> في نفس اللحظة، كل الطلبات اللي شغالة حالياً (<bdi>In-Flight Requests</bdi>) هتتقطع فجأة والعميل هيشوف شاشة خطأ.",
+            "الحل الاحترافي هو <strong><bdi>Graceful Shutdown</bdi></strong>: (1) وقف استقبال طلبات جديدة بـ <code>server.close()</code>، (2) استنى الطلبات الشغالة تخلص، (3) اقفل اتصالات الـ <bdi>DB</bdi>، (4) حط <bdi>Safety Timeout</bdi> بـ <code>.unref()</code> عشان لو حاجة علّقت السيرفر يخرج غصب عنه بعد 10 ثواني."
+          ],
+          "callout": {
+            "kind": "tip",
+            "title": "ليه بننادي .unref() على تايمر الـ Shutdown؟",
+            "text": "لو الطلبات كلها خلصت في ثانية واحدة والـ <bdi>DB</bdi> اتقفلت، التايمر العادي هيفضل ماسك الـ <bdi>Event Loop</bdi> صاحي 9 ثواني زيادة! استدعاء <code>.unref()</code> بيقول لـ <bdi>Node.js</bdi>: لو مفيش شغل تاني غير التايمر ده، اخرج فوراً ومتستناش."
+          },
+          "filename": "graceful-shutdown.js",
+          "code": "let shuttingDown = false;\n\nfunction shutdown(signal, exitCode = 0) {\n  [[0|if (shuttingDown) return]];\n  shuttingDown = true;\n  console.error(`Closing on ${signal}...`);\n\n  [[1|server.close(async () => {]]\n    await db.close();\n    process.exit(exitCode);\n  });\n\n  // شبكة أمان: لو حاجة علّقت اخرج بعد 10 ثواني\n  [[2|setTimeout(() => process.exit(1), 10_000).unref()]];\n}\n\nprocess.on('SIGTERM', () => shutdown('SIGTERM', 0));",
+          "spots": [
+            {
+              "title": "حارس منع التكرار (Idempotency)",
+              "say": "لو جت إشارتين ورا بعض (زي SIGTERM مرتين)، الفلاج shuttingDown بيمنع تشغيل كود الإغلاق مرتين."
+            },
+            {
+              "title": "server.close()",
+              "say": "بيمنع استقبال أي Requests جديدة وبيستنى الـ Requests اللي شغالة حالياً تخلص وبعدها ينفّذ الـ callback."
+            },
+            {
+              "title": "تايمر الأمان مع .unref()",
+              "say": "بيضمن إن البروسيس مش هيفضل معلّق للأبد، وفي نفس الوقت .unref() بيخليه ميأخرش الخروج لو كل حاجة قفلت بدري."
+            }
+          ],
+          "console": [
+            "Closing on SIGTERM...",
+            "All in-flight requests finished -> DB closed -> exit(0)"
+          ]
+        },
+        {
+          "tab": "أسرار الـ Senior Interviews",
+          "heading": "إزاي ترد على سؤال Error Architecture زي الـ Seniors؟",
+          "body": [
+            "في مقابلات الـ <bdi>Senior Node.js</bdi>، السؤال المشهور: <em>«إزاي بتصمّم نظام الـ Error Handling في Production API؟»</em> الإجابة الكاملة بتجمع بين 3 طبقات شغالين سوا بتناغم.",
+            "الطبقة الأولى: <bdi>AppError</bdi> + <bdi>Error.cause</bdi> في كود البيزنس. الطبقة التانية: <bdi>Centralized Error Handler</bdi> واحد يفرّق بين <bdi>Operational</bdi> (يرجع JSON نضيف بدون تسريب Stack Trace للعميل) وبين <bdi>Programmer</bdi>. الطبقة التالتة: <bdi>Graceful Shutdown</bdi> + <bdi>Process Manager</bdi> (<bdi>Docker / K8s / PM2</bdi>) يعيد التشغيل فوراً."
+          ],
+          "cards": [
+            {
+              "title": "ممنوع تسريب الـ Stack",
+              "code": "NODE_ENV === 'production'",
+              "desc": "في الـ Production رجّع رسالة عامة للـ 500، وسجّل الـ <bdi>Stack Trace</bdi> والـ <code>cause</code> في الـ Logs الداخلية بس."
+            },
+            {
+              "title": "Process Manager",
+              "code": "K8s / Docker / PM2",
+              "desc": "مسؤولية السيرفر إنه يموت بنضافة (<code>exit(1)</code>)، ومسؤولية الـ Orchestrator إنه يقوم نسخة جديدة."
+            }
+          ],
+          "filename": "central-handler.js",
+          "code": "export function errorMiddleware(err, req, res, next) {\n  logger.error({ err, reqId: req.id });\n\n  [[0|if (err.isOperational)]] {\n    return res.status(err.statusCode).json({\n      code: err.code,\n      message: err.message\n    });\n  }\n\n  // Programmer error: متسرّبش التفاصيل لليوزر\n  res.status(500).json({ code: 'INTERNAL', message: 'Something went wrong' });\n  [[1|shutdown('FATAL_ERROR', 1)]];\n}",
+          "spots": [
+            {
+              "title": "رد آمن للأخطاء التشغيلية",
+              "say": "لو الخطأ Operational بنرجّع statusCode ورسالة مفهومة لليوزر من غير ما نوقف السيرفر."
+            },
+            {
+              "title": "إغلاق آمن للباجز",
+              "say": "للأخطاء غير المتوقعة، بنرد بـ 500 عامة بدون تسريب تفاصيل داخلية وبنبدأ Graceful Shutdown."
+            }
+          ],
+          "console": [
+            "HTTP 500 -> { code: 'INTERNAL', message: 'Something went wrong' }",
+            "Closing on FATAL_ERROR... -> exit(1)"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s5-explore",
+          "type": "explore",
+          "prompt": "افحص دالة الـ Graceful Shutdown دي واضغط على الـ 3 نقاط عشان تفهم كل سطر بيحمي إيه.",
+          "coach": "كل سطر هنا ليه سبب حقيقي في الـ Production ومش مكتوب زينة.",
+          "hint": "اضغط على العلامات التلاتة عشان تكمل الـ X-Ray.",
+          "code": "let closing = false;\nfunction gracefulExit(code) {\n  [[0|if (closing) return;]]\n  closing = true;\n  [[1|server.close(() => {]]\n    db.end().finally(() => process.exit(code));\n  });\n  [[2|setTimeout(() => process.exit(1), 8000).unref();]]\n}",
+          "spots": [
+            {
+              "title": "منع الإغلاق المزدوج",
+              "say": "لو جت إشارة SIGTERM وبعدها SIGINT، الشرط ده بيمنع تنفيذ server.close و db.end مرتين."
+            },
+            {
+              "title": "تصريف الطلبات الجارية",
+              "say": "server.close() بيقفل البورت أمام الطلبات الجديدة بس بيدي فرصة للطلبات اللي شغالة تخلص بسلام."
+            },
+            {
+              "title": "مهلة الأمان + unref",
+              "say": "لو اتصال علّق أكتر من 8 ثواني بنخرج غصب عننا بـ exit(1)، و .unref() بيضمن إن التايمر ميعطلش الخروج لو خلصنا بدري."
+            }
+          ]
+        },
+        {
+          "id": "s5-order",
+          "type": "order",
+          "prompt": "رتّب خطوات الـ Graceful Shutdown الصح لما السيرفر يستلم إشارة SIGTERM في الـ Production.",
+          "coach": "فكّر في الأولوية: نوقف الجديد الأول ولا نقفل الداتا بيز الأول؟",
+          "hint": "لو قفلت الداتا بيز قبل ما الطلبات الجارية تخلص، الطلبات دي كلها هتضرب!",
+          "items": [
+            "سجّل بداية الإغلاق وفعّل فلاج يمنع تكرار الـ Shutdown",
+            "شغّل server.close() لوقف استقبال Requests جديدة وتصريف الجارية",
+            "اقفل اتصالات الداتا بيز والـ Redis بعد ما الطلبات تخلص",
+            "اخرج من البروسيس بـ process.exit(0) مع تايمر أمان بـ .unref()"
+          ],
+          "why": "لازم توقف الطلبات الجديدة الأول وتسيب الجارية تخلص وهي لسه واصلة بالداتا بيز، وبعدين تقفل الـ DB وتخرج بسلام."
+        },
+        {
+          "id": "s5-patch",
+          "type": "patch",
+          "lang": "js",
+          "prompt": "كمّل دالة fatalShutdown عشان تقفل السيرفر بـ server.close، وتحط تايمر أمان فيه .unref() وتخرج بـ process.exit(1).",
+          "coach": "التايمر لازم يكون فيه .unref() عشان ميعطلش الخروج لو السيرفر قفل بسرعة.",
+          "hint": "استخدم server.close(() => process.exit(1)) وتحتها setTimeout(..., 5000).unref().",
+          "start": "function fatalShutdown(server) {\n  // اكتب كود الإغلاق الآمن هنا\n}",
+          "chips": [
+            "server.close(() => process.exit(1));",
+            "setTimeout(() => process.exit(1), 5000).unref();"
+          ],
+          "checks": [
+            {
+              "label": "استدعاء server.close() لوقف الطلبات الجديدة",
+              "regex": "server\\.close\\s*\\(",
+              "fail": "لازم تنادي server.close() الأول عشان تصرّف الطلبات الشغالة."
+            },
+            {
+              "label": "استخدام .unref() مع setTimeout كشبكة أمان",
+              "regex": "setTimeout\\s*\\([\\s\\S]*?\\.unref\\s*\\(\\s*\\)",
+              "fail": "لازم تضيف setTimeout مع .unref() عشان البروسيس ميعلّقش للأبد."
+            },
+            {
+              "label": "الخروج بكود فشل process.exit(1)",
+              "regex": "process\\.exit\\s*\\(\\s*1\\s*\\)",
+              "fail": "في حالة الـ Fatal Error لازم تخرج بـ process.exit(1) عشان يتعمل Restart."
+            }
+          ],
+          "solution": "function fatalShutdown(server) {\n  server.close(() => process.exit(1));\n  setTimeout(() => process.exit(1), 5000).unref();\n}",
+          "why": "كده السيرفر بيدي فرصة للطلبات الجارية تخلص، ولو حاجة علّقت بيخرج إجبارياً بعد 5 ثواني بكود 1."
+        }
+      ]
+    },
+    {
+      "id": "lvl-6",
+      "num": 6,
+      "title": "امتحان الوحش: حارس الـ Production",
+      "en": "Boss Fight: Production Error Architecture",
+      "boss": true,
+      "stages": [
+        {
+          "id": "boss-1",
+          "type": "choice",
+          "prompt": "في Production API، جالك خطأ TypeError: Cannot read properties of undefined جوا Middleware. إيه الإجراء الصح لليوزر وللسيرفر؟",
+          "coach": "فرّق بين اللي بتبعته لليوزر وبين اللي بتعمله في البروسيس.",
+          "hint": "ده Programmer Error — ممنوع تسريب الـ Stack وممنوع تكملة الشغل للأبد.",
+          "options": [
+            {
+              "t": "ترجّع الـ Stack Trace كامل في JSON لليوزر عشان يبلغ الدعم الفني",
+              "why": "خطر أمني كبير! تسريب الـ Stack Trace بيكشف مسارات السيرفر والمكتبات للمهاجمين."
+            },
+            {
+              "t": "ترجّع 500 برسالة عامة، تسجّل الـ Stack داخلياً، وتبدأ Graceful Shutdown بـ exit(1)",
+              "why": "إجابة Senior 100%! حماية لبيانات السيرفر + تسجيل كامل للتحقيق + ريستارت نضيف."
+            },
+            {
+              "t": "تعتبره Operational Error وترد بـ 400 Bad Request وتكمّل شغل عادي",
+              "why": "غلط! TypeError ده Programmer Error مش غلطة يوزر، ومينفعش تكمّل بـ State مش مضمونة."
+            }
+          ],
+          "answer": 1
+        },
+        {
+          "id": "boss-2",
+          "type": "bughunt",
+          "prompt": "كود الإنتاج ده فيه قنبلتين موقوتتين! اصطادهم قبل ما يطلعوا Production.",
+          "coach": "بص على طريقة التعامل مع uncaughtException وبص على الـ return جوا try/catch.",
+          "hint": "ممنوع تبلع uncaughtException من غير خروج، وممنوع تنسى await قبل return جوا try.",
+          "code": "[[0|process.on('uncaughtException', (err) => { console.log(err); });]]\n\nasync function chargeCard(data) {\n  try {\n    [[1|return stripe.charges.create(data);]]\n  } catch (err) {\n    [[ok|throw new AppError('Payment failed', { statusCode: 502, cause: err });]]\n  }\n}",
+          "bugs": [
+            {
+              "why": "بلع uncaughtException والاكتفاء بـ console.log بيخلي السيرفر يكمل شغل بذاكرة ممكن تكون بايظة! لازم Graceful Shutdown و exit(1)."
+            },
+            {
+              "why": "من غير await قبل stripe.charges.create(data)، بلوك catch مش هيمسك أي خطأ يرجع من Stripe!"
+            }
+          ]
+        },
+        {
+          "id": "boss-3",
+          "type": "match",
+          "prompt": "اربط كل أداة في Node.js 24 بالوظيفة المعمارية الصح بتاعتها.",
+          "coach": "دي الخريطة الكاملة اللي أي Tech Lead هيسألك فيها.",
+          "hint": "اربط cause بتغليف الأخطاء، و .unref() بالتايمر، و captureStackTrace بتنظيف الـ Stack.",
+          "pairs": [
+            [
+              "new Error(msg, { cause })",
+              "حفظ الخطأ الأصلي والـ Stack بتاعه عند تغليفه بخطأ أعلى"
+            ],
+            [
+              "Error.captureStackTrace(this, ctor)",
+              "إخفاء سطر الـ Constructor من الـ Stack Trace"
+            ],
+            [
+              "setTimeout(...).unref()",
+              "تايمر أمان للـ Shutdown لا يمنع خروج الـ Event Loop مبكراً"
+            ],
+            [
+              "uncaughtExceptionMonitor",
+              "تسجيل الكراش في الـ Logs بدون منع الخروج الطبيعي لـ Node"
+            ]
+          ]
+        },
+        {
+          "id": "boss-4",
+          "type": "choice",
+          "prompt": "زميلك كتب fs.createReadStream('report.pdf') ومررها للـ Response، بس نسي يضيف listener لحدث 'error'. إيه اللي هيحصل لو الملف مش موجود؟",
+          "coach": "افتكر قاعدة EventEmitter الخاصة بحدث error في Node.js.",
+          "hint": "حدث error في Node.js ليه معاملة خاصة جداً لو محدش بيسمعه.",
+          "options": [
+            {
+              "t": "الـ Stream هيرجع محتوى فاضي بهدوء",
+              "why": "لأ، Node.js مبتمشيش الموضوع بهدوء لما يحصل emit('error') من غير listener."
+            },
+            {
+              "t": "الـ EventEmitter هيرمي Uncaught Exception ويوقع السيرفر كله",
+              "why": "بالظبط! أي EventEmitter يعمل emit('error') من غير listener بيوقع الـ Process بالكامل."
+            },
+            {
+              "t": "Node.js هيعمل Retry أوتوماتيك 3 مرات",
+              "why": "مفيش Retry تلقائي في fs.createReadStream؛ الخطأ هيضرب فوراً."
+            }
+          ],
+          "answer": 1
+        }
+      ]
+    }
+  ],
+  "recall": [
+    {
+      "q": "إيه الفرق الجوهري بين Operational Error و Programmer Error؟",
+      "a": "الـ Operational Error خطأ تشغيلي متوقع (زي Timeout أو 404 أو إدخال غلط) بنعالجه والسيرفر يكمل؛ أما الـ Programmer Error فباج في الكود (زي TypeError) يستدعي تسجيل الخطأ وإعادة تشغيل البروسيس."
+    },
+    {
+      "q": "ليه بنحط خاصية isOperational = true جوا كلاس AppError؟",
+      "a": "عشان الـ Central Error Handler يعرف بوضوح هل الخطأ ده متوقع وآمن نرجّع بيه Response لليوزر ونكمل، ولا باج غير متوقع محتاج Graceful Shutdown."
+    },
+    {
+      "q": "إيه فايدة Error.cause في Node.js 24؟",
+      "a": "بتخليك تغلّف خطأ منخفض المستوى (زي خطأ DB) جوا AppError برسالة نضيفة لليوزر، من غير ما تضيّع الخطأ الأصلي والـ Stack Trace بتاعه في الـ Logs."
+    },
+    {
+      "q": "ليه لازم نكتب return await جوا بلوك try/catch في دالة async؟",
+      "a": "لأن return لوحدها بتخرج من بلوك try قبل ما الـ Promise يخلص، فلو اترفض بلوك catch مش هيمسكه وهيهرب للـ Caller."
+    },
+    {
+      "q": "إيه اللي بيحصل افتراضياً في Node.js 24 عند وقوع unhandledRejection؟",
+      "a": "بفضل الوضع الافتراضي --unhandled-rejections=throw، بيتحول لـ uncaughtException ويقفل البروسيس بـ exitCode 1."
+    },
+    {
+      "q": "ليه ممنوع تبلع uncaughtException وتكمّل تشغيل السيرفر؟",
+      "a": "لأن Node.js شغال بـ Single Process وذاكرة مشتركة؛ بعد خطأ غير متوقع ممكن تكون الـ State ملوثة أو في Resources معلّقة، فالصح تعمل Graceful Shutdown وتسيب الـ Orchestrator يعمل Restart."
+    },
+    {
+      "q": "إيه لازمة .unref() على تايمر الأمان في الـ Graceful Shutdown؟",
+      "a": "بتخلي التايمر ميمسكش الـ Event Loop لو الطلبات والـ DB قفلوا بدري، فالبروسيس يخرج فوراً بدل ما يستنى مدة التايمر على الفاضي."
+    }
+  ]
+}

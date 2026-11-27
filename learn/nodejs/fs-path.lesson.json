@@ -1,0 +1,624 @@
+{
+  "id": "nodejs-fs-path",
+  "title": "نظام الملفات والمسارات — fs/promises و Streams و node:path",
+  "subtitle": "عمليات الإدخال والإخراج اللاتزامنية، الكتابة الذرية (Atomic Writes)، والحماية من Path Traversal بالعامية المصرية",
+  "accent": "#15808D",
+  "theme": "js",
+  "lang": "js",
+  "summary": [
+    "فرّقت بين دوال fs المتزامنة (اللي بتجمّد الـ Event Loop) وبين node:fs/promises اللي بتشتغل على libuv Thread Pool.",
+    "اتعلّمت نمط الكتابة الذرية (Write Temp + fs.rename) وإغلاق FileHandle داخل finally لمنع تلف البيانات وخطأ EMFILE.",
+    "فهمت ليه بنقرأ الملفات الضخمة بـ createReadStream (Chunks 64KB) بدل readFile عشان ما نوقعش الـ V8 Heap.",
+    "أتقنت الفرق الدقيق بين path.join() و path.resolve() وبين path.sep و path.delimiter عبر Windows و Linux.",
+    "حصّنت سيرفرك ضد ثغرة Path Traversal بـ path.resolve + startsWith() واتعاملت مع الروابط عبر WHATWG URL API."
+  ],
+  "levels": [
+    {
+      "id": "lvl-1",
+      "num": 1,
+      "title": "عمليات fs/promises مقابل الدوال المتزامنة",
+      "en": "Non-Blocking fs/promises, libuv & TOCTOU",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "ليه نمنع Sync في السيرفر؟",
+          "heading": "الـ Event Loop مش هيستحمل readFileSync!",
+          "body": [
+            "تخيل سيرفر <bdi>Node.js</bdi> بيستقبل 2000 طلب في الثانية، وحد كتب جوا مسار <code>app.get</code> دالة <code>fs.readFileSync()</code> أو <code>fs.writeFileSync()</code>! الدالة المتزامنة بتجمّد الخيط الرئيسي بالكامل (<bdi>Blocking the Event Loop</bdi>) لحد ما القرص يخلص، فباقي الـ 1999 مستخدم بيقفوا في طابور!",
+            "الحل هو استيراد <code>node:fs/promises</code>: الدوال اللاتزامنية بتفوّض شغل القرص لمكتبة <bdi>libuv Thread Pool</bdi> وتسيب الـ <bdi>Event Loop</bdi> حر يخدم باقي المستخدمين!"
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "زي كاشير السوبرماركت 🛒",
+            "text": "دالة <bdi>readFileSync</bdi> زي كاشير ساب الماكينة وراح بنفسه يجيب علبة لبن من المخزن ووقف الطابور كله، إنما <bdi>fs/promises</bdi> بينده لمساعد المخزن (<bdi>libuv</bdi>) ويكمّل يحاسب باقي الزباين!"
+          },
+          "filename": "async-fs.js",
+          "code": "[[0|import fs from \"node:fs/promises\";]]\n\n// ✅ غير حاجب للـ Event Loop\napp.get(\"/users\", async (req, res) => {\n  [[1|const raw = await fs.readFile(\"./users.json\", \"utf-8\");]]\n  res.json(JSON.parse(raw));\n});",
+          "spots": [
+            { "title": "واجهة الوعود الأصلية", "say": "node:fs/promises بتديك كل دوال الملفات جاهزة لـ async/await بدون Callbacks." },
+            { "title": "قراءة لاتزامنية بـ UTF-8", "say": "بتتفوّض لـ libuv Thread Pool وتسمح للسيرفر يستقبل طلبات تانية في نفس اللحظة." }
+          ],
+          "console": [
+            "GET /users -> Delegated to libuv Thread Pool",
+            "200 OK (Event Loop latency: 0.4ms)"
+          ]
+        },
+        {
+          "tab": "mkdir و فخ TOCTOU",
+          "heading": "إنشاء المجلدات التكرارية وكود الخطأ ENOENT",
+          "body": [
+            "بدل ما تفحص هل المجلد موجود ولا لأ قبل إنشائه، استخدم <code>await fs.mkdir(dir, { recursive: true })</code> — بتنشئ شجرة المجلدات كلها وما بترميش خطأ لو المجلد موجود أصلاً!",
+            "ونفس المبدأ عند القراءة: أوعى تعمل <code>fs.access()</code> قبل <code>fs.readFile()</code>! ده نمط خطير اسمه <bdi>TOCTOU Race Condition</bdi> لأن عملية تانية ممكن تمسح الملف بين الخطوتين. الصح: اقرأ الملف مباشرة وامسك خطأ <code>ENOENT</code> جوا <code>try/catch</code>."
+          ],
+          "warning": "كود <code>ENOENT</code> معناه <bdi>Error No Entry</bdi> (الملف أو المجلد مش موجود) — امسكه في <code>catch (err)</code> بفحص <code>err.code === 'ENOENT'</code>!",
+          "filename": "no-toctou.js",
+          "code": "import fs from \"node:fs/promises\";\n\n[[0|await fs.mkdir(\"./logs/2026\", { recursive: true });]]\n\ntry {\n  const text = await fs.readFile(\"./logs/app.log\", \"utf-8\");\n  console.log(text);\n} catch (err) {\n  [[1|if (err.code === \"ENOENT\") console.log(\"File not found\");]]\n}",
+          "spots": [
+            { "title": "إنشاء تكراري آمن", "say": "خيار recursive: true بيبني كل المجلدات الوسيطة ومش بيضرب لو المجلد موجود." },
+            { "title": "معالجة ENOENT بدون TOCTOU", "say": "بنحاول نقرأ مباشرة ونتعامل مع ENOENT في catch بدل فحص مسبق بـ fs.access." }
+          ],
+          "console": [
+            "Directory ./logs/2026 ready",
+            "File not found"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "fp-1-1",
+          "type": "explore",
+          "prompt": "افحص كود قراءة الملفات الآمن ده واضغط على الـ 3 نقاط المظللة لفهم fs/promises و recursive mkdir و ENOENT.",
+          "coach": "ركّز على إزاي بنمنع تجميد الـ Event Loop ونتفادى TOCTOU!",
+          "hint": "اضغط على التلت أجزاء المظللة في الكود.",
+          "code": "[[0|import fs from \"node:fs/promises\";]]\n\n[[1|await fs.mkdir(\"./data/cache\", { recursive: true });]]\ntry {\n  await fs.readFile(\"./data/cache/items.json\", \"utf-8\");\n} catch (e) {\n  if ([[2|e.code === \"ENOENT\"]]) console.log(\"Missing!\");\n}",
+          "spots": [
+            { "title": "استيراد fs/promises", "say": "بيديك دوال ملفات لاتزامنية شغّالة بـ async/await على libuv." },
+            { "title": "mkdir مع recursive: true", "say": "بينشئ المجلدات المتداخلة بأمان بدون خطأ لو كانت موجودة بالفعل." },
+            { "title": "كود خطأ عدم الوجود ENOENT", "say": "الكود القياسي في POSIX لما تحاول تقرأ ملف مش موجود في المسار." }
+          ]
+        },
+        {
+          "id": "fp-1-2",
+          "type": "buckets",
+          "layout": "columns",
+          "prompt": "صنّف كل أسلوب تعامل مع الملفات: هل هو آمن لسيرفر الإنتاج ولا فخ خطير؟",
+          "coach": "افتكر: Blocking Sync و TOCTOU هما أعداء السيرفر في الإنتاج!",
+          "hint": "fs/promises و recursive mkdir آمنين، أما readFileSync و access-then-read ففخاخ.",
+          "buckets": [
+            { "id": "safe", "label": "آمن للإنتاج ✅" },
+            { "id": "trap", "label": "فخ خطير 🚨" }
+          ],
+          "items": [
+            { "t": "await fs.readFile('./cfg.json', 'utf-8') في route", "b": "safe", "why": "عملية لاتزامنية بتسيب الـ Event Loop حر يخدم باقي المستخدمين." },
+            { "t": "fs.writeFileSync('./users.json', data) في route", "b": "trap", "why": "بتجمّد الخيط الرئيسي بالكامل وتشل السيرفر أثناء الكتابة على القرص." },
+            { "t": "فحص fs.access() ثم استدعاء fs.readFile()", "b": "trap", "why": "ده فخ TOCTOU Race Condition — الملف ممكن يتمسح بين الخطوتين!" },
+            { "t": "await fs.mkdir(dir, { recursive: true })", "b": "safe", "why": "بتنشئ شجرة المجلدات كلها بأمان من غير ما ترمي خطأ لو موجودة." }
+          ]
+        },
+        {
+          "id": "fp-1-3",
+          "type": "bughunt",
+          "prompt": "الكود ده فيه غلطتين بيأثروا على أداء وأمان سيرفر الإنتاج — اصطادهم!",
+          "coach": "بص على نوع دالة القراءة وعلى كود الخطأ في catch!",
+          "hint": "readFileSync بتجمّد السيرفر، وكود عدم وجود الملف هو ENOENT مش EBUSY.",
+          "code": "[[ok|import fs from \"node:fs\";]]\napp.get(\"/report\", (req, res) => {\n  try {\n    const txt = [[0|fs.readFileSync(\"./report.txt\", \"utf-8\")]];\n    res.send(txt);\n  } catch (err) {\n    if ([[1|err.code === \"EBUSY\"]]) res.status(404).end();\n  }\n});",
+          "bugs": [
+            { "why": "readFileSync بتحظر الـ Event Loop وتجمّد السيرفر لكل المستخدمين — الصح استخدام await fs.readFile من node:fs/promises." },
+            { "why": "كود الخطأ لملف غير موجود هو ENOENT مش EBUSY! فلو الملف مش موجود مش هيرجع 404." }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "lvl-2",
+      "num": 2,
+      "title": "الكتابة الذرية (Atomic Writes) و FileHandle",
+      "en": "Atomic File Writes & FileHandle Resource Safety",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "الكتابة الذرية (Atomic Writes)",
+          "heading": "إزاي تمنع تلف الملفات لو الكهرباء قطعت؟",
+          "body": [
+            "لو بتكتب مباشرة فوق ملف مهم زي <code>users.json</code> بـ <code>fs.writeFile()</code> والسيرفر اتقفل أو الكهرباء قطعت في نص الكتابة، الملف هيبوظ ويبقى حجمه <strong>0 بايت</strong> وتخسر كل البيانات!",
+            "الحل الهندسي هو <strong>الكتابة الذرية (<bdi>Atomic File Write</bdi>)</strong>: 1) اكتب البيانات الجديدة في ملف مؤقت <code>users.json.tmp.123</code>. 2) استبدل الملف الأصلي بـ <code>await fs.rename(temp, target)</code>. عملية <code>rename</code> ذرية (<bdi>Atomic</bdi>) على أنظمة <bdi>POSIX</bdi> — يا تحصل كلها يا ما تحصلش خالص، فالملف الأصلي عمره ما يتلف!"
+          ],
+          "filename": "atomic-write.js",
+          "code": "import fs from \"node:fs/promises\";\nimport path from \"node:path\";\n\nexport async function saveAtomic(filePath, data) {\n  await fs.mkdir(path.dirname(filePath), { recursive: true });\n  [[0|const tmp = `${filePath}.tmp.${Date.now()}`;]]\n  [[1|await fs.writeFile(tmp, JSON.stringify(data), \"utf-8\");]]\n  [[2|await fs.rename(tmp, filePath);]]\n}",
+          "spots": [
+            { "title": "مسار ملف مؤقت فريد", "say": "بنعمل اسم مؤقت في نفس المجلد عشان نكتب فيه براحتنا من غير ما نلمس الأصلي." },
+            { "title": "الكتابة الكاملة في المؤقت", "say": "لو السيرفر وقع هنا، الملف الأصلي لسه سليم 100% زي ما هو." },
+            { "title": "الاستبدال الذري بـ fs.rename", "say": "عملية POSIX ذرية بتبدّل المؤشر للملف الجديد في لحظة واحدة بدون أي تلف." }
+          ],
+          "console": [
+            "1. Wrote temp: /data/users.json.tmp.171000",
+            "2. Renamed atomically -> /data/users.json"
+          ]
+        },
+        {
+          "tab": "إدارة FileHandle بأمان",
+          "heading": "إغلاق الموارد داخل finally لمنع EMFILE",
+          "body": [
+            "لما تحتاج تحكم أدق في قراءة أو كتابة أجزاء من ملف، بتفتحه بدالة <code>const handle = await fs.open(file, 'r')</code> عشان تاخد <bdi>FileHandle</bdi>.",
+            "كل <bdi>FileHandle</bdi> مفتوح بيحجز <strong><bdi>File Descriptor</bdi></strong> في نظام التشغيل. لو نسيت تقفله بـ <code>await handle.close()</code> (خصوصاً لما يحصل خطأ)، نظام التشغيل هيوصل للحد الأقصى ويوقع السيرفر بخطأ <strong><code>EMFILE</code> (<bdi>Too many open files</bdi>)</strong>! عشان كده لازم تقفله دايماً جوا بلوك <code>finally</code>."
+          ],
+          "tip": "دايماً حط <code>await handle?.close()</code> داخل <code>finally</code> عشان يتقفل سواء العملية نجحت أو رمت خطأ!",
+          "filename": "file-handle.js",
+          "code": "import fs from \"node:fs/promises\";\n\nlet handle;\ntry {\n  [[0|handle = await fs.open(\"./data.bin\", \"r\");]]\n  const stat = await handle.stat();\n  console.log(\"Size:\", stat.size);\n} [[1|finally {]]\n  [[2|await handle?.close();]]\n}",
+          "spots": [
+            { "title": "فتح FileHandle", "say": "بيحجز File Descriptor من نظام التشغيل للقراءة أو الكتابة المجزأة." },
+            { "title": "بلوك finally المضمون", "say": "بيتنفّذ دايماً في كل الأحوال حتى لو حصل Exception جوا try." },
+            { "title": "تحرير الـ File Descriptor", "say": "إغلاق handle بيمنع تسريب الموارد وانهيار السيرفر بخطأ EMFILE." }
+          ],
+          "console": [
+            "Size: 4096",
+            "FileHandle closed safely"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "fp-2-1",
+          "type": "order",
+          "prompt": "رتّب خطوات نمط الكتابة الذرية الآمنة (Atomic File Write) لحفظ ملف إعدادات بدون خطر التلف.",
+          "coach": "ابدأ بتأمين المجلد، بعدين المؤقت، وفي الآخر الاستبدال الذري!",
+          "hint": "لازم نكتب في الملف المؤقت بالكامل قبل ما نعمل fs.rename.",
+          "items": [
+            "ضمان وجود المجلد الحاوي عبر fs.mkdir مع recursive: true",
+            "توليد مسار ملف مؤقت فريد مثل config.json.tmp",
+            "كتابة البيانات كاملة داخل الملف المؤقت بـ fs.writeFile",
+            "استبدال الملف الأصلي فورياً عبر fs.rename(tempFile, targetFile)"
+          ],
+          "why": "عاش! الترتيب ده بيضمن بنسبة 100% إن الملف الأصلي عمره ما يبقى فاضي أو تالف."
+        },
+        {
+          "id": "fp-2-2",
+          "type": "slot",
+          "prompt": "كمّل كود فتح وإغلاق FileHandle بأمان عشان نمنع تسريب واصفات الملفات وخطأ EMFILE.",
+          "coach": "افتكر دالة الفتح، البلوك المضمون تنفيذه، ودالة الإغلاق!",
+          "hint": "open للفتح، finally للضمان، و close للإغلاق.",
+          "code": "let fh;\ntry {\n  fh = await fs.[[0]](\"./audit.log\", \"r\");\n  console.log(await fh.readFile(\"utf-8\"));\n} [[1]] {\n  await fh?.[[2]]();\n}",
+          "tokens": ["open", "finally", "close", "catch", "unlink"],
+          "answer": ["open", "finally", "close"],
+          "why": "ممتاز! إغلاق الـ FileHandle جوا finally بيحمي السيرفر من خطأ EMFILE."
+        },
+        {
+          "id": "fp-2-3",
+          "type": "choice",
+          "prompt": "إيه الخطأ اللي هيوقع السيرفر لو فتحت آلاف الـ FileHandles بـ fs.open() ونسيت تقفلهم بـ handle.close()؟",
+          "coach": "افتكر معنى 'Too many open files' في أنظمة التشغيل!",
+          "hint": "بيبدأ بحرف E وفيه كلمة FILE.",
+          "options": [
+            { "t": "EMFILE (Too many open files)", "why": "بالظبط! تسريب واصفات الملفات (File Descriptors) بيوصل للحد الأقصى ويوقع السيرفر بـ EMFILE." },
+            { "t": "ENOENT (No such file or directory)", "why": "ENOENT معناه الملف مش موجود أصلاً، مش إن فيه ملفات مفتوحة كتير." },
+            { "t": "EACCES (Permission denied)", "why": "EACCES خاص بصلاحيات الوصول للملف مش عدد الملفات المفتوحة." },
+            { "t": "EISDIR (Is a directory)", "why": "EISDIR بيظهر لما تحاول تقرأ مجلد على إنه ملف." }
+          ],
+          "answer": 0
+        }
+      ]
+    },
+    {
+      "id": "lvl-3",
+      "num": 3,
+      "title": "الـ Streams للملفات الضخمة و fs.watch",
+      "en": "Streams (createReadStream) & File Watchers",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "readFile مقابل createReadStream",
+          "heading": "إزاي تقرأ ملف 2GB من غير ما تفجّر الـ RAM؟",
+          "body": [
+            "سؤال إنترفيو ذهبي: لو عندك ملف حجمه <strong>2GB</strong> وحاولت تقرأه بـ <code>await fs.readFile()</code>، <bdi>Node.js</bdi> هيحاول يرفع الـ 2GB كلهم دفعة واحدة جوا ذاكرة <bdi>V8 Heap</bdi>، والسيرفر هينفجر فوراً بخطأ <code>JavaScript heap out of memory</code>!",
+            "الحل هو <code>fs.createReadStream()</code> مع <code>pipeline()</code> من <code>node:stream/promises</code>: بيقرأ الملف على قطع صغيرة (<bdi>Chunks</bdi> بحجم <strong>64KB</strong> افتراضياً) ويمررها قطعة ورا قطعة من غير ما الرام تزيد عن بضعة ميجابايتات!"
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "زي نقل المية بالخرطوم بدل الجردل 🚰",
+            "text": "<bdi>fs.readFile</bdi> بيحاول يشيل خزان المية كله على كتفه مرة واحدة فيقع، أما <bdi>createReadStream</bdi> بيوصل خرطوم (<bdi>pipeline</bdi>) يمشي المية بنعومة وبأقل مجهود!"
+          },
+          "filename": "stream-copy.js",
+          "code": "import fs from \"node:fs\";\n[[0|import { pipeline } from \"node:stream/promises\";]]\n\n// نقل ملف 2GB باستهلاك RAM ثابت (Chunks 64KB)\n[[1|const src = fs.createReadStream(\"./huge-2gb.csv\");]]\nconst dest = fs.createWriteStream(\"./backup.csv\");\n\n[[2|await pipeline(src, dest);]]\nconsole.log(\"Streamed 2GB safely!\");",
+          "spots": [
+            { "title": "دالة pipeline اللاتزامنية", "say": "بتربط الـ Streams وتعالج الـ Backpressure والأخطاء وتقفل الموارد تلقائياً." },
+            { "title": "قراءة على أجزاء (64KB Chunks)", "say": "بتقرأ حتة صغيرة بس في الذاكرة في كل لحظة مهما كان حجم الملف." },
+            { "title": "تنفيذ التدفق بأمان", "say": "await pipeline() بتستنى لحد ما النقل يخلص أو ترمي خطأ لو حصلت مشكلة." }
+          ],
+          "console": [
+            "Streaming chunks (64KB each)...",
+            "Peak RAM: 18 MB | Streamed 2GB safely!"
+          ]
+        },
+        {
+          "tab": "مراقبة الملفات بـ fs.watch",
+          "heading": "حدّث الإعدادات تلقائياً أول ما الملف يتغير!",
+          "body": [
+            "في <bdi>Node.js 24</bdi>، تقدر تستخدم <code>fs.watch()</code> من <code>node:fs/promises</code> كـ <bdi>Async Iterator</bdi> مع <code>for await (...)</code> عشان تراقب أي تعديل أو تغيير اسم على ملف أو مجلد.",
+            "وتقدر تمرّر <code>{ signal: ac.signal }</code> عشان توقف المراقبة بنظافة لما السيرفر يعمل <bdi>Graceful Shutdown</bdi>!"
+          ],
+          "filename": "watch-config.js",
+          "code": "import fs from \"node:fs/promises\";\n\nconst ac = new AbortController();\n[[0|const watcher = fs.watch(\"./config.json\", { signal: ac.signal });]]\n\n[[1|for await (const event of watcher) {]]\n  console.log(\"Changed:\", event.eventType, event.filename);\n}",
+          "spots": [
+            { "title": "مراقب ملفات بـ AbortSignal", "say": "بيسمع لأحداث نظام التشغيل مباشرة وتقدر توقفه بـ ac.abort()." },
+            { "title": "حلقة for await النظيفة", "say": "كل ما الملف يتعدل أو يتغير اسمه، الحلقة بتستقبل كائن الحدث فوراً." }
+          ],
+          "console": [
+            "Watching ./config.json...",
+            "Changed: change config.json"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "fp-3-1",
+          "type": "explore",
+          "prompt": "افحص كود نقل ملف 2GB بالـ Streams واضغط على الـ 3 نقاط المظللة عشان تفهم ليه الرام بتفضل ثابتة.",
+          "coach": "بص على createReadStream و createWriteStream و pipeline!",
+          "hint": "اضغط على التلت أجزاء المظللة في الكود.",
+          "code": "import fs from \"node:fs\";\nimport { pipeline } from \"node:stream/promises\";\n\nconst r = [[0|fs.createReadStream(\"./video.mp4\")]];\nconst w = [[1|fs.createWriteStream(\"./copy.mp4\")]];\n[[2|await pipeline(r, w);]]",
+          "spots": [
+            { "title": "تدفق قراءة (Readable Stream)", "say": "بيقرأ الملف أجزاء صغيرة (64KB افتراضياً) بدل تحميله كله في الرام." },
+            { "title": "تدفق كتابة (Writable Stream)", "say": "بيكتب كل جزء يوصل على القرص أول بأول." },
+            { "title": "ربط آمن بـ pipeline", "say": "بيدير الـ Backpressure ويقفل التدفقات تلقائياً لو حصل أي خطأ." }
+          ]
+        },
+        {
+          "id": "fp-3-2",
+          "type": "match",
+          "prompt": "وصّل كل أداة في نظام الملفات بحالة الاستخدام الأنسب ليها.",
+          "coach": "فرّق بين الملف الصغير والملف الضخم ومراقبة التغييرات!",
+          "hint": "الملفات الضخمة (GB) للـ Streams، والصغيرة لـ readFile.",
+          "pairs": [
+            ["fs.readFile()", "قراءة ملف إعدادات JSON صغير بحجم بضعة كيلوبايتات"],
+            ["fs.createReadStream()", "قراءة ملف ضخم (2GB) على أجزاء 64KB بدون تفجير الرام"],
+            ["fs.rename()", "الخطوة الذرية الأخيرة لاستبدال الملف الأصلي بالمؤقت"],
+            ["fs.watch()", "مراقبة تعديلات ملف الإعدادات وتحديثه في الذاكرة تلقائياً"]
+          ],
+          "why": "ممتاز! اختيار الأداة الصح لكل حجم ملف هو أساس أداء الـ Backend."
+        },
+        {
+          "id": "fp-3-3",
+          "type": "patch",
+          "lang": "js",
+          "prompt": "الكود ده بيقرأ ملف 2GB بـ readFile وهيفجّر الرام! بدّله بـ fs.createReadStream و fs.createWriteStream واربطهم بـ await pipeline().",
+          "coach": "استخدم الأزرار السريعة تحت المحرر لبناء الـ pipeline بسرعة!",
+          "hint": "أنشئ createReadStream و createWriteStream ومرّرهم لـ await pipeline(src, dest).",
+          "start": "import fs from \"node:fs\";\nimport { pipeline } from \"node:stream/promises\";\n\nconst data = fs.readFileSync(\"./huge.csv\");\nfs.writeFileSync(\"./out.csv\", data);",
+          "chips": [
+            "const src = fs.createReadStream(\"./huge.csv\");",
+            "const dest = fs.createWriteStream(\"./out.csv\");",
+            "await pipeline(src, dest);"
+          ],
+          "checks": [
+            {
+              "label": "استخدام fs.createReadStream للملف المصدر",
+              "regex": "fs\\.createReadStream\\s*\\(\\s*['\"]\\./huge\\.csv['\"]\\s*\\)",
+              "fail": "استخدم fs.createReadStream(\"./huge.csv\") لقراءة الملف على أجزاء."
+            },
+            {
+              "label": "استخدام fs.createWriteStream للملف الوجهة",
+              "regex": "fs\\.createWriteStream\\s*\\(\\s*['\"]\\./out\\.csv['\"]\\s*\\)",
+              "fail": "استخدم fs.createWriteStream(\"./out.csv\") للكتابة التدفقية."
+            },
+            {
+              "label": "ربط التدفقين عبر await pipeline",
+              "regex": "await\\s+pipeline\\s*\\(",
+              "fail": "اربط التدفقين باستخدام await pipeline(src, dest)."
+            },
+            {
+              "label": "إزالة readFileSync و writeFileSync",
+              "notRegex": "readFileSync|writeFileSync",
+              "fail": "امسح readFileSync و writeFileSync من الكود!"
+            }
+          ],
+          "solution": "import fs from \"node:fs\";\nimport { pipeline } from \"node:stream/promises\";\n\nconst src = fs.createReadStream(\"./huge.csv\");\nconst dest = fs.createWriteStream(\"./out.csv\");\nawait pipeline(src, dest);",
+          "why": "عاش! كده نقلت 2GB باستهلاك رام لا يُذكر وبدون تجميد الـ Event Loop."
+        }
+      ]
+    },
+    {
+      "id": "lvl-4",
+      "num": 4,
+      "title": "وحدة node:path (join مقابل resolve)",
+      "en": "Cross-Platform Paths: join(), resolve(), sep & delimiter",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "path.join مقابل path.resolve",
+          "heading": "إيه الفرق اللي بيوقع أغلب المطورين؟",
+          "body": [
+            "عشان كودك يشتغل على <bdi>Windows</bdi> (فاصل <code>\\</code>) و <bdi>Linux/macOS</bdi> (فاصل <code>/</code>) من غير ما ينهار، ما تدمجش المسارات بـ <code>+</code> أبداً — استخدم <code>node:path</code>!",
+            "الفرق الجوهري: <code>path.join('/a', '/b')</code> بتدمج الأجزاء بس وبتطلع <code>'/a/b'</code>. أما <code>path.resolve('/a', '/b')</code> بتحاكي أوامر <code>cd</code> من اليمين للشمال وبتعتبر أي جزء يبدأ بـ <code>/</code> جذر جديد (<bdi>Root</bdi>)، فالنتيجة بتكون <strong><code>'/b'</code></strong> وتتجاهل <code>'/a'</code>!"
+          ],
+          "table": {
+            "headers": ["الدالة", "السلوك", "مثال: ('/a', '/b')"],
+            "rows": [
+              ["<code>path.join()</code>", "دمج الأجزاء بفاصل النظام وتنظيف <code>..</code>", "<code>'/a/b'</code>"],
+              ["<code>path.resolve()</code>", "إنتاج مسار مطلق (<bdi>Absolute</bdi>) من اليمين للشمال", "<code>'/b'</code>"],
+              ["<code>path.extname()</code>", "استخراج امتداد الملف", "<code>'.json'</code>"],
+              ["<code>path.basename()</code>", "استخراج اسم الملف (مع أو بدون امتداد)", "<code>'users'</code>"]
+            ]
+          },
+          "filename": "path-compare.js",
+          "code": "import path from \"node:path\";\n\n[[0|console.log(path.join(\"/a\", \"/b\"));]]\n[[1|console.log(path.resolve(\"/a\", \"/b\"));]]\n[[2|console.log(path.extname(\"report.pdf\"));]]\nconsole.log(path.basename(\"/app/report.pdf\", \".pdf\"));",
+          "spots": [
+            { "title": "دمج مباشر بـ join()", "say": "بتدمج المقاطع بالترتيب وتطلع /a/b (أو \\a\\b على Windows)." },
+            { "title": "جذر جديد في resolve()", "say": "لأن '/b' بيبدأ بـ /، دالة resolve اعتبرته Root وتجاهلت '/a' وطلّعت '/b'!" },
+            { "title": "استخراج الامتداد", "say": "path.extname بترجّع '.pdf' بدقة حتى لو اسم الملف فيه أكتر من نقطة." }
+          ],
+          "console": [
+            "/a/b",
+            "/b",
+            ".pdf",
+            "report"
+          ]
+        },
+        {
+          "tab": "path.sep مقابل path.delimiter",
+          "heading": "سؤال إنترفيو سريع ومضمون!",
+          "body": [
+            "ناس كتير بتخلط بين <code>path.sep</code> و <code>path.delimiter</code> في <bdi>Node.js</bdi>:",
+            "<strong><code>path.sep</code></strong> هو فاصل المجلدات جوا المسار الواحد (<code>\\</code> في <bdi>Windows</bdi> و <code>/</code> في <bdi>Linux/macOS</bdi>). أما <strong><code>path.delimiter</code></strong> فهو الفاصل بين مسارات متعددة جوا متغير البيئة <code>PATH</code> (الفاصلة المنقوطة <code>;</code> في <bdi>Windows</bdi> والنقطتان <code>:</code> في <bdi>Linux/macOS</bdi>)."
+          ],
+          "cards": [
+            { "title": "path.sep", "code": "\\ (Win) | / (POSIX)", "desc": "فاصل المجلدات داخل المسار الواحد." },
+            { "title": "path.delimiter", "code": "; (Win) | : (POSIX)", "desc": "الفاصل بين عدة مسارات في متغير البيئة <code>process.env.PATH</code>." }
+          ],
+          "filename": "sep-vs-delim.js",
+          "code": "import path from \"node:path\";\n\n// تقسيم مسار واحد لمجلدات\nconst parts = \"app/src/index.js\".split([[0|path.sep]]);\n// تقسيم متغير البيئة PATH لمسارات متعددة\nconst envPaths = process.env.PATH.split([[1|path.delimiter]]);\nconsole.log(parts.length, envPaths.length > 0);",
+          "spots": [
+            { "title": "فاصل المجلدات path.sep", "say": "يرجع \\ على Windows و / على Linux/macOS تلقائياً." },
+            { "title": "فاصل متغيرات البيئة path.delimiter", "say": "يرجع ; على Windows و : على Linux/macOS لتقسيم process.env.PATH." }
+          ],
+          "console": [
+            "3 true"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "fp-4-1",
+          "type": "buckets",
+          "layout": "columns",
+          "prompt": "فرّق بين دوال وخصائص node:path: هل هي للدمج/المسارات المطلقة ولا لاستخراج أجزاء/فواصل؟",
+          "coach": "اقرأ اسم كل ميثود ووظيفتها بدقة!",
+          "hint": "join و resolve لبناء المسارات، أما extname و basename و sep للاستخراج والفواصل.",
+          "buckets": [
+            { "id": "build", "label": "بناء المسارات" },
+            { "id": "meta", "label": "استخراج وفواصل" }
+          ],
+          "items": [
+            { "t": "path.join('uploads', 'img.png')", "b": "build", "why": "بتدمج أجزاء المسار باستخدام فاصل نظام التشغيل المناسب." },
+            { "t": "path.resolve('uploads', 'img.png')", "b": "build", "why": "بتبني مسار مطلق كامل بدءاً من process.cwd()." },
+            { "t": "path.extname('invoice.pdf')", "b": "meta", "why": "بتستخرج الامتداد '.pdf' من اسم الملف." },
+            { "t": "path.sep", "b": "meta", "why": "بترجّع فاصل المجلدات المناسب لنظام التشغيل (\\ أو /)." },
+            { "t": "path.delimiter", "b": "meta", "why": "بترجّع فاصل متغير البيئة PATH (; في ويندوز و : في لينكس)." }
+          ]
+        },
+        {
+          "id": "fp-4-2",
+          "type": "choice",
+          "prompt": "إيه الناتج بالظبط لما تنادي path.resolve('/var/www', '/etc/passwd') على نظام Linux؟",
+          "coach": "افتكر: resolve بتعمل إيه لما تلاقي معامل بيبدأ بـ / ؟",
+          "hint": "أي معامل بيبدأ بـ / بيعتبره resolve جذر جديد ويتجاهل اللي قبله!",
+          "options": [
+            { "t": "'/etc/passwd' (تجاهلت '/var/www' لأن التاني بيبدأ بجذر /)", "why": "بالظبط! path.resolve بتعالج من اليمين للشمال وبتقف عند أول مسار مطلق." },
+            { "t": "'/var/www/etc/passwd'", "why": "دي نتيجة path.join() مش path.resolve()!" },
+            { "t": "'/var/www'", "why": "المعامل التاني هو الأحدث والأقرب لليمين فبيغلب." },
+            { "t": "هترمي خطأ InvalidPathError", "why": "path.resolve مش بترمي خطأ على المسارات المطلقة المتعددة." }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "fp-4-3",
+          "type": "slot",
+          "prompt": "كمّل الكود عشان تجيب امتداد الملف واسم الملف من غير الامتداد وتقسّم متغير البيئة PATH بالفاصل الصح.",
+          "coach": "افتكر: extname للامتداد، basename للاسم، و delimiter لـ PATH!",
+          "hint": "ما تتلخبطش بين sep (للمسار الواحد) و delimiter (لـ PATH).",
+          "code": "const file = \"/docs/guide.pdf\";\nconst ext = path.[[0]](file);\nconst name = path.[[1]](file, ext);\nconst dirs = process.env.PATH.split(path.[[2]]);",
+          "tokens": ["extname", "basename", "delimiter", "sep", "dirname"],
+          "answer": ["extname", "basename", "delimiter"],
+          "why": "عاش! كده عرفت تفرّق بدقة بين extname و basename و delimiter."
+        }
+      ]
+    },
+    {
+      "id": "lvl-5",
+      "num": 5,
+      "title": "الحماية من Path Traversal و WHATWG URL API",
+      "en": "Path Traversal Guard & WHATWG URL API",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "درع الحماية من Path Traversal",
+          "heading": "إزاي تمنع المهاجم يقرأ ملف .env بتاعك؟",
+          "body": [
+            "لو كتبت في سيرفرك <code>__dirname + '/uploads/' + req.query.file</code>، مهاجم يقدر يبعت <code>?file=../../.env</code> أو <code>../../../../etc/passwd</code> ويسرق أسرار السيرفر كلها! الثغرة دي اسمها <strong><bdi>Path Traversal</bdi></strong>.",
+            "الحل الأمني المعتمد: 1) احسب المسار المطلق للمجلد المسموح بـ <code>const safeBase = path.resolve(baseDir)</code>. 2) احسب المسار النهائي بـ <code>const target = path.resolve(safeBase, userInput)</code>. 3) افحص <code>if (!target.startsWith(safeBase + path.sep))</code> وارفض الطلب بـ <strong>403 Forbidden</strong>!"
+          ],
+          "warning": "إضافة <code>+ path.sep</code> في <code>startsWith(safeBase + path.sep)</code> مهمة جداً عشان تمنع خدعة مجلد بنفس البداية زي <code>/uploads-secret</code>!",
+          "filename": "safe-path.js",
+          "code": "import path from \"node:path\";\n\nexport function getSafePath(baseDir, userFile) {\n  [[0|const safeBase = path.resolve(baseDir);]]\n  [[1|const target = path.resolve(safeBase, userFile);]]\n\n  [[2|if (!target.startsWith(safeBase + path.sep)) {]]\n    throw new Error(\"403 Forbidden: Path Traversal\");\n  }\n  return target;\n}",
+          "spots": [
+            { "title": "تثبيت جذر المجلد الآمن", "say": "بنحوّل المجلد المسموح لمسار مطلق ثابت ونظيف." },
+            { "title": "حساب المسار النهائي", "say": "path.resolve بتحل أي .. وترجّع المكان الحقيقي اللي المهاجم بيحاول يوصله." },
+            { "title": "جدار الحماية startsWith", "say": "لو المسار خرج بره safeBase + path.sep بنوقف الطلب فوراً بخطأ 403!" }
+          ],
+          "console": [
+            "Input: ../../.env -> Resolved: /app/.env",
+            "Error: 403 Forbidden: Path Traversal"
+          ]
+        },
+        {
+          "tab": "WHATWG URL API القياسية",
+          "heading": "وداعاً لـ url.parse() القديم والغير آمن!",
+          "body": [
+            "دالة <code>url.parse()</code> القديمة في <bdi>Node.js</bdi> بقت <bdi>Deprecated</bdi> وكان فيها ثغرات أمنية (<bdi>Host Spoofing</bdi>). المعيار الرسمي الموحّد مع المتصفحات في <bdi>Node.js 24</bdi> هو كلاس <strong><bdi>WHATWG URL</bdi></strong> عبر <code>new URL(req.url, base)</code>.",
+            "بيديك خصائص جاهزة ونظيفة زي <code>pathname</code> و <code>protocol</code> وكائن <code>searchParams</code> اللي بيقرأ الـ <bdi>Query Parameters</bdi> بأمان من غير أي <bdi>Regex</bdi> معقد!"
+          ],
+          "filename": "parse-url.js",
+          "code": "// WHATWG URL API متاحة Global في Node.js 24\nconst reqUrl = \"/files?name=cv.pdf&page=2\";\n[[0|const parsed = new URL(reqUrl, \"https://api.codehub.eg\");]]\n\nconsole.log(parsed.pathname);\n[[1|console.log(parsed.searchParams.get(\"name\"));]]\nconsole.log(parsed.searchParams.get(\"page\"));",
+          "spots": [
+            { "title": "تحليل آمن بـ new URL()", "say": "لما يكون الرابط نسبي زي req.url بنمرر Base URL كمعامل ثاني." },
+            { "title": "قراءة Query بـ searchParams", "say": "searchParams.get() بتفك الترميز تلقائياً وبأمان تام ضد Regex Injection." }
+          ],
+          "console": [
+            "/files",
+            "cv.pdf",
+            "2"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "fp-5-1",
+          "type": "bughunt",
+          "prompt": "مسار تحميل الملفات ده فيه ثغرة Path Traversal وكمان بيستخدم دالة URL قديمة ومهجورة — اصطاد الغلطتين!",
+          "coach": "بص على دمج المسار بعلامة + وعلى استدعاء url.parse!",
+          "hint": "لازم نستبدل الدمج اليدوي بـ path.resolve + startsWith، ونستبدل url.parse بـ new URL.",
+          "code": "[[ok|import path from \"node:path\";]]\napp.get(\"/download\", (req, res) => {\n  const q = [[0|url.parse(req.url, true).query]];\n  const file = [[1|__dirname + \"/uploads/\" + q.name]];\n  res.sendFile(file);\n});",
+          "bugs": [
+            { "why": "url.parse() قديمة ومهجورة وفيها ثغرات — الصح استخدام WHATWG API: new URL(req.url, 'http://localhost').searchParams." },
+            { "why": "دمج المسارات بـ + بيفتح ثغرة Path Traversal خطيرة (?name=../../.env) — لازم path.resolve وفحص startsWith!" }
+          ]
+        },
+        {
+          "id": "fp-5-2",
+          "type": "patch",
+          "lang": "js",
+          "prompt": "حصّن دالة getSafeFile دي ضد Path Traversal: احسب target بـ path.resolve(safeBase, input) وافحص !target.startsWith(safeBase + path.sep).",
+          "coach": "استخدم الأزرار السريعة تحت المحرر عشان تضيف درع الحماية بدقة!",
+          "hint": "احسب target ثم ارمي Error لو ما بدأش بـ safeBase + path.sep.",
+          "start": "import path from \"node:path\";\nexport function getSafeFile(base, input) {\n  const safeBase = path.resolve(base);\n  const target = base + \"/\" + input;\n  return target;\n}",
+          "chips": [
+            "const target = path.resolve(safeBase, input);",
+            "if (!target.startsWith(safeBase + path.sep)) {",
+            "  throw new Error(\"Forbidden\");\n}"
+          ],
+          "checks": [
+            {
+              "label": "حساب المسار النهائي بـ path.resolve(safeBase, input)",
+              "regex": "path\\.resolve\\s*\\(\\s*safeBase\\s*,\\s*input\\s*\\)",
+              "fail": "احسب target باستخدام path.resolve(safeBase, input)."
+            },
+            {
+              "label": "فحص الحماية بـ target.startsWith(safeBase + path.sep)",
+              "regex": "!target\\.startsWith\\s*\\(\\s*safeBase\\s*\\+\\s*path\\.sep\\s*\\)",
+              "fail": "أضف فحص if (!target.startsWith(safeBase + path.sep)) لصد الهروب!"
+            },
+            {
+              "label": "منع الدمج اليدوي للـ String",
+              "notRegex": "base\\s*\\+\\s*['\"]/['\"]\\s*\\+\\s*input",
+              "fail": "امسح السطر القديم base + '/' + input!"
+            }
+          ],
+          "solution": "import path from \"node:path\";\nexport function getSafeFile(base, input) {\n  const safeBase = path.resolve(base);\n  const target = path.resolve(safeBase, input);\n  if (!target.startsWith(safeBase + path.sep)) {\n    throw new Error(\"Forbidden\");\n  }\n  return target;\n}",
+          "why": "عاش يا بطل! كده قفلت ثغرة Path Traversal نهائياً."
+        },
+        {
+          "id": "fp-5-3",
+          "type": "match",
+          "prompt": "وصّل كل مفهوم أمني أو أداة في node:path و WHATWG URL بالوصف الصح.",
+          "coach": "اربط كل ثغرة أو أداة بدورها الدقيق!",
+          "hint": "Path Traversal هو هجوم ../، و new URL هو البديل القياسي لـ url.parse.",
+          "pairs": [
+            ["Path Traversal", "ثغرة تتيح للمهاجم قراءة ملفات النظام عبر ../../.env"],
+            ["startsWith(safeBase + path.sep)", "فحص يضمن بقاء المسار المحسوب داخل المجلد المسموح فقط"],
+            ["new URL(req.url, base)", "الواجهة القياسية WHATWG الموحّدة مع المتصفحات لتحليل الروابط"],
+            ["url.searchParams.get()", "قراءة قيم الـ Query String بأمان بدون Regex يدوي"]
+          ],
+          "why": "ممتاز! كده غطّيت الأمان والمعايير الحديثة للـ Paths و الـ URLs بالكامل."
+        }
+      ]
+    },
+    {
+      "id": "lvl-6",
+      "num": 6,
+      "title": "اختبار الـ Boss: نظام الملفات والمسارات",
+      "en": "Boss Exam: fs/promises, Streams, Path & URL",
+      "boss": true,
+      "stages": [
+        {
+          "id": "fp-b-1",
+          "type": "choice",
+          "prompt": "ليه لازم تتجنب استخدام دوال fs المتزامنة (زي fs.readFileSync) جوا مسارات خادم ويب في الإنتاج؟",
+          "coach": "افتكر تأثيرها على الـ Event Loop!",
+          "hint": "الخيط الرئيسي الواحد في Node.js.",
+          "options": [
+            { "t": "بتحظر خيط الـ Event Loop الوحيد وتجمّد السيرفر عن الرد على كل الطلبات التانية أثناء قراءة القرص", "why": "صح 100%! ده بيضرب زمن الاستجابة (Latency) في السماء ويشل السيرفر." },
+            { "t": "مش مدعومة على أنظمة Linux", "why": "مدعومة على كل الأنظمة، لكن المشكلة إنها Blocking." },
+            { "t": "بتستهلك باقة إنترنت أكبر", "why": "قراءة الملفات محلية على القرص ومالهاش علاقة بالإنترنت." },
+            { "t": "بتمسح الملف تلقائياً بعد القراءة", "why": "لأ طبعاً، readFileSync بتقرأ بس." }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "fp-b-2",
+          "type": "choice",
+          "prompt": "إيه الضمان الأساسي اللي بيوفره نمط الكتابة الذرية (كتابة ملف مؤقت ثم fs.rename)؟",
+          "coach": "افتكر إيه اللي بيحصل لو الكهرباء قطعت في نص الكتابة!",
+          "hint": "حماية الملف الأصلي من التلف و 0 بايت.",
+          "options": [
+            { "t": "بيمنع تلف الملفات وتحوّلها لـ 0 بايت لو السيرفر تعطل في منتصف الكتابة", "why": "عاش! لأن fs.rename ذرية على POSIX فالملف الأصلي بيفضل سليم لو حصل عطل." },
+            { "t": "بيشفّر بيانات الملف تلقائياً بـ AES-256", "why": "ملوش علاقة بالتشفير." },
+            { "t": "بيضغط حجم الملف على الهارد", "why": "مش بيضغط الملف، هو بس بيضمن سلامته." },
+            { "t": "بيتخطى حدود مساحة القرص الصلب", "why": "طبعاً لأ، بالعكس محتاج مساحة للملف المؤقت." }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "fp-b-3",
+          "type": "choice",
+          "prompt": "إزاي تحمي سيرفر Node.js من هجمات Directory / Path Traversal عند تقديم ملفات يطلبها المستخدم؟",
+          "coach": "افتكر درع الحماية اللي كتبناه في المستوى الخامس!",
+          "hint": "احسب المسار المطلق واتأكد إنه لسه جوا المجلد الآمن.",
+          "options": [
+            { "t": "حساب المسار المطلق بـ path.resolve والتأكد الصارم إنه بيبدأ بـ safeDir + path.sep", "why": "ممتاز! ده بيمنع أي هروب عبر ../ لملفات النظام أو .env." },
+            { "t": "استخدام path.extname() فقط", "why": "الامتداد وحده ما يمنعش المهاجم يقرأ ملفات بره المجلد." },
+            { "t": "استبدال المسافات بشرطات في اسم الملف", "why": "ده ما بيمنعش نقاط الرجوع للخلف ../" },
+            { "t": "تخزين كل الملفات في مجلد الجذر Root", "why": "ده أسوأ قرار أمني ممكن يتعمل!" }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "fp-b-4",
+          "type": "choice",
+          "prompt": "إيه الفرق بين path.resolve() و path.join() في Node.js؟",
+          "coach": "افتكر مقارنة ('/a', '/b') في المستوى الرابع!",
+          "hint": "واحدة بتطلع مسار مطلق دايماً، والتانية بتدمج بس.",
+          "options": [
+            { "t": "path.resolve() بتنتج مسار مطلق دايماً بمعالجة الأجزاء من اليمين للشمال؛ path.join() بتدمج المقاطع بفاصل النظام", "why": "برافو! resolve بتحاكي أوامر cd من اليمين للشمال عشان تنتج مسار مطلق." },
+            { "t": "path.join() لويندوز بس", "why": "الاتنين شغالين Cross-Platform على كل الأنظمة." },
+            { "t": "path.resolve() بتقرأ محتوى الملف من القرص", "why": "وحدة node:path بتتعامل مع نصوص المسارات بس ومش بتلمس الهارد." },
+            { "t": "مفيش أي فرق بينهم", "why": "فيه فرق كبير خصوصاً مع المسارات اللي بتبدأ بـ /." }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "fp-b-5",
+          "type": "choice",
+          "prompt": "إيه اللي هيحصل لو حاولت تقرأ ملف حجمه 2GB بـ fs.readFile() بدل fs.createReadStream()؟",
+          "coach": "افتكر سؤال الإنترفيو في المستوى التالت!",
+          "hint": "ذاكرة الـ V8 Heap!",
+          "options": [
+            { "t": "هيحاول يحمّل الـ 2GB كاملة في V8 Heap وهينهار السيرفر بـ JavaScript heap out of memory", "why": "صح 100%! أما createReadStream فبيقرأ Chunks صغيرة (64KB) باستهلاك رام ثابت." },
+            { "t": "هيتقسم تلقائياً لـ Chunks بحجم 64KB", "why": "التقسيم لـ Chunks ده شغل createReadStream مش readFile." },
+            { "t": "هيشتغل أسرع وباستهلاك رام أقل من Streams", "why": "بالعكس، readFile بيستهلك رام قد حجم الملف كله." },
+            { "t": "هيرجع ملف فاضي من غير أي خطأ", "why": "هيتجاوز حد الـ Heap ويوقع العملية بخطأ OOM." }
+          ],
+          "answer": 0
+        }
+      ]
+    }
+  ],
+  "recall": [
+    { "q": "ليه دوال fs/promises مش بتجمّد الـ Event Loop؟", "a": "لأنها بتفوّض عمليات القرص لمكتبة libuv Thread Pool وتسيب الخيط الرئيسي حر يخدم باقي الطلبات." },
+    { "q": "إيه معنى كود الخطأ ENOENT؟", "a": "Error No Entry — الملف أو المجلد غير موجود في المسار المحدد." },
+    { "q": "ليه بنستخدم الكتابة الذرية (Write Temp -> fs.rename)؟", "a": "عشان نمنع تلف الملف أو تحوّله لـ 0 بايت لو السيرفر تعطل في نص الكتابة؛ عملية rename ذرية على POSIX." },
+    { "q": "إزاي نحمي السيرفر من خطأ EMFILE مع FileHandle؟", "a": "نقفل الـ FileHandle دايماً بـ await handle?.close() جوا بلوك finally." },
+    { "q": "إيه الفرق بين readFile و createReadStream مع ملف 2GB؟", "a": "readFile بيحمّل الملف كله في الـ Heap ويوقع السيرفر بـ OOM، أما createReadStream بيقرأ Chunks 64KB برام ثابتة." },
+    { "q": "إيه الفرق بين path.sep و path.delimiter؟", "a": "path.sep فاصل المجلدات في المسار الواحد (\\ أو /)، أما path.delimiter ففاصل المسارات في متغير PATH (; أو :)." },
+    { "q": "إزاي نصد ثغرة Path Traversal؟", "a": "نحسب path.resolve(safeBase, userInput) ونتأكد إنه يبدأ بـ safeBase + path.sep وإلا نرجّع 403." },
+    { "q": "ليه نستخدم new URL() بدل url.parse()؟", "a": "لأن WHATWG URL API هو المعيار القياسي الموحد مع المتصفحات وبيعالج ثغرات التفسير الأمني القديمة." }
+  ]
+}

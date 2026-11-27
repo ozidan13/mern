@@ -1,0 +1,694 @@
+{
+  "id": "react-state-management",
+  "title": "معمارية إدارة الحالة العالمية: Zustand و Redux و Jotai",
+  "subtitle": "من الـ Selectors الدقيقة للـ Store Slices والـ Atomic State — شرح تفاعلي + لعبة تطبيق",
+  "accent": "#15808D",
+  "theme": "js",
+  "lang": "js",
+  "summary": [
+    "استخدام React Context لحالة عالمية سريعة التغير بيسبب Re-render Cascade لكل المستهلكين، وده اللي بتحله مكتبات زي Zustand.",
+    "مكتبة Zustand بتعيش خارج شجرة مكونات ريآكت وبتتزامن عبر useSyncExternalStore فمش بتحتاج تغلّف التطبيق بـ Context Provider.",
+    "الاشتراك الانتقائي الدقيق (useStore(s => s.user)) بيقلل الـ Re-renders بنسبة ضخمة مقارنة بـ const { user } = useStore().",
+    "في المشاريع الكبيرة بنقسّم المخزن لشرائح (Store Slices) ونضيف Middleware زي persist و devtools، ونقدر نوصله خارج ريآكت بـ getState().",
+    "معمارية الحالة الذرية (Jotai) بتقسّم البيانات لذرات مستقلة من تحت لفوق بدل شجرة مركزية واحدة."
+  ],
+  "levels": [
+    {
+      "id": "lvl-1",
+      "num": 1,
+      "title": "إمتى تحتاج Global State؟ وليه Zustand؟",
+      "en": "Why Global State & Zustand Architecture",
+      "docs": [
+        {
+          "tab": "المشكلة والحل",
+          "heading": "من Context Re-render Cascade إلى Zustand",
+          "body": [
+            "في المشاريع الضخمة، سلة المشتريات مثلاً بتتعدل من صفحة المنتج، وتتعرض في الـ <bdi>Navbar</bdi>، وتأثر على كود الخصم في صفحة الدفع. لو اعتمدت على <bdi><code>React Context</code></bdi> بس، أي تغيير في حقل واحد هيعمل <bdi><strong>Re-render Cascade</strong></bdi> لكل المكونات اللي بتقرا منه!",
+            "ولو استخدمت <bdi>Legacy Redux</bdi>، هتغرق في عشرات السطور من الـ <bdi>Boilerplate</bdi> (<bdi>Actions, Types, Reducers, Thunks</bdi>) لمجرد زيادة عداد بـ 1.",
+            "هنا بتلمع <bdi><strong>Zustand</strong></bdi>: خفيفة جداً، بدون <bdi>Providers</bdi>، وبتسمحلك تشترك في حقل واحد بالمللي عشان مفيش مكون يعيد رسم نفسه على الفاضي."
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "زي لوحة إعلانات ذكية ضد ميكروفون الجامع",
+            "text": "الـ <bdi>Context</bdi> زي ميكروفون بيزعق لكل الناس لما خبر واحد يتغير. أما <bdi>Zustand</bdi> زي إشعار خاص على موبايلك بيوصلك بس لما الحاجة اللي اشتركت فيها تتغير!"
+          },
+          "table": {
+            "headers": ["الأداة", "المعمارية", "يحتاج Provider؟", "أنسب استخدام"],
+            "rows": [
+              ["<bdi>React Context</bdi>", "شجرة مكونات", "نعم", "قيم نادرة التغير (<bdi>Theme / Locale</bdi>)"],
+              ["<bdi>Zustand</bdi>", "مخزن خارجي", "لأ", "أغلب تطبيقات ريآكت الحديثة"],
+              ["<bdi>Redux Toolkit</bdi>", "<bdi>Flux</bdi> منظم", "نعم", "فرق ضخمة تحتاج <bdi>Time-travel</bdi>"],
+              ["<bdi>Jotai</bdi>", "حالة ذرية (<bdi>Atomic</bdi>)", "اختياري", "حالات مترابطة وديناميكية"]
+            ]
+          },
+          "filename": "store-sim.js",
+          "code": "function createSimpleStore(initial) {\n  let state = initial;\n  const listeners = new Set();\n  return {\n    [[0|getState: () => state,]]\n    [[1|setState: (fn) => {]]\n      state = typeof fn === 'function' ? fn(state) : { ...state, ...fn };\n      listeners.forEach((l) => l(state));\n    },\n    subscribe: (l) => (listeners.add(l), () => listeners.delete(l)),\n  };\n}",
+          "spots": [
+            { "title": "getState()", "say": "بيرجّع أحدث نسخة من الحالة في أي وقت، حتى خارج مكونات ريآكت." },
+            { "title": "setState()", "say": "بيحدّث الحالة بطريقة Immutable وينبّه المشتركين بس بالتغيير." }
+          ],
+          "console": [
+            "Initial State: { cart: [], count: 0 }",
+            "Store Updated Globally: { cart: ['Item 1'], count: 1 }"
+          ]
+        },
+        {
+          "tab": "سر عدم وجود Provider",
+          "heading": "إزاي Zustand بيشتغل من غير <Provider>؟",
+          "body": [
+            "سؤال إنترفيو مشهور: ليه <bdi>Zustand</bdi> مش بيحتاج تلف <bdi><code>&lt;App /&gt;</code></bdi> جوا <bdi><code>&lt;Provider&gt;</code></bdi> زي <bdi>Redux</bdi> و <bdi>Context</bdi>؟",
+            "السبب إن المخزن (<bdi>Store</bdi>) بيعيش كـ <bdi>Module</bdi> جافاسكريبت عادي خارج شجرة مكونات ريآكت، وبيستخدم خطاف ريآكت الرسمي <bdi><code>useSyncExternalStore</code></bdi> عشان يربط المكونات بالتحديثات بأمان كامل مع الـ <bdi>Concurrent Rendering</bdi>.",
+            "وقبل ما تجري على أي مكتبة <bdi>Global State</bdi>، اسأل نفسك: هل البيانات دي <bdi>Server State</bdi> (استخدم <bdi>TanStack Query</bdi>) ولا <bdi>Local UI</bdi> (استخدم <bdi>useState</bdi>)؟"
+          ],
+          "tip": "القاعدة الذهبية: خلّي الـ <bdi>Server State</bdi> في <bdi>TanStack Query</bdi>، والـ <bdi>Local State</bdi> في <bdi>useState</bdi>، وخلّي <bdi>Zustand</bdi> للحالة العالمية الحقيقية زي السلة وإعدادات الواجهة المشتركة.",
+          "filename": "no-provider.jsx",
+          "code": "// مفيش <Provider> في main.jsx!\nimport { useCartStore } from './store/cartStore';\n\nexport function CartBadge() {\n  [[0|const count = useCartStore((s) => s.items.length);]]\n  return <span className='badge'>{count}</span>;\n}",
+          "spots": [
+            { "title": "useSyncExternalStore تحت الغطاء", "say": "useCartStore بيشترك مباشرة في المخزن الخارجي ويقارن القيمة بـ Object.is بدون أي Context Provider." }
+          ],
+          "console": [
+            "CartBadge subscribed to items.length only",
+            "Theme changed -> CartBadge did NOT re-render!"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s1-1",
+          "type": "buckets",
+          "layout": "columns",
+          "prompt": "صنّف كل حالة من دول للأداة الأنسب ليها: Local useState ولا Global Zustand ولا Server TanStack Query؟",
+          "coach": "فكر: مين محتاج يقرأ الحالة دي، وهل أصلها من API ولا محلية؟",
+          "hint": "بيانات الـ API تروح لـ TanStack Query، والحالة المشتركة بين شاشات كتير تروح لـ Zustand.",
+          "buckets": [
+            { "id": "local", "label": "Local useState" },
+            { "id": "global", "label": "Global Zustand" },
+            { "id": "server", "label": "TanStack Query" }
+          ],
+          "items": [
+            { "t": "حالة فتح dropdown صغير جوا مكون واحد", "b": "local", "why": "حالة محلية تخص مكون واحد بس، فـ useState هي الأبسط والأسرع." },
+            { "t": "سلة المشتريات المشتركة بين الـ Navbar والدفع والمنتج", "b": "global", "why": "حالة عميل عالمية بتتعدل وتتقري من شاشات متعددة، فـ Zustand مثالية ليها." },
+            { "t": "قائمة المنتجات الجاية من /api/products", "b": "server", "why": "دي Server State محتاجة كاش وتطهير ومزامنة مع السيرفر." },
+            { "t": "حالة الـ Audio Player الشغال أثناء التنقل بين الصفحات", "b": "global", "why": "حالة واجهة عالمية لازم تفضل عايشة ومشتركة بين كل الصفحات." }
+          ]
+        },
+        {
+          "id": "s1-2",
+          "type": "choice",
+          "prompt": "ليه مكتبة Zustand مش بتطلب منك تغلّف التطبيق بـ Context Provider؟",
+          "coach": "افتكر إزاي Zustand بيتزامن مع React 18 و React 19.",
+          "hint": "في Hook رسمي في ريآكت مخصص للمخازن الخارجية.",
+          "options": [
+            {
+              "t": "بتستخدم مخزن خارج شجرة ريآكت وتتزامن معاه عبر useSyncExternalStore",
+              "why": "مظبوط 100%! المخزن بيعيش كـ external store بره شجرة المكونات وبيتزامن بأمان عبر useSyncExternalStore."
+            },
+            {
+              "t": "بتخزن كل الحالة في متغيرات window العالمية بدون اشتراكات",
+              "why": "لأ، Zustand بيبني نظام اشتراكات معزول ومش بيرمي حاجة على window."
+            },
+            {
+              "t": "لأنها مكتبة بتشتغل على السيرفر فقط",
+              "why": "لأ، Zustand مكتبة Client-side Global State أساسية في المتصفح."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "s1-3",
+          "type": "explore",
+          "prompt": "افحص محاكي المخزن الخارجي ده واضغط على الـ 3 نقاط المضيئة عشان تفهم قلب Zustand من جوه.",
+          "coach": "شوف إزاي أي Store بيتكون من state و listeners و 3 دوال بس.",
+          "hint": "اضغط على listeners و setState و subscribe.",
+          "code": "function createMiniStore(init) {\n  let state = init;\n  [[0|const listeners = new Set();]]\n  return {\n    getState: () => state,\n    [[1|setState: (patch) => {]]\n      state = { ...state, ...patch };\n      listeners.forEach((fn) => fn(state));\n    },\n    [[2|subscribe: (fn) => (listeners.add(fn), () => listeners.delete(fn)),]]\n  };\n}",
+          "spots": [
+            { "title": "listeners Set", "say": "مجموعة كل المكونات أو الدوال المشتركة اللي مستنية تنبيه عند التحديث." },
+            { "title": "setState", "say": "بتدمج التعديل الجديد بطريقة Immutable وتبلغ كل المشتركين." },
+            { "title": "subscribe", "say": "بتسجل مستمع جديد وبترجع دالة إلغاء الاشتراك (unsubscribe) لمنع Memory Leaks." }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "lvl-2",
+      "num": 2,
+      "title": "بناء المخزن والـ Fine-Grained Selectors",
+      "en": "Store Creation & Fine-Grained Selectors",
+      "docs": [
+        {
+          "tab": "إنشاء الـ Store",
+          "heading": "الحالة والدوال مع بعض في كائن واحد بـ create()",
+          "body": [
+            "في <bdi>Zustand</bdi>، بتستدعي دالة <bdi><code>create((set, get) => ({ ... }))</code></bdi> وتكتب الحالة (<bdi>State</bdi>) ودوال التحديث (<bdi>Actions</bdi>) في نفس المكان — بدون <bdi>Action Types</bdi> ولا <bdi>Switch Cases</bdi>!",
+            "دالة <bdi><code>set</code></bdi> بتعمل دمج سطحي (<bdi>Shallow Merge</bdi>) تلقائي للمستوى الأول من الـ <bdi>State</bdi>، فلو عملت <bdi><code>set({ items: [] })</code></bdi> مش محتاج تكتب <bdi><code>...state</code></bdi> لكل الحقول التانية.",
+            "ولو التحديث الجديد بيعتمد على القيمة القديمة (زي إضافة عنصر لمصفوفة)، مرّر دالة لـ <bdi><code>set((state) => ({ items: [...state.items, item] }))</code></bdi>."
+          ],
+          "filename": "useCartStore.js",
+          "code": "import { create } from 'zustand';\n\nexport const useCartStore = [[0|create]](([[1|set]]) => ({\n  items: [],\n  [[2|addItem: (item) =>]]\n    set((s) => ({ items: [...s.items, item] })),\n  clearCart: () => set({ items: [] }),\n}));",
+          "spots": [
+            { "title": "create()", "say": "بتنشئ Custom Hook جاهز للاستخدام في أي مكون ريآكت." },
+            { "title": "set()", "say": "بتحدث الحالة وتعمل Shallow Merge تلقائي وتنبّه المكونات المشتركة في الحقل اللي اتغير بس." },
+            { "title": "Action", "say": "دالة عادية جوا المخزن بتحدث الـ items بطريقة Immutable." }
+          ],
+          "console": [
+            "addItem({ id: 1, name: 'Book' })",
+            "items.length -> 1"
+          ]
+        },
+        {
+          "tab": "الـ Selectors الدقيقة",
+          "heading": "الخطأ القاتل: const { user } = useStore() ضد Selector",
+          "body": [
+            "أشهر غلطة أداء في <bdi>Zustand</bdi> هي إنك تنادي <bdi><code>const { user, cart } = useStore()</code></bdi> من غير <bdi>Selector</bdi>! ده معناه إن المكون اشترك في كائن المخزن بالكامل.",
+            "النتيجة؟ لو أي حقل تاني في المخزن اتغير (زي <bdi><code>theme</code></bdi> أو <bdi><code>count</code></bdi>)، المكون ده هيعيد رسم نفسه بالكامل بدون داعي!",
+            "الحل الاحترافي هو <bdi><strong>Fine-Grained Selector</strong></bdi>: <bdi><code>const avatar = useStore((s) => s.user.avatar)</code></bdi>. كده <bdi>Zustand</bdi> بيقارن القيمة القديمة بالجديدة بـ <bdi><code>Object.is</code></bdi> ومش بيعيد الرسم إلا لو الصورة نفسها اتغيرت!"
+          ],
+          "warning": "تجنب إرجاع <bdi>Object</bdi> جديد جوا الـ <bdi>Selector</bdi> زي <bdi><code>useStore(s => ({ a: s.a, b: s.b }))</code></bdi> بدون <bdi><code>useShallow</code></bdi> لأنه بيكسر مقارنة <bdi>Object.is</bdi> ويعمل <bdi>Infinite Loop</bdi> في React 19!",
+          "filename": "UserAvatar.jsx",
+          "code": "// ❌ خطأ أداء: اشتراك في المخزن كله\n// const { user } = useStore();\n\n// ✅ الحل الأمثل: Selector دقيق\nfunction UserAvatar() {\n  [[0|const avatar = useStore((s) => s.user.avatar);]]\n  return <img src={avatar} alt='avatar' />;\n}",
+          "spots": [
+            { "title": "Fine-Grained Selector", "say": "المكون بيتابع خاصية avatar فقط؛ لو السلة أو الإشعارات اتغيرت المكون مش هيحس بيها خالص!" }
+          ],
+          "console": [
+            "cart updated -> UserAvatar skipped re-render",
+            "user.avatar updated -> UserAvatar re-rendered"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s2-1",
+          "type": "slot",
+          "prompt": "كمّل كود بناء مخزن عداد بـ Zustand بدالة create و set لتزويد العداد وتصفيره.",
+          "coach": "استخدم دالة التحديث set((s) => ...) لما القيمة الجديدة تعتمد على القديمة.",
+          "hint": "نبدأ بـ create، ونمرر set، وفي reset نستخدم set({ count: 0 }).",
+          "code": "export const useCounter = [[0]](([[1]]) => ({\n  count: 0,\n  inc: () => set((s) => ({ count: s.count + 1 })),\n  reset: () => [[2]]({ count: 0 }),\n}));",
+          "tokens": [
+            "create",
+            "set",
+            "set",
+            "dispatch",
+            "useState"
+          ],
+          "answer": [
+            "create",
+            "set",
+            "set"
+          ],
+          "why": "Zustand بيستخدم create لبناء المخزن و set لتحديث الحالة سواء بدالة أو بكائن مباشر."
+        },
+        {
+          "id": "s2-2",
+          "type": "bughunt",
+          "prompt": "اقنص الغلطتين في الكود ده: واحدة بتسبب Re-renders على الفاضي والتانية بتعدّل الـ State بشكل Mutable!",
+          "coach": "بص على طريقة قراءة المخزن في Navbar وطريقة إضافة عنصر جوا addItem.",
+          "hint": "استخدام useStore() بدون Selector بيشترك في المخزن كله، و push() بتعدّل المصفوفة مباشرة.",
+          "code": "const useApp = [[ok|create((set) => ({]]\n  items: [],\n  addItem: (x) => set((s) => {\n    [[0|s.items.push(x);]]\n    return { items: s.items };\n  }),\n}));\nfunction Nav() {\n  [[1|const { items } = useApp();]]\n  return <span>{items.length}</span>;\n}",
+          "bugs": [
+            { "why": "استخدام push() يعدّل المصفوفة في مكانها (Mutation) فالمقارنة بـ Object.is مش هتحس بالتغيير! الصح: { items: [...s.items, x] }." },
+            { "why": "استدعاء useApp() بدون Selector بيشترك في كل المخزن؛ الصح: const count = useApp((s) => s.items.length)." }
+          ]
+        },
+        {
+          "id": "s2-3",
+          "type": "choice",
+          "prompt": "إيه ميزة الأداء الحقيقية لما تكتب const count = useStore(s => s.count) بدل const { count } = useStore()؟",
+          "coach": "فكر في إيه اللي هيحصل لما حقل تاني في نفس المخزن يتغير.",
+          "hint": "الـ Selector بيقارن القيمة المختارة بس بـ Object.is.",
+          "options": [
+            {
+              "t": "المكون مش هيعيد رسم نفسه إلا لو خاصية count نفسها اتغيرت بس",
+              "why": "بالظبط! ده سر تقليل الـ Re-renders بنسبة تتجاوز 90% في التطبيقات الكبيرة."
+            },
+            {
+              "t": "بيضغط حجم الـ State في الـ RAM",
+              "why": "لأ، حجم الحالة في الذاكرة واحد؛ الميزة في تجنب الـ Wasted Re-renders."
+            },
+            {
+              "t": "بيلغي React Strict Mode تلقائياً",
+              "why": "لأ طبعاً، الـ Selectors ملهاش علاقة بـ Strict Mode."
+            }
+          ],
+          "answer": 0
+        }
+      ]
+    },
+    {
+      "id": "lvl-3",
+      "num": 3,
+      "title": "تقسيم المخازن الضخمة بنمط الـ Slices",
+      "en": "Modular Store Slices Pattern",
+      "docs": [
+        {
+          "tab": "فكرة الـ Slices",
+          "heading": "إزاي تنظّم Store لتطبيق تجارة إلكترونية ضخم؟",
+          "body": [
+            "لو عندك تطبيق كبير فيه <bdi>Authentication</bdi> و <bdi>Shopping Cart</bdi> و <bdi>UI Settings</bdi>، حشر كل ده في ملف واحد هيعمل فوضى وصراعات (<bdi>Merge Conflicts</bdi>) بين الفريق.",
+            "الحل المعماري هو نمط الـ <bdi><strong>Store Slices</strong></bdi>: بنكتب كل شريحة كدالة مستقلة بتستقبل <bdi><code>(set, get)</code></bdi> وترجّع حالتها ودوالها بس، زي <bdi><code>createAuthSlice</code></bdi> و <bdi><code>createCartSlice</code></bdi>.",
+            "وبما إن كل الشرائح هتتجمع في مخزن واحد، أي <bdi>Slice</bdi> تقدر تقرأ حالة <bdi>Slice</bdi> تانية عن طريق <bdi><code>get()</code></bdi> بنقاء تام!"
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "زي أقسام السوبرماركت في مبنى واحد",
+            "text": "قسم المخبوزات مستقل عن قسم الألبان في الإدارة والملفات، لكن العميل بيدخل مبنى واحد (<bdi>Root Store</bdi>) ويدفع عند كاشير واحد."
+          },
+          "filename": "slices.js",
+          "code": "export const [[0|createAuthSlice]] = (set) => ({\n  user: null,\n  login: (user) => set({ user }),\n  logout: () => set({ user: null }),\n});\n\nexport const [[1|createCartSlice]] = (set, get) => ({\n  items: [],\n  checkout: () => {\n    if (!get().user) return;\n    set({ items: [] });\n  },\n});",
+          "spots": [
+            { "title": "Auth Slice", "say": "شريحة مستقلة تماماً مسؤولة عن بيانات المستخدم وتسجيل الدخول والخروج." },
+            { "title": "Cart Slice + get()", "say": "شريحة السلة بتستخدم get().user عشان تتأكد إن المستخدم مسجل قبل الدفع." }
+          ],
+          "console": [
+            "AuthSlice & CartSlice defined independently",
+            "checkout() reads get().user cleanly"
+          ]
+        },
+        {
+          "tab": "دمج الشرائح في Root Store",
+          "heading": "تجميع الشرائح بـ (...a) في ملف store.js الرئيسي",
+          "body": [
+            "في ملف الـ <bdi>Root Store</bdi> الرئيسي، بنمرّر معاملات <bdi><code>create</code></bdi> لكل شريحة باستخدام <bdi>Rest/Spread</bdi>: <bdi><code>(...a) => ({ ...createAuthSlice(...a), ...createCartSlice(...a) })</code></bdi>.",
+            "الـ <bdi><code>...a</code></bdi> هنا شايلة الـ 3 معاملات اللي <bdi>Zustand</bdi> بيبعتها (<bdi><code>set, get, store</code></bdi>) فبترتاح من تكرارهم.",
+            "بكده كل فريق يشتغل في ملف الـ <bdi>Slice</bdi> بتاعه بأمان كامل مع <bdi>TypeScript</bdi> ومفيش أي تشابك بين الملفات."
+          ],
+          "tip": "اتأكد إن أسماء الحقول والدوال مش متكررة بين الشرائح (مثلاً سمّيها <bdi><code>clearCart</code></bdi> و <bdi><code>clearAuth</code></bdi> بدل <bdi><code>reset</code></bdi> في الاتنين) عشان مفيش شريحة تمسح التانية وقت الدمج.",
+          "filename": "useAppStore.js",
+          "code": "import { create } from 'zustand';\nimport { createAuthSlice } from './authSlice';\nimport { createCartSlice } from './cartSlice';\n\nexport const useAppStore = create(([[0|...a]]) => ({\n  [[1|...createAuthSlice(...a),]]\n  [[2|...createCartSlice(...a),]]\n}));",
+          "spots": [
+            { "title": "(...a)", "say": "بتستقبل (set, get, store) وتمررهم زي ما هم لكل Slice." },
+            { "title": "Spread Auth Slice", "say": "بتفرد خصائص ودوال المصادقة جوا المخزن الموحد." },
+            { "title": "Spread Cart Slice", "say": "بتفرد خصائص ودوال السلة في نفس المخزن الموحد." }
+          ],
+          "console": [
+            "useAppStore ready with: user, login, items, checkout"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s3-1",
+          "type": "explore",
+          "prompt": "افحص كود دمج الـ Slices في Root Store واضغط على الـ 3 نقاط المضيئة عشان تعرف إزاي بيتواصلوا.",
+          "coach": "بص إزاي (...a) بتمرر set و get لكل شريحة.",
+          "hint": "اضغط على (...a) و createAuthSlice و get().user.",
+          "code": "const createCart = (set, get) => ({\n  items: [],\n  buy: () => [[2|get().user]] && set({ items: [] }),\n});\nexport const useStore = create(([[0|...a]]) => ({\n  [[1|...createAuth(...a),]]\n  ...createCart(...a),\n}));",
+          "spots": [
+            { "title": "Rest Parameter (...a)", "say": "بيجمع (set, get, store) في مصفوفة عشان نمررها بسهولة لكل الشرائح." },
+            { "title": "Spread Slice", "say": "بيدمج حالة ودوال createAuth جوا كائن الـ Root Store." },
+            { "title": "Cross-Slice Read", "say": "بفضل الدمج في مخزن واحد، شريحة السلة بتقرا user من شريحة المصادقة عبر get()." }
+          ]
+        },
+        {
+          "id": "s3-2",
+          "type": "order",
+          "prompt": "رتّب خطوات بناء معمارية Store Slices نظيفة لمشروع تجارة إلكترونية ضخم في Zustand.",
+          "coach": "نبدأ بتعريف الشرائح المستقلة، ثم دمجها، ثم استهلاكها بـ Selectors.",
+          "hint": "الأول نفصل كل مجال في ملف Slice، وبعدها ندمجهم في Root Store.",
+          "items": [
+            "تقسيم مجالات التطبيق لشرائح مستقلة (authSlice, cartSlice, uiSlice)",
+            "تعريف كل شريحة كدالة تقبل (set, get) وترجع حالتها ودوالها",
+            "دمج الشرائح في Root Store واحد بـ (...a) => ({ ...sliceA(...a), ...sliceB(...a) })",
+            "استهلاك الحقول المطلوبة فقط في المكونات عبر Fine-Grained Selectors"
+          ],
+          "why": "التسلسل ده بيحقق تنظيم عالي للملفات مع أعلى أداء في الـ Re-renders."
+        },
+        {
+          "id": "s3-3",
+          "type": "patch",
+          "lang": "js",
+          "prompt": "ادمج createAuthSlice و createCartSlice جوا useAppStore باستخدام (...a) في Zustand.",
+          "coach": "مرر (...a) كبارامتر وافرد ناتج كل دالة جوا الكائن المرتجع.",
+          "hint": "استخدم ...createAuthSlice(...a) و ...createCartSlice(...a).",
+          "start": "export const useAppStore = create((...a) => ({\n  // TODO: combine auth and cart slices\n}));",
+          "chips": [
+            "...createAuthSlice(...a),",
+            "...createCartSlice(...a),"
+          ],
+          "checks": [
+            {
+              "label": "دمج createAuthSlice مع تمرير (...a)",
+              "regex": "\\.\\.\\.createAuthSlice\\(\\.\\.\\.a\\)",
+              "fail": "لازم تفرد ...createAuthSlice(...a) جوا الكائن."
+            },
+            {
+              "label": "دمج createCartSlice مع تمرير (...a)",
+              "regex": "\\.\\.\\.createCartSlice\\(\\.\\.\\.a\\)",
+              "fail": "لازم تفرد ...createCartSlice(...a) جوا الكائن."
+            }
+          ],
+          "solution": "export const useAppStore = create((...a) => ({\n  ...createAuthSlice(...a),\n  ...createCartSlice(...a),\n}));",
+          "why": "كده بقى عندك Root Store موحد وسهل الصيانة لكل الفريق."
+        }
+      ]
+    },
+    {
+      "id": "lvl-4",
+      "num": 4,
+      "title": "الـ Middleware والقراءة خارج ريآكت",
+      "en": "Middleware (persist/devtools) & Non-React Access",
+      "docs": [
+        {
+          "tab": "persist و devtools",
+          "heading": "حفظ السلة في localStorage تلقائياً بدون كود يدوي",
+          "body": [
+            "في <bdi>Zustand</bdi>، البرمجيات الوسيطة (<bdi><strong>Middleware</strong></bdi>) بتتلف حوالين دالة المخزن عشان تضيف قدرات جاهزة زي الحفظ في المتصفح أو المراقبة.",
+            "وسيط <bdi><code>persist</code></bdi> بيحفظ الحالة تلقائياً في <bdi><code>localStorage</code></bdi> ويرجّعها لما المستخدم يعمل <bdi>Refresh</bdi> — كل اللي محتاجه تمرير مفتاح فريد زي <bdi><code>{ name: 'cart-storage' }</code></bdi>.",
+            "ووسيط <bdi><code>devtools</code></bdi> بيربط مخزنك بـ <bdi>Redux DevTools</bdi> عشان تراقب كل تغيير لحظة بلحظة وتعمل <bdi>Time-Travel Debugging</bdi>."
+          ],
+          "filename": "cartPersist.js",
+          "code": "import { create } from 'zustand';\nimport { [[0|persist]] } from 'zustand/middleware';\n\nexport const useCartStore = create(\n  persist(\n    (set) => ({\n      items: [],\n      addItem: (x) => set((s) => ({ items: [...s.items, x] })),\n    }),\n    [[1|{ name: 'shopping-cart-storage' }]]\n  )\n);",
+          "spots": [
+            { "title": "persist middleware", "say": "بيزامن حالة المخزن تلقائياً مع localStorage (أو sessionStorage لو حددتها)." },
+            { "title": "Storage Key (name)", "say": "مفتاح فريد إجباري يُستخدم لحفظ البيانات في المتصفح." }
+          ],
+          "console": [
+            "Saved to localStorage['shopping-cart-storage']",
+            "Hydrated 2 items on page reload!"
+          ]
+        },
+        {
+          "tab": "الوصول خارج ريآكت",
+          "heading": "استخدام getState() و setState() في ملفات JS عادية",
+          "body": [
+            "واحدة من أعظم مزايا <bdi>Zustand</bdi> إنك تقدر تقرأ وتعدّل المخزن من خارج مكونات ريآكت تماماً — مثلاً جوا <bdi>Axios Interceptor</bdi> أو ملف <bdi>Utility</bdi> عادي!",
+            "مينفعش تنادي الـ <bdi>Hook</bdi> <bdi><code>useAuthStore()</code></bdi> جوا دالة جافاسكريبت عادية (قواعد الـ <bdi>Hooks</bdi> بتمنع ده). بدالها بتستخدم الدوال الساكنة <bdi><code>useAuthStore.getState()</code></bdi> و <bdi><code>useAuthStore.setState()</code></bdi>.",
+            "مثلاً لو الـ <bdi>API</bdi> رجّع <bdi>401 Unauthorized</bdi> في ملف الـ <bdi>Interceptor</bdi>، تقدر تنادي <bdi><code>useAuthStore.getState().logout()</code></bdi> فوراً!"
+          ],
+          "tip": "تقدر كمان تستخدم <bdi><code>useStore.subscribe()</code></bdi> خارج ريآكت عشان تسجل الأحداث في <bdi>Analytics</bdi> بدون ما تعيد رسم أي مكون.",
+          "filename": "apiClient.js",
+          "code": "import { useAuthStore } from './authStore';\n\nexport async function apiFetch(url) {\n  [[0|const { token, logout } = useAuthStore.getState();]]\n  const res = await fetch(url, {\n    headers: { Authorization: `Bearer ${token}` },\n  });\n  if (res.status === 401) [[1|logout();]]\n  return res.json();\n}",
+          "spots": [
+            { "title": "useAuthStore.getState()", "say": "بيقرأ الـ token ودالة logout من ملف JS عادي خارج ريآكت بدون مخالفة Rules of Hooks." },
+            { "title": "تعديل خارج المكونات", "say": "لو التوكن انتهى، بتعمل logout فالمخزن يتحدث وكل شاشات ريآكت تتصرف تلقائياً." }
+          ],
+          "console": [
+            "GET /api/orders -> 401 Unauthorized",
+            "Non-React logout() triggered -> UI redirected"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s4-1",
+          "type": "slot",
+          "prompt": "فعّل الحفظ التلقائي لمخزن الإعدادات في localStorage باستخدام وسيط persist.",
+          "coach": "مرر اسم الوسيط والمفتاح الإجباري name للـ localStorage.",
+          "hint": "نلف الدالة بـ persist ونمرر كائن فيه name.",
+          "code": "export const usePrefs = create(\n  [[0]](\n    (set) => ({\n      theme: 'light',\n      toggle: () => set((s) => ({ theme: s.theme === 'light' ? 'dark' : 'light' })),\n    }),\n    { [[1]]: 'user-prefs' }\n  )\n);",
+          "tokens": [
+            "persist",
+            "name",
+            "devtools",
+            "key"
+          ],
+          "answer": [
+            "persist",
+            "name"
+          ],
+          "why": "وسيط persist بيلف دالة المخزن وياخد كائن إعدادات فيه name كمفتاح التخزين في المتصفح."
+        },
+        {
+          "id": "s4-2",
+          "type": "match",
+          "prompt": "وصّل كل أداة في Zustand بالوظيفة الصح بتاعتها.",
+          "coach": "ركز في الفرق بين القراءة جوا مكون والقراءة خارج ريآكت.",
+          "hint": "getState للقراءة خارج المكونات، و persist للحفظ في localStorage.",
+          "pairs": [
+            ["persist", "مزامنة المخزن تلقائياً مع localStorage"],
+            ["devtools", "ربط المخزن بـ Redux DevTools للمراقبة"],
+            ["useStore.getState()", "قراءة الحالة أو استدعاء Actions خارج مكونات ريآكت"],
+            ["useStore.setState()", "تحديث الحالة مباشرة من ملف JS عادي"]
+          ]
+        },
+        {
+          "id": "s4-3",
+          "type": "bughunt",
+          "prompt": "اقنص الغلطتين في كود الـ Interceptor وتفعيل الـ persist دول!",
+          "coach": "هل ينفع تنادي Hook جوا دالة async عادية؟ وهل persist شغال من غير name؟",
+          "hint": "جوا getToken لازم useAuth.getState() مش useAuth()، وفي persist لازم { name: '...' }.",
+          "code": "const useAuth = create(\n  persist((set) => ({ token: '' }), [[0|{}]])\n);\nexport function getAuthHeader() {\n  [[1|const token = useAuth((s) => s.token);]]\n  [[ok|return { Authorization: 'Bearer ' + token };]]\n}",
+          "bugs": [
+            { "why": "وسيط persist بيحتاج خاصية { name: 'auth-storage' } كعنوان فريد في localStorage." },
+            { "why": "ممنوع تنادي الـ Hook useAuth() خارج مكون ريآكت! الصح: useAuth.getState().token." }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "lvl-5",
+      "num": 5,
+      "title": "الحالة الذرية (Jotai) ومقارنة المعماريات",
+      "en": "Atomic State (Jotai) vs Redux Toolkit vs Zustand",
+      "docs": [
+        {
+          "tab": "نموذج Atomic State",
+          "heading": "إزاي Jotai بيفكّر من تحت لفوق (Bottom-Up Atoms)؟",
+          "body": [
+            "بينما <bdi>Redux</bdi> و <bdi>Zustand</bdi> بيعتمدوا على معمارية المخزن المركزي (<bdi>Top-Down Store</bdi>)، مكتبات الـ <bdi><strong>Atomic State</strong></bdi> زي <bdi><strong>Jotai</strong></bdi> بتفكر بالعكس تماماً (<bdi>Bottom-Up</bdi>).",
+            "بتقسّم الحالة لذرات صغيرة مستقلة (<bdi>Atoms</bdi>)، وكل ذرة تفاعلية لوحدها. وتقدر تبني ذرة مشتقة (<bdi>Derived Atom</bdi>) تحسب قيمتها تلقائياً من ذرات تانية زي <bdi><code>totalPriceAtom</code></bdi>!",
+            "الميزة إن مفيش <bdi>Selectors</bdi> يدوية: كل مكون بيستخدم <bdi><code>useAtomValue(priceAtom)</code></bdi> بيشترك في الذرة دي بس، والـ <bdi>Code-Splitting</bdi> بيبقى أسهل بكتير."
+          ],
+          "filename": "atoms.js",
+          "code": "import { atom, useAtomValue } from 'jotai';\n\n[[0|const priceAtom = atom(100);]]\nconst qtyAtom = atom(2);\n[[1|const totalAtom = atom((get) => get(priceAtom) * get(qtyAtom));]]\n\nfunction TotalBadge() {\n  const total = [[2|useAtomValue(totalAtom)]];\n  return <strong>{total} EGP</strong>;\n}",
+          "spots": [
+            { "title": "Primitive Atom", "say": "ذرة حالة صغيرة ومستقلة بتشيل قيمة واحدة بس." },
+            { "title": "Derived Atom", "say": "ذرة مشتقة بتتحدث تلقائياً أول ما priceAtom أو qtyAtom يتغيروا." },
+            { "title": "useAtomValue", "say": "المكون بيشترك في totalAtom بس بدون أي Selectors يدوية." }
+          ],
+          "console": [
+            "priceAtom=100, qtyAtom=2 -> totalAtom=200"
+          ]
+        },
+        {
+          "tab": "إمتى تختار مين؟",
+          "heading": "دليل القرار المعماري بين Zustand و Redux Toolkit و Jotai",
+          "body": [
+            "مفيش مكتبة واحدة بتكسب في كل الحالات؛ المهندس الشاطر بيختار الأداة حسب حجم الفريق وشكل البيانات.",
+            "اختار <bdi><strong>Zustand</strong></bdi> كخيار افتراضي ممتاز لأغلب مشاريع ريآكت: سريعة، خفيفة (~1KB)، وسهلة التعلم وبتدعم <bdi>Slices</bdi> و <bdi>Non-React access</bdi>.",
+            "اختار <bdi><strong>Redux Toolkit (RTK)</strong></bdi> لو شغال في شركة ضخمة محتاجة قواعد صارمة (<bdi>Opinionated</bdi>) وتتبّع <bdi>Actions</bdi> و <bdi>RTK Query</bdi>، واختار <bdi><strong>Jotai</strong></bdi> لو عندك واجهات تفاعلية معقدة زي محررات الرسوم والجداول (<bdi>Canvas / Forms</bdi>)."
+          ],
+          "cards": [
+            { "title": "Zustand", "code": "Store-based", "desc": "بسيطة، بدون <bdi>Provider</bdi>، مثالية لـ 80% من تطبيقات <bdi>React</bdi>." },
+            { "title": "Redux Toolkit", "code": "Flux / Immer", "desc": "انضباط معماري عالي، <bdi>DevTools</bdi> قوية، ممتازة للفرق الضخمة." },
+            { "title": "Jotai", "code": "Atomic Graph", "desc": "ذرات مستقلة، <bdi>Derived State</bdi> سلسة، مثالية للمحررات التفاعلية." }
+          ],
+          "filename": "architecture-pick.js",
+          "code": "// ملخص القرار السريع:\n// 1. Server data?       -> TanStack Query\n// 2. Local UI?          -> useState / useReducer\n// 3. Global app store?  -> Zustand (Slices + Selectors)\n// 4. Strict enterprise? -> Redux Toolkit (RTK)\n// 5. Fine reactive graph-> Jotai (Atoms)",
+          "spots": [],
+          "console": [
+            "Right tool for the right state -> Zero bloat!"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s5-1",
+          "type": "buckets",
+          "layout": "columns",
+          "prompt": "صنّف كل ميزة للمعمارية اللي بتمثلها صح: Zustand ولا Redux Toolkit ولا Jotai.",
+          "coach": "افتكر مين Atomic، ومين بدون Provider، ومين بيعتمد على Flux و Actions صارمة.",
+          "hint": "Jotai هي الذرات المستقلة، و Zustand بدون Provider، و RTK للانضباط الصارم.",
+          "buckets": [
+            { "id": "zustand", "label": "Zustand" },
+            { "id": "rtk", "label": "Redux Toolkit" },
+            { "id": "jotai", "label": "Jotai (Atomic)" }
+          ],
+          "items": [
+            { "t": "مخزن خارجي بدون Provider مع Selectors دقيقة", "b": "zustand", "why": "دي البصمة الأساسية لمكتبة Zustand." },
+            { "t": "تقسيم الحالة لذرات صغيرة مستقلة (Bottom-Up Atoms)", "b": "jotai", "why": "ده جوهر نموذج الـ Atomic State في Jotai." },
+            { "t": "معمارية Flux منظمة بـ createSlice و dispatch و Provider", "b": "rtk", "why": "Redux Toolkit بيحافظ على انضباط Flux مع تقليل الـ Boilerplate." },
+            { "t": "ذرات مشتقة (Derived Atoms) تتحدث تلقائياً بـ get(otherAtom)", "b": "jotai", "why": "الذرات المشتقة من أقوى مميزات Jotai." },
+            { "t": "قراءة وتعديل الحالة خارج ريآكت بـ useStore.getState()", "b": "zustand", "why": "Zustand بتوفر getState/setState مباشرة على الـ Store." }
+          ]
+        },
+        {
+          "id": "s5-2",
+          "type": "choice",
+          "prompt": "إزاي نموذج الحالة الذرية (Jotai) بيختلف عن معمارية المخزن الواحد (Redux / Zustand)؟",
+          "coach": "قارن بين شجرة مركزية واحدة (Top-Down) وشبكة ذرات مستقلة (Bottom-Up).",
+          "hint": "في Jotai كل حتة حالة عبارة عن Atom مستقل تفاعلي.",
+          "options": [
+            {
+              "t": "الحالة بتتقسّم لذرات صغيرة مستقلة وتفاعلية تتجمع ديناميكياً بدل شجرة مركزية واحدة",
+              "why": "ممتاز! نموذج Bottom-Up Graph بيديك اشتراكات دقيقة و Code-Splitting مرن."
+            },
+            {
+              "t": "الحالة الذرية بتخزن البيانات جوا HTML attributes",
+              "why": "لأ طبعاً، Jotai بتخزن الذرات في ذاكرة جافاسكريبت و React."
+            },
+            {
+              "t": "المخزن الواحد مش بيدعم غير الأرقام بس",
+              "why": "لأ، Redux و Zustand بيدعموا أي نوع بيانات."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "s5-3",
+          "type": "patch",
+          "lang": "js",
+          "prompt": "أصلح مكون UserAvatar عشان يشترك في صورة المستخدم بس (s => s.user.avatar) بدل ما يشترك في المخزن كله!",
+          "coach": "استبدل الـ Destructuring الكامل بـ Selector دقيق.",
+          "hint": "اكتب const avatar = useStore((s) => s.user.avatar); واستخدم avatar جوا <img />.",
+          "start": "function UserAvatar() {\n  const { user, cart, settings } = useStore();\n  return <img src={user.avatar} alt='user' />;\n}",
+          "chips": [
+            "const avatar = useStore((s) => s.user.avatar);",
+            "src={avatar}"
+          ],
+          "checks": [
+            {
+              "label": "استخدام Selector دقيق لـ user.avatar",
+              "regex": "useStore\\(\\s*\\(?\\s*\\w+\\s*\\)?\\s*=>\\s*\\w+\\.user\\.avatar\\s*\\)",
+              "fail": "مرّر Selector لـ useStore يقرأ user.avatar فقط زي useStore((s) => s.user.avatar)."
+            },
+            {
+              "label": "إزالة الـ Destructuring الكامل للمخزن",
+              "notRegex": "useStore\\(\\s*\\)",
+              "fail": "امسح استدعاء useStore() الفاضي عشان المكون مايعيدش الرسم مع كل تغيير في السلة."
+            }
+          ],
+          "solution": "function UserAvatar() {\n  const avatar = useStore((s) => s.user.avatar);\n  return <img src={avatar} alt='user' />;\n}",
+          "why": "بكده UserAvatar مش هيعيد رسم نفسه أبداً لما cart أو settings يتغيروا."
+        }
+      ]
+    },
+    {
+      "id": "lvl-boss",
+      "num": 6,
+      "title": "امتحان البوس: إدارة الحالة العالمية",
+      "en": "Boss: Global State Architecture",
+      "boss": true,
+      "stages": [
+        {
+          "id": "b1",
+          "type": "choice",
+          "prompt": "ليه Zustand مش بتحتاج تلف التطبيق جوا Context Provider؟",
+          "coach": "افتكر الـ Hook اللي بيربط المخازن الخارجية بـ React.",
+          "hint": "نموذج اشتراك خارجي + useSyncExternalStore.",
+          "options": [
+            {
+              "t": "بتعتمد على نموذج اشتراك خارج شجرة ريآكت وتتزامن عبر useSyncExternalStore",
+              "why": "مظبوط! ده بيخليها أسرع وأنظف بدون Provider Hell."
+            },
+            {
+              "t": "بتستبدل محرك React Reconciler بالكامل",
+              "why": "لأ، هي بتشتغل بتناغم كامل مع React Reconciler."
+            },
+            {
+              "t": "بتخزن البيانات في Cookies فقط",
+              "why": "لأ، الحالة في الذاكرة وتقدر تضيف persist لـ localStorage لو حبيت."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "b2",
+          "type": "choice",
+          "prompt": "إزاي تقرأ أو تحدّث مخزن Zustand من ملف Utility عادي خارج مكونات ريآكت؟",
+          "coach": "تذكر قواعد الـ Hooks في ريآكت.",
+          "hint": "Zustand بيوفر ميثودز ساكنة مباشرة على كائن المخزن.",
+          "options": [
+            {
+              "t": "مباشرة عن طريق useStore.getState() و useStore.setState()",
+              "why": "بالظبط! ده بيسمح باستخدام المخزن في Axios Interceptors وخدمات JS عادية."
+            },
+            {
+              "t": "عن طريق useContext()",
+              "why": "لأ، useContext مينفعش بره مكونات ريآكت أصلاً."
+            },
+            {
+              "t": "مينفعش توصل لـ Zustand خارج مكونات ريآكت",
+              "why": "بالعكس، دي من أقوى مميزات Zustand."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "b3",
+          "type": "slot",
+          "prompt": "كمّل نمط Store Slices عشان تدمج authSlice و cartSlice في Root Store واحد.",
+          "coach": "مرر (...a) وافرد كل شريحة جوا المخزن الموحد.",
+          "hint": "البارامتر ...a ثم نفرد createAuthSlice(...a) و createCartSlice(...a).",
+          "code": "export const useRootStore = create(([[0]]) => ({\n  [[1]],\n  [[2]],\n}));",
+          "tokens": [
+            "...a",
+            "...createAuthSlice(...a)",
+            "...createCartSlice(...a)",
+            "state",
+            "combineReducers()"
+          ],
+          "answer": [
+            "...a",
+            "...createAuthSlice(...a)",
+            "...createCartSlice(...a)"
+          ],
+          "why": "نمط Store Slices بيخلي كل فريق يشتغل في شريحة مستقلة مع مشاركة الحالة بنقاء في مخزن واحد."
+        },
+        {
+          "id": "b4",
+          "type": "choice",
+          "prompt": "إيه اللي بيحصل في Zustand لما مكون يشترك بـ useStore(s => s.count) وحقل تاني زي user يتغير؟",
+          "coach": "افتكر إزاي الـ Selector بيقارن القيمة القديمة بالجديدة.",
+          "hint": "المقارنة بـ Object.is بتلاقي إن count ماتغيرش.",
+          "options": [
+            {
+              "t": "المكون بيتخطى الـ Re-render تماماً لأن count ماتغيرش",
+              "why": "صح! الـ Fine-Grained Selector بيحمي المكون من أي إعادة رسم غير مبررة."
+            },
+            {
+              "t": "المكون بيعيد الرسم دايماً مع أي تغيير في المخزن",
+              "why": "ده بيحصل بس لو ناديت useStore() من غير Selector."
+            },
+            {
+              "t": "المخزن بيمسح قيمة user تلقائياً",
+              "why": "لأ، set بتعمل Shallow Merge وتحافظ على باقي الحقول."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "b5",
+          "type": "bughunt",
+          "prompt": "اختبار البوس الأخير: اقنص الغلطتين في كود Zustand ده!",
+          "coach": "واحدة في قراءة الـ Selector والتانية في استدعاء المخزن خارج ريآكت.",
+          "hint": "في Header شوف useStore() الفاضية، وفي logCart شوف استدعاء الـ Hook بره المكون.",
+          "code": "function Header() {\n  [[0|const { user, theme, cart } = useStore();]]\n  return <span>{user.name}</span>;\n}\nexport function logCart() {\n  [[1|const items = useStore((s) => s.cart);]]\n  [[ok|console.log(items);]]\n}",
+          "bugs": [
+            { "why": "استدعاء useStore() بدون Selector بيشترك في المخزن كله ويسبب Re-renders مع كل تغيير في theme أو cart!" },
+            { "why": "ممنوع تنادي Hook جوا دالة JS عادية زي logCart؛ الصح: useStore.getState().cart." }
+          ]
+        }
+      ]
+    }
+  ],
+  "recall": [
+    {
+      "q": "ليه React Context مش مناسب لحالة عالمية بتتغير كتير؟",
+      "a": "لأنه بيسبب Re-render Cascade لكل المكونات المستهلكة للـ Context حتى لو الحقل اللي يخصهم ماتغيرش."
+    },
+    {
+      "q": "إزاي Zustand بيشتغل من غير Context Provider؟",
+      "a": "لأنه مخزن خارج شجرة مكونات ريآكت وبيتزامن مع المكونات عبر useSyncExternalStore."
+    },
+    {
+      "q": "ليه const user = useStore(s => s.user) أفضل بكتير من const { user } = useStore()؟",
+      "a": "لأن الـ Selector الدقيق بيخلي المكون يعيد الرسم فقط لما user يتغير، أما استدعاء useStore() فبيشترك في المخزن بالكامل."
+    },
+    {
+      "q": "إزاي بتقرأ أو تعدل مخزن Zustand خارج مكونات ريآكت؟",
+      "a": "باستخدام الدوال الساكنة useStore.getState() و useStore.setState()."
+    },
+    {
+      "q": "إيه فائدة نمط Store Slices في Zustand؟",
+      "a": "تقسيم المخزن الضخم لملفات مستقلة (authSlice, cartSlice) ودمجها في Root Store واحد عبر (...a) لسهولة الصيانة والعمل الجماعي."
+    },
+    {
+      "q": "إيه وظيفة وسيط persist في Zustand؟",
+      "a": "حفظ حالة المخزن تلقائياً في localStorage (أو sessionStorage) واسترجاعها عند إعادة تحميل الصفحة."
+    },
+    {
+      "q": "إيه الفرق بين Jotai (Atomic State) و Zustand/Redux (Single Store)؟",
+      "a": "Jotai بتبني الحالة من تحت لفوق كذرات صغيرة مستقلة ومشتقة، أما Zustand و Redux فبيجمعوا الحالة في مخزن مركزي."
+    }
+  ]
+}

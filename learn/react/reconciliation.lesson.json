@@ -1,0 +1,755 @@
+{
+  "id": "react-reconciliation",
+  "title": "محرك الـ Reconciliation و الـ Virtual DOM",
+  "subtitle": "إزاي ريآكت بتحدث الشاشة بتعقيد O(n) وسر الـ key — شرح تفاعلي + تطبيق عملي",
+  "accent": "#15808D",
+  "theme": "js",
+  "lang": "js",
+  "summary": [
+    "الـ Virtual DOM مسودة خفيفة في الذاكرة بتخلي React تحسب الفروق قبل ما تلمس الـ Real DOM وتتجنب Layout Thrashing.",
+    "خوارزمية الـ Diffing نزلت تعقيد مقارنة الشجرتين من O(n³) إلى O(n) بفرضيتين: اختلاف نوع العنصر وثبات الـ key.",
+    "التحديث بيتم على 3 مراحل: Render في الذاكرة، Diffing بين شجرة Current و Work-in-Progress، ثم Commit متزامن بأقل تعديلات.",
+    "استخدام index أو Math.random() كـ key بيبوّظ الـ State والـ Focus؛ دايماً استخدم معرف فريد وثابت زي user.id.",
+    "React.memo بيمنع إعادة رسم مكون كامل لو الـ Props ثابتة، بينما useMemo بيحفظ ناتج عملية حسابية تقيلة جوا المكون."
+  ],
+  "levels": [
+    {
+      "id": "lvl-1",
+      "num": 1,
+      "title": "الـ Virtual DOM وتكلفة الـ Real DOM",
+      "en": "Virtual DOM & Layout Thrashing",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "ليه الـ Real DOM بطيء؟",
+          "heading": "مشكلة الـ Layout Thrashing في المتصفح",
+          "body": [
+            "تعديل الـ <bdi>Real DOM</bdi> مباشرة في المتصفح عملية تقيلة جداً، لأن كل تعديل ممكن يجبر محرك المتصفح يعيد حساب مقاسات الصفحة (<bdi>Reflow</bdi>) ويلوّن البكسلات من تاني (<bdi>Repaint</bdi>).",
+            "لو عندك تطبيق كبير بيتحدث كل لحظة وعدلت الـ <bdi>DOM</bdi> عشوائياً، هيحصل <bdi>Layout Thrashing</bdi> والصفحة هتتهنج وتلاقي تقطيع واضح للمستخدم."
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "تشبيه مهندس الديكور والمسودة",
+            "text": "تخيل عايز تغيّر لون برواز لوحة واحدة في شقة. الطريقة القديمة كانت بتهد العمارة كلها وتبنيها من الصفر! لكن <bdi>React</bdi> بترسم مسودة خفيفة على ورق (<bdi>Virtual DOM</bdi>) وتقارنها بالقديمة، وتروح تغيّر البرواز بس في جزء من الألف من الثانية."
+          },
+          "warning": "التعامل المباشر المتكرر مع <bdi>innerHTML</bdi> أو إعادة بناء شجرة الـ <bdi>DOM</bdi> كلها بيدمر الـ <bdi>State</bdi> وتركيز المؤشر (<bdi>Focus</bdi>) ويبطئ الأداء.",
+          "filename": "dom-cost.js",
+          "code": "// تعديل مباشر تقيل بيعيد بناء القائمة كلها\n[[0|listEl.innerHTML]] = items.map(\n  i => `<li>${i}</li>`\n).join('');\n\n// في React: بنوصف الحالة الجديدة ككائن خفيف\nconst [[1|vdomNode]] = {\n  type: 'li',\n  props: { children: 'عنصر جديد' }\n};",
+          "spots": [
+            {
+              "title": "تدمير وبناء Real DOM",
+              "say": "تغيير innerHTML بيهدم كل العناصر القديمة ويجبر المتصفح يعمل Reflow و Repaint من أول وجديد."
+            },
+            {
+              "title": "عقدة Virtual DOM خفيفة",
+              "say": "مجرد كائن JavaScript بسيط في الذاكرة، إنشاؤه ومقارنته أسرع بكتير من لمس الـ DOM الحقيقي."
+            }
+          ],
+          "console": [
+            "Real DOM rebuild: Reflow + Repaint (slow)",
+            "Virtual DOM diff: JS objects in Heap (fast)"
+          ]
+        },
+        {
+          "tab": "يعني إيه Virtual DOM؟",
+          "heading": "تمثيل خفيف للشجرة في الذاكرة",
+          "body": [
+            "الـ <bdi>Virtual DOM</bdi> مش سحر ولا متصفح تاني؛ هو مجرد شجرة من كائنات <bdi>JavaScript</bdi> بسيطة محفوظة في الـ <bdi>Heap</bdi> بتوصف شكل الواجهة الحالي.",
+            "لما الـ <bdi>State</bdi> تتغير، <bdi>React</bdi> بتبني شجرة <bdi>Virtual DOM</bdi> جديدة وتقارنها بالقديمة (<bdi>Reconciliation</bdi>) عشان تطلع بأقل عدد ممكن من التعديلات الحقيقية."
+          ],
+          "cards": [
+            {
+              "title": "Real DOM",
+              "code": "document.createElement",
+              "desc": "عقد ثقيلة جوا المتصفح، تعديلها يسبب <bdi>Reflow</bdi> و <bdi>Repaint</bdi>."
+            },
+            {
+              "title": "Virtual DOM",
+              "code": "{ type, props, key }",
+              "desc": "كائنات <bdi>JS</bdi> خفيفة في الذاكرة بتحسب الفروق قبل لمس الشاشة."
+            }
+          ],
+          "tip": "السر مش إن الـ <bdi>Virtual DOM</bdi> أسرع من الـ <bdi>Real DOM</bdi> لوحده، السر إنه بيمنع التعديلات الزيادة وبيطبّق الفروق الدقيقة بس.",
+          "filename": "vdom-tree.js",
+          "code": "const oldTree = {\n  [[0|type: 'div']],\n  props: {\n    children: [\n      { type: 'h2', props: { children: 'الرصيد' } },\n      { type: 'span', [[1|props: { children: '100' }]] }\n    ]\n  }\n};",
+          "spots": [
+            {
+              "title": "نوع العقدة (type)",
+              "say": "بيحدد نوع التاج أو المكون عشان خوارزمية الـ Diffing تعرف تقارنه بالنسخة الجديدة."
+            },
+            {
+              "title": "الخصائص والمحتوى (props)",
+              "say": "لو النص اتغير من 100 لـ 150، React هتحدث نص الـ span ده بس وتسيب الـ div والـ h2 زي ما هما."
+            }
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "rec-1-explore",
+          "type": "explore",
+          "prompt": "اضغط على الجزئين المعلّمين في الكود عشان تشوف الفرق بين تعديل الـ Real DOM وكائن الـ Virtual DOM.",
+          "coach": "ركّز في الفرق بين الشغل المباشر على المتصفح والشغل على كائن في الذاكرة.",
+          "hint": "اضغط على الكلمتين اللي تحتهم خط في الكود عشان يفتحلك الشرح.",
+          "code": "// المتصفح بيعيد حساب الصفحة هنا\n[[0|document.body.innerHTML]] = '<h1>Hi</h1>';\n\n// كائن خفيف في الذاكرة\nconst vNode = {\n  [[1|type: 'h1']],\n  props: { children: 'Hi' }\n};",
+          "spots": [
+            {
+              "title": "Real DOM Mutation",
+              "say": "التعديل المباشر بـ innerHTML بيجبر المتصفح يهد العناصر ويعيد Reflow و Repaint."
+            },
+            {
+              "title": "Virtual DOM Descriptor",
+              "say": "كائن JavaScript خفيف React بتقارنه بسرعة قبل ما تلمس الـ DOM الحقيقي."
+            }
+          ]
+        },
+        {
+          "id": "rec-1-choice",
+          "type": "choice",
+          "prompt": "إيه السبب الرئيسي إن تعديل الـ Real DOM بكثرة بيبطئ الصفحة؟",
+          "coach": "افتكر إيه اللي بيحصل جوا محرك المتصفح لما تغير عناصر الصفحة.",
+          "hint": "التعديل المباشر بيجبر المتصفح يعيد حساب الهندسة والتلوين.",
+          "options": [
+            {
+              "t": "بيجبر المتصفح يعمل Reflow و Repaint متكرر (Layout Thrashing)",
+              "why": "مظبوط! حساب مقاسات الصفحة وتلوين البكسلات من جديد هما أكتر عمليات مكلفة في المتصفح."
+            },
+            {
+              "t": "لأن JavaScript مش بتعرف تتعامل مع الـ Real DOM أصلاً",
+              "why": "لا طبعاً، JavaScript بتتعامل مع الـ DOM بسهولة، لكن المشكلة في تكلفة إعادة الرسم المتكرر."
+            },
+            {
+              "t": "لأن الـ Real DOM بيحتاج اتصال بالسيرفر مع كل تعديل",
+              "why": "الـ DOM شغال محلياً جوا المتصفح ومش بيحتاج سيرفر، البطء سببه عمليات Reflow و Repaint."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "rec-1-match",
+          "type": "match",
+          "prompt": "وصّل كل مصطلح من أساسيات الـ Reconciliation بالتعريف الصح بتاعه.",
+          "coach": "كل مصطلح له دور محدد في رحلة تحديث الشاشة.",
+          "hint": "اربط Virtual DOM بالذاكرة، و Layout Thrashing بالـ Reflow والـ Repaint.",
+          "pairs": [
+            ["Virtual DOM", "شجرة كائنات JS خفيفة في الذاكرة بتوصف الواجهة"],
+            ["Reconciliation", "خوارزمية مقارنة الشجرة القديمة بالجديدة لتحديد أقل تعديل"],
+            ["Layout Thrashing", "بطء ناتج عن تكرار Reflow و Repaint في المتصفح"],
+            ["Real DOM", "شجرة العناصر الفعلية اللي المتصفح بيرسمها على الشاشة"]
+          ]
+        }
+      ]
+    },
+    {
+      "id": "lvl-2",
+      "num": 2,
+      "title": "خوارزمية الـ Diffing وتعقيد O(n)",
+      "en": "Heuristic Diffing Algorithm",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "من O(n³) إلى O(n)",
+          "heading": "الفرضية الأولى: اختلاف نوع العنصر",
+          "body": [
+            "رياضياً، أفضل خوارزمية عامة لمقارنة شجرتين بتكلف تعقيد زمني <bdi>O(n³)</bdi>؛ يعني لو عندك 1000 عنصر هتحتاج مليار عملية مقارنة! ده مستحيل في تطبيق ويب سريع.",
+            "فريق <bdi>React</bdi> حط فرضيتين هندسيتين (<bdi>Heuristics</bdi>) نزلوا التعقيد إلى <bdi>O(n)</bdi> خطي. الفرضية الأولى: لو نوع العنصر اتغير (مثلاً من <bdi>&lt;div&gt;</bdi> إلى <bdi>&lt;span&gt;</bdi>)، <bdi>React</bdi> بتهد الشجرة الفرعية كلها وتبنيها من جديد فوراً."
+          ],
+          "table": {
+            "headers": ["الحالة", "قرار React", "مصير الـ State الداخلية"],
+            "rows": [
+              ["نفس النوع (<code>div</code> → <code>div</code>)", "تحتفظ بالعقدة وتحدث الـ Props بس", "تفضل محفوظة زي ما هي"],
+              ["نوع مختلف (<code>div</code> → <code>span</code>)", "تهد الشجرة القديمة وتبني جديدة", "تتمسح وتبدأ من الصفر (Unmount)"]
+            ]
+          },
+          "filename": "type-diff.js",
+          "code": "// قبل التحديث: نوع العنصر div\nconst prev = [[0|<div className=\"box\">]]<Counter /></div>;\n\n// بعد التحديث: نوع العنصر بقى span\nconst next = [[1|<span className=\"box\">]]<Counter /></span>;\n// النتيجة: Counter بيتعمله Unmount ويفقد الـ State!",
+          "spots": [
+            {
+              "title": "النوع القديم (div)",
+              "say": "React بتسجل نوع العقدة الأب وهي ماشية مستوى بمستوى في الشجرة."
+            },
+            {
+              "title": "النوع الجديد (span)",
+              "say": "أول ما تلاقي النوع اختلف، بتوقف مقارنة الأبناء وتهد الفرع ده بالكامل وتبنيه من جديد."
+            }
+          ]
+        },
+        {
+          "tab": "فرضية الـ Keys",
+          "heading": "الفرضية التانية: ثبات الهوية بالمفاتيح",
+          "body": [
+            "الفرضية التانية خاصة بالقوائم: المطور بيدي كل عنصر <bdi>key</bdi> فريد وثابت، عشان <bdi>React</bdi> تعرف تطابق العناصر بين الـ <bdi>Renders</bdi> حتى لو ترتيبهم اتغير في المصفوفة.",
+            "بدون الـ <bdi>key</bdi>، <bdi>React</bdi> بتقارن العناصر بالترتيب واحد قصاد واحد، وده بيخلي إضافة عنصر واحد في أول القائمة تعيد رسم القائمة كلها!"
+          ],
+          "callout": {
+            "kind": "tip",
+            "title": "المقارنة مستوى بمستوى (Level by Level)",
+            "text": "<bdi>React</bdi> مش بتدور على عنصر اتنقل من تحت لفوق في فرع تاني؛ هي بتمشي في مسار خطي <bdi>O(n)</bdi> وتقارن كل مستوى بالمستوى المقابل له."
+          },
+          "filename": "key-diff.js",
+          "code": "// القديمة: [A, B] -> الجديدة: [C, A, B]\nconst list = items.map(item => (\n  <li [[0|key={item.id}]]>{item.name}</li>\n));\n// React بتكتشف إن A و B زي ما هما\n// وبتضيف C بس في الـ DOM في 0ms!",
+          "spots": [
+            {
+              "title": "هوية ثابتة للعنصر",
+              "say": "بسبب key={item.id}، خوارزمية الـ Diffing بتعرف إن العنصر القديم لسه موجود بس مكانه اتحرك."
+            }
+          ],
+          "console": [
+            "Matched key='A' -> Reuse DOM node",
+            "Matched key='B' -> Reuse DOM node",
+            "New key='C'     -> Insert 1 node only"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "rec-2-buckets",
+          "type": "buckets",
+          "layout": "columns",
+          "prompt": "صنّف كل سيناريو تحديث: هل React هتحتفظ بالـ DOM والـ State ولا هتهد الفرع وتبنيه من جديد؟",
+          "coach": "افتكر قاعدة اختلاف نوع العنصر وثبات الـ key.",
+          "hint": "تغيير الـ Props لنفس العنصر بيحافظ عليه، لكن تغيير التاج أو الـ key بيهده.",
+          "buckets": [
+            { "id": "reuse", "label": "إعادة استخدام + حفظ State" },
+            { "id": "remount", "label": "هدم وبناء من جديد (Unmount)" }
+          ],
+          "items": [
+            {
+              "t": "تغيير className على نفس الـ <div>",
+              "b": "reuse",
+              "why": "النوع لسه div، فـ React هتحدث الـ className بس وتحافظ على العقدة."
+            },
+            {
+              "t": "تغيير <div> إلى <section> حول <Counter />",
+              "b": "remount",
+              "why": "اختلاف نوع العنصر الأب يجبر React تهدم الشجرة الفرعية وتعيد بناء Counter."
+            },
+            {
+              "t": "تغيير key المكون من 'u1' إلى 'u2'",
+              "b": "remount",
+              "why": "تغيير الـ key معناه هوية مختلفة تماماً، فـ React بتعمل Unmount للقديم و Mount للجديد."
+            },
+            {
+              "t": "تغيير النص الداخلي جوا <span> من 5 إلى 6",
+              "b": "reuse",
+              "why": "نفس العنصر span، فـ React بتعدل textContent بس من غير ما تهدم حاجة."
+            }
+          ]
+        },
+        {
+          "id": "rec-2-choice",
+          "type": "choice",
+          "prompt": "ليه خوارزمية الـ Diffing في React قدرت تنزل التعقيد الزمني من O(n³) إلى O(n)؟",
+          "coach": "فكّر في الفرضيتين الهندسيتين اللي بناهم فريق React.",
+          "hint": "الفرضيتين بيتكلموا عن نوع العنصر والـ keys في القوائم.",
+          "options": [
+            {
+              "t": "لأنها بتفترض إن اختلاف النوع بيهدم الشجرة، والـ keys بتثبّت هوية عناصر القوائم",
+              "why": "بالظبط! الفرضيتين دول خلّوا المقارنة تمشي خطياً في مسار واحد O(n)."
+            },
+            {
+              "t": "لأنها بتتجاهل أي تحديثات في العناصر الفرعية تماماً",
+              "why": "لا، React بتفحص الأبناء لو نوع الأب ثابت، مش بتتجاهل التحديثات."
+            },
+            {
+              "t": "لأنها بتشغّل مقارنة الشجرتين على السيرفر بدل المتصفح",
+              "why": "الـ Diffing بيحصل جوا المتصفح في الذاكرة بسرعة بفضل فرضيات الـ Heuristic."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "rec-2-slot",
+          "type": "slot",
+          "prompt": "كمّل ملخص الفرضيتين الهندسيتين لخوارزمية الـ Diffing في React.",
+          "coach": "اختر القيمة الصح لكل فراغ عشان القاعدة تبقى دقيقة.",
+          "hint": "التعقيد الخطي O(n)، والـ key هو اللي بيحافظ على هوية عناصر القائمة.",
+          "code": "const diffingRules = {\n  complexity: '[[0]]',\n  differentType: '[[1]]',\n  listIdentityProp: '[[2]]'\n};",
+          "tokens": ["O(n)", "unmount-and-rebuild", "key", "O(n³)", "index"],
+          "answer": ["O(n)", "unmount-and-rebuild", "key"],
+          "why": "خوارزمية React بتشتغل بتعقيد O(n)، وتهدم الفرع لو النوع اختلف، وبتعتمد على key لهوية عناصر القوائم."
+        }
+      ]
+    },
+    {
+      "id": "lvl-3",
+      "num": 3,
+      "title": "مراحل التحديث: Render و Diffing و Commit",
+      "en": "Fiber Render, Diffing & Commit Phases",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "Render و Diffing في الذاكرة",
+          "heading": "شجرة Current مقابل Work-in-Progress",
+          "body": [
+            "لما يحصل تحديث في <bdi>State</bdi>، <bdi>React</bdi> مش بتجري على الـ <bdi>DOM</bdi> فوراً. الأول بتدخل مرحلة <bdi>Render Phase</bdi> وتنادي دوال المكونات عشان تبني شجرة جديدة في الذاكرة اسمها <bdi>Work-in-Progress Fiber Tree</bdi>.",
+            "بعدها في خطوة <bdi>Diffing</bdi>، بتقارن الشجرة الجديدة بشجرة الـ <bdi>Current Fiber</bdi> الموجودة حالياً، وتجهّز قائمة دقيقة بالتعديلات المطلوبة بس (<bdi>Effect List / Mutations</bdi>)."
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "زي مسرحيتين ورا الستارة",
+            "text": "الجمهور شايف المشهد الحالي (<bdi>Current Tree</bdi>)، وورا الستارة العمال بيجهزوا الديكور الجديد (<bdi>Work-in-Progress</bdi>)، وبعدين الستارة تفتح في لحظة واحدة من غير ما الجمهور يشوف أي لخبطة."
+          },
+          "filename": "fiber-phases.js",
+          "code": "// 1. Render Phase: بناء شجرة في الذاكرة\nconst wipTree = [[0|renderComponent(state)]];\n\n// 2. Diffing: استخراج الفروق فقط\nconst mutations = [[1|diffTrees(currentTree, wipTree)]];\n\n// 3. Commit: تطبيق الفروق دفعة واحدة\ncommitMutations(mutations);",
+          "spots": [
+            {
+              "title": "Render Phase (نقية في الذاكرة)",
+              "say": "المرحلة دي بتشتغل في الذاكرة بس وممكن Fiber يوقفها أو يكملها بدون ما يأثر على الشاشة."
+            },
+            {
+              "title": "حساب قائمة الـ Mutations",
+              "say": "الـ Diffing بيطلع أقل تعديلات مطلوبة بدل إعادة بناء الشاشة كلها."
+            }
+          ]
+        },
+        {
+          "tab": "مرحلة الـ Commit",
+          "heading": "تطبيق الفروق على الشاشة بدون وميض",
+          "body": [
+            "في المرحلة التالتة (<bdi>Commit Phase</bdi>)، <bdi>React</bdi> بتطبق قائمة التعديلات على الـ <bdi>Real DOM</bdi> في خطوة واحدة متزامنة وسريعة جداً، زي تحديث <bdi>node.textContent</bdi> أو <bdi>appendChild</bdi>.",
+            "عشان الـ <bdi>Commit</bdi> بيحصل دفعة واحدة بعد ما كل الحسابات خلصت، المستخدم عمره ما يشوف واجهة نصها قديم ونصها جديد أو وميض (<bdi>Flicker</bdi>) على الشاشة."
+          ],
+          "cards": [
+            {
+              "title": "1. Render Phase",
+              "code": "Heap / Fiber",
+              "desc": "استدعاء دوال المكونات وحساب الشجرة الجديدة في الذاكرة."
+            },
+            {
+              "title": "2. Diffing",
+              "code": "O(n) Mutations",
+              "desc": "مقارنة <bdi>Current</bdi> مع <bdi>Work-in-Progress</bdi> لتحديد الفروق."
+            },
+            {
+              "title": "3. Commit Phase",
+              "code": "DOM Patch",
+              "desc": "تطبيق التعديلات المتزامنة على <bdi>Real DOM</bdi> بدون وميض."
+            }
+          ],
+          "tip": "بعد ما الـ <bdi>Commit</bdi> يخلص، شجرة الـ <bdi>Work-in-Progress</bdi> بتتحول وتبقى هي الـ <bdi>Current Tree</bdi> الجديدة.",
+          "filename": "commit-patch.js",
+          "code": "function commitPatch(domNode, patch) {\n  if (patch.type === 'TEXT') {\n    [[0|domNode.textContent]] = patch.value;\n  } else if (patch.type === 'APPEND') {\n    [[1|domNode.appendChild]](patch.child);\n  }\n}",
+          "spots": [
+            {
+              "title": "تعديل نص موضعي",
+              "say": "بدل ما نعيد بناء العنصر كله، بنغير نصه بس في خطوة واحدة سريعة."
+            },
+            {
+              "title": "إضافة عقدة جديدة فقط",
+              "say": "العناصر القديمة بتفضل في مكانها، والعنصر الجديد بس بيتضاف."
+            }
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "rec-3-order",
+          "type": "order",
+          "prompt": "رتّب خطوات رحلة تحديث الشاشة في React من أول تغيير الـ State لحد الرسم الفعلي.",
+          "coach": "افتكر: الحساب في الذاكرة أولاً، ثم المقارنة، ثم لمس الـ DOM.",
+          "hint": "تبدأ بتغيير الـ State وتنتهي بمرحلة الـ Commit على الـ Real DOM.",
+          "items": [
+            "تغيير الـ State أو الـ Props داخل المكون",
+            "Render Phase: بناء شجرة Work-in-Progress في الذاكرة",
+            "Diffing: مقارنة Current Tree بالجديدة واستخراج قائمة الفروق",
+            "Commit Phase: تطبيق التعديلات المتزامنة على الـ Real DOM"
+          ],
+          "why": "React بتفصل الحساب والمقارنة في الذاكرة عن مرحلة الـ Commit عشان تضمن إن الـ DOM يتعدل مرة واحدة بدون وميض."
+        },
+        {
+          "id": "rec-3-explore",
+          "type": "explore",
+          "prompt": "اضغط على النقطتين في محاكي الـ Fiber عشان تشوف كل مرحلة بتعمل إيه.",
+          "coach": "ركز في الفرق بين بناء الشجرة الجديدة وتطبيق الفروق على المتصفح.",
+          "hint": "اضغط على الجزئين المعلّمين جوا الكود.",
+          "code": "function updateUI(nextState) {\n  const wip = [[0|buildFiberTree(nextState)]];\n  const effects = diff(currentFiber, wip);\n  [[1|applyToRealDOM(effects)]];\n  currentFiber = wip;\n}",
+          "spots": [
+            {
+              "title": "بناء Work-in-Progress Tree",
+              "say": "الـ Render Phase بتجهّز الشجرة الجديدة في الذاكرة من غير ما تلمس الشاشة."
+            },
+            {
+              "title": "Commit Phase المتزامنة",
+              "say": "بتنفّذ قائمة التعديلات الدقيقة على الـ Real DOM دفعة واحدة من غير تقطيع."
+            }
+          ]
+        },
+        {
+          "id": "rec-3-choice",
+          "type": "choice",
+          "prompt": "في أي مرحلة من مراحل React بيتم تعديل الـ Real DOM فعلياً على الشاشة؟",
+          "coach": "فرّق بين مرحلة الحساب في الذاكرة ومرحلة الرسم الفعلي.",
+          "hint": "اسمها بيعبّر عن الالتزام بتطبيق التعديلات.",
+          "options": [
+            {
+              "t": "في مرحلة الـ Commit Phase",
+              "why": "مظبوط! الـ Commit Phase هي اللي بتطبق الـ Mutations على الـ Real DOM دفعة واحدة."
+            },
+            {
+              "t": "أثناء الـ Render Phase جوا دالة المكون",
+              "why": "لا، الـ Render Phase بتبني شجرة Virtual DOM في الذاكرة بس ومش بتلمس الـ Real DOM."
+            },
+            {
+              "t": "أثناء مرحلة الـ Diffing قبل حساب الفروق",
+              "why": "الـ Diffing بيحسب قائمة التعديلات بس، والتنفيذ الفعلي بيكون في الـ Commit."
+            }
+          ],
+          "answer": 0
+        }
+      ]
+    },
+    {
+      "id": "lvl-4",
+      "num": 4,
+      "title": "سر الـ key وكارثة index و Math.random",
+      "en": "Keys Stability & List Traps",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "كارثة key={index}",
+          "heading": "تشبيه رقم الجلوس ومشكلة الإضافة في الأول",
+          "body": [
+            "لو عندك قائمة فيها 3 عناصر وضفت عنصر جديد في <strong>أول القائمة</strong> وكنت مستخدم <bdi>key={index}</bdi>، مؤشرات الـ <bdi>index</bdi> لكل العناصر القديمة بتتشفت من <bdi>(0, 1, 2)</bdi> إلى <bdi>(1, 2, 3)</bdi>.",
+            "النتيجة؟ <bdi>React</bdi> بتفتكر إن كل العناصر اتغيرت فتعيد رسم الـ 4 عناصر كلهم، والأسوأ إنها بتربط الـ <bdi>State</bdi> وحقول الإدخال (<bdi>input</bdi>) القديمة بالعناصر الغلط!"
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "رقم الجلوس مقابل رقم الكرسي",
+            "text": "الـ <bdi>key</bdi> زي رقم جلوس الطالب في الامتحان؛ لو الطلاب بدّلوا الكراسي المراقب بيعرف كل طالب برقم جلوسه الثابت. لكن لو اعتمد على رقم الكرسي (<bdi>index</bdi>) هيسجّل درجات طالب لطالب تاني!"
+          },
+          "filename": "index-bug.js",
+          "code": "// لو ضفت عنصر في أول القائمة بـ index\n// قبل: 0:أحمد, 1:سارة, 2:عمر\n// بعد: 0:جديد, 1:أحمد, 2:سارة, 3:عمر\nitems.map((item, idx) => (\n  <Row [[0|key={idx}]] data={item} />\n));",
+          "spots": [
+            {
+              "title": "فخ key={idx}",
+              "say": "كل العناصر القديمة غيرت الـ index بتاعها، فـ React هتعيد رسم الـ 4 عناصر وتلخبط الـ State الداخلية."
+            }
+          ],
+          "console": [
+            "With key={index}: 4 DOM updates + wrong input state!",
+            "With key={item.id}: 1 DOM insert + 0 state bugs!"
+          ]
+        },
+        {
+          "tab": "فخ Math.random والحل الصح",
+          "heading": "تشريح القائمة الاحترافية بالمفتاح المستقر",
+          "body": [
+            "في فخ تاني أخطر من <bdi>index</bdi> وهو <bdi>key={Math.random()}</bdi>! المفتاح العشوائي بيتغير مع كل <bdi>Render</bdi>، فـ <bdi>React</bdi> بتفتكر المكون جديد تماماً كل مرة.",
+            "ده بيجبرها تهدم المكون وتبنيه من الصفر في كل تحديث، فيضيع الـ <bdi>Focus</bdi> من الـ <bdi>input</bdi> وتتمسح الـ <bdi>State</bdi> وينهار الأداء. الحل الهندسي دايماً هو معرف فريد وثابت جاي من البيانات زي <bdi>user.id</bdi>."
+          ],
+          "warning": "إوعى تستخدم <bdi>Math.random()</bdi> أو <bdi>Date.now()</bdi> كـ <bdi>key</bdi> أثناء الـ <bdi>Render</bdi> — ده بيكسر الـ <bdi>Reconciliation</bdi> تماماً.",
+          "filename": "user-list.js",
+          "code": "function UserList({ users }) {\n  return (\n    <ul>\n      {users.map(user => (\n        <UserItem [[0|key={user.id}]] user={user} />\n      ))}\n    </ul>\n  );\n}",
+          "spots": [
+            {
+              "title": "معرف فريد ومستقر (user.id)",
+              "say": "بيربط هوية المكون بالـ ID بتاع قاعدة البيانات، فيحافظ على الـ State والـ Focus عند الحذف أو الترتيب."
+            }
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "rec-4-bughunt",
+          "type": "bughunt",
+          "prompt": "اقنص الخطأين في كود القوائم ده اللي هيبوّظوا الـ Reconciliation والـ State.",
+          "coach": "دور على أي key غير مستقر أو بيتغير مع الترتيب والـ Render.",
+          "hint": "ابعد عن index في القوائم الديناميكية و Math.random() تماماً.",
+          "code": "function Lists({ tasks, notes }) {\n  return (\n    <div>\n      {tasks.map((t, i) => (\n        <TaskItem [[0|key={i}]] task={t} />\n      ))}\n      {notes.map(n => (\n        <NoteCard [[1|key={Math.random()}]] note={n} />\n      ))}\n      <Footer [[ok|key=\"static-footer\"]] />\n    </div>\n  );\n}",
+          "bugs": [
+            {
+              "why": "استخدام index كـ key في قائمة مهام قابلة للإضافة والحذف بيلخبط الـ State عند تغيير الترتيب."
+            },
+            {
+              "why": "Math.random() بيولّد مفتاح جديد في كل Render ويجبر React تهدم المكون وتبنيه من الصفر كل مرة."
+            }
+          ]
+        },
+        {
+          "id": "rec-4-patch",
+          "type": "patch",
+          "lang": "js",
+          "prompt": "صلّح كود UserList عشان يستخدم key مستقر من بيانات المستخدم بدل Math.random().",
+          "coach": "استبدل المفتاح العشوائي بـ user.id عشان الهوية تفضل ثابتة.",
+          "hint": "غيّر key={Math.random()} وخليها key={user.id}.",
+          "start": "function UserList({ users }) {\n  return users.map(user => (\n    <UserItem key={Math.random()} user={user} />\n  ));\n}",
+          "chips": ["key={user.id}", "user.id"],
+          "checks": [
+            {
+              "label": "استخدام key={user.id}",
+              "regex": "key\\s*=\\s*\\{\\s*user\\.id\\s*\\}",
+              "fail": "لسه ما حطيتش key={user.id} على عنصر UserItem."
+            },
+            {
+              "label": "إزالة Math.random()",
+              "notRegex": "Math\\.random",
+              "fail": "شيل Math.random() لأنها بتدمر المكون في كل Render."
+            }
+          ],
+          "solution": "function UserList({ users }) {\n  return users.map(user => (\n    <UserItem key={user.id} user={user} />\n  ));\n}",
+          "why": "استخدام user.id بيضمن إن React تطابق كل مستخدم بهويته الحقيقية وتحافظ على حالته وأدائه."
+        },
+        {
+          "id": "rec-4-buckets",
+          "type": "buckets",
+          "layout": "columns",
+          "prompt": "صنّف كل مصدر للـ key: هل ينفع نعتمد عليه في قائمة ديناميكية ولا لأ؟",
+          "coach": "المفتاح الصح لازم يكون فريد ومستقر بين الـ Renders.",
+          "hint": "المعرفات القادمة من البيانات صح، أما العشوائي أو المتغير مع الترتيب غلط.",
+          "buckets": [
+            { "id": "good", "label": "مفتاح مستقر وصح" },
+            { "id": "bad", "label": "مفتاح خطير ومرفوض" }
+          ],
+          "items": [
+            {
+              "t": "key={user.id} (من قاعدة البيانات)",
+              "b": "good",
+              "why": "ثابت وفريد لكل عنصر حتى لو القائمة اترتبت أو اتحذف منها عناصر."
+            },
+            {
+              "t": "key={Math.random()}",
+              "b": "bad",
+              "why": "بيتغير كل Render فبيهدم الـ DOM ويضيع الـ State والـ Focus."
+            },
+            {
+              "t": "key={index} في قائمة فيها حذف وترتيب",
+              "b": "bad",
+              "why": "الـ index بيتشفت مع الإضافة والحذف فيربط State قديمة بعنصر تاني."
+            },
+            {
+              "t": "key={product.sku} (كود منتج فريد)",
+              "b": "good",
+              "why": "كود المنتج فريد وثابت طول حياة العنصر في القائمة."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "lvl-5",
+      "num": 5,
+      "title": "تحسين الأداء: React.memo و useMemo",
+      "en": "Memoization & Production Interviews",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "React.memo vs useMemo",
+          "heading": "سؤال الإنترفيو الأشهر في الأداء",
+          "body": [
+            "في المقابلات التقنية دايماً بيسألوك: إيه الفرق بين <bdi>React.memo</bdi> و <bdi>useMemo</bdi>؟ الاتنين بيمنعوا شغل متكرر، لكن كل واحد شغال على مستوى مختلف تماماً.",
+            "<bdi>React.memo</bdi> ده <bdi>Higher-Order Component (HOC)</bdi> بيلف <strong>المكون بالكامل</strong> ويمنع إعادة رسمه لو الـ <bdi>Props</bdi> ما اتغيرتش. أما <bdi>useMemo</bdi> فده <bdi>Hook</bdi> جوا المكون بيحفظ ناتج <strong>عملية حسابية تقيلة</strong> طالما اعتمادياتها ثابتة."
+          ],
+          "table": {
+            "headers": ["الأداة", "النوع", "بتعمل إيه بالظبط؟"],
+            "rows": [
+              ["<code>React.memo(Comp)</code>", "HOC للمكون", "تتخطى إعادة رسم المكون بالكامل لو الـ Props ثابتة"],
+              ["<code>useMemo(fn, deps)</code>", "Hook داخلي", "تحفظ نتيجة عملية حسابية تقيلة جوا المكون"]
+            ]
+          },
+          "filename": "memo-compare.js",
+          "code": "// React.memo: بيحمي المكون كله من Re-render زيادة\nconst UserRow = [[0|React.memo]](function UserRow({ name }) {\n  return <li>{name}</li>;\n});\n\n// useMemo: بيحفظ ناتج فلترة تقيلة جوا المكون\nconst topUsers = [[1|useMemo]](\n  () => users.filter(u => u.score > 90),\n  [users]\n);",
+          "spots": [
+            {
+              "title": "تغليف المكون بـ React.memo",
+              "say": "لو الأب عمل Re-render والـ prop اللي اسمها name ما اتغيرتش، UserRow مش هيتعاد رسمه."
+            },
+            {
+              "title": "تخزين نتيجة بـ useMemo",
+              "say": "الفلترة التقيلة مش هتشتغل تاني إلا لو مصفوفة users نفسها اتغيرت."
+            }
+          ]
+        },
+        {
+          "tab": "إمتى تستخدمهم بذكاء؟",
+          "heading": "قواعد الـ Memoization في بيئة العمل",
+          "body": [
+            "مش كل مكون صغير محتاج <bdi>React.memo</bdi>! لأن مقارنة الـ <bdi>Props</bdi> نفسها لها تكلفة بسيطة، فاستخدمه مع المكونات التقيلة أو القوائم الطويلة اللي بتعمل <bdi>Re-render</bdi> كتير بنفس الـ <bdi>Props</bdi>.",
+            "ونفس الكلام مع <bdi>useMemo</bdi>: استخدمه للعمليات الحسابية التقيلة فعلاً (زي فرز آلاف العناصر) أو عشان تحافظ على نفس المرجع (<bdi>Reference</bdi>) لكائن بتبعته لمكون متغلف بـ <bdi>React.memo</bdi>."
+          ],
+          "tip": "ابدأ دايماً بـ <bdi>keys</bdi> سليمة وبنية مكونات نظيفة، وبعدين قِس الأداء بـ <bdi>React DevTools Profiler</bdi> قبل ما تضيف <bdi>memo</bdi> في كل مكان.",
+          "filename": "smart-memo.js",
+          "code": "function Dashboard({ orders, filter }) {\n  const [[0|sorted]] = useMemo(\n    () => heavySort(orders, filter),\n    [[1|[orders, filter]]]\n  );\n  return <OrdersTable rows={sorted} />;\n}",
+          "spots": [
+            {
+              "title": "نتيجة محفوظة (Memoized Value)",
+              "say": "لو Dashboard اتعاد رسمه بسبب state تانية، heavySort مش هتشتغل من جديد."
+            },
+            {
+              "title": "مصفوفة الاعتماديات (deps)",
+              "say": "أول ما orders أو filter يتغيروا، useMemo بيعيد الحساب ويحدث النتيجة."
+            }
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "rec-5-match",
+          "type": "match",
+          "prompt": "وصّل كل أداة تحسين أداء بالدور الصح بتاعها في React.",
+          "coach": "فرّق بين تغليف المكون وتخزين نتيجة حسابية داخل المكون.",
+          "hint": "React.memo للمكون كله، و useMemo للحسابات التقيلة.",
+          "pairs": [
+            ["React.memo", "HOC يمنع إعادة رسم المكون بالكامل لو الـ Props ثابتة"],
+            ["useMemo", "Hook يحفظ ناتج عملية حسابية تقيلة جوا المكون"],
+            ["Dependency Array", "المصفوفة اللي بتحدد إمتى useMemo يعيد الحساب"],
+            ["Key Stability", "الأساس اللي بيمنع هدم وإعادة بناء عناصر القوائم"]
+          ]
+        },
+        {
+          "id": "rec-5-slot",
+          "type": "slot",
+          "prompt": "كمّل الكود عشان تحفظ ناتج الفلترة التقيلة وتغلّف مكون البطاقة ضد الـ Re-renders الزيادة.",
+          "coach": "ركز فين مكان React.memo وفين مكان useMemo.",
+          "hint": "Card بيتغلف بـ React.memo، والحساب الداخلي بيتحط جوا useMemo.",
+          "code": "const Card = [[0]](({ title }) => <h3>{title}</h3>);\n\nfunction Report({ rows }) {\n  const total = [[1]](() => sumHeavy(rows), [[2]]);\n  return <Card title={total} />;\n}",
+          "tokens": ["React.memo", "useMemo", "[rows]", "useEffect", "[]"],
+          "answer": ["React.memo", "useMemo", "[rows]"],
+          "why": "React.memo بيحمي مكون Card من إعادة الرسم، و useMemo بيحفظ ناتج sumHeavy وما يعيدوش إلا لو rows اتغيرت."
+        },
+        {
+          "id": "rec-5-patch",
+          "type": "patch",
+          "lang": "js",
+          "prompt": "عدّل الكود بحيث تلف مكون PriceBadge بـ React.memo عشان ما يتعادش رسمه لو price ثابت.",
+          "coach": "استخدم React.memo حول تعريف المكون.",
+          "hint": "اكتب React.memo(function PriceBadge({ price }) { ... }).",
+          "start": "const PriceBadge = function PriceBadge({ price }) {\n  return <span>{price} EGP</span>;\n};",
+          "chips": ["React.memo(", ")"],
+          "checks": [
+            {
+              "label": "تغليف المكون بـ React.memo",
+              "regex": "React\\.memo\\s*\\(",
+              "fail": "لف دالة PriceBadge جوا React.memo(...)."
+            },
+            {
+              "label": "الإبقاء على عرض السعر",
+              "regex": "price\\}",
+              "fail": "حافظ على عرض قيمة {price} جوا الـ span."
+            }
+          ],
+          "solution": "const PriceBadge = React.memo(function PriceBadge({ price }) {\n  return <span>{price} EGP</span>;\n});",
+          "why": "بتغليف PriceBadge بـ React.memo، React بتقارن prop السعر ولو ما اتغيرش بتتخطى إعادة الرسم."
+        }
+      ]
+    },
+    {
+      "id": "lvl-6",
+      "num": 6,
+      "title": "تحدي محرك الـ Reconciliation",
+      "en": "Boss: Reconciliation Engine Exam",
+      "boss": true,
+      "stages": [
+        {
+          "id": "rec-boss-1",
+          "type": "choice",
+          "prompt": "ليه استخدام array index كـ key خطير في قائمة ديناميكية عناصرها فيها State (زي inputs)؟",
+          "coach": "افتكر تشبيه رقم الجلوس ورقم الكرسي.",
+          "hint": "لما تضيف أو تحذف عنصر، أرقام الـ index بتتغير.",
+          "options": [
+            {
+              "t": "لأن الإضافة والحذف بتشفت الـ indices، فـ React بتربط الـ State القديمة بالعناصر الغلط",
+              "why": "إجابة مهندس صح! تغيير الـ indices بيضلل خوارزمية الـ Diffing ويبوّظ حالة العناصر."
+            },
+            {
+              "t": "لأن React بترمي SyntaxError لو الـ key كان رقم",
+              "why": "لا، الأرقام مسموحة كـ key، المشكلة إن الـ index مش ثابت عند تعديل القائمة."
+            },
+            {
+              "t": "لأن الـ index بيعدي حد الأرقام في محرك V8",
+              "why": "ملهاش علاقة بحد الأرقام، المشكلة في ثبات هوية العنصر أثناء الـ Diffing."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "rec-boss-2",
+          "type": "choice",
+          "prompt": "لو عندك قائمة فيها 3 عناصر بـ key={index} وضفت عنصر جديد في أول القائمة، كم عنصر React هتعيد رسمه؟",
+          "coach": "احسب كام عنصر الـ index بتاعه اتغير.",
+          "hint": "الـ 3 عناصر القديمة اتشفتوا من 0,1,2 لـ 1,2,3 زائد العنصر الجديد!",
+          "options": [
+            {
+              "t": "4 عناصر كاملة (الـ 3 القدام + الجديد)",
+              "why": "مظبوط! كل العناصر القديمة اتغيرت مفاتيحها، بينما مع key={item.id} كانت هتضيف عنصر واحد بس."
+            },
+            {
+              "t": "عنصر واحد بس وهو الجديد",
+              "why": "ده بيحصل بس لو استخدمت key={item.id} مش key={index}."
+            },
+            {
+              "t": "ولا عنصر لأن React بتتجاهل الإضافة في الأول",
+              "why": "لا طبعاً، React بتحدث القائمة، لكن مع index بتضطر تعيد رسم الكل."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "rec-boss-3",
+          "type": "bughunt",
+          "prompt": "في مراجعة كود الإنتاج، اقنص السطر اللي هيكسر الـ Focus والـ State في كل Render.",
+          "coach": "بص على الـ keys المستخدمة في القائمة.",
+          "hint": "دور على المفتاح العشوائي اللي بيتغير كل مرة.",
+          "code": "function Chat({ messages }) {\n  return (\n    <section [[ok|key=\"chat-box\"]]> \n      {messages.map(m => (\n        <Msg [[0|key={Math.random()}]] text={m.text} />\n      ))}\n    </section>\n  );\n}",
+          "bugs": [
+            {
+              "why": "Math.random() بيغير الـ key كل Render فيجبر React تعمل Unmount و Mount من جديد وتدمّر الأداء."
+            }
+          ]
+        },
+        {
+          "id": "rec-boss-4",
+          "type": "choice",
+          "prompt": "إيه الفرق الدقيق بين React.memo و useMemo؟",
+          "coach": "سؤال إنترفيو مضمون — فرّق بين المكون والعملية الحسابية.",
+          "hint": "واحد HOC للمكون والتاني Hook لقيمة محسوبة.",
+          "options": [
+            {
+              "t": "React.memo يمنع إعادة رسم المكون كله لو الـ Props ثابتة، و useMemo يحفظ ناتج حساب تقيل جوا المكون",
+              "why": "ممتاز! إجابة هندسية كاملة ودقيقة."
+            },
+            {
+              "t": "الاتنين نفس الشيء بس useMemo هي النسخة الجديدة في React 19",
+              "why": "لا، الاتنين مختلفين تماماً في الوظيفة ومكان الاستخدام."
+            },
+            {
+              "t": "React.memo بيشتغل على السيرفر بس و useMemo في المتصفح بس",
+              "why": "لا، الاتنين بيشتغلوا في مكونات React لتحسين الأداء في المتصفح."
+            }
+          ],
+          "answer": 0
+        }
+      ]
+    }
+  ],
+  "recall": [
+    {
+      "q": "يعني إيه Virtual DOM؟",
+      "a": "تمثيل خفيف لشجرة الواجهة على شكل كائنات JavaScript في الذاكرة يتيح لـ React حساب الفروق قبل لمس الـ Real DOM."
+    },
+    {
+      "q": "إيه هو الـ Layout Thrashing؟",
+      "a": "بطء شديد في المتصفح بسبب التعديل المباشر المتكرر على الـ Real DOM اللي بيجبره يعمل Reflow و Repaint كل شوية."
+    },
+    {
+      "q": "إزاي React نزّلت تعقيد الـ Diffing من O(n³) إلى O(n)؟",
+      "a": "بفرضيتين: اختلاف نوع العنصر بيهدم الشجرة الفرعية ويبنيها من جديد، والـ keys بتثبت هوية العناصر في القوائم."
+    },
+    {
+      "q": "إيه هي الـ 3 مراحل لتحديث الواجهة في React؟",
+      "a": "Render Phase (بناء شجرة في الذاكرة)، Diffing (استخراج الفروق)، ثم Commit Phase (تطبيق الفروق على الـ Real DOM)."
+    },
+    {
+      "q": "ليه key={index} خطير في القوائم الديناميكية؟",
+      "a": "لأن الإضافة أو الحذف بتشفت الـ indices، فـ React بتربط الـ State والمدخلات القديمة بالعناصر الغلط وتعيد رسم القائمة كلها."
+    },
+    {
+      "q": "ليه key={Math.random()} كارثة؟",
+      "a": "لأنه بيولّد مفتاح مختلف في كل Render، فـ React بتهدم المكون وتبنيه من الصفر وتضيّع الـ Focus والـ State."
+    },
+    {
+      "q": "إيه الفرق بين React.memo و useMemo؟",
+      "a": "React.memo هو HOC يمنع إعادة رسم المكون بالكامل لو الـ Props ثابتة، بينما useMemo هو Hook يحفظ ناتج حساب تقيل جوا المكون."
+    }
+  ]
+}

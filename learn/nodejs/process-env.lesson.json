@@ -1,0 +1,905 @@
+{
+  "id": "nodejs-process-env",
+  "title": "معمارية كائن Process، متغيرات البيئة (.env) والإيقاف النظيف",
+  "subtitle": "دورة حياة سيرفر Node.js 24 وإدارة الإشارات والذاكرة — شرح وتطبيق بالعامية المصرية",
+  "accent": "#15808D",
+  "theme": "js",
+  "lang": "js",
+  "summary": [
+    "Node.js 24 بيدعم قراءة ملفات .env أصلياً عبر خيار --env-file=.env بدون تثبيت مكتبة dotenv.",
+    "دالة process.memoryUsage() بتكشف استهلاك الذاكرة الحي (rss و heapUsed و heapTotal و external) لاكتشاف التسريبات بدري.",
+    "إشارة SIGTERM بتيجي من Docker و Kubernetes بمهلة زمنية لتنفيذ الإيقاف النظيف قبل SIGKILL الإجباري.",
+    "الـ Graceful Shutdown بيوقف الطلبات الجديدة بـ server.close()، يصرف الطلبات الحالية، يقفل قواعد البيانات، ويخرج بـ process.exit(0) مع صمام أمان .unref().",
+    "بعد حدوث uncaughtException لازم تسجل الخطأ وتخرج فوراً بـ process.exit(1) عشان ما تسيبش السيرفر شغال بذاكرة تالفة."
+  ],
+  "levels": [
+    {
+      "id": "lvl-1",
+      "num": 1,
+      "title": "متغيرات البيئة الأصلية (.env)",
+      "en": "Native --env-file & process.env",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "الدعم الأصلي لـ .env في Node 24",
+          "heading": "وداعاً لتثبيت dotenv في المشاريع الجديدة",
+          "body": [
+            "زمان كان أول حاجة بنثبتها في أي مشروع <bdi>Node.js</bdi> هي مكتبة <code>dotenv</code> عشان نقرأ أسرار الداتابيز ومفاتيح الـ <bdi>API</bdi> من ملف <code>.env</code>. لكن من أول <bdi>Node.js 20.6</bdi> و<bdi>Node.js 24</bdi>، الميزة بقت مدمجة أصلياً في المحرك!",
+            "كل اللي عليك تشغل التطبيق بأمر <code>node --env-file=.env server.mjs</code>، وهتلاقي كل المتغيرات محملة جاهزة جوا كائن <code>process.env</code> كنصوص (<bdi>Strings</bdi>)."
+          ],
+          "callout": {
+            "kind": "tip",
+            "title": "خيار --env-file-if-exists للإنتاج 🚀",
+            "text": "في الـ <bdi>Docker</bdi> أو <bdi>Kubernetes</bdi> المتغيرات بتتبعت من بيئة النظام مش من ملف، فاستخدم <code>--env-file-if-exists=.env</code> عشان السيرفر ما يضربش لو الملف مش موجود."
+          },
+          "filename": "config.mjs",
+          "code": "// التشغيل: node --env-file=.env config.mjs\nconst port = [[0|Number(process.env.PORT ?? 3000)]];\nconst dbUrl = [[1|process.env.DATABASE_URL]];\n\nif (!dbUrl) {\n  console.error(\"Missing DATABASE_URL in environment!\");\n  [[2|process.exit(1)]];\n}\nconsole.log(`Booting on port ${port}...`);",
+          "spots": [
+            {
+              "title": "تحويل النص لرقم",
+              "say": "كل قيم process.env بترجع كـ String دايماً، فلازم تحول PORT لرقم بـ Number()."
+            },
+            {
+              "title": "قراءة السر من process.env",
+              "say": "الأسرار زي رابط الداتابيز بتتقري من البيئة وما تتكتبش أبداً جوة الكود."
+            },
+            {
+              "title": "Fail-Fast بكود 1",
+              "say": "لو متغير أساسي ناقص، بنوقف الإقلاع فوراً بكود خروج 1 عشان المشكلة تبان وقت النشر."
+            }
+          ],
+          "console": [
+            "Booting on port 4000..."
+          ]
+        },
+        {
+          "tab": "أمان الأسرار و Fail-Fast",
+          "heading": "إزاي تحمي .env وتتحقق منه عند الإقلاع؟",
+          "body": [
+            "القاعدة الذهبية في الـ <bdi>Backend</bdi>: ملف <code>.env</code> الحقيقي لازم يكون في <code>.gitignore</code> وما يترفعش على <bdi>Git</bdi> أبداً، واللي بيترفع بس هو ملف <code>.env.example</code> فاضي عشان زمايلك يعرفوا أسماء المتغيرات.",
+            "كمان تقدر تستدعي <code>process.loadEnvFile()</code> برمجياً في <bdi>Node.js 24</bdi> لو محتاج تحمل ملف بيئة معين أثناء الاختبارات."
+          ],
+          "warning": "إوعى تعمل <code>console.log(process.env)</code> في الإنتاج! ده هيسرب مفاتيح الداتابيز والـ <bdi>JWT_SECRET</bdi> في ملفات الـ <bdi>Logs</bdi>.",
+          "filename": "validate-env.mjs",
+          "code": "const REQUIRED = [\"DATABASE_URL\", \"JWT_SECRET\"];\n\nfor (const key of REQUIRED) {\n  const val = process.env[key];\n  if ([[0|!val]]) {\n    console.error(`Fatal: missing env var ${key}`);\n    [[1|process.exit(1)]];\n  }\n}\nconsole.log(\"Environment validated successfully!\");",
+          "spots": [
+            {
+              "title": "فحص المتغيرات الإلزامية",
+              "say": "بنتأكد إن كل مفتاح أساسي موجود قبل ما السيرفر يفتح أي بورت."
+            },
+            {
+              "title": "إنهاء بكود خطأ 1",
+              "say": "كود الخروج 1 بيعرف Docker أو CI إن التشغيل فشل ومش سليم."
+            }
+          ],
+          "console": [
+            "Environment validated successfully!"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s1-1",
+          "type": "explore",
+          "prompt": "افحص كود تحميل والتحقق من متغيرات البيئة في Node.js 24 واضغط على كل نقطة.",
+          "coach": "كل تفصيلة هنا بتحميك من أعطال مفاجئة في الإنتاج.",
+          "hint": "اضغط على الـ 3 أجزاء المتلونة جوا الكود.",
+          "code": "// node --env-file=.env app.mjs\nconst port = [[0|Number(process.env.PORT ?? 8080)]];\nif (![[1|process.env.JWT_SECRET]]) {\n  console.error(\"Missing JWT_SECRET\");\n  [[2|process.exit(1)]];\n}",
+          "spots": [
+            {
+              "title": "تحويل النوع",
+              "say": "process.env دايماً بيرجع String؛ استخدام Number() مع ?? 8080 بيديك رقم آمن وقيمة افتراضية."
+            },
+            {
+              "title": "التحقق المبكر",
+              "say": "لو السر الأساسي مش موجود، بنكتشف ده في أول ثانية بدل ما السيرفر يقع وقت تسجيل الدخول."
+            },
+            {
+              "title": "Exit Code 1",
+              "say": "الخروج بكود 1 يبلغ نظام التشغيل و Kubernetes إن العملية انتهت بسبب خطأ."
+            }
+          ]
+        },
+        {
+          "id": "s1-2",
+          "type": "slot",
+          "prompt": "كمّل أمر التشغيل وكود قراءة المنفذ من متغيرات البيئة بنمط Node.js 24 الأصلي.",
+          "coach": "ركّز في اسم الخيار الرسمي وكائن البيئة وكود الفشل.",
+          "hint": "الخيار اسمه --env-file=.env، وبنقرأ من process.env، ونخرج بكود 1 عند الخطأ.",
+          "code": "// CLI: node [[0]] app.mjs\nconst secret = [[1]].JWT_SECRET;\nif (!secret) {\n  console.error(\"Missing secret\");\n  process.exit([[2]]);\n}",
+          "tokens": [
+            "--env-file=.env",
+            "process.env",
+            "1",
+            "0",
+            "--dotenv"
+          ],
+          "answer": [
+            "--env-file=.env",
+            "process.env",
+            "1"
+          ],
+          "why": "Node.js 24 بيحمل الملف بـ --env-file=.env جوا process.env، وعند نقص سر إلزامي بنخرج بـ process.exit(1)."
+        },
+        {
+          "id": "s1-3",
+          "type": "choice",
+          "prompt": "لو في ملف .env مكتوب ENABLE_CACHE=false، إيه هتكون نتيجة الشرط if (process.env.ENABLE_CACHE) في جافاسكريبت؟",
+          "coach": "فخ شهير جداً في الإنترفيوهات! افتكر نوع بيانات process.env.",
+          "hint": "هل النص 'false' بيُعتبر truthy ولا falsy في JS؟",
+          "options": [
+            {
+              "t": "هتتنفذ (truthy) لإن قيمة process.env دايماً نص 'false' ومش Boolean!",
+              "why": "برافو عليك! أي نص مش فاضي في JS هو truthy، فلازم تقارن بـ process.env.ENABLE_CACHE === 'true'."
+            },
+            {
+              "t": "مش هتتنفذ (falsy) لإن Node.js بيحول false لـ Boolean تلقائياً.",
+              "why": "غلط! process.env ما بيحولش أي أنواع، كله بيطلع String خام."
+            },
+            {
+              "t": "هترمي TypeError عند قراءة القيمة.",
+              "why": "لا، قراءة خاصية من process.env بترجع String أو undefined بدون رمي خطأ."
+            },
+            {
+              "t": "هترجع null دايماً.",
+              "why": "لا، المتغيرات الموجودة بترجع كـ String واللي مش موجودة بترجع undefined."
+            }
+          ],
+          "answer": 0
+        }
+      ]
+    },
+    {
+      "id": "lvl-2",
+      "num": 2,
+      "title": "مراقبة الذاكرة ومؤشرات العملية",
+      "en": "process.memoryUsage() & Process Metrics",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "تشريح process.memoryUsage()",
+          "heading": "إزاي تكتشف تسريب الذاكرة قبل ما السيرفر يقع؟",
+          "body": [
+            "دالة <code>process.memoryUsage()</code> بتديك لقطة حية بالبايت لاستهلاك السيرفر من الـ <bdi>RAM</bdi>. أهم 4 مؤشرات بتبص عليهم لما تراقب الأداء هما <code>rss</code> و<code>heapTotal</code> و<code>heapUsed</code> و<code>external</code>.",
+            "لو لاحظت إن <code>heapUsed</code> بيزيد باستمرار مع الوقت وما بينزلش حتى بعد ما الـ <bdi>Garbage Collector</bdi> يشتغل، اعرف فوراً إن عندك <bdi>Memory Leak</bdi>!"
+          ],
+          "table": {
+            "headers": [
+              "المؤشر",
+              "معناه الحقيقي",
+              "إمتى يقلقك؟"
+            ],
+            "rows": [
+              [
+                "<code>rss</code>",
+                "إجمالي الذاكرة المحجوزة للعملية في الـ RAM",
+                "لو قرب من حد الـ Container (OOMKilled)"
+              ],
+              [
+                "<code>heapUsed</code>",
+                "الذاكرة الفعلية المشغولة بكائنات ونصوص V8",
+                "لو بيزيد بشكل مستمر بدون نزول (Leak)"
+              ],
+              [
+                "<code>heapTotal</code>",
+                "إجمالي حجم الـ V8 Heap المحجوز حالياً",
+                "لما يتمدد باستمرار مع ضغط الكائنات"
+              ],
+              [
+                "<code>external</code>",
+                "ذاكرة كائنات C++ المربوطة بـ JS زي الـ Buffers",
+                "لو بتخزن ملفات أو Buffers ضخمة في الذاكرة"
+              ]
+            ]
+          },
+          "filename": "memory-watch.mjs",
+          "code": "const mb = (bytes) => (bytes / 1024 / 1024).toFixed(1) + \" MB\";\nconst mem = [[0|process.memoryUsage()]];\n\nconsole.log({\n  rss: mb(mem.rss),\n  heapUsed: mb([[1|mem.heapUsed]]),\n  external: mb(mem.external)\n});",
+          "spots": [
+            {
+              "title": "process.memoryUsage()",
+              "say": "بترجع كائن فيه استهلاك الذاكرة بالبايت، وعشان كده بنقسم على 1024*1024 لتحويله لميجابايت."
+            },
+            {
+              "title": "mem.heapUsed",
+              "say": "أهم مؤشر لمراقبة كائنات و Closures جافاسكريبت النشطة جوا محرك V8."
+            }
+          ],
+          "console": [
+            "{ rss: '46.2 MB', heapUsed: '12.4 MB', external: '2.1 MB' }"
+          ]
+        },
+        {
+          "tab": "أكواد الخروج ومعلومات الـ Process",
+          "heading": "process.pid و uptime و exitCode",
+          "body": [
+            "كائن <code>process</code> بيديك كمان معلومات أساسية عن العملية الشغالة دلوقتي: <code>process.pid</code> (رقم العملية في نظام التشغيل)، <code>process.uptime()</code> (عدد الثواني من وقت التشغيل)، و<code>process.argv</code> (الوسائط اللي اتبعتت في سطر الأوامر).",
+            "ولما تيجي تقفل السيرفر: كود الخروج <code>0</code> معناه نجاح نظيف، وأي رقم غير الصفر (زي <code>1</code>) معناه فشل. والأفضل ساعات تظبط <code>process.exitCode = 1</code> وتسيب الـ <bdi>Event Loop</bdi> يخلص طباعة الـ Logs بدل القطع المفاجئ."
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "فكّر في exitCode زي ورقة النتيجة 📋",
+            "text": "لما العملية تخلص شغلها وتسلم ورقة مكتوب عليها <code>0</code>، مدير العمليات (<bdi>Kubernetes</bdi>) يعرف إنها قفلت بأمان؛ لو شاف <code>1</code> يعرف إنها وقعت ويعيد تشغيلها."
+          },
+          "filename": "proc-info.mjs",
+          "code": "console.log(\"PID:\", [[0|process.pid]]);\nconsole.log(\"Uptime(s):\", [[1|Math.floor(process.uptime())]]);\nconsole.log(\"Node:\", process.version);\n\n// خروج نظيف بدون قطع الـ stdout\n[[2|process.exitCode = 0]];",
+          "spots": [
+            {
+              "title": "process.pid",
+              "say": "رقم تعريف العملية في نظام التشغيل، بتحتاجه عشان تبعت لها إشارة بـ kill -TERM <pid>."
+            },
+            {
+              "title": "process.uptime()",
+              "say": "مفيد جداً في مسار /health عشان تعرف السيرفر شغال بقاله قد إيه بدون إعادة تشغيل."
+            },
+            {
+              "title": "process.exitCode",
+              "say": "بيحدد كود الخروج ويسيب العملية تخلص تفريغ الـ logs بشكل طبيعي قبل ما تقفل."
+            }
+          ],
+          "console": [
+            "PID: 18422",
+            "Uptime(s): 42",
+            "Node: v24.0.0"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s2-1",
+          "type": "buckets",
+          "layout": "columns",
+          "prompt": "صنّف كل خاصية: هل بتخص مراقبة الذاكرة ولا إدارة ومعلومات العملية؟",
+          "coach": "فرّق بين مؤشرات الـ RAM وبين خصائص دورة حياة العملية.",
+          "hint": "heapUsed و rss و external للذاكرة؛ pid و exitCode و uptime للعملية.",
+          "buckets": [
+            {
+              "id": "mem",
+              "label": "مراقبة الذاكرة (memoryUsage)"
+            },
+            {
+              "id": "proc",
+              "label": "معلومات وإدارة العملية"
+            }
+          ],
+          "items": [
+            {
+              "t": "heapUsed",
+              "b": "mem",
+              "why": "بيقيس الذاكرة الفعلية اللي واخداها كائنات ونصوص V8."
+            },
+            {
+              "t": "process.pid",
+              "b": "proc",
+              "why": "رقم تعريف العملية في نظام التشغيل (Process ID)."
+            },
+            {
+              "t": "rss (Resident Set Size)",
+              "b": "mem",
+              "why": "إجمالي الذاكرة المحجوزة للعملية كلها في الـ RAM."
+            },
+            {
+              "t": "process.exitCode = 1",
+              "b": "proc",
+              "why": "تحديد كود الخروج عشان يبلغ نظام التشغيل بحالة النهاية."
+            },
+            {
+              "t": "external",
+              "b": "mem",
+              "why": "الذاكرة اللي واخداها كائنات C++ المربوطة بـ JS زي Buffers."
+            }
+          ]
+        },
+        {
+          "id": "s2-2",
+          "type": "match",
+          "prompt": "وصّل كل مؤشر أو كود خروج بمعناه الدقيق في Node.js.",
+          "coach": "كل واحد ليه دور واضح في المراقبة والتشغيل.",
+          "hint": "كود 0 للنجاح، كود 1 للفشل، و heapUsed لكائنات JS.",
+          "pairs": [
+            [
+              "process.exit(0)",
+              "إنهاء العملية بنجاح وبشكل نظيف"
+            ],
+            [
+              "process.exit(1)",
+              "إنهاء العملية بسبب عطل حرج غير قابل للإصلاح"
+            ],
+            [
+              "memoryUsage().heapUsed",
+              "الذاكرة الفعلية المشغولة بكائنات ونصوص V8"
+            ],
+            [
+              "process.uptime()",
+              "عدد الثواني اللي عدت من لحظة تشغيل السيرفر"
+            ]
+          ]
+        },
+        {
+          "id": "s2-3",
+          "type": "bughunt",
+          "prompt": "اصطاد الغلطتين في كود فحص الذاكرة وكود الخروج ده!",
+          "coach": "بص على أسماء الدوال وأكواد الخروج كويس.",
+          "hint": "هل memoryUsage خاصية ولا دالة؟ وإيه كود الخروج عند حدوث خطأ حرج؟",
+          "code": "[[ok|console.log(\"PID:\", process.pid);]]\nconst mem = [[0|process.memoryUsage]];\nconst usedMB = mem.heapUsed / 1024 / 1024;\nif (usedMB > 512) {\n  console.error(\"Memory limit exceeded!\");\n  [[1|process.exit(0)]];\n}",
+          "bugs": [
+            {
+              "why": "process.memoryUsage عبارة عن دالة لازم تستدعيها بأقواس process.memoryUsage() مش خاصية!"
+            },
+            {
+              "why": "لما السيرفر يقع بسبب تجاوز الذاكرة، ده فشل حرج؛ لازم تخرج بـ process.exit(1) مش 0."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "lvl-3",
+      "num": 3,
+      "title": "إشارات نظام التشغيل (OS Signals)",
+      "en": "SIGTERM, SIGINT & SIGKILL",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "SIGTERM و SIGINT و SIGKILL",
+          "heading": "إزاي Docker و Kubernetes بيكلموا سيرفرك؟",
+          "body": [
+            "في بيئات السحاب (<bdi>Docker</bdi> و <bdi>Kubernetes</bdi>)، السيرفرات بتشتغل وتقفل باستمرار مع كل تحديث (<bdi>Rolling Update</bdi>) أو تقليل للحمل (<bdi>Auto-scaling</bdi>). لما <bdi>Kubernetes</bdi> يقرر يقفل الـ <bdi>Container</bdi>، بيبعتله إشارة مهذبة اسمها <code>SIGTERM</code> ويديله مهلة 30 ثانية يخلص فيها شغله.",
+            "أما لو أنت شغال على جهازك ودوست <code>Ctrl+C</code> في التيرمينال، النظام بيبعت إشارة <code>SIGINT</code>. لكن لو المهلة خلصت والسيرفر ما قفلش، النظام بيبعت <code>SIGKILL</code> — ودي قتلة إجبارية ما ينفعش تعترضها في الكود!"
+          ],
+          "table": {
+            "headers": [
+              "الإشارة",
+              "المصدر",
+              "ينفع تعترضها؟"
+            ],
+            "rows": [
+              [
+                "<code>SIGTERM</code>",
+                "Docker Stop / Kubernetes / PM2",
+                "نعم — لتنفيذ Graceful Shutdown"
+              ],
+              [
+                "<code>SIGINT</code>",
+                "ضغط Ctrl+C في التيرمينال",
+                "نعم — للإغلاق الآمن أثناء التطوير"
+              ],
+              [
+                "<code>SIGKILL</code>",
+                "kill -9 أو بعد انتهاء مهلة 30s",
+                "لا — النظام بيقتل العملية فوراً"
+              ]
+            ]
+          },
+          "filename": "signals.mjs",
+          "code": "process.on(\"[[0|SIGTERM]]\", () => {\n  console.log(\"Kubernetes asked us to stop gracefully.\");\n});\n\nprocess.on(\"[[1|SIGINT]]\", () => {\n  console.log(\"Developer pressed Ctrl+C.\");\n});",
+          "spots": [
+            {
+              "title": "SIGTERM",
+              "say": "الإشارة القياسية اللي بتيجي من Docker و Kubernetes قبل إنهاء الحاوية."
+            },
+            {
+              "title": "SIGINT",
+              "say": "إشارة المقاطعة اللي بتيجي لما تدوس Ctrl+C في التيرمينال."
+            }
+          ],
+          "console": [
+            "Received SIGTERM -> Kubernetes asked us to stop gracefully."
+          ]
+        },
+        {
+          "tab": "ليه الإغلاق المفاجئ كارثة؟",
+          "heading": "ماذا يحدث للطلبات الجارية بدون معالج إشارات؟",
+          "body": [
+            "لو ما كتبتش معالج لـ <code>SIGTERM</code>، سيرفر <bdi>Node.js</bdi> بيقفل في نفس اللحظة! تخيل مستخدم كان بيدفع فاتورة أو بيرفع ملف، السيرفر يتقطع في نص كتابة المعاملة في الداتابيز ويبعت للعميل خطأ شبكة فجأة!",
+            "المهندس المحترف بيسمع لـ <code>SIGTERM</code> و<code>SIGINT</code> عشان يمنع أي طلبات جديدة، يخلص الطلبات اللي شغالة بالفعل، وبعدين يقفل بأمان."
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "فكّر فيها زي محل بيقفل آخر اليوم 🏪",
+            "text": "المحل ما بيطفيش النور ويطرد الزباين اللي على الكاشير (إغلاق مفاجئ)! بيقفل الباب في وش زباين جداد، يحاسب الموجودين جوا، يقفل الخزنة، وبعدين يطفي النور ويمشي."
+          },
+          "filename": "no-crash.mjs",
+          "code": "// لو عملت process.on(\"SIGKILL\", ...) هيرمي خطأ!\n// دايماً استمع بس للإشارات القابلة للاعتراض:\nfor (const sig of [\"SIGTERM\", \"SIGINT\"]) {\n  process.once(sig, () => console.log(`Handling ${sig}...`));\n}",
+          "spots": [],
+          "console": [
+            "Listening for SIGTERM and SIGINT with process.once()"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s3-1",
+          "type": "match",
+          "prompt": "وصّل كل إشارة من نظام التشغيل بمصدرها وسلوكها الصحيح.",
+          "coach": "افتكر مين بيبعت كل إشارة ومين فيهم ما بيتعترضش.",
+          "hint": "Kubernetes يبعت SIGTERM، و Ctrl+C يبعت SIGINT، و SIGKILL إجباري.",
+          "pairs": [
+            [
+              "SIGTERM",
+              "إشارة مهذبة من Docker و Kubernetes لمنح مهلة للإغلاق النظيف"
+            ],
+            [
+              "SIGINT",
+              "إشارة مقاطعة بتتبعت لما تضغط Ctrl+C في التيرمينال"
+            ],
+            [
+              "SIGKILL",
+              "إنهاء إجباري فوري من نظام التشغيل لا يمكن اعتراضه بالكود"
+            ],
+            [
+              "process.once()",
+              "الاستماع للإشارة مرة واحدة فقط لمنع تكرار الإغلاق"
+            ]
+          ]
+        },
+        {
+          "id": "s3-2",
+          "type": "choice",
+          "prompt": "إيه اللي يحصل لو حاولت تكتب process.on('SIGKILL', handler) في كود Node.js؟",
+          "coach": "فكّر في طبيعة إشارة SIGKILL على مستوى نظام التشغيل.",
+          "hint": "هل نظام التشغيل بيسمح لأي برنامج يعترض SIGKILL؟",
+          "options": [
+            {
+              "t": "Node.js بيرمي خطأ لإن SIGKILL لا يمكن اعتراضها أو تجاهلها على مستوى نظام التشغيل.",
+              "why": "صح! نظام التشغيل بيحتفظ بـ SIGKILL كسلاح أخير يقتل بيه أي عملية مهنجة فوراً."
+            },
+            {
+              "t": "السيرفر بياخد مهلة 60 ثانية إضافية قبل ما يقفل.",
+              "why": "لا، المهلة الزمنية دي بتيجي مع SIGTERM مش SIGKILL."
+            },
+            {
+              "t": "بتتحول تلقائياً لـ SIGINT.",
+              "why": "غلط، كل إشارة ليها رقم ومعنى مختلف تماماً في نظام التشغيل."
+            },
+            {
+              "t": "بتقفل قاعدة البيانات تلقائياً قبل القتل.",
+              "why": "لا طبعاً، SIGKILL بيوقف العملية في لحظتها من غير ما ينفذ سطر كود واحد."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "s3-3",
+          "type": "order",
+          "prompt": "رتّب اللي بيحصل لما Kubernetes يقرر يوقف Pod شغال عليه سيرفر Node.js.",
+          "coach": "اتتبع التسلسل الزمني من أول قرار الإيقاف لحد ما الـ Pod يختفي.",
+          "hint": "بيبدأ بإرسال SIGTERM، وبعدين المهلة، ولو ما قفلش يبعت SIGKILL.",
+          "items": [
+            "Kubernetes يخرج الـ Pod من الـ Service عشان ما يستقبلش زيارات جديدة",
+            "Kubernetes يرسل إشارة SIGTERM لعملية Node.js ويبدأ مهلة الـ 30 ثانية",
+            "السيرفر ينفذ Graceful Shutdown ويصرف الطلبات الجارية ويقفل الداتابيز",
+            "لو العملية ما قفلتش قبل انتهاء المهلة، النظام يرسل SIGKILL لقتلها فوراً"
+          ],
+          "why": "ده بالظبط بروتوكول إنهاء الـ Pods في Kubernetes عشان التحديثات تتم بـ Zero Downtime."
+        }
+      ]
+    },
+    {
+      "id": "lvl-4",
+      "num": 4,
+      "title": "بروتوكول الإيقاف النظيف (Graceful Shutdown)",
+      "en": "Draining Requests, DB Pools & Force Timeout",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "الخطوات الـ 4 للإيقاف النظيف",
+          "heading": "إزاي تقفل السيرفر من غير ما تضيع طلب واحد؟",
+          "body": [
+            "تطبيق الـ <bdi>Graceful Shutdown</bdi> بيتم بـ 4 خطوات مرتبة: أولاً تستدعي <code>server.close()</code> عشان السيرفر يبطل يستقبل أي اتصالات جديدة، لكن يسيب الطلبات اللي شغالة بالفعل تكمل وتبعت ردها للعملاء.",
+            "أول ما كل الطلبات الجارية تخلص، الـ <bdi>callback</bdi> بتاع <code>server.close()</code> بيشتغل؛ ساعتها تقفل مجمع اتصالات الداتابيز (<code>await pool.end()</code>) والـ <bdi>Redis</bdi>، وفي الآخر تنادي <code>process.exit(0)</code>."
+          ],
+          "filename": "graceful.mjs",
+          "code": "function shutdown(signal) {\n  console.log(`Received ${signal}, shutting down...`);\n  [[0|server.close]](async () => {\n    console.log(\"All active requests drained.\");\n    await [[1|pool.end()]];\n    console.log(\"DB pool closed.\");\n    [[2|process.exit(0)]];\n  });\n  [[3|setTimeout(() => process.exit(1), 10000).unref()]];\n}\nprocess.once(\"SIGTERM\", () => shutdown(\"SIGTERM\"));\nprocess.once(\"SIGINT\", () => shutdown(\"SIGINT\"));",
+          "spots": [
+            {
+              "title": "server.close(cb)",
+              "say": "بيمنع الاتصالات الجديدة ويستنى الطلبات الجارية تخلص، وبعدها ينفذ الـ callback."
+            },
+            {
+              "title": "await pool.end()",
+              "say": "بيقفل اتصالات قاعدة البيانات بأمان بعد ما كل الطلبات خلصت شغلها."
+            },
+            {
+              "title": "process.exit(0)",
+              "say": "خروج نظيف بكود 0 بعد تفريغ كل الموارد."
+            },
+            {
+              "title": "صمام الأمان مع .unref()",
+              "say": "لو فيه اتصال معلق مش عايز يقفل، بيفرض الخروج بعد 10 ثوانٍ؛ و .unref() بيخلي المؤقت ما يمنعش الخروج لو السيرفر خلص بدري."
+            }
+          ],
+          "console": [
+            "Received SIGTERM, shutting down...",
+            "All active requests drained.",
+            "DB pool closed. Exiting (0)."
+          ]
+        },
+        {
+          "tab": "سر .unref() ومنع التكرار",
+          "heading": "ليه .unref() مهمة في صمام الأمان؟",
+          "body": [
+            "لو حطيت <code>setTimeout(() => process.exit(1), 10000)</code> من غير <code>.unref()</code>، الـ <bdi>Event Loop</bdi> هيفضل صاحي ومستني الـ 10 ثوانٍ تخلص حتى لو السيرفر والداتابيز اتقفلوا في نص ثانية!",
+            "استدعاء <code>.unref()</code> على المؤقت بيقول لـ <bdi>Node.js</bdi>: لو كل الشغل التاني خلص، اقفل العملية عادي وما تستناش المؤقت ده! وكمان استخدام <code>process.once</code> أو متغير <code>isShuttingDown</code> بيمنع تنفيذ الإغلاق مرتين لو وصلت إشارتين ورا بعض."
+          ],
+          "tip": "لو عندك اتصالات <bdi>HTTP Keep-Alive</bdi> خاملة، استدعي <code>server.closeIdleConnections()</code> في <bdi>Node.js 18+</bdi> و<bdi>24</bdi> عشان تقفل الاتصالات الفاضية فوراً من غير ما تستنى الـ Timeout.",
+          "filename": "force-timer.mjs",
+          "code": "let isShuttingDown = false;\nfunction shutdown(sig) {\n  if ([[0|isShuttingDown]]) return;\n  isShuttingDown = true;\n  const timer = setTimeout(() => process.exit(1), 10000);\n  [[1|timer.unref()]];\n  server.close(async () => {\n    await pool.end();\n    process.exit(0);\n  });\n}",
+          "spots": [
+            {
+              "title": "حارس التكرار",
+              "say": "بيمنع تشغيل خطوات الإغلاق مرتين لو المستخدم داس Ctrl+C مرتين ورا بعض."
+            },
+            {
+              "title": "timer.unref()",
+              "say": "بيخلي مؤقت الطوارئ ما يعطلش خروج العملية لما الإغلاق النظيف يخلص بسرعة."
+            }
+          ],
+          "console": [
+            "Graceful shutdown completed in 140ms (timer unref'd)"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s4-1",
+          "type": "explore",
+          "prompt": "استكشف تشريح دالة الـ Graceful Shutdown الاحترافية واضغط على كل جزء.",
+          "coach": "دي الدالة اللي هتكتبها في كل سيرفر Production هتبنيه.",
+          "hint": "اضغط على الـ 3 نقاط المظللة في الكود.",
+          "code": "function shutdown(sig) {\n  [[0|server.close]](async () => {\n    await [[1|pool.end()]];\n    process.exit(0);\n  });\n  [[2|setTimeout(() => process.exit(1), 10000).unref()]];\n}",
+          "spots": [
+            {
+              "title": "إيقاف القبول وتصريف الطلبات",
+              "say": "server.close() بيوقف أي زيارات جديدة وينتظر الطلبات الحالية تخلص."
+            },
+            {
+              "title": "تحرير موارد الداتابيز",
+              "say": "إغلاق الـ pool بعد server.close() يضمن إن الطلبات الجارية لحقت تخلص استعلاماتها."
+            },
+            {
+              "title": "مؤقت الإنقاذ الإجباري",
+              "say": "بيمنع السيرفر يفضل معلق للأبد، و .unref() بتسمح له يقفل بدري لو خلص بسرعة."
+            }
+          ]
+        },
+        {
+          "id": "s4-2",
+          "type": "bughunt",
+          "prompt": "فيه غلطتين كبار في كود الإيقاف النظيف ده — اصطادهم قبل ما يبوظوا الإنتاج!",
+          "coach": "بص على ترتيب إغلاق الداتابيز ومؤقت الـ Force Timeout.",
+          "hint": "هل ينفع نقفل الداتابيز قبل ما الطلبات الجارية تخلص؟ وهل الخروج الفوري صح؟",
+          "code": "process.once(\"SIGTERM\", async () => {\n  [[0|await pool.end();]]\n  server.close(() => {\n    console.log(\"Closed HTTP server\");\n  });\n  [[1|process.exit(0);]]\n  [[ok|console.log(\"Shutdown triggered\");]]\n});",
+          "bugs": [
+            {
+              "why": "قفلت الداتابيز قبل server.close()! كده أي طلب شغال حالياً هيضرب خطأ لإن الداتابيز اتقفلت في وشه."
+            },
+            {
+              "why": "استدعيت process.exit(0) فوراً برا الـ callback بتاع server.close()! ده هيقتل السيرفر قبل ما يصرف الطلبات الجارية."
+            }
+          ]
+        },
+        {
+          "id": "s4-3",
+          "type": "patch",
+          "lang": "js",
+          "prompt": "كمّل معالج SIGTERM عشان يعمل server.close()، يقفل pool.end()، يخرج بـ process.exit(0)، ويحط مؤقت طوارئ بـ .unref().",
+          "coach": "استخدم الـ chips أو اكتب بإيدك وتابع قائمة التحقق تحت.",
+          "hint": "استمع لـ SIGTERM، قفل السيرفر ثم الداتابيز، وضيف setTimeout مع .unref().",
+          "start": "process.once(\"SIGTERM\", () => {\n  // اقفل السيرفر والداتابيز هنا\n  // وضيف صمام الأمان بـ unref\n});",
+          "chips": [
+            "server.close(async () => { await pool.end(); process.exit(0); });",
+            "setTimeout(() => process.exit(1), 10000).unref();"
+          ],
+          "checks": [
+            {
+              "label": "إيقاف السيرفر بـ server.close()",
+              "regex": "server\\.close\\s*\\(",
+              "fail": "لازم تنادي server.close() عشان تصرف الطلبات الجارية."
+            },
+            {
+              "label": "إغلاق قاعدة البيانات بـ pool.end()",
+              "regex": "pool\\.end\\s*\\(",
+              "fail": "اقفل اتصالات قاعدة البيانات بـ await pool.end() جوا callback الإغلاق."
+            },
+            {
+              "label": "صمام أمان بـ .unref()",
+              "regex": "setTimeout\\s*\\([\\s\\S]*\\.unref\\s*\\(\\s*\\)",
+              "fail": "ضيف setTimeout للإنهاء الإجباري وما تنساش .unref()."
+            }
+          ],
+          "solution": "process.once(\"SIGTERM\", () => {\n  server.close(async () => {\n    await pool.end();\n    process.exit(0);\n  });\n  setTimeout(() => process.exit(1), 10000).unref();\n});",
+          "why": "شغل معماري نضيف 100%! الطلبات بتتصرف، الداتابيز بتتقفل، وصمام الأمان شغال بدون ما يعطل الإغلاق السريع."
+        }
+      ]
+    },
+    {
+      "id": "lvl-5",
+      "num": 5,
+      "title": "الأخطاء الحرجة وحماية الـ Event Loop",
+      "en": "uncaughtException, unhandledRejection & ReDoS",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "كارثة إبقاء السيرفر بعد uncaughtException",
+          "heading": "لماذا يجب الإنهاء الفوري بعد الأعطال غير المعالجة؟",
+          "body": [
+            "لما يحصل <code>uncaughtException</code> (أو <code>unhandledRejection</code> لـ Promise ما اتعملش ليه catch)، محرك جافاسكريبت بيبقى في حالة ذاكرة غير مضمونة (<bdi>Corrupted Memory State</bdi>): ممكن أقفال في الداتابيز تفضل معلقة أو دوال تنقطع في نص الشغل.",
+            "محاولة إبقاء السيرفر شغال بعد الخطأ ده بتسبب سلوكيات عشوائية وممكن تسرب بيانات مستخدمين لبعضهم! القاعدة الهندسية: سجل الخطأ فوراً (<bdi>logger.fatal</bdi>)، اقفل العملية بـ <code>process.exit(1)</code>، وسيب <bdi>PM2</bdi> أو <bdi>Kubernetes</bdi> يقوم نسخة جديدة نظيفة فوراً."
+          ],
+          "warning": "تجاهل <code>uncaughtException</code> وإبقاء السيرفر حياً من أخطر الأخطاء في Node.js — ده بيعمل تسريبات ذاكرة وحالات فاسدة مستحيل تتبعها!",
+          "filename": "fatal-handler.mjs",
+          "code": "process.on(\"[[0|uncaughtException]]\", (err) => {\n  console.error(\"FATAL uncaughtException:\", err);\n  [[1|process.exit(1)]];\n});\n\nprocess.on(\"[[2|unhandledRejection]]\", (reason) => {\n  console.error(\"FATAL unhandledRejection:\", reason);\n  process.exit(1);\n});",
+          "spots": [
+            {
+              "title": "uncaughtException",
+              "say": "بيمسك أي خطأ متزامن ما اتعملش ليه try/catch — هدفه التسجيل ثم الخروج الفوري فقط."
+            },
+            {
+              "title": "خروج فوري بكود 1",
+              "say": "بيضمن إن مدير العمليات (PM2 / Kubernetes) يبدأ نسخة جديدة بذاكرة نظيفة."
+            },
+            {
+              "title": "unhandledRejection",
+              "say": "بيمسك أي Promise اترفض من غير .catch() أو try/catch مع await."
+            }
+          ],
+          "console": [
+            "FATAL uncaughtException: TypeError -> exiting (1) for clean restart"
+          ]
+        },
+        {
+          "tab": "حماية السيرفر من هجمات ReDoS",
+          "heading": "إزاي Regex غلط ممكن يجمد سيرفرك بالكامل؟",
+          "body": [
+            "هجمات <bdi>ReDoS</bdi> (<bdi>Regular Expression Denial of Service</bdi>) بتستغل الـ <bdi>Catastrophic Backtracking</bdi> في تعبيرات الـ Regex اللي فيها تكرارات متداخلة زي <code>(a+)+$</code>. لو مهاجم بعت نص طويل شوية، الخيط الرئيسي بيتجمد لثواني أو دقايق ويوقف الموقع لكل المستخدمين!",
+            "الحل الاحترافي بـ 3 خطوات: فحص التعبيرات بأداة <code>safe-regex</code>، استخدام مكتبة <code>re2</code> (محرك Google C++ اللي شغال بزمن خطي <bdi>O(n)</bdi> بدون Backtracking)، أو نقل فحص النصوص الثقيلة لـ <bdi>Worker Threads</bdi>."
+          ],
+          "callout": {
+            "kind": "tip",
+            "title": "محرك RE2 الخطي ⚡",
+            "text": "مكتبة <code>re2</code> في Node.js بتديك نفس واجهة <code>RegExp</code> لكن بزمن تنفيذ خطي مضمون <bdi>O(n)</bdi>، فبتقفل باب هجمات الـ <bdi>ReDoS</bdi> تماماً."
+          },
+          "filename": "redos-safe.mjs",
+          "code": "// تعبير خطير فيه تكرار متداخل (Catastrophic Backtracking):\nconst unsafeRegex = [[0|/^(a+)+$/]];\n\n// بديل آمن بدون تكرار متداخل:\nconst safeRegex = [[1|/^a+$/]];\nconsole.log(safeRegex.test(\"aaaaaaaaaaaaaaaaaaaa!\"));",
+          "spots": [
+            {
+              "title": "تعبير معرض لـ ReDoS",
+              "say": "التكرار المتداخل (a+)+ بيخلي عدد المحاولات ينفجر أسياً 2^n ويجمد الـ Event Loop."
+            },
+            {
+              "title": "تعبير خطي آمن",
+              "say": "تعبير بسيط بدون تداخل بيتنفذ في زمن خطي O(n) حتى مع نصوص طويلة."
+            }
+          ],
+          "console": [
+            "safeRegex tested in 0.01ms -> false (Event Loop unblocked)"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s5-1",
+          "type": "slot",
+          "prompt": "كمّل معالج الأخطاء غير المعالجة عشان يسجل العطل ويخرج فوراً بكود فشل.",
+          "coach": "افتكر اسم الحدثين وكود الخروج الصح.",
+          "hint": "uncaughtException و unhandledRejection، والاتنين بيخرجوا بكود 1.",
+          "code": "process.on(\"[[0]]\", (err) => {\n  logger.fatal(err);\n  process.exit([[1]]);\n});\nprocess.on(\"[[2]]\", (reason) => {\n  logger.fatal(reason);\n  process.exit(1);\n});",
+          "tokens": [
+            "uncaughtException",
+            "1",
+            "unhandledRejection",
+            "0",
+            "SIGTERM"
+          ],
+          "answer": [
+            "uncaughtException",
+            "1",
+            "unhandledRejection"
+          ],
+          "why": "عند وقوع uncaughtException أو unhandledRejection بنسجل الخطأ ونخرج بكود 1 ليعيد مدير العمليات تشغيل نسخة نظيفة."
+        },
+        {
+          "id": "s5-2",
+          "type": "choice",
+          "prompt": "إزاي تحمي سيرفر Node.js من هجمات ReDoS اللي بتجمد الخيط الرئيسي؟",
+          "coach": "سؤال إنترفيو قوي للمهندسين الكبار!",
+          "hint": "فكر في محرك جوجل الخطي O(n) وتجنب التكرارات المتداخلة.",
+          "options": [
+            {
+              "t": "تجنب التكرارات المتداخلة زي (a+)+ واستخدام مكتبة re2 الخطية O(n) أو Worker Threads.",
+              "why": "عاش! محرك RE2 ما بيعملش Backtracking أسي، فبيضمن إن الـ Event Loop ما يتجمدش."
+            },
+            {
+              "t": "زيادة حجم الـ RAM لـ 64GB عشان الـ Regex يخلص أسرع.",
+              "why": "غلط! هجمة ReDoS بتضرب الـ CPU بزمن أسي O(2^n) ومش بتتحل بزيادة الـ RAM."
+            },
+            {
+              "t": "استخدام eval() بدل RegExp.",
+              "why": "كارثة أمنية! eval() بتفتح ثغرة Remote Code Execution ومش حل للـ Regex."
+            },
+            {
+              "t": "تجاهل الخطأ في process.on('uncaughtException').",
+              "why": "الـ ReDoS أصلاً بيجمد الخيط الرئيسي وما بيرميش Exception!"
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "s5-3",
+          "type": "patch",
+          "lang": "js",
+          "prompt": "صلّح كود معالج uncaughtException الكارثي ده عشان يسجل الخطأ بـ logger.fatal ويخرج بكود 1 بدل ما يسيب السيرفر شغال.",
+          "coach": "الذاكرة بعد uncaughtException مش مضمونة — اقفل عشان PM2 يرجّعه نضيف.",
+          "hint": "ضيف logger.fatal(err) و process.exit(1).",
+          "start": "process.on(\"uncaughtException\", (err) => {\n  console.log(\"Keeping server alive...\", err);\n});",
+          "chips": [
+            "logger.fatal(\"Uncaught Exception:\", err);",
+            "process.exit(1);"
+          ],
+          "checks": [
+            {
+              "label": "تسجيل الخطأ الحرج بـ logger.fatal",
+              "regex": "logger\\.fatal\\s*\\(",
+              "fail": "سجل الخطأ الحرج باستخدام logger.fatal() قبل الخروج."
+            },
+            {
+              "label": "إنهاء العملية بكود خطأ 1",
+              "regex": "process\\.exit\\s*\\(\\s*1\\s*\\)",
+              "fail": "لازم تنهي العملية بـ process.exit(1) عشان ما تفضلش شغالة بذاكرة تالفة."
+            },
+            {
+              "label": "إزالة رسالة إبقاء السيرفر حياً",
+              "notRegex": "Keeping server alive",
+              "fail": "امسح سطر Keeping server alive؛ السيرفر لازم يقفل ويعيد التشغيل."
+            }
+          ],
+          "solution": "process.on(\"uncaughtException\", (err) => {\n  logger.fatal(\"Uncaught Exception:\", err);\n  process.exit(1);\n});",
+          "why": "ممتاز! كده سجلت سبب العطل وخرجت بكود 1 عشان PM2 أو Kubernetes يقوم نسخة نظيفة فوراً."
+        }
+      ]
+    },
+    {
+      "id": "lvl-6",
+      "num": 6,
+      "title": "امتحان الكابتن: معمارية الـ Process",
+      "en": "Boss Exam: .env, Memory & Graceful Shutdown",
+      "boss": true,
+      "stages": [
+        {
+          "id": "b-1",
+          "type": "choice",
+          "prompt": "أي خيار في Node.js 24 بيفعل القراءة الأصلية لملف .env بدون تثبيت مكتبات خارجية؟",
+          "coach": "أول سؤال في امتحان الكابتن — سهل ومباشر!",
+          "hint": "خيار رسمي في سطر أوامر node.",
+          "options": [
+            {
+              "t": "--env-file=.env",
+              "why": "صح! node --env-file=.env app.js بيحمل المتغيرات تلقائياً في process.env."
+            },
+            {
+              "t": "--dotenv",
+              "why": "غلط، مفيش خيار بالاسم ده في Node.js."
+            },
+            {
+              "t": "--load-env",
+              "why": "غلط، الاسم الرسمي هو --env-file."
+            },
+            {
+              "t": "--config-env",
+              "why": "غلط، الاسم الرسمي هو --env-file."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "b-2",
+          "type": "choice",
+          "prompt": "إيه الغرض المعماري الأساسي من نمط Graceful Shutdown في الخوادم الإنتاجية؟",
+          "coach": "افتكر مثال المحل اللي بيقفل آخر اليوم.",
+          "hint": "تصريف الطلبات الحالية وإغلاق الداتابيز بأمان.",
+          "options": [
+            {
+              "t": "إيقاف الزيارات الجديدة، إكمال الطلبات الجارية، إغلاق قواعد البيانات، ثم الخروج النظيف.",
+              "why": "مظبوط 100%! ده بيمنع تلف المعاملات وقطع الاتصال على المستخدمين."
+            },
+            {
+              "t": "مسح ملفات الـ Logs تلقائياً لتوفير مساحة الهارد.",
+              "why": "لا، ملوش علاقة بمسح الـ Logs."
+            },
+            {
+              "t": "إعادة تشغيل السيرفر كل ساعة أوتوماتيك.",
+              "why": "غلط، Graceful Shutdown بيتنفذ لما توصل إشارة إيقاف مش كل ساعة."
+            },
+            {
+              "t": "أخذ نسخة احتياطية للداتابيز على S3.",
+              "why": "لا، النسخ الاحتياطي مهمة منفصلة عن إيقاف العملية."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "b-3",
+          "type": "choice",
+          "prompt": "إيه الإشارة القياسية اللي بيبعتها Kubernetes أو Docker عند إيقاف Container؟",
+          "coach": "إشارة مهذبة بتديك مهلة 30 ثانية.",
+          "hint": "اختصار Signal Terminate.",
+          "options": [
+            {
+              "t": "SIGTERM",
+              "why": "برافو! SIGTERM هي الإشارة المهذبة القياسية قبل اللجوء لـ SIGKILL الإجباري."
+            },
+            {
+              "t": "SIGKILL",
+              "why": "SIGKILL بيتبعت بس لو المهلة خلصت والسيرفر ما استجابش لـ SIGTERM."
+            },
+            {
+              "t": "SIGHUP",
+              "why": "SIGHUP بيستخدم عادة لإعادة تحميل الإعدادات مش إيقاف الحاوية."
+            },
+            {
+              "t": "SIGSTOP",
+              "why": "SIGSTOP بيوقف العملية مؤقتاً (Pause) ومش بينهيها."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "b-4",
+          "type": "choice",
+          "prompt": "إيه اللي بيمثله مؤشر heapUsed في دالة process.memoryUsage()؟",
+          "coach": "آخر سؤال في الامتحان — ركّز!",
+          "hint": "الذاكرة الفعلية لكائنات جافاسكريبت جوا V8.",
+          "options": [
+            {
+              "t": "حجم الذاكرة الفعلية المشغولة حالياً بكائنات ونصوص و Closures جافاسكريبت جوا V8 Heap.",
+              "why": "عاش يا بطل! عشان كده مراقبة heapUsed هي مفتاح اكتشاف الـ Memory Leaks."
+            },
+            {
+              "t": "إجمالي الـ RAM المركبة على جهاز السيرفر كله.",
+              "why": "لا، دي بتتجيب من os.totalmem() مش heapUsed."
+            },
+            {
+              "t": "حجم مجلد node_modules على الهارد.",
+              "why": "ملوش أي علاقة بملفات الهارد."
+            },
+            {
+              "t": "إجمالي مساحة القرص الصلب المتاحة.",
+              "why": "غلط، process.memoryUsage() خاص بالذاكرة العشوائية RAM فقط."
+            }
+          ],
+          "answer": 0
+        }
+      ]
+    }
+  ],
+  "recall": [
+    {
+      "q": "إزاي تشغل ملف .env في Node.js 24 بدون مكتبة dotenv؟",
+      "a": "بأمر node --env-file=.env app.mjs (أو --env-file-if-exists=.env في الإنتاج)."
+    },
+    {
+      "q": "إيه الفرق بين rss و heapUsed في process.memoryUsage()؟",
+      "a": "rss هو إجمالي الذاكرة المحجوزة للعملية كلها في الـ RAM، أما heapUsed فهو الذاكرة الفعلية المشغولة بكائنات ونصوص JS جوا V8."
+    },
+    {
+      "q": "إيه الفرق بين SIGTERM و SIGINT و SIGKILL؟",
+      "a": "SIGTERM من Docker/K8s للإغلاق النظيف، SIGINT من Ctrl+C، أما SIGKILL فقتل فوري من النظام لا يمكن اعتراضه."
+    },
+    {
+      "q": "إيه الـ 4 خطوات بتاعة الـ Graceful Shutdown؟",
+      "a": "1. إيقاف الاتصالات الجديدة بـ server.close()، 2. تصريف الطلبات الحالية، 3. إغلاق الداتابيز بـ pool.end()، 4. الخروج بـ process.exit(0) مع صمام أمان .unref()."
+    },
+    {
+      "q": "ليه بنحط .unref() على مؤقت الـ Force Timeout؟",
+      "a": "عشان المؤقت ما يفضلش ماسك الـ Event Loop صاحي لو السيرفر والداتابيز اتقفلوا بسرعة قبل الـ 10 ثوانٍ."
+    },
+    {
+      "q": "ليه خطر نسيب السيرفر شغال بعد uncaughtException؟",
+      "a": "لإن الذاكرة بتكون في حالة تالفة وغير مضمونة (Corrupted State)؛ لازم نسجل الخطأ ونخرج فوراً بـ process.exit(1) ليعيد PM2 أو Kubernetes تشغيله."
+    },
+    {
+      "q": "إزاي تحمي السيرفر من هجمات ReDoS؟",
+      "a": "تجنب التكرارات المتداخلة زي (a+)+، فحص التعبيرات بـ safe-regex، واستخدام مكتبة re2 الخطية O(n) أو Worker Threads."
+    }
+  ]
+}

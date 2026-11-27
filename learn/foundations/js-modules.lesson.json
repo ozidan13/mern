@@ -1,0 +1,872 @@
+{
+  "id": "foundations-js-modules",
+  "title": "أنظمة الحزم: ES Modules مقابل CommonJS",
+  "subtitle": "استوديو تفاعلي — التحليل الساكن، التحميل الديناميكي، و الـ Tree-Shaking",
+  "accent": "#15808D",
+  "theme": "js",
+  "lang": "js",
+  "summary": [
+    "فهمت الفرق المعماري بين الـ ES Modules (ESM) و الـ CommonJS (CJS) وليه التحليل الساكن بيغيّر كل حاجة.",
+    "فرّقت بين الـ Live Bindings في ESM ونسخ القيم في CJS، وفهمت إزاي بتتحل الـ Circular Dependencies.",
+    "طبّقت التحميل الكسول بـ Dynamic import() عشان تصغّر حجم الـ Initial Bundle وتسرّع الصفحة.",
+    "اتعلّمت شروط الـ Tree-Shaking الصح باستخدام Named Exports وتجنب الـ Side Effects.",
+    "عرفت إزاي تشغّل ESM في Node.js بـ \"type\": \"module\" وامتدادات .mjs و .cjs."
+  ],
+  "levels": [
+    {
+      "id": "lvl-1",
+      "num": 1,
+      "title": "التحليل الساكن الصارم",
+      "en": "Static Analysis in ESM vs CommonJS",
+      "docs": [
+        {
+          "tab": "ليه احتاجنا Modules؟",
+          "heading": "من فوضى الـ Global Scope لنظام الـ Modules",
+          "body": [
+            "زمان في بدايات جافاسكريبت، ماكانش فيه حاجة اسمها <bdi>Modules</bdi> أصلاً! المبرمجين كانوا بيحطوا الكود كله في ملفات ضخمة ويستدعوها بـ <bdi>&lt;script&gt;</bdi> ورا بعض، وكل المتغيرات بتعوم في الـ <bdi>Global Scope</bdi> وأي ملف يقدر يمسح متغير ملف تاني بالغلط.",
+            "سنة 2009 مجتمع <bdi>Node.js</bdi> عمل نظام <bdi>CommonJS (CJS)</bdi> بـ <bdi>require()</bdi> و <bdi>module.exports</bdi>. كان ممتاز للباك إند بس تزامني (<bdi>Synchronous</bdi>) ومابيتحللش قبل التشغيل. وفي 2015 نزل المعيار الرسمي <bdi>ES Modules (ESM)</bdi> بـ <bdi>import</bdi> و <bdi>export</bdi>."
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "فكّر فيها زي المطبخ المفتوح والمطبخ المتقسم 🍳",
+            "text": "الـ Global Scope زي طبّاخين كتير على ترابيزة واحدة وكل واحد بياخد ملح التاني. الـ Modules بتدي كل ملف أوضة مقفولة ومابيدّيش لغيره غير اللي يصدّره بـ export."
+          },
+          "table": {
+            "headers": [
+              "المقارنة",
+              "CommonJS (CJS)",
+              "ES Modules (ESM)"
+            ],
+            "rows": [
+              [
+                "الصيغة",
+                "<code>require()</code> / <code>module.exports</code>",
+                "<code>import</code> / <code>export</code>"
+              ],
+              [
+                "التحميل",
+                "تزامني وقت التشغيل (<bdi>Runtime</bdi>)",
+                "غير تزامني وتحليل ساكن (<bdi>Static</bdi>)"
+              ],
+              [
+                "التصدير",
+                "نسخة من القيمة (<bdi>Value Copy</bdi>)",
+                "رابط حي (<bdi>Live Binding</bdi>)"
+              ],
+              [
+                "<bdi>Tree-Shaking</bdi>",
+                "صعب جداً أو مستحيل",
+                "مدعوم بالكامل في <bdi>Vite/Rollup</bdi>"
+              ]
+            ]
+          }
+        },
+        {
+          "tab": "التحليل الساكن (Static)",
+          "heading": "إزاي الـ Bundler بيقرأ خريطة مشروعك قبل ما يشتغل؟",
+          "body": [
+            "في <bdi>ESM</bdi>، جمل <bdi>import</bdi> و <bdi>export</bdi> لازم تكون في أعلى مستوى في الملف (<bdi>Top-Level</bdi>) ومسار الملف لازم يكون نص ثابت مش متغير. ده بيخلي المحرك وأدوات البناء زي <bdi>Vite</bdi> و <bdi>Webpack</bdi> يرسموا شجرة الاعتماديات قبل ما سطر كود واحد يتنفذ.",
+            "بعكس <bdi>require()</bdi> في <bdi>CJS</bdi> اللي هي دالة عادية ممكن تتحط جوا <bdi>if</bdi> بمسار ديناميكي، فالـ <bdi>Bundler</bdi> مابيقدرش يخمن إيه اللي هيتحمّل قبل وقت التشغيل."
+          ],
+          "tip": "التحليل الساكن مش بس للـ Tree-Shaking — ده كمان بيساعد محرر الكود زي VS Code يكتشف الأخطاء الإملائية في أسماء الدوال قبل ما تشغّل المشروع.",
+          "filename": "math.mjs",
+          "code": "[[0|// Named Exports — top-level static]]\n[[1|export const add = (a, b) => a + b;]]\nexport const multiply = (a, b) => a * b;\n\n// app.mjs\n[[2|import { add } from \"./math.mjs\";]]\nconsole.log(\"Sum:\", add(4, 6));",
+          "spots": [
+            {
+              "title": "Top-Level Static",
+              "say": "جمل export لازم تبقى في المستوى الأعلى للملف عشان الـ Bundler يحللها ساكن قبل التشغيل."
+            },
+            {
+              "title": "Named Export",
+              "say": "تصدير دالة باسمها الصريح بيسمح للمستورد ياخدها لوحدها ويسيب الباقي."
+            },
+            {
+              "title": "Static Import",
+              "say": "المسار \"./math.mjs\" نص ثابت، و multiply مش مستوردة فهتتشال في الـ Build."
+            }
+          ],
+          "console": [
+            "Sum: 10"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "m-1-1",
+          "type": "explore",
+          "prompt": "كابتن كود بيقولك: افحص ملف الـ ESM ده واضغط على النقط المضيئة عشان تفهم إزاي التحليل الساكن بيشتغل.",
+          "coach": "ركّز على مكان جمل الـ export والـ import، وشوف إيه اللي الـ Bundler بيقدر يحذفه.",
+          "hint": "اضغط على الـ 3 علامات المضيئة في الكود عشان تقرأ شرح كل حتة.",
+          "code": "[[0|export const tax = 0.14;]]\nexport const unusedHelper = () => 99;\n\n// checkout.mjs\n[[1|import { tax } from \"./config.mjs\";]]\n[[2|console.log(100 * tax);]]",
+          "spots": [
+            {
+              "title": "Named Export ساكن",
+              "say": "الـ Bundler بيشوف تصدير tax بوضوح في أعلى الملف قبل ما أي كود يشتغل."
+            },
+            {
+              "title": "Static Import",
+              "say": "استوردنا tax بس بمسار ثابت، فـ unusedHelper هتتجاهل تماماً وقت الـ Build."
+            },
+            {
+              "title": "استخدام مباشر",
+              "say": "الكود اشتغل ونفّذ الحسبة بـ tax من غير ما يحمّل أي كود زيادة."
+            }
+          ]
+        },
+        {
+          "id": "m-1-2",
+          "type": "buckets",
+          "layout": "columns",
+          "prompt": "صنّف كل خاصية من دول: تبع CommonJS (CJS) ولا ES Modules (ESM)؟",
+          "coach": "افتكر: CJS بتشتغل وقت التشغيل بـ require، أما ESM معيار رسمي ساكن بـ import.",
+          "hint": "الـ Static Analysis والـ Live Bindings دايماً في صف ESM.",
+          "buckets": [
+            {
+              "id": "cjs",
+              "label": "CommonJS (CJS)"
+            },
+            {
+              "id": "esm",
+              "label": "ES Modules (ESM)"
+            }
+          ],
+          "items": [
+            {
+              "t": "require() و module.exports",
+              "b": "cjs",
+              "why": "دي الصيغة الأساسية لنظام CommonJS اللي ابتكره Node.js سنة 2009."
+            },
+            {
+              "t": "تحليل ساكن قبل التنفيذ",
+              "b": "esm",
+              "why": "ESM بتتحلل ساكناً قبل ما أي سطر يشتغل، وده أساس الـ Tree-Shaking."
+            },
+            {
+              "t": "تحميل تزامني (Synchronous)",
+              "b": "cjs",
+              "why": "require() بتوقف التنفيذ لحد ما تقرأ الملف من الهارد ديسك."
+            },
+            {
+              "t": "import / export في أعلى الملف",
+              "b": "esm",
+              "why": "جمل ESM الساكنة لازم تكون Top-Level عشان المحرك يرسم شجرة الملفات."
+            }
+          ]
+        },
+        {
+          "id": "m-1-3",
+          "type": "choice",
+          "prompt": "ليه ماينفعش تحط جملة import { add } from \"./math.mjs\" الساكنة جوا شرط if (isReady)؟",
+          "coach": "فكّر في توقيت قراءة الـ import في ESM: هل بيحصل وقت تشغيل الـ if ولا قبلها؟",
+          "hint": "الـ Static import بيتحلل قبل ما المحرك يعرف أصلاً قيمة isReady.",
+          "options": [
+            {
+              "t": "لأن الـ Static import بيتحلل قبل التشغيل فلازم يكون في Top-Level",
+              "why": "بالظبط! المحرك بيبني خريطة الـ Modules قبل تنفيذ أي if أو متغيرات."
+            },
+            {
+              "t": "لأن جافاسكريبت مابتدعمش جمل if مع الـ Modules",
+              "why": "لا، تقدر تستخدم if عادي بس مع Dynamic import() مش الـ Static import."
+            },
+            {
+              "t": "لأن الـ import بيشتغل بس في ملفات CommonJS",
+              "why": "العكس تماماً! import هي صيغة ESM مش CommonJS."
+            }
+          ],
+          "answer": 0
+        }
+      ]
+    },
+    {
+      "id": "lvl-2",
+      "num": 2,
+      "title": "الروابط الحية مقابل النسخ",
+      "en": "Live Bindings vs Value Copies",
+      "docs": [
+        {
+          "tab": "Live Binding vs Copy",
+          "heading": "لما المتغير يتغيّر في الملف الأصلي، إيه اللي بيحصل عندك؟",
+          "body": [
+            "في <bdi>CommonJS</bdi>، لما تعمل <bdi>require()</bdi> لمتغير رقمي (<bdi>Primitive</bdi>)، إنت بتاخد <strong>نسخة من القيمة</strong> لحظة الاستدعاء. لو الملف الأصلي عدّل المتغير ده بعدين، النسخة اللي عندك بتفضل قديمة.",
+            "أما في <bdi>ESM</bdi>، فالاستيراد بيعمل <strong>رابط حي للقراءة فقط (<bdi>Live Read-Only Binding</bdi>)</strong>. أي تعديل يحصل للمتغير جوا الملف المصدّر بيسمّع عندك فوراً في نفس اللحظة، بس ماينفعش إنت تعدّله مباشرة من برا."
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "تخيلها زي شاشة البورصة مقابل ورقة مطبوعة 📈",
+            "text": "CommonJS زي إنك تطبع سعر الدولار على ورقة؛ لو السعر اتغيّر بعد دقيقة ورقتك زي ما هي. أما ESM زي شاشة لايف بتتحدث لوحدها أول ما السعر يتغيّر."
+          },
+          "filename": "counter-demo.mjs",
+          "code": "// mathUtils.mjs\n[[0|export let counter = 0;]]\n[[1|export function increment() { counter++; }]]\n\n// app.mjs\nimport { counter, increment } from \"./mathUtils.mjs\";\nconsole.log(\"Initial:\", counter);\nincrement();\n[[2|console.log(\"After increment:\", counter);]]",
+          "spots": [
+            {
+              "title": "متغير مصدّر",
+              "say": "متغير counter متصدّر بـ let في الملف الأصلي."
+            },
+            {
+              "title": "دالة التعديل",
+              "say": "الملف الأصلي بس هو اللي يقدر يغيّر قيمة counter عن طريق دالة زي increment."
+            },
+            {
+              "title": "Live Binding",
+              "say": "رغم إننا ماغيّرناش حاجة في app.mjs، القيمة بقت 1 فوراً عشان الرابط حي!"
+            }
+          ],
+          "console": [
+            "Initial: 0",
+            "After increment: 1"
+          ]
+        },
+        {
+          "tab": "الاعتماديات الدائرية",
+          "heading": "إزاي ESM بتنقذك في الـ Circular Dependencies؟",
+          "body": [
+            "سؤال إنترفيو مشهور: إيه اللي بيحصل لو الملف <bdi>A</bdi> بيستورد <bdi>B</bdi>، والملف <bdi>B</bdi> في نفس الوقت بيستورد <bdi>A</bdi>؟ دي اسمها <strong>اعتمادية دائرية (<bdi>Circular Dependency</bdi>)</strong>.",
+            "في <bdi>CommonJS</bdi>، الملف <bdi>B</bdi> بياخد كائن <bdi>module.exports</bdi> فاضي أو ناقص (<bdi>Partial Export</bdi>) من <bdi>A</bdi>، وده بيضرب أخطاء <bdi>undefined</bdi>. أما في <bdi>ESM</bdi>، فمرحلة الـ <bdi>Instantiation</bdi> بتربط المتغيرات كـ <bdi>Live Bindings</bdi> في الذاكرة قبل التنفيذ، فالدوال بتشتغل بسلاسة طالما ماقرأتش المتغير قبل ما يتقيّم."
+          ],
+          "warning": "حتى مع ذكاء ESM، الاعتماديات الدائرية علامة على تصميم معماري محتاج إعادة ترتيب؛ الأفضل تطلّع الكود المشترك في ملف ثالث C.",
+          "cards": [
+            {
+              "title": "1. Parse",
+              "code": "Static Graph",
+              "desc": "المحرك بيقرأ كل الـ imports ويبني شجرة الملفات."
+            },
+            {
+              "title": "2. Instantiate",
+              "code": "Live Bindings",
+              "desc": "بيحجز أماكن الذاكرة ويربط الأسماء قبل ما يشغّل كود."
+            },
+            {
+              "title": "3. Evaluate",
+              "code": "Run Code",
+              "desc": "بيشغّل الكود ويملى القيم الحقيقية جوا الروابط."
+            }
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "m-2-1",
+          "type": "choice",
+          "prompt": "في الكود ده بنظام ESM، إيه اللي هيتطبع في السطر الأخير؟",
+          "coach": "افتكر الفرق بين النسخة في CJS والرابط الحي في ESM.",
+          "hint": "دالة bump() عدّلت القيمة جوا الملف الأصلي، والرابط حي!",
+          "code": "// store.mjs\nexport let count = 10;\nexport const bump = () => { count += 5; };\n\n// main.mjs\nimport { count, bump } from \"./store.mjs\";\nbump();\nconsole.log(count);",
+          "options": [
+            {
+              "t": "15",
+              "why": "برافو! لأن ESM بيعمل Live Binding فالتعديل اللي عملته bump() ظهر فوراً في count."
+            },
+            {
+              "t": "10",
+              "why": "ده كان هيحصل في CommonJS لو أخدت نسخة من القيمة، مش في ESM."
+            },
+            {
+              "t": "undefined",
+              "why": "count متعرّفة ومتصدّرة صح، فمش هتطلع undefined."
+            },
+            {
+              "t": "TypeError",
+              "why": "التعديل حصل جوا store.mjs عن طريق bump() وده مسموح تماماً."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "m-2-2",
+          "type": "order",
+          "prompt": "رتّب المراحل اللي محرك جافاسكريبت بيمشي فيها عشان يشغّل ملفات ES Modules بالترتيب الصح.",
+          "coach": "المحرك بيقرأ الأول، بعدين يحجز ويربط، وفي الآخر خالص يشغّل الكود.",
+          "hint": "ابدأ بالتحليل الساكن (Parsing) وانتهي بالتنفيذ (Evaluation).",
+          "items": [
+            "التحليل الساكن وبناء شجرة الـ Modules (Parsing)",
+            "حجز أماكن الذاكرة وربط الـ Live Bindings (Instantiation)",
+            "تشغيل الكود وملء القيم الفعلية (Evaluation)"
+          ],
+          "why": "الترتيب ده (Parse → Instantiate → Evaluate) هو السر اللي بيخلي ESM يدعم الـ Live Bindings والـ Circular Dependencies."
+        },
+        {
+          "id": "m-2-3",
+          "type": "bughunt",
+          "prompt": "فيه غلطة شهيرة في الكود ده بتضرب TypeError في ESM! اصطاد السطر الغلط.",
+          "coach": "الـ Live Binding حي أه، بس خلي بالك: هل هو Read-Only ولا Read-Write من برا الملف؟",
+          "hint": "المستورد يقدر يقرأ المتغير أو ينادي دالة تعدّله، لكن مايقدرش يعمل له = مباشرة.",
+          "code": "[[ok|import { counter, increment } from \"./math.mjs\";]]\n[[ok|console.log(counter);]]\n[[0|counter = 99;]]\n[[ok|increment();]]",
+          "bugs": [
+            {
+              "why": "الـ Live Binding في ESM للقراءة فقط (Read-Only) من برا الملف! لو عايز تعدّله، عدّله عن طريق دالة مصدّرة زي increment()."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "lvl-3",
+      "num": 3,
+      "title": "التحميل الديناميكي الكسول",
+      "en": "Dynamic import() & Code Splitting",
+      "docs": [
+        {
+          "tab": "Dynamic import()",
+          "heading": "حمّل المكتبة الثقيلة لما المستخدم يحتاجها بس!",
+          "body": [
+            "تخيّل عندك زرار «تصدير PDF» بيستخدم مكتبة حجمها <bdi>500KB</bdi>، بس 90% من الزوار أصلاً مابيضغطوش على الزرار ده. ليه تخلّي كل زائر يحمّلها أول ما يفتح الموقع؟",
+            "هنا بييجي دور <strong>التحميل الديناميكي (<bdi>Dynamic import()</bdi>)</strong>: دي دالة بترجع <bdi>Promise</bdi> وتقدر تحطها جوا <bdi>Event Listener</bdi> أو <bdi>if</bdi>. الملف بيتحمّل من السيرفر لحظة التنفيذ بس!"
+          ],
+          "callout": {
+            "kind": "tip",
+            "title": "قاعدة ذهبية للأداء ⚡",
+            "text": "أي مكتبة تقيلة (Charts, PDF, Video Editor, Analytics) مش ظاهرة في أول شاشة، حمّلها بـ await import() عند الطلب."
+          },
+          "filename": "export-btn.mjs",
+          "code": "const btn = document.querySelector(\"#exportBtn\");\n\n[[0|btn.addEventListener(\"click\", async () => {]]\n  console.log(\"Loading PDF engine...\");\n  [[1|const { generatePdf } = await import(\"./pdfEngine.mjs\");]]\n  [[2|generatePdf();]]\n});",
+          "spots": [
+            {
+              "title": "Async Handler",
+              "say": "لازم الدالة تبقى async عشان نقدر نستخدم await مع import()."
+            },
+            {
+              "title": "Dynamic import()",
+              "say": "import() بترجع Promise بتتفك لكائن فيه كل تصديرات الملف، وبنعمل له Destructuring."
+            },
+            {
+              "title": "التنفيذ عند الطلب",
+              "say": "دالة generatePdf() بتشتغل بعد ما الملف يتحمّل فعلياً من الشبكة."
+            }
+          ],
+          "console": [
+            "Loading PDF engine...",
+            "PDF generated successfully!"
+          ]
+        },
+        {
+          "tab": "Code Splitting",
+          "heading": "يعني إيه Code Splitting وإزاي بيحسّن السرعة؟",
+          "body": [
+            "لما أداة البناء زي <bdi>Vite</bdi> أو <bdi>Webpack</bdi> تشوف <bdi>import(\"./pdfEngine.mjs\")</bdi> في كودك، بتفصل الملف ده أوتوماتيك في حزمة مستقلة (<bdi>Chunk</bdi>) مش موجودة في الحزمة الابتدائية (<bdi>Initial Bundle</bdi>).",
+            "النتيجة؟ الصفحة الأولى بتفتح بسرعة الصاروخ، ومؤشرات <bdi>Core Web Vitals</bdi> بتتحسن، والموبايل البطيء مابيضيعش وقته في فك كود مش هيستخدمه."
+          ],
+          "cards": [
+            {
+              "title": "Static import",
+              "code": "import { x } from './a.js'",
+              "desc": "للكود الأساسي اللي الصفحة محتاجاه فوراً وقت الفتح."
+            },
+            {
+              "title": "Dynamic import()",
+              "code": "await import('./heavy.js')",
+              "desc": "للميزات الثقيلة أو الصفحات التانية أو الإضافات الاختيارية."
+            }
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "m-3-1",
+          "type": "slot",
+          "prompt": "كمّل كود التحميل الكسول عشان نحمّل ملف analytics.mjs بس لما الدالة تتندى.",
+          "coach": "افتكر: import() بترجع Promise، فمحتاجين كلمتين مفتاحيتين أساسيتين.",
+          "hint": "استخدم async مع الدالة، و await قبل import().",
+          "code": "[[0]] function loadAnalytics() {\n  const mod = [[1]] [[2]](\"./analytics.mjs\");\n  mod.trackPageView();\n}",
+          "tokens": [
+            "async",
+            "await",
+            "import",
+            "require",
+            "sync"
+          ],
+          "answer": [
+            "async",
+            "await",
+            "import"
+          ],
+          "why": "الدالة بتكون async وبنستنى Promise بتاعة import() بـ await عشان نحمّل الملف عند الطلب."
+        },
+        {
+          "id": "m-3-2",
+          "type": "match",
+          "prompt": "وصّل كل مصطلح من مصطلحات التحميل الكسول بمعناه الصح.",
+          "coach": "فكّر في دور كل مصطلح في تقليل حجم الكود اللي بيتحمّل في الأول.",
+          "hint": "Code Splitting هو تقسيم الكود لـ Chunks، و import() بترجع Promise.",
+          "pairs": [
+            [
+              "Dynamic import()",
+              "دالة بترجع Promise لتحميل ملف عند الطلب"
+            ],
+            [
+              "Code Splitting",
+              "تقطيع التطبيق لملفات صغيرة (Chunks) بدل ملف واحد ضخم"
+            ],
+            [
+              "Initial Bundle",
+              "أول حزمة جافاسكريبت بيتحملها المتصفح وقت فتح الصفحة"
+            ],
+            [
+              "Lazy Loading",
+              "تأجيل تحميل الكود الثقيل لحد لحظة احتياج المستخدم له"
+            ]
+          ]
+        },
+        {
+          "id": "m-3-3",
+          "type": "patch",
+          "lang": "js",
+          "prompt": "عدّل دالة openChart عشان تحمّل ./charts.mjs ديناميكياً وتستخرج منها renderChart وتشغّلها.",
+          "coach": "تقدر تستخدم الـ Chips الجاهزة تحت عشان تكتب بسرعة من غير غلطات إملائية.",
+          "hint": "خلّي الدالة async واستخدم const { renderChart } = await import(\"./charts.mjs\");",
+          "start": "function openChart() {\n  // حمّل ./charts.mjs ديناميكياً وشغّل renderChart()\n}",
+          "chips": [
+            "async ",
+            "const { renderChart } = await import(\"./charts.mjs\");",
+            "renderChart();"
+          ],
+          "checks": [
+            {
+              "label": "الدالة معرّفة كـ async",
+              "regex": "async\\s+function\\s+openChart",
+              "fail": "لازم تكتب async قبل function openChart عشان await تشتغل."
+            },
+            {
+              "label": "استخدام await import(\"./charts.mjs\")",
+              "regex": "await\\s+import\\s*\\(\\s*['\"]\\./charts\\.mjs['\"]\\s*\\)",
+              "fail": "استخدم await import(\"./charts.mjs\") لتحميل الملف ديناميكياً."
+            },
+            {
+              "label": "تشغيل renderChart()",
+              "regex": "renderChart\\s*\\(\\s*\\)",
+              "fail": "مانساش تستدعي renderChart() بعد ما تستخرجها من الـ module."
+            }
+          ],
+          "solution": "async function openChart() {\n  const { renderChart } = await import(\"./charts.mjs\");\n  renderChart();\n}",
+          "why": "ممتاز! كده مكتبة الرسوم البيانية مش هتتحمل خالص غير لما المستخدم يفتح الرسم البياني."
+        }
+      ]
+    },
+    {
+      "id": "lvl-4",
+      "num": 4,
+      "title": "خوارزمية الـ Tree-Shaking",
+      "en": "Tree-Shaking & Dead Code Elimination",
+      "docs": [
+        {
+          "tab": "إزاي بيشتغل؟",
+          "heading": "هزّ الشجرة عشان الورق الميّت يقع!",
+          "body": [
+            "الـ <strong><bdi>Tree-Shaking</bdi></strong> (أو <bdi>Dead Code Elimination</bdi>) هي خوارزمية في أدوات البناء زي <bdi>Rollup</bdi> و <bdi>Vite</bdi> و <bdi>Webpack</bdi> بتعتمد على التحليل الساكن لـ <bdi>ESM</bdi> عشان تمسح أي دالة متصدّرة ماحدش استوردها في المشروع.",
+            "بس فيه فخ مشهور: لو صدّرت دوالك جوا كائن واحد بـ <bdi>export default { funcA, funcB }</bdi>، الـ <bdi>Tree-Shaking</bdi> بيفشل! ليه؟ لأن الـ <bdi>Bundler</bdi> بيعتبر الكائن وحدة واحدة مترابطة وممكن حد يقرأ خصائصه ديناميكياً بـ <bdi>obj[prop]</bdi>. الحل دايماً: <strong><bdi>Named Exports</bdi></strong>."
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "فكّر فيها زي شجرة خريف 🍂",
+            "text": "الشجرة هي كود مشروعك، والورق الأخضر هو الدوال اللي بتستخدمها. لما الـ Bundler يهزّ الشجرة، الورق الميّت (الدوال غير المستخدمة) بيقع ومايدخلش الـ Bundle."
+          },
+          "filename": "utils.mjs",
+          "code": "[[0|// ✅ قابل للـ Tree-Shaking (Named Exports)]]\nexport function formatPrice(n) { return n + \" EGP\"; }\n[[1|export function formatDate(d) { return d.toISOString(); }]]\n\n// ❌ بيكسر الـ Tree-Shaking:\n[[2|// export default { formatPrice, formatDate };]]",
+          "spots": [
+            {
+              "title": "Named Exports",
+              "say": "كل دالة متصدّرة لوحدها، فالـ Bundler يقدر ياخد formatPrice ويمسح formatDate."
+            },
+            {
+              "title": "Dead Code",
+              "say": "لو ماحدش عمل import لـ formatDate، بتتشال تماماً من نسخة الإنتاج."
+            },
+            {
+              "title": "فخ الـ Default Object",
+              "say": "تصدير كائن واحد بـ export default بيمنع الـ Bundler إنه يفكك الدوال اللي جواه."
+            }
+          ]
+        },
+        {
+          "tab": "فخ المكتبات و Side Effects",
+          "heading": "ليه سطر import واحد ممكن يزود 70KB على الفاضي؟",
+          "body": [
+            "خطأ شائع جداً إنك تعمل <bdi>import lodash from \"lodash\"</bdi> عشان تستخدم دالة واحدة زي <bdi>debounce</bdi>. نسخة <bdi>lodash</bdi> العادية مكتوبة بـ <bdi>CommonJS</bdi>، فبتضيف أكتر من <bdi>70KB</bdi> للحزمة الابتدائية!",
+            "الحل الهندسي الصح إنك تستخدم النسخة الداعمة للـ <bdi>ESM</bdi> أو الاستيراد الدقيق زي <bdi>import debounce from \"lodash-es/debounce\"</bdi> بحجم أقل من <bdi>2KB</bdi>، وتبعد عن الـ <bdi>Side Effects</bdi> (زي تعديل <bdi>window</bdi> في مستوى الملف الجذري) عشان الـ <bdi>Bundler</bdi> يثق إنه يقدر يحذف الملف بأمان."
+          ],
+          "warning": "لو ملفك فيه كود بيشتغل تلقائياً في الـ Top-Level (زي window.x = 1)، الـ Bundler بيخاف يمسحه حتى لو مااستوردتش منه حاجة؛ ده اسمه Side Effect.",
+          "filename": "bundle-compare.mjs",
+          "code": "[[0|// ❌ خطأ: بيحمّل المكتبة كلها (+70KB)]]\nimport _ from \"lodash\";\n\n[[1|// ✅ صح: بيحمّل دالة debounce بس (<2KB)]]\nimport debounce from \"lodash-es/debounce\";\n\nconst onSearch = debounce((q) => console.log(q), 300);",
+          "spots": [
+            {
+              "title": "استيراد كامل مضر",
+              "say": "lodash العادية CommonJS فالـ Bundler مش هيقدر يقتطع الدوال غير المستخدمة."
+            },
+            {
+              "title": "استيراد دقيق Tree-Shakeable",
+              "say": "lodash-es مكتوبة بـ ESM فبتاخد الدالة المطلوبة بس وتوفر عشرات الكيلوبايتس."
+            }
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "m-4-1",
+          "type": "bughunt",
+          "prompt": "الكود ده بيمنع الـ Tree-Shaking وبيكبّر حجم الـ Bundle على الفاضي. اصطاد الغلطتين!",
+          "coach": "بص على استيراد المكتبة الضخمة، وبص على طريقة التصدير في الآخر.",
+          "hint": "الغلطة الأولى في import lodash، والتانية في export default للكائن.",
+          "code": "[[0|import _ from \"lodash\";]]\n[[ok|export const add = (a, b) => a + b;]]\nconst sub = (a, b) => a - b;\nconst mul = (a, b) => a * b;\n[[1|export default { sub, mul };]]",
+          "bugs": [
+            {
+              "why": "استيراد lodash بالكامل بيضيف 70KB+ لأنها CommonJS؛ استخدم lodash-es بدالها."
+            },
+            {
+              "why": "تصدير كائن بـ export default { sub, mul } بيمنع الـ Bundler من حذف الدوال غير المستخدمة؛ استخدم Named Exports."
+            }
+          ]
+        },
+        {
+          "id": "m-4-2",
+          "type": "choice",
+          "prompt": "ليه export default { funcA, funcB } بتفشل في الـ Tree-Shaking؟",
+          "coach": "فكّر الـ Bundler بيبص للكائن كوحدة واحدة ولا كدوال منفصلة؟",
+          "hint": "أي كود خارجي ممكن يقرأ خصائص الكائن ديناميكياً زي obj[key].",
+          "options": [
+            {
+              "t": "لأن الـ Bundler بيعتبر الكائن وحدة واحدة ومش بيضمن إن خصائصه مش هتتقرأ ديناميكياً",
+              "why": "صح 100%! طالما الكائن متصدّر ككتلة واحدة، الـ Bundler مايقدرش يفككه بأمان."
+            },
+            {
+              "t": "لأن export default ممنوعة في ES2024",
+              "why": "لا، export default موجودة وشغالة عادي، بس غير مناسبة لتصدير مجموعة دوال."
+            },
+            {
+              "t": "لأن الـ Tree-Shaking بيشتغل بس مع ملفات CSS",
+              "why": "لا طبعاً، الـ Tree-Shaking ميزة أساسية في تجميع جافاسكريبت."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "m-4-3",
+          "type": "patch",
+          "lang": "js",
+          "prompt": "حوّل التصدير ده من export default لـ Named Exports عشان الـ Tree-Shaking يشتغل صح.",
+          "coach": "صدّر كل دالة باسمها مباشرة بـ export const أو export function وشيل export default.",
+          "hint": "احذف export default { sum, avg }; واكتب export قبل كل دالة.",
+          "start": "const sum = (a, b) => a + b;\nconst avg = (a, b) => (a + b) / 2;\nexport default { sum, avg };",
+          "chips": [
+            "export const sum = (a, b) => a + b;",
+            "export const avg = (a, b) => (a + b) / 2;"
+          ],
+          "checks": [
+            {
+              "label": "إزالة export default",
+              "notRegex": "export\\s+default",
+              "fail": "شيل export default عشان الكائن مايمنعش الـ Tree-Shaking."
+            },
+            {
+              "label": "تصدير sum كـ Named Export",
+              "regex": "export\\s+(const|function)\\s+sum",
+              "fail": "صدّر دالة sum باستخدام export const sum أو export function sum."
+            },
+            {
+              "label": "تصدير avg كـ Named Export",
+              "regex": "export\\s+(const|function)\\s+avg",
+              "fail": "صدّر دالة avg باستخدام export const avg أو export function avg."
+            }
+          ],
+          "solution": "export const sum = (a, b) => a + b;\nexport const avg = (a, b) => (a + b) / 2;",
+          "why": "عاش! دلوقتي لو ملف تاني استورد sum بس، الـ Bundler هيحذف avg أوتوماتيك من نسخة الإنتاج."
+        }
+      ]
+    },
+    {
+      "id": "lvl-5",
+      "num": 5,
+      "title": "التوافقية المزدوجة في Node.js",
+      "en": "ESM & CJS Interoperability",
+      "docs": [
+        {
+          "tab": "تفعيل ESM في Node",
+          "heading": "إزاي تخلي Node.js يفهم import و export؟",
+          "body": [
+            "افتراضياً، <bdi>Node.js</bdi> بيعامل ملفات <bdi>.js</bdi> على إنها <bdi>CommonJS</bdi> للحفاظ على التوافق مع المشاريع القديمة. عشان تفعل <bdi>ES Modules</bdi> في مشروعك كله، بتضيف سطر واحد في <bdi>package.json</bdi>: <code>\"type\": \"module\"</code>.",
+            "كمان تقدر تتحكم على مستوى كل ملف لوحده عن طريق الامتداد: <bdi>.mjs</bdi> دايماً بتتقرأ كـ <bdi>ESM</bdi>، و <bdi>.cjs</bdi> دايماً بتتقرأ كـ <bdi>CommonJS</bdi> بغض النظر عن <bdi>package.json</bdi>."
+          ],
+          "table": {
+            "headers": [
+              "الامتداد / الإعداد",
+              "النظام المستخدم",
+              "إمتى تستخدمه؟"
+            ],
+            "rows": [
+              [
+                "<code>\"type\": \"module\"</code>",
+                "<bdi>ESM</bdi> لكل ملفات <code>.js</code>",
+                "المشاريع الحديثة كلها"
+              ],
+              [
+                "<code>.mjs</code>",
+                "<bdi>ESM</bdi> دايماً",
+                "ملف حديث جوا مشروع قديم"
+              ],
+              [
+                "<code>.cjs</code>",
+                "<bdi>CommonJS</bdi> دايماً",
+                "ملف إعدادات قديم جوا مشروع ESM"
+              ]
+            ]
+          }
+        },
+        {
+          "tab": "التعايش بين النظامين",
+          "heading": "إزاي تستورد CJS من ESM والعكس؟",
+          "body": [
+            "من جوا ملف <bdi>ESM</bdi>، تقدر تستورد ملف <bdi>CommonJS</bdi> بسهولة كـ <bdi>Default Import</bdi> (و Node.js كمان بيدعم بعض الـ Named Imports لو قدر يحللها).",
+            "أما العكس — من جوا ملف <bdi>CommonJS</bdi> — ماينفعش تستخدم <bdi>require()</bdi> لملف <bdi>ESM</bdi> فيه <bdi>Top-Level await</bdi>، فالطريقة المضمونة والقياسية دايماً هي استخدام <strong><bdi>await import(\"./esmFile.mjs\")</bdi></strong> الديناميكية."
+          ],
+          "tip": "في ESM مفيش __dirname و __filename جاهزين زي CJS؛ البديل الحديث في Node 20.11+ هو import.meta.dirname و import.meta.filename.",
+          "filename": "package.json & interop.mjs",
+          "code": "[[0|// package.json -> \"type\": \"module\"]]\n[[1|import legacyPkg from \"./old-helper.cjs\";]]\n\n// داخل ملف .cjs لو عايز تستورد .mjs:\nasync function run() {\n  [[2|const esmMod = await import(\"./modern.mjs\");]]\n  console.log(esmMod.version, legacyPkg.ok);\n}",
+          "spots": [
+            {
+              "title": "تفعيل ESM",
+              "say": "إضافة \"type\": \"module\" في package.json بتحوّل كل ملفات .js في المشروع لـ ESM."
+            },
+            {
+              "title": "استيراد CJS في ESM",
+              "say": "تقدر تستورد ملف .cjs مباشرة بـ import عادي في ملف ESM."
+            },
+            {
+              "title": "استيراد ESM في CJS",
+              "say": "Dynamic import() شغالة جوا CommonJS وبترجع Promise لملف الـ ESM."
+            }
+          ],
+          "console": [
+            "2.0 true"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "m-5-1",
+          "type": "slot",
+          "prompt": "كمّل ملف package.json عشان تفعّل ES Modules لكل ملفات .js في مشروع Node.js.",
+          "coach": "افتكر اسم الحقل الرسمي وقيمته بالظبط في package.json.",
+          "hint": "الحقل اسمه \"type\" والقيمة \"module\".",
+          "code": "{\n  \"name\": \"codehub-api\",\n  \"version\": \"1.0.0\",\n  [[0]]: [[1]]\n}",
+          "tokens": [
+            "\"type\"",
+            "\"module\"",
+            "\"esm\"",
+            "\"syntax\""
+          ],
+          "answer": [
+            "\"type\"",
+            "\"module\""
+          ],
+          "why": "إضافة \"type\": \"module\" في package.json بتقول لـ Node.js يعامل كل ملفات .js كـ ES Modules."
+        },
+        {
+          "id": "m-5-2",
+          "type": "buckets",
+          "layout": "columns",
+          "prompt": "صنّف كل امتداد أو إعداد حسب نظام الـ Modules اللي هيشغّله Node.js.",
+          "coach": "ركز في حرف الـ m في .mjs وحرف الـ c في .cjs.",
+          "hint": "الـ m اختصار Module (ESM)، والـ c اختصار CommonJS.",
+          "buckets": [
+            {
+              "id": "esm",
+              "label": "يشتغل كـ ESM"
+            },
+            {
+              "id": "cjs",
+              "label": "يشتغل كـ CommonJS"
+            }
+          ],
+          "items": [
+            {
+              "t": "ملف بامتداد .mjs",
+              "b": "esm",
+              "why": ".mjs دايماً بيتقرأ كـ ES Module بغض النظر عن package.json."
+            },
+            {
+              "t": "ملف بامتداد .cjs",
+              "b": "cjs",
+              "why": ".cjs دايماً بيتقرأ كـ CommonJS حتى لو المشروع فيه type: module."
+            },
+            {
+              "t": "ملف .js مع \"type\": \"module\"",
+              "b": "esm",
+              "why": "وجود \"type\": \"module\" في package.json بيخلي كل .js تشتغل ESM."
+            },
+            {
+              "t": "ملف .js بدون حقل type في package.json",
+              "b": "cjs",
+              "why": "الوضع الافتراضي في Node.js لملفات .js هو CommonJS."
+            }
+          ]
+        },
+        {
+          "id": "m-5-3",
+          "type": "match",
+          "prompt": "وصّل كل سيناريو بالحل الصحيح للتوافق بين ESM و CJS.",
+          "coach": "راجع الفروق في المسارات والاستيراد المتبادل بين النظامين.",
+          "hint": "استخدم Dynamic import() لما تكون جوا CJS وعايز تجيب ESM.",
+          "pairs": [
+            [
+              "تفعيل ESM لكل المشروع",
+              "إضافة \"type\": \"module\" في package.json"
+            ],
+            [
+              "استيراد ملف .mjs من جوا .cjs",
+              "استخدام await import(\"./file.mjs\")"
+            ],
+            [
+              "ملف إعدادات قديم جوا مشروع ESM",
+              "تسميته بامتداد .cjs"
+            ],
+            [
+              "بديل __dirname الحديث في ESM",
+              "import.meta.dirname"
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "id": "lvl-boss",
+      "num": 6,
+      "title": "اختبار البوس: معمارية الـ Modules",
+      "en": "Boss Challenge: Modular Architecture",
+      "boss": true,
+      "stages": [
+        {
+          "id": "m-boss-1",
+          "type": "choice",
+          "prompt": "إيه الفرق الجوهري في سلوك المتغيرات المتصدّرة بين CommonJS و ES Modules؟",
+          "coach": "معاك 3 قلوب في اختبار البوس — ركّز قبل ما تختار!",
+          "hint": "افتكر مثال شاشة البورصة اللايف مقابل الورقة المطبوعة.",
+          "options": [
+            {
+              "t": "ESM بتعمل Live Read-Only Bindings، أما CJS بتصدّر نسخة من القيمة وقت require",
+              "why": "إجابة مهندس صح! أي تحديث للمتغير في ملف ESM بيسمّع فوراً عند المستورد."
+            },
+            {
+              "t": "CJS بتعمل Live Bindings و ESM بتنسخ القيم",
+              "why": "ده العكس تماماً! ESM هي اللي فيها Live Bindings."
+            },
+            {
+              "t": "ESM ماتقدرش تصدّر قيم بدائية زي الأرقام والنصوص",
+              "why": "لا، ESM بتصدّر أي نوع بيانات عادي جداً."
+            },
+            {
+              "t": "CJS نظام غير تزامني بالكامل",
+              "why": "لا، CommonJS تزامني (Synchronous)."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "m-boss-2",
+          "type": "choice",
+          "prompt": "ليه الاستيراد الديناميكي import() مفيد جداً لأداء واجهات الويب؟",
+          "coach": "فكّر في حجم أول ملف بيتحمل على متصفح المستخدم.",
+          "hint": "بيرتبط بمفهوم الـ Code Splitting والتحميل عند الطلب.",
+          "options": [
+            {
+              "t": "بيتيح Code Splitting وتحميل الملفات الثقيلة عند الطلب فبيصغّر الـ Initial Bundle",
+              "why": "برافو! ده بيخلي الصفحة تفتح أسرع بكتير وتوفّر باقة وموارد المستخدم."
+            },
+            {
+              "t": "بيشغّل كل الملفات أوتوماتيك في Web Worker متعدد الخيوط",
+              "why": "لا، import() بيشتغل على الـ Main Thread عادي، الـ Web Worker حاجة تانية."
+            },
+            {
+              "t": "بيلغي الكاش في المتصفح تماماً",
+              "why": "لا، المتصفح بيكاش الـ Chunks المحمّلة بـ import() عادي."
+            },
+            {
+              "t": "بيتخطى سياسات أمان CORS",
+              "why": "لا، import() بيلتزم بسياسات CORS زي أي طلب شبكة."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "m-boss-3",
+          "type": "choice",
+          "prompt": "يعني إيه Tree-Shaking في أدوات تجميع جافاسكريبت الحديثة؟",
+          "coach": "افتكر تشبيه الشجرة والورق الميّت.",
+          "hint": "بيعتمد على التحليل الساكن لـ ESM عشان يشيل الكود غير المستخدم.",
+          "options": [
+            {
+              "t": "إزالة الكود الميّت وحذف الـ Named Exports غير المستخدمة من الـ Production Bundle",
+              "why": "بالظبط! ده بيصغّر حجم المشروع النهائي ويسرّع تحميله."
+            },
+            {
+              "t": "طريقة لعمل أنيميشن لشجرة عناصر الـ DOM",
+              "why": "لا، الاسم مجرد تشبيه لحذف الكود الميّت."
+            },
+            {
+              "t": "أداة لتشفير كود جافاسكريبت وإخفائه",
+              "why": "ده اسمه Obfuscation، مش Tree-Shaking."
+            },
+            {
+              "t": "أداة لتحويل ملفات CSS لجافاسكريبت",
+              "why": "لا، ملوش علاقة بتحويل CSS."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "m-boss-4",
+          "type": "choice",
+          "prompt": "أي حقل في ملف package.json بيفعّل دعم ES Modules لكل ملفات .js في مشروع Node.js؟",
+          "coach": "آخر سؤال في البوس — قفّلها بالـ 100%!",
+          "hint": "نفس الحقل اللي كمّلناه في المستوى الخامس.",
+          "options": [
+            {
+              "t": "\"type\": \"module\"",
+              "why": "مظبوط! ده الإعداد القياسي الرسمي في Node.js لتفعيل ESM."
+            },
+            {
+              "t": "\"esm\": true",
+              "why": "مفيش حقل اسمه esm في مواصفات package.json."
+            },
+            {
+              "t": "\"module\": \"es2024\"",
+              "why": "حقل module بيستخدمه بعض الـ Bundlers لمسار ملف، مش لتفعيل ESM في Node."
+            },
+            {
+              "t": "\"syntax\": \"esm\"",
+              "why": "مفيش حقل اسمه syntax في package.json."
+            }
+          ],
+          "answer": 0
+        }
+      ]
+    }
+  ],
+  "recall": [
+    {
+      "q": "إيه الفرق الأساسي بين Live Binding في ESM و Value Copy في CJS؟",
+      "a": "في ESM المستورد بياخد رابط حي للقراءة فقط بيتحدّث فوراً لما المتغير الأصلي يتغيّر، أما في CJS فبياخد نسخة ثابتة وقت الـ require()."
+    },
+    {
+      "q": "ليه الـ Static Analysis في ESM مهم لأدوات البناء زي Vite و Rollup؟",
+      "a": "لأنه بيخليها تبني خريطة الاعتماديات قبل التشغيل وتنفّذ Tree-Shaking وتحدف الكود غير المستخدم بأمان."
+    },
+    {
+      "q": "إمتى تستخدم Dynamic import() بدل Static import؟",
+      "a": "لما يكون عندك مكتبة أو ميزة تقيلة (زي PDF أو Charts) مش مطلوبة أول ما الصفحة تفتح، عشان تعمل Code Splitting وتحمّلها عند الطلب."
+    },
+    {
+      "q": "ليه export default { a, b } بتبوّظ الـ Tree-Shaking؟",
+      "a": "لأن الـ Bundler بيعتبر الكائن وحدة واحدة مترابطة ومش بيقدر يفككه بأمان؛ الحل دايماً استخدام Named Exports لكل دالة."
+    },
+    {
+      "q": "إزاي بتتحل الـ Circular Dependencies في ESM مقارنة بـ CJS؟",
+      "a": "في CJS ممكن تاخد module.exports ناقص أو فاضي، أما ESM فبيربط الأسماء كـ Live Bindings في مرحلة الـ Instantiation قبل التنفيذ."
+    },
+    {
+      "q": "إزاي تفعّل ES Modules في مشروع Node.js؟",
+      "a": "بإضافة \"type\": \"module\" في package.json، أو باستخدام امتداد .mjs للملفات المحددة (و .cjs لملفات CommonJS)."
+    },
+    {
+      "q": "ليه استيراد import _ from \"lodash\" بيضر أداء الويب؟",
+      "a": "لأن lodash العادية CommonJS فبتضيف أكتر من 70KB للـ Initial Bundle؛ الأفضل استيراد الدالة الدقيقة من lodash-es."
+    }
+  ]
+}

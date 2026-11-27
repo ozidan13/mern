@@ -1,0 +1,673 @@
+{
+  "id": "react-use-effect",
+  "title": "هوك useEffect: التزامن مع الأنظمة الخارجية ودوال التنظيف",
+  "subtitle": "ليه useEffect اتعملت للـ Synchronization وإزاي تحمي تطبيقك من Memory Leaks و Race Conditions",
+  "accent": "#15808D",
+  "theme": "js",
+  "lang": "js",
+  "summary": [
+    "فهم الغرض الأساسي لهوك useEffect: المزامنة مع الأنظمة الخارجية (External Systems)",
+    "دورة حياة الـ Effect: الرسم أولاً (Paint) ثم فحص Dependencies ثم Old Cleanup ثم New Effect",
+    "كتابة دوال التنظيف (Cleanup Functions) للتايمرز والـ WebSockets وفهم Strict Mode Double Invoke",
+    "حماية جلب البيانات من الـ Race Conditions باستخدام علم ignore في دالة الـ Cleanup",
+    "سؤال المقابلات الشهير: متى لا تستخدم useEffect والاعتماد على Derived Values و Events و TanStack Query"
+  ],
+  "levels": [
+    {
+      "id": "sync-mental-model",
+      "num": 1,
+      "title": "عقلية التزامن مع الأنظمة الخارجية",
+      "en": "Synchronization Mental Model",
+      "docs": [
+        {
+          "tab": "تشبيه الفندق",
+          "heading": "نزيل الفندق والتكييف الذكي (Mount & Cleanup)",
+          "body": [
+            "تخيل إن المكون في <bdi>React</bdi> زي نزيل دخل غرفة فندق: أول ما يدخل (<bdi>Component Mounts</bdi>) بيفتح التكييف ويشغل الراديو (<bdi>Effect Runs</bdi>).",
+            "الأهم لما يخرج (<bdi>Component Unmounts</bdi>): لو ساب التكييف شغال، الفندق هيدفع فاتورة فلكية (<bdi>Memory Leak</bdi>)! عشان كده لازم يسيب تعليمات تنظيف (<bdi>Cleanup Function</bdi>) تفصل كل حاجة فوراً."
+          ],
+          "callout": {
+            "kind": "tip",
+            "title": "فكر في التزامن مش في Lifecycle",
+            "text": "الـ <bdi>useEffect</bdi> مش مجرد مكان لرمي أي كود بعد الـ <bdi>Render</bdi> — اتعملت لمزامنة المكون مع نظام خارج <bdi>React</bdi> زي <bdi>WebSocket</bdi> أو <bdi>Timer</bdi> أو <bdi>Canvas</bdi>."
+          }
+        },
+        {
+          "tab": "الأنظمة الخارجية",
+          "heading": "إيه اللي يستاهل useEffect وإيه اللي لأ؟",
+          "body": [
+            "لو الكود بيتعامل مع عالم خارج <bdi>React</bdi> (اشتراك <bdi>Chat Socket</bdi>، مؤقت <bdi>setInterval</bdi>، حدث <bdi>window.addEventListener</bdi>، أو رسم <bdi>HTML5 Canvas</bdi>) يبقى <bdi>useEffect</bdi> هو مكانه الصح.",
+            "أما لو بتحسب قائمة مفلترة من <bdi>State</bdi> موجودة، أو بتستجيب لضغطة زر مستخدم، فاستخدام <bdi>useEffect</bdi> تصميم خاطئ وبيبطئ التطبيق."
+          ],
+          "code": "useEffect(() => {\n  const conn = createChatConnection(roomId);\n  conn.connect();\n  return () => conn.disconnect(); // Cleanup\n}, [roomId]);"
+        }
+      ],
+      "stages": [
+        {
+          "id": "sm-buckets",
+          "type": "buckets",
+          "layout": "columns",
+          "prompt": "فرز كل مهمة: هل هي مزامنة مع نظام خارجي تحتاج useEffect ولا مش محتاجة Effect؟",
+          "coach": "اسأل نفسك: هل بتكلم نظام بره React زي WebSocket أو Timer ولا مجرد حساب/حدث؟",
+          "buckets": [
+            {
+              "id": "need",
+              "label": "يحتاج useEffect"
+            },
+            {
+              "id": "no-need",
+              "label": "لا يحتاج useEffect"
+            }
+          ],
+          "items": [
+            {
+              "t": "الاتصال بغرفة شات عبر WebSocket وإغلاقها عند الخروج",
+              "b": "need",
+              "why": "الـ WebSocket نظام خارجي لازم يتزامن مع roomId ويتقفل في Cleanup."
+            },
+            {
+              "t": "فلترة قائمة المنتجات حسب نص البحث",
+              "b": "no-need",
+              "why": "تحويل بيانات مباشر أثناء الـ Render من غير أي Effect."
+            },
+            {
+              "t": "تشغيل عداد ثواني باستخدام setInterval",
+              "b": "need",
+              "why": "التايمر API خارجي في المتصفح ومحتاج Cleanup بـ clearInterval."
+            },
+            {
+              "t": "إرسال طلب شراء عند ضغط المستخدم على زر (تأكيد)",
+              "b": "no-need",
+              "why": "ده رد فعل لحدث مستخدم، مكانه المباشر داخل onClick مش useEffect."
+            },
+            {
+              "t": "الاستماع لتغيير حجم الشاشة (window resize)",
+              "b": "need",
+              "why": "اشتراك في حدث DOM عالمي محتاج ربط وفك ربط مع دورة المكون."
+            }
+          ]
+        },
+        {
+          "id": "sm-choice",
+          "type": "choice",
+          "prompt": "إيه الغرض الهندسي الأساسي اللي صممت عشانه useEffect في React الحديثة؟",
+          "coach": "ركز على الفرق بين إدارة البيانات الداخلية والمزامنة مع العالم الخارجي.",
+          "options": [
+            {
+              "t": "مزامنة المكون مع أنظمة خارجية (External Systems) مثل WebSockets والتايمرز",
+              "why": "الله ينور! دي العقلية الحديثة لـ useEffect: ربط المكون بعالم خارجي وتنظيف الربط."
+            },
+            {
+              "t": "تحديث State تانية تلقائياً كل ما State أولى تتغير",
+              "why": "ده أشهر خطأ شائع! القيم المشتقة بتتحسب مباشرة أثناء Render بدون useEffect."
+            },
+            {
+              "t": "استبدال معالجات الأحداث زي onClick و onSubmit",
+              "why": "لأ، منطق أحداث المستخدم لازم يعيش جوه Event Handlers مباشرة."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "sm-explore",
+          "type": "explore",
+          "prompt": "استكشف كود اشتراك غرفة الشات واعرف إزاي التزامن والتنظيف بيشتغلوا سوا.",
+          "coach": "دوس على الأجزاء المتعلمة عشان تشوف دور كل خطوة في الاتصال وفصله.",
+          "code": "useEffect(() => {\n  const sock = [[0|connectRoom(roomId)]];\n  return () => {\n    [[1|sock.disconnect()]];\n  };\n}, [ [[2|roomId]] ]);",
+          "spots": [
+            {
+              "title": "بدء المزامنة (Setup Effect)",
+              "say": "بيفتح اتصال حقيقي بالغرفة الحالية بعد ما React ترسم الشاشة للمستخدم."
+            },
+            {
+              "title": "دالة التنظيف (Cleanup Function)",
+              "say": "بتفصل الاتصال القديم قبل ما تفتح اتصال الغرفة الجديدة أو لما المكون يتشال (Unmount)."
+            },
+            {
+              "title": "مصفوفة الاعتماديات (Dependencies)",
+              "say": "بتقول لـ React: ما تعيدش الاتصال إلا لو قيمة roomId اتغيرت فعلياً."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "lifecycle-deps",
+      "num": 2,
+      "title": "دورة حياة الـ Effect ومصفوفة الاعتماديات",
+      "en": "Lifecycle & Dependencies",
+      "docs": [
+        {
+          "tab": "دورة الحياة",
+          "heading": "إيه اللي بيحصل بالترتيب لما الاعتماديات تتغير؟",
+          "body": [
+            "1. <bdi>Commit & Paint</bdi>: ريآكت بترسم الـ <bdi>JSX</bdi> على الشاشة أولاً عشان المستخدم يشوف الواجهة بسرعة 60fps من غير تعطيل.",
+            "2. <bdi>Dependencies Check</bdi>: بتقارن القيم القديمة بالجديدة عبر <bdi>Object.is</bdi>. لو قيمة اتغيرت: 3. بتشغل <bdi>Old Cleanup</bdi> الأول لقفل الاتصال القديم، وبعدها تشغل <bdi>New Effect</bdi> بأمان."
+          ],
+          "callout": {
+            "kind": "info",
+            "title": "ليه الـ Cleanup بيشتغل قبل الـ Effect الجديد؟",
+            "text": "عشان لو غيرت من غرفة <bdi>general</bdi> لغرفة <bdi>react</bdi>، يتفصل اتصال <bdi>general</bdi> الأول قبل ما يتفتح اتصال <bdi>react</bdi> فتمنع تداخل الرسائل."
+          }
+        },
+        {
+          "tab": "أشكال المصفوفة",
+          "heading": "الفرق بين [] و [dep] وبدون مصفوفة",
+          "body": [
+            "مصفوفة الاعتماديات هي اللي بتتحكم في إمتى المزامنة بتتعاد. نسيانها مع <bdi>setState</bdi> جوه الـ <bdi>Effect</bdi> بيدخلك فوراً في كابوس <bdi>Infinite Render Loop</bdi>!"
+          ],
+          "table": {
+            "headers": [
+              "الشكل",
+              "إمتى يشتغل في الإنتاج؟",
+              "ملاحظة مهمة"
+            ],
+            "rows": [
+              [
+                "<bdi>useEffect(fn, [])</bdi>",
+                "مرة واحدة عند <bdi>Mount</bdi> فقط",
+                "الـ <bdi>Cleanup</bdi> يشتغل عند <bdi>Unmount</bdi> فقط"
+              ],
+              [
+                "<bdi>useEffect(fn, [id])</bdi>",
+                "عند <bdi>Mount</bdi> وعند تغير <bdi>id</bdi>",
+                "يقارن <bdi>id</bdi> عبر <bdi>Object.is</bdi>"
+              ],
+              [
+                "<bdi>useEffect(fn)</bdi>",
+                "بعد كل <bdi>Render</bdi>",
+                "خطر مع <bdi>setState</bdi> (حلقة لا نهائية)"
+              ]
+            ]
+          }
+        }
+      ],
+      "stages": [
+        {
+          "id": "ld-order",
+          "type": "order",
+          "prompt": "رتب الخطوات اللي بتحصل بالظبط لما المستخدم يغير roomId من 'general' إلى 'react'.",
+          "coach": "افتكر: الشاشة بتترسم الأول، وبعدها التنظيف القديم، وبعدها الاتصال الجديد.",
+          "items": [
+            "تتحدث الحالة roomId ويعيد المكون الرسم (Render)",
+            "ترسم React الواجهة الجديدة على الشاشة (Commit & Paint)",
+            "تكتشف React تغير roomId عبر Object.is",
+            "تشغل دالة Cleanup القديمة لغلق اتصال 'general'",
+            "تشغل الـ Effect الجديد لفتح اتصال 'react'"
+          ],
+          "why": "الترتيب ده بيحافظ على سرعة الرسم 60fps وبيضمن فصل الاتصال القديم قبل فتح الجديد."
+        },
+        {
+          "id": "ld-match",
+          "type": "match",
+          "prompt": "وصل كل شكل من أشكال useEffect بسلوكه الحقيقي في بيئة الإنتاج.",
+          "coach": "ركز على الفرق بين المصفوفة الفارغة، المصفوفة بمتغير، وغياب المصفوفة.",
+          "pairs": [
+            [
+              "useEffect(fn, [])",
+              "يشتغل مرة واحدة عند Mount و Cleanup عند Unmount"
+            ],
+            [
+              "useEffect(fn, [roomId])",
+              "يعيد المزامنة كل ما تتغير قيمة roomId عبر Object.is"
+            ],
+            [
+              "useEffect(fn)",
+              "يشتغل بعد كل Render وخطر لو فيه setState"
+            ],
+            [
+              "return () => cleanup()",
+              "ينظف الموارد قبل إعادة التشغيل وعند إزالة المكون"
+            ]
+          ]
+        },
+        {
+          "id": "ld-choice",
+          "type": "choice",
+          "prompt": "لو كتبت useEffect(() => { ... }, []) بمصفوفة اعتماديات فارغة، الـ Effect ده هيشتغل كام مرة في الإنتاج (Production)؟",
+          "coach": "المصفوفة الفارغة مفيهاش أي متغير ممكن يتغير!",
+          "options": [
+            {
+              "t": "مرة واحدة فقط عند تركيب المكون (Mounting)",
+              "why": "تمام التمام! ومش هيعيد تشغيله في أي Re-render، وهينفذ Cleanup بس عند الـ Unmount."
+            },
+            {
+              "t": "بعد كل Re-render يحصل للمكون",
+              "why": "ده بيحصل بس لو نسيت تكتب المصفوفة خالص، مش لما تكتب []."
+            },
+            {
+              "t": "صفر مرات لأن المصفوفة الفارغة بتعطل الـ Effect",
+              "why": "لأ، المصفوفة الفارغة بتشغله مرة واحدة عند الـ Mount."
+            }
+          ],
+          "answer": 0
+        }
+      ]
+    },
+    {
+      "id": "cleanup-strictmode",
+      "num": 3,
+      "title": "دوال التنظيف و Strict Mode والحلقة اللانهائية",
+      "en": "Cleanup & Strict Mode",
+      "docs": [
+        {
+          "tab": "التنظيف والتايمر",
+          "heading": "كارثة الـ Dangling Interval وتسريب الذاكرة",
+          "body": [
+            "لو شغلت <bdi>setInterval</bdi> جوه <bdi>useEffect</bdi> ونسيت تمسحه في الـ <bdi>Cleanup</bdi>، التايمر هيفضل شغال في خلفية المتصفح للأبد حتى بعد ما المستخدم يقفل الصفحة، ويفضل ينادي دوال على مكون ميت (<bdi>Memory Leak</bdi>)!"
+          ],
+          "code": "// ❌ كارثة: تايمر شغال للأبد ويسرب الذاكرة\nuseEffect(() => {\n  setInterval(() => tick(), 1000);\n}, []);\n\n// ✅ مسح التايمر في دالة الـ Cleanup\nuseEffect(() => {\n  const id = setInterval(() => tick(), 1000);\n  return () => clearInterval(id);\n}, []);"
+        },
+        {
+          "tab": "Strict Mode والـ Loop",
+          "heading": "التشغيل المزدوج في التطوير وكابوس الـ Infinite Loop",
+          "body": [
+            "في وضع التطوير مع <bdi>React Strict Mode</bdi>، ريآكت بتشغل <bdi>Effect -> Cleanup -> Effect</bdi> عمداً! ده مش Bug، ده اختبار ضغط عشان تكشف فوراً لو نسيت تكتب <bdi>Cleanup</bdi>.",
+            "وخلي بالك من <bdi>Infinite Render Loop</bdi>: لو حدثت <bdi>State</bdi> جوه <bdi>useEffect</bdi> من غير مصفوفة اعتماديات، التحديث هيعمل <bdi>Render</bdi>، والـ <bdi>Render</bdi> هيشغل الـ <bdi>Effect</bdi> تاني... لحد ما المتصفح يهنّج!"
+          ],
+          "callout": {
+            "kind": "warn",
+            "title": "أوعى تشيل Strict Mode عشان تهرب من التكرار!",
+            "text": "لو التطبيق باظ لما <bdi>Effect</bdi> اشتغل مرتين في التطوير، يبقى ناقصك دالة <bdi>Cleanup</bdi> سليمة. صلح التنظيف بدل ما تطفي <bdi>Strict Mode</bdi>."
+          }
+        }
+      ],
+      "stages": [
+        {
+          "id": "cs-bughunt",
+          "type": "bughunt",
+          "prompt": "اصطاد الكارثتين في المكون ده: واحدة بتسرب الذاكرة والتانية بتعمل Infinite Loop!",
+          "coach": "بص على التايمر اللي ملوش تنظيف، وبص على الـ Effect اللي بيحدث State من غير مصفوفة.",
+          "code": "function LiveClock() {\n  const [sec, setSec] = [[ok|useState(0)]];\n  useEffect(() => {\n    [[0|setInterval(() => setSec(s => s + 1), 1000)]];\n  }, []);\n  useEffect(() => {\n    [[1|setSec(sec + 1)]];\n  });\n  return <p>{sec}</p>;\n}",
+          "bugs": [
+            {
+              "why": "Dangling Interval! لازم تحفظ الـ id وترجع () => clearInterval(id) عشان ما يحصلش Memory Leak."
+            },
+            {
+              "why": "تحديث State داخل useEffect بدون مصفوفة اعتماديات بيعمل Render جديد يشغل الـ Effect تاني (Infinite Loop)!"
+            }
+          ]
+        },
+        {
+          "id": "cs-patch",
+          "type": "patch",
+          "lang": "js",
+          "prompt": "صلح تسريب الذاكرة في العداد ده عن طريق حفظ معرف التايمر ومسحه في دالة Cleanup.",
+          "coach": "خزن نتيجة setInterval في const id وارجع () => clearInterval(id).",
+          "start": "useEffect(() => {\n  setInterval(() => tick(), 1000);\n}, []);",
+          "chips": [
+            "const id = ",
+            "return () => clearInterval(id);"
+          ],
+          "checks": [
+            {
+              "label": "حفظ معرف التايمر في متغير id",
+              "regex": "const\\s+id\\s*=\\s*setInterval\\s*\\(",
+              "fail": "احفظ نتيجة setInterval في const id عشان تقدر تمسحه."
+            },
+            {
+              "label": "إرجاع دالة Cleanup تستدعي clearInterval(id)",
+              "regex": "return\\s*\\(\\s*\\)\\s*=>\\s*\\{?\\s*clearInterval\\s*\\(\\s*id\\s*\\)",
+              "fail": "ارجع دالة تنظيف: return () => clearInterval(id);"
+            }
+          ],
+          "solution": "useEffect(() => {\n  const id = setInterval(() => tick(), 1000);\n  return () => clearInterval(id);\n}, []);",
+          "why": "ممتاز! كده أول ما المكون يتشال من الشاشة، التايمر بيتقفل فوراً من غير أي Memory Leak."
+        },
+        {
+          "id": "cs-choice",
+          "type": "choice",
+          "prompt": "ليه React Strict Mode بتشغل الـ Effect ثم الـ Cleanup ثم الـ Effect تاني في وضع التطوير؟",
+          "coach": "فكر في الهدف الوقائي من الاختبار ده قبل ما الكود يطلع على الإنتاج.",
+          "options": [
+            {
+              "t": "عشان تختبر إنك كاتب دالة Cleanup صح وتكشف تسريب الموارد بدري قبل الإنتاج",
+              "why": "بالظبط! ده Stress Test مقصود في التطوير فقط ومش بيحصل في Production."
+            },
+            {
+              "t": "عشان تسرّع سرعة جلب البيانات عن طريق إرسال الطلب مرتين",
+              "why": "لأ، إرسال الطلب مرتين مش لتسريع الشبكة، ده لاختبار أمان التنظيف وإلغاء الطلبات."
+            },
+            {
+              "t": "لأن ده خطأ في React 19 وبيتصلح بمسح <StrictMode>",
+              "why": "مش خطأ أبداً! ومسح StrictMode بيخبي العيوب بدل ما يعالجها."
+            }
+          ],
+          "answer": 0
+        }
+      ]
+    },
+    {
+      "id": "race-conditions",
+      "num": 4,
+      "title": "منع الـ Race Conditions في جلب البيانات",
+      "en": "Preventing Race Conditions",
+      "docs": [
+        {
+          "tab": "يعني إيه Race Condition؟",
+          "heading": "لما الطلب القديم البطيء يسبق الجديد في الكتابة!",
+          "body": [
+            "تخيل مستخدم بيكتب في مربع بحث أو بيقلب بسرعة من <bdi>userId = 1</bdi> لـ <bdi>userId = 2</bdi>. الطلب التاني وصل في 100ms وعرض بيانات المستخدم 2، وبعده بـ 400ms وصل رد الطلب الأول البطيء فكتب بيانات المستخدم 1 فوق الشاشة!",
+            "الخلل ده اسمه <bdi>Race Condition</bdi> (تضارب السباق)، لأن ردود الشبكة مش مضمونة توصل بنفس ترتيب إرسالها."
+          ],
+          "callout": {
+            "kind": "tip",
+            "title": "الحل الهندسي الأنيق: علم ignore",
+            "text": "بنعرف متغير محلي <bdi>let ignore = false</bdi> جوه <bdi>useEffect</bdi>، وفي الـ <bdi>Cleanup</bdi> بنخليه <bdi>true</bdi>، وقبل <bdi>setUserData</bdi> بنفحص <bdi>if (!ignore)</bdi>."
+          }
+        },
+        {
+          "tab": "تشريح الكود الآمن",
+          "heading": "نمط جلب البيانات الآمن ضد تضارب السباق",
+          "body": [
+            "لاحظ إننا مش بنخلي دالة <bdi>useEffect</bdi> نفسها <bdi>async</bdi> (عشان ما ترجعش <bdi>Promise</bdi> بدل دالة التنظيف)، بل بنعرف دالة <bdi>async function fetchData()</bdi> جواها ونناديها."
+          ],
+          "code": "useEffect(() => {\n  let ignore = false;\n  async function fetchData() {\n    const res = await fetch(`/api/user/${userId}`);\n    const json = await res.json();\n    if (!ignore) setUserData(json);\n  }\n  fetchData();\n  return () => { ignore = true; };\n}, [userId]);"
+        }
+      ],
+      "stages": [
+        {
+          "id": "rc-explore",
+          "type": "explore",
+          "prompt": "افحص تشريح نمط جلب البيانات الآمن واعرف إزاي ignore بيحمي الشاشة من البيانات القديمة.",
+          "coach": "دوس على الأجزاء المتعلمة عشان تشوف إزاي الـ Cleanup بيلغي تأثير الطلب البطيء.",
+          "code": "useEffect(() => {\n  let [[0|ignore = false]];\n  async function load() {\n    const res = await fetch(`/api/user/${userId}`);\n    const json = await res.json();\n    [[1|if (!ignore) setUserData(json)]];\n  }\n  load();\n  return () => { [[2|ignore = true]]; };\n}, [userId]);",
+          "spots": [
+            {
+              "title": "علم الحماية (Stale Flag)",
+              "say": "كل تشغيل لـ Effect ليه نسخة ignore مستقلة تبدأ بـ false طالما الـ userId ده لسه هو النشط."
+            },
+            {
+              "title": "بوابة الأمان قبل التحديث",
+              "say": "لو الرد وصل متأخر بعد ما userId اتغير، ignore هتكون true فمش هيكتب فوق البيانات الأحدث."
+            },
+            {
+              "title": "إلغاء الطلب القديم في Cleanup",
+              "say": "أول ما userId يتغير أو المكون يتقفل، React بتقلب ignore لـ true فوراً."
+            }
+          ]
+        },
+        {
+          "id": "rc-slot",
+          "type": "slot",
+          "prompt": "كمل كود جلب بيانات المستخدم عشان يمنع الـ Race Conditions عند تغير userId.",
+          "coach": "تحقق من !ignore قبل التحديث، واقلبها في الـ Cleanup، وحط userId في المصفوفة.",
+          "code": "useEffect(() => {\n  let ignore = false;\n  fetch(`/api/user/${userId}`).then(r => r.json()).then(d => {\n    if ([[0]]) setUser(d);\n  });\n  return () => { ignore = [[1]]; };\n}, [[[2]]]);",
+          "tokens": [
+            "!ignore",
+            "true",
+            "userId",
+            "false"
+          ],
+          "answer": [
+            "!ignore",
+            "true",
+            "userId"
+          ],
+          "why": "بنحدث الحالة فقط لو !ignore، وفي التنظيف بنخلي ignore = true، وبنراقب [userId]."
+        },
+        {
+          "id": "rc-patch",
+          "type": "patch",
+          "lang": "js",
+          "prompt": "أضف حماية Race Condition للكود ده باستخدام let ignore = false وفحص !ignore ودالة Cleanup.",
+          "coach": "عرف ignore = false فوق، حط if (!ignore) قبل setData، وارجع () => { ignore = true; }.",
+          "start": "useEffect(() => {\n  fetch(`/api/items/${id}`)\n    .then(r => r.json())\n    .then(d => setData(d));\n}, [id]);",
+          "chips": [
+            "let ignore = false;",
+            "if (!ignore) setData(d);",
+            "return () => { ignore = true; };"
+          ],
+          "checks": [
+            {
+              "label": "تعريف علم let ignore = false",
+              "regex": "let\\s+ignore\\s*=\\s*false",
+              "fail": "عرف let ignore = false في بداية الـ Effect."
+            },
+            {
+              "label": "فحص if (!ignore) قبل setData(d)",
+              "regex": "if\\s*\\(\\s*!ignore\\s*\\)\\s*\\{?\\s*setData\\s*\\(\\s*d\\s*\\)",
+              "fail": "احمي setData(d) بشرط if (!ignore)."
+            },
+            {
+              "label": "إرجاع Cleanup يضبط ignore = true",
+              "regex": "return\\s*\\(\\s*\\)\\s*=>\\s*\\{?\\s*ignore\\s*=\\s*true",
+              "fail": "ارجع دالة Cleanup تخلي ignore = true عند تغير id أو الخروج."
+            }
+          ],
+          "solution": "useEffect(() => {\n  let ignore = false;\n  fetch(`/api/items/${id}`)\n    .then(r => r.json())\n    .then(d => {\n      if (!ignore) setData(d);\n    });\n  return () => { ignore = true; };\n}, [id]);",
+          "why": "شغل عالي! دلوقتي أي رد قديم متأخر هيتجاهل تلقائياً ومش هيبوظ شاشة المستخدم."
+        }
+      ]
+    },
+    {
+      "id": "when-not-to-use",
+      "num": 5,
+      "title": "في الإنتاج والمقابلات: إمتى منستخدمش useEffect؟",
+      "en": "When NOT to Use useEffect",
+      "docs": [
+        {
+          "tab": "سؤال المقابلات",
+          "heading": "3 حالات شهيرة ممنوع تستخدم فيها useEffect",
+          "body": [
+            "سؤال مقابلات مضمون في أي شركة React: «إمتى منستخدمش <bdi>useEffect</bdi>؟» الإجابة الهندسية بتغطي 3 حالات أساسية:"
+          ],
+          "cards": [
+            {
+              "title": "1. تحويل وحساب البيانات",
+              "desc": "احسبها مباشرة في جسم المكون مثل <bdi>const filtered = items.filter(...)</bdi> بدون <bdi>State</bdi> أو <bdi>Effect</bdi>."
+            },
+            {
+              "title": "2. معالجة أحداث المستخدم",
+              "desc": "حط المنطق مباشرة في <bdi>onClick</bdi> أو <bdi>onSubmit</bdi> بدل ما تغير <bdi>State</bdi> وتراقبها بـ <bdi>Effect</bdi>."
+            },
+            {
+              "title": "3. جلب البيانات الإنتاجي",
+              "desc": "في التطبيقات الحقيقية استخدم <bdi>TanStack Query (React Query)</bdi> للـ <bdi>Caching</bdi> والـ <bdi>Deduplication</bdi> وإعادة المحاولة."
+            }
+          ]
+        },
+        {
+          "tab": "الصح ضد الغلط",
+          "heading": "التخلص من الـ Effect الزائد في كود حقيقي",
+          "body": [
+            "شوف إزاي حذف <bdi>useEffect</bdi> غير الضروري بيوفر <bdi>Re-render</bdi> زيادة وبيخلي الكود أقصر وأسرع:"
+          ],
+          "code": "// ❌ بطيء: 2 Renders عشان نحسب قائمة مفلترة\nconst [filtered, setFiltered] = useState([]);\nuseEffect(() => {\n  setFiltered(items.filter(i => i.active));\n}, [items]);\n\n// ✅ سريع ونظيف: Render واحد بس بدون Effect\nconst filtered = items.filter(i => i.active);"
+        }
+      ],
+      "stages": [
+        {
+          "id": "wn-buckets",
+          "type": "buckets",
+          "layout": "columns",
+          "prompt": "اختار الحل الهندسي الصح في الإنتاج لكل موقف من المواقف دي.",
+          "coach": "مش كل مشكلة حلها useEffect — وزع كل موقف على الأداة الأنسب ليه!",
+          "buckets": [
+            {
+              "id": "render",
+              "label": "حساب أثناء Render"
+            },
+            {
+              "id": "event",
+              "label": "Event Handler"
+            },
+            {
+              "id": "query",
+              "label": "TanStack Query"
+            }
+          ],
+          "items": [
+            {
+              "t": "حساب إجمالي سعر السلة من مصفوفة items",
+              "b": "render",
+              "why": "قيمة مشتقة بتتحسب مباشرة بـ reduce في جسم المكون."
+            },
+            {
+              "t": "إرسال POST لإنشاء طلب عند ضغط زر (اطلب الآن)",
+              "b": "event",
+              "why": "حدث ناتج عن تفاعل محدد، مكانه المباشر داخل onClick."
+            },
+            {
+              "t": "جلب قائمة منتجات من API مع Caching وإعادة محاولة",
+              "b": "query",
+              "why": "TanStack Query بيدير الكاش وإلغاء التكرار والأخطاء باحترافية."
+            },
+            {
+              "t": "دمج الاسم الأول والأخير في fullName",
+              "b": "render",
+              "why": "سطر واحد const fullName = `${first} ${last}` بدون أي Effect."
+            }
+          ]
+        },
+        {
+          "id": "wn-bughunt",
+          "type": "bughunt",
+          "prompt": "اصطاد الخطأين في المكون ده: استخدام useEffect في غير مكانه ونسيان dependency!",
+          "coach": "بص على أول Effect (هل محتاجينه أصلاً؟) وبص على مصفوفة الاعتماديات في التاني.",
+          "code": "function UserPanel({ items, [[ok|roomId]] }) {\n  const [total, setTotal] = useState(0);\n  useEffect(() => { [[0|setTotal(items.length)]]; }, [items]);\n  const deps = [];\n  useEffect(() => {\n    const s = connect(roomId);\n    return () => s.disconnect();\n  }, [[1|deps]]);\n  return <p>{total}</p>;\n}",
+          "bugs": [
+            {
+              "why": "لا تستخدم useEffect لحساب total من items.length! ده بيسبب Re-render زيادة؛ احسبها بـ const total = items.length."
+            },
+            {
+              "why": "المصفوفة الفارغة [] نسيت roomId! لو roomId اتغير، الاتصال هيفضل عالق على الغرفة القديمة."
+            }
+          ]
+        },
+        {
+          "id": "wn-choice",
+          "type": "choice",
+          "prompt": "ليه بنفضل TanStack Query (React Query) على كتابة fetch يدوي جوه useEffect في تطبيقات الإنتاج؟",
+          "coach": "فكر في المزايا اللي بتحتاجها في تطبيق حقيقي غير مجرد جلب البيانات.",
+          "options": [
+            {
+              "t": "لأنها بتوفر Caching و Deduplication وإعادة محاولة تلقائية وحماية من Race Conditions",
+              "why": "عاش! بتشيل من عليك كود boilerplate طويل وبتمنع أغلب أخطاء الشبكة."
+            },
+            {
+              "t": "لأن دالة fetch ممنوعة داخل useEffect في React 19",
+              "why": "لأ، fetch شغالة عادي لكنها بتحتاج إدارة يدوية للكاش والسباقات والأخطاء."
+            },
+            {
+              "t": "لأن TanStack Query بتلغي الحاجة للـ Backend API",
+              "why": "لأ، هي بتدير حالة السيرفر (Server State) وتخاطب الـ Backend API بتاعك."
+            }
+          ],
+          "answer": 0
+        }
+      ]
+    },
+    {
+      "id": "boss",
+      "num": 6,
+      "title": "امتحان كابتن كود: useEffect والتزامن",
+      "en": "Final Boss",
+      "boss": true,
+      "stages": [
+        {
+          "id": "eb1-choice",
+          "type": "choice",
+          "prompt": "إيه اللي هيحصل لو حدثت State داخل useEffect ونسيت تكتب مصفوفة الاعتماديات تماماً؟",
+          "coach": "تتبع السلسلة: Render -> Effect -> setState -> ...",
+          "options": [
+            {
+              "t": "حلقة رسم لا نهائية (Infinite Render Loop) وتهنيج المتصفح",
+              "why": "بالظبط! كل Render بيشغل الـ Effect اللي بيحدث الـ State فيعمل Render جديد للأبد."
+            },
+            {
+              "t": "الـ Effect هيشتغل مرة واحدة فقط عند الـ Mount",
+              "why": "ده بيحصل بس مع مصفوفة فارغة []، مش لما تمسح المصفوفة خالص."
+            },
+            {
+              "t": "React هتتجاهل الـ Effect وتطبع تحذير بس",
+              "why": "لأ، React هتنفذه بعد كل Render وتدخل في Infinite Loop."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "eb2-slot",
+          "type": "slot",
+          "prompt": "كمل كود الاشتراك في حدث resize على window مع دالة التنظيف السليمة.",
+          "coach": "سجل الحدث بـ addEventListener وفكّه في الـ Cleanup بـ removeEventListener.",
+          "code": "useEffect(() => {\n  window.[[0]]('resize', onResize);\n  return () => {\n    window.[[1]]('resize', onResize);\n  };\n}, [[2]]);",
+          "tokens": [
+            "addEventListener",
+            "removeEventListener",
+            "[]",
+            "clearInterval"
+          ],
+          "answer": [
+            "addEventListener",
+            "removeEventListener",
+            "[]"
+          ],
+          "why": "كده ربطنا المستمع عند الـ Mount وفكيناه عند الـ Unmount من غير أي تسريب ذاكرة."
+        },
+        {
+          "id": "eb3-bughunt",
+          "type": "bughunt",
+          "prompt": "اصطاد الغلطتين في كود جلب بيانات البحث ده قبل ما يطلع على الـ Production!",
+          "coach": "بص على async في دالة useEffect نفسها، وبص على غياب حماية Race Condition.",
+          "code": "useEffect([[0|async]] () => {\n  const res = await fetch(`/api/search?q=${query}`);\n  const data = await res.json();\n  [[1|setResults(data)]];\n}, [ [[ok|query]] ]);",
+          "bugs": [
+            {
+              "why": "ممنوع تخلي دالة useEffect نفسها async لأنها بترجع Promise بدل دالة Cleanup! عرف دالة async جواها."
+            },
+            {
+              "why": "تحديث setResults(data) مباشر بدون علم !ignore بيعرضك لـ Race Condition لو query اتغيرت بسرعة!"
+            }
+          ]
+        },
+        {
+          "id": "eb4-order",
+          "type": "order",
+          "prompt": "رتب سيناريو الـ Strict Mode في التطوير لما مكون فيه useEffect يظهر على الشاشة أول مرة.",
+          "coach": "افتكر إن Strict Mode بيختبر التنظيف بالتشغيل المزدوج.",
+          "items": [
+            "يتركب المكون لأول مرة وتترسم الشاشة (Mount & Paint)",
+            "تشغل React الـ Effect للمرة الأولى (Setup #1)",
+            "تشغل React دالة الـ Cleanup عمداً لاختبار التنظيف",
+            "تشغل React الـ Effect للمرة الثانية للتأكد من استقراره (Setup #2)"
+          ],
+          "why": "تسلسل Mount -> Setup -> Cleanup -> Setup ده في Strict Mode بيضمن إن التنظيف شغال 100%."
+        }
+      ]
+    }
+  ],
+  "recall": [
+    {
+      "q": "إيه الغرض الحقيقي من useEffect في React؟",
+      "a": "المزامنة مع أنظمة خارجية (External Systems) زي WebSockets و Timers و DOM APIs وجلب البيانات."
+    },
+    {
+      "q": "إيه ترتيب التنفيذ لما قيمة في Dependencies تتغير؟",
+      "a": "أولاً Commit & Paint للشاشة، ثانياً تشغيل Cleanup القديم، ثالثاً تشغيل الـ Effect الجديد."
+    },
+    {
+      "q": "لو كتبت مصفوفة اعتماديات فارغة [] الـ Effect يشتغل كام مرة في الإنتاج؟",
+      "a": "مرة واحدة فقط عند الـ Mount، وتشتغل دالة الـ Cleanup عند الـ Unmount فقط."
+    },
+    {
+      "q": "إيه خطر نسيان clearInterval في دالة Cleanup؟",
+      "a": "بيحصل Dangling Interval وتسريب ذاكرة (Memory Leak) لأن التايمر بيفضل شغال حتى بعد إزالة المكون."
+    },
+    {
+      "q": "ليه React Strict Mode بيشغل الـ Effect مرتين في التطوير؟",
+      "a": "عشان يختبر دالة الـ Cleanup بتاعتك ويكشف تسريب الاتصالات أو التايمرز قبل ما توصل للإنتاج."
+    },
+    {
+      "q": "يعني إيه Race Condition وإزاي بنمنعها جوه useEffect؟",
+      "a": "وصول رد طلب قديم بعد رد طلب أحدث فيكتب بيانات غلط. بنمنعها بعلم let ignore = false ونقلبه true في الـ Cleanup."
+    },
+    {
+      "q": "ليه ممنوع نخلي دالة useEffect نفسها async؟",
+      "a": "لأن الدالة الـ async بترجع Promise، وReact بتتوقع من useEffect ترجع دالة Cleanup أو undefined فقط."
+    },
+    {
+      "q": "إيه أشهر 3 حالات منستخدمش فيها useEffect؟",
+      "a": "1. حساب البيانات المشتقة أثناء Render، 2. منطق أحداث المستخدم في onClick/onSubmit، 3. جلب البيانات الإنتاجي (يفضل TanStack Query)."
+    }
+  ]
+}

@@ -1,0 +1,739 @@
+{
+  "id": "react-jsx-deep-dive",
+  "title": "تشريح الـ JSX ومحول React 19",
+  "subtitle": "من React.createElement إلى Automatic JSX Transform ودرع $$typeof — شرح وتطبيق",
+  "accent": "#15808D",
+  "theme": "js",
+  "lang": "js",
+  "summary": [
+    "الـ JSX مش HTML جوا JavaScript؛ ده Syntactic Sugar بيترجم عبر Babel أو SWC لاستدعاءات دوال بترجّع كائنات JS عادية اسمها React Elements.",
+    "في React 19 المحول التلقائي (Automatic JSX Transform) بيستورد _jsx() من react/jsx-runtime تلقائياً من غير ما تحتاج تكتب import React from 'react'.",
+    "خاصية $$typeof: Symbol.for('react.element') بتحمي التطبيق من هجمات XSS لأن بيانات JSON القادمة من السيرفر مستحيل تحتوي على Symbol.",
+    "أقواس {} جوا JSX بتقبل Expressions بس (زي ternary و array.map) ومش بتقبل Statements زي if أو for.",
+    "دوال JavaScript بترجّع قيمة واحدة بس، عشان كده بنجمع العناصر المتجاورة في React.Fragment (<>...</>) من غير ما نضيف div زيادة في الـ DOM."
+  ],
+  "levels": [
+    {
+      "id": "lvl-1",
+      "num": 1,
+      "title": "حقيقة الـ JSX: صيغة مختصرة مش HTML",
+      "en": "JSX Is Syntactic Sugar, Not HTML",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "ليه المتصفح ما بيفهمش JSX؟",
+          "heading": "الـ JSX كود JavaScript متخفي",
+          "body": [
+            "كتير من المطورين بيفتكروا إن <bdi>JSX</bdi> معناه كتابة <bdi>HTML</bdi> جوا <bdi>JavaScript</bdi>، وده فهم غلط! لو بعت سطر <bdi>&lt;h1 className=\"title\"&gt;Hello&lt;/h1&gt;</bdi> للمتصفح مباشرة هيرمي فوراً <bdi>SyntaxError</bdi>.",
+            "الحقيقة إن <bdi>JSX</bdi> مجرد صيغة مريحة (<bdi>Syntactic Sugar</bdi>)؛ قبل ما الكود يشتغل، مترجم زي <bdi>SWC</bdi> أو <bdi>Babel</bdi> بيحوّل كل وسم لاستدعاء دالة جافاسكريبت بترجّع كائن وصفي بسيط اسمه <bdi>React Element</bdi>."
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "زي اختصار الطلب في المطعم",
+            "text": "إنت بتكتب طلب مختصر ومريح (<bdi>&lt;h1&gt;أهلاً&lt;/h1&gt;</bdi>)، والمترجم (<bdi>Babel / SWC</bdi>) بيحوّله لورقة مواصفات دقيقة (<bdi>{ type: 'h1', props: ... }</bdi>) المطبخ (<bdi>React</bdi>) يفهمها وينفذها."
+          },
+          "filename": "jsx-compile.js",
+          "code": "// اللي إنت بتكتبه كـ JSX:\n// <h1 className=\"title\">Hello</h1>\n\n// اللي المترجم بيطلّعه فعلياً:\nconst el = [[0|_jsx]]('h1', {\n  className: 'title',\n  [[1|children: 'Hello']]\n});",
+          "spots": [
+            {
+              "title": "دالة _jsx من المحوّل",
+              "say": "المترجم بيحول الوسم لاستدعاء دالة JavaScript عادية تنتج كائن React Element."
+            },
+            {
+              "title": "المحتوى جوا props.children",
+              "say": "أي نص أو عناصر جوا الوسم بتتحول لخاصية children داخل كائن الـ props."
+            }
+          ]
+        },
+        {
+          "tab": "تشريح React Element",
+          "heading": "الفرق بين React Element و Real DOM",
+          "body": [
+            "ناتج ترجمة الـ <bdi>JSX</bdi> مش عنصر <bdi>DOM</bdi> حقيقي من <bdi>document.createElement</bdi>؛ ده كائن <bdi>Plain JS Object</bdi> خفيف جداً في الذاكرة بيوصف عقدة في الـ <bdi>Virtual DOM</bdi>.",
+            "الكائن ده فيه أهم الحقول: <bdi>type</bdi> (نوع التاج أو المكون)، <bdi>props</bdi> (الخصائص والأبناء)، <bdi>key</bdi> (لهوية القوائم)، ودرع الأمان <bdi>$$typeof</bdi>."
+          ],
+          "cards": [
+            {
+              "title": "React Element",
+              "code": "{ type, props, $$typeof }",
+              "desc": "كائن <bdi>JS</bdi> خفيف غير قابل للتعديل يوصف شكل الواجهة."
+            },
+            {
+              "title": "Real DOM Node",
+              "code": "document.createElement",
+              "desc": "عقدة متصفح تقيلة فيها مئات الخصائص والـ <bdi>Methods</bdi>."
+            }
+          ],
+          "filename": "mock-jsx.js",
+          "code": "function mockJsx(type, props, ...children) {\n  const kids = children.length === 1 ? children[0] : children;\n  return {\n    [[0|$$typeof: Symbol.for('react.element')]],\n    type,\n    props: { ...props, [[1|children: kids]] }\n  };\n}",
+          "spots": [
+            {
+              "title": "بصمة الأمان $$typeof",
+              "say": "رمز Symbol يثبت لـ React إن الكائن ده اتبنى من كودك فعلاً ومش JSON مخترق."
+            },
+            {
+              "title": "دمج الـ children",
+              "say": "لو في ابن واحد بيتخزن مباشرة، ولو أكتر من ابن بيتخزنوا في مصفوفة جوا props.children."
+            }
+          ],
+          "console": [
+            "type: 'button'",
+            "props: { className: 'btn-save', disabled: true, children: 'حفظ' }"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "jsx-1-explore",
+          "type": "explore",
+          "prompt": "اضغط على الجزئين المعلّمين في كائن React Element الناتج من ترجمة JSX.",
+          "coach": "شوف إزاي الوسم بيتحول لكائن JavaScript بسيط في الذاكرة.",
+          "hint": "اضغط على السطرين اللي تحتهم خط في الكود.",
+          "code": "const buttonElement = {\n  $$typeof: Symbol.for('react.element'),\n  [[0|type: 'button']],\n  props: {\n    className: 'btn-save',\n    [[1|children: 'حفظ التغييرات']]\n  }\n};",
+          "spots": [
+            {
+              "title": "نوع العنصر (type)",
+              "say": "بيحدد اسم التاج زي 'button' أو مرجع دالة المكون عشان React تعرف ترسمه."
+            },
+            {
+              "title": "المحتوى الداخلي (children)",
+              "say": "النص اللي كان مكتوب بين <button> و </button> بيتخزن جوا props.children."
+            }
+          ]
+        },
+        {
+          "id": "jsx-1-choice",
+          "type": "choice",
+          "prompt": "إيه اللي بيحصل لو شغّلت وسم JSX زي <h1>Hello</h1> مباشرة في المتصفح من غير مترجم (Babel/SWC)؟",
+          "coach": "افتكر هل المتصفح بيفهم JSX لوحده ولا لأ.",
+          "hint": "المتصفح بيفهم JavaScript قياسية بس.",
+          "options": [
+            {
+              "t": "المتصفح هيرمي SyntaxError فوراً لأن JSX مش JavaScript قياسية",
+              "why": "مظبوط! JSX لازم يترجم الأول بـ Babel أو SWC لدوال JavaScript عادية."
+            },
+            {
+              "t": "المتصفح هيحوّله تلقائياً لـ document.createElement('h1')",
+              "why": "لا، المتصفح ما يعرفش JSX أصلاً وهيعترض على علامة < جوا كود JS."
+            },
+            {
+              "t": "هيتعرض كنص عادي داخل صفحة HTML من غير أخطاء",
+              "why": "لا، جوا ملف JavaScript الوسم ده مش نص بين علامات تنصيص فهيرمي SyntaxError."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "jsx-1-match",
+          "type": "match",
+          "prompt": "وصّل كل عنصر في رحلة ترجمة الـ JSX بوظيفته الصح.",
+          "coach": "اربط بين الصيغة، المترجم، والناتج في الذاكرة.",
+          "hint": "Babel/SWC هما المترجم، و React Element هو الكائن الناتج.",
+          "pairs": [
+            ["JSX", "صيغة مختصرة (Syntactic Sugar) لكتابة عناصر React"],
+            ["Babel / SWC", "مترجم يحوّل وسوم JSX لاستدعاءات دوال JavaScript"],
+            ["React Element", "كائن JS خفيف يصف عقدة في الـ Virtual DOM"],
+            ["props.children", "الخاصية اللي بتحفظ المحتوى الداخلي بين تاج الفتح والقفل"]
+          ]
+        }
+      ]
+    },
+    {
+      "id": "lvl-2",
+      "num": 2,
+      "title": "محوّل JSX التلقائي وقواعد الـ Props",
+      "en": "Automatic JSX Transform & DOM Props",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "Classic vs Automatic",
+          "heading": "الاستغناء عن import React في React 19",
+          "body": [
+            "زمان في <bdi>Classic JSX Transform</bdi>، أي وسم <bdi>JSX</bdi> كان بيترجم إلى <bdi>React.createElement()</bdi>، فكنت مجبر تكتب <bdi>import React from 'react'</bdi> في أول كل ملف حتى لو ما استخدمتش كلمة <bdi>React</bdi>.",
+            "في المحول الحديث <bdi>Automatic JSX Transform</bdi> (في <bdi>React 17+</bdi> و <bdi>React 19</bdi>)، المترجم بيستورد <bdi>_jsx()</bdi> تلقائياً من <bdi>react/jsx-runtime</bdi>. ده بيقلل حجم الـ <bdi>Bundle</bdi> شوية وبيسرّع إنشاء العناصر."
+          ],
+          "table": {
+            "headers": ["المقارنة", "Classic Transform", "Automatic Transform (React 19)"],
+            "rows": [
+              ["الدالة الناتجة", "<code>React.createElement()</code>", "<code>_jsx()</code> من <code>react/jsx-runtime</code>"],
+              ["import React", "إجباري في كل ملف", "غير مطلوب تلقائياً"],
+              ["الأداء والحجم", "فحص زيادة لـ defaultProps", "أسرع وحجم Bundle أقل"]
+            ]
+          },
+          "filename": "greeting.compiled.js",
+          "code": "[[0|import { jsx as _jsx } from 'react/jsx-runtime';]]\n\nfunction Greeting({ name }) {\n  return [[1|_jsx('h1', {]]\n    className: 'welcome-title',\n    children: `Hello, ${name}!`\n  });\n}",
+          "spots": [
+            {
+              "title": "استيراد تلقائي من المترجم",
+              "say": "المترجم بيحقن السطر ده أوتوماتيك، فمش محتاج تكتب import React في ملفاتك."
+            },
+            {
+              "title": "استدعاء _jsx المخصص",
+              "say": "أسرع من React.createElement وبيمرر الـ children مباشرة جوا كائن الـ props."
+            }
+          ]
+        },
+        {
+          "tab": "ليه className و htmlFor؟",
+          "heading": "الكلمات المحجوزة في JavaScript",
+          "body": [
+            "سؤال مهم دايماً بيحيّر المبتدئين: ليه في <bdi>JSX</bdi> بنكتب <bdi>className</bdi> بدل <bdi>class</bdi> و <bdi>htmlFor</bdi> بدل <bdi>for</bdi>؟",
+            "السبب بسيط وهندسي: لأن <bdi>JSX</bdi> بيترجم لكود <bdi>JavaScript</bdi> خالص، وكلمتي <bdi>class</bdi> و <bdi>for</bdi> كلمات محجوزة (<bdi>Reserved Keywords</bdi>) في اللغة! فعشان ما يحصلش تضارب، اعتمدت <bdi>React</bdi> أسماء خصائص الـ <bdi>DOM Properties</bdi> القياسية."
+          ],
+          "tip": "كل خصائص الـ <bdi>HTML</bdi> المركبة في <bdi>JSX</bdi> بتتكتب بـ <bdi>camelCase</bdi> زي <bdi>tabIndex</bdi> و <bdi>readOnly</bdi> و <bdi>onClick</bdi> (ما عدا <bdi>data-*</bdi> و <bdi>aria-*</bdi>).",
+          "filename": "dom-props.js",
+          "code": "function LoginField() {\n  return (\n    <div [[0|className=\"field\"]]>\n      <label [[1|htmlFor=\"email\"]]>البريد</label>\n      <input id=\"email\" readOnly={false} />\n    </div>\n  );\n}",
+          "spots": [
+            {
+              "title": "className بدل class",
+              "say": "لأن class كلمة محجوزة لتعريف الـ Classes في JavaScript."
+            },
+            {
+              "title": "htmlFor بدل for",
+              "say": "لأن for كلمة محجوزة لحلقات التكرار (for loops) في JavaScript."
+            }
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "jsx-2-buckets",
+          "type": "buckets",
+          "layout": "columns",
+          "prompt": "صنّف كل ميزة: هل تبع Classic JSX القديم ولا Automatic JSX Transform في React 19؟",
+          "coach": "افتكر مين بيستورد من react/jsx-runtime ومين بيطلب import React.",
+          "hint": "_jsx() تبع المحول التلقائي، و React.createElement تبع القديم.",
+          "buckets": [
+            { "id": "classic", "label": "Classic Transform القديم" },
+            { "id": "auto", "label": "Automatic Transform (React 19)" }
+          ],
+          "items": [
+            {
+              "t": "يترجم الوسم إلى _jsx() من react/jsx-runtime",
+              "b": "auto",
+              "why": "المحول التلقائي بيستورد _jsx() تلقائياً من react/jsx-runtime."
+            },
+            {
+              "t": "يلزمك تكتب import React from 'react' في كل ملف",
+              "b": "classic",
+              "why": "المحول القديم كان بيولّد React.createElement فكان لازم React تبقى موجودة في الـ Scope."
+            },
+            {
+              "t": "يترجم الوسم إلى React.createElement()",
+              "b": "classic",
+              "why": "دي الدالة الكلاسيكية قبل React 17 و 19."
+            },
+            {
+              "t": "يشتغل من غير import React ويمرر children جوا props",
+              "b": "auto",
+              "why": "ميزة أساسية في Automatic JSX Transform بتبسط الكود وتسرّع إنشاء العناصر."
+            }
+          ]
+        },
+        {
+          "id": "jsx-2-slot",
+          "type": "slot",
+          "prompt": "كمّل كود ترجمة Automatic JSX Transform واستخدم أسماء خصائص الـ DOM الصح.",
+          "coach": "افتكر اسم المكتبة والدالة واسم خاصية الـ CSS class في JSX.",
+          "hint": "نستورد jsx as _jsx من react/jsx-runtime ونستخدم className.",
+          "code": "import { jsx as _jsx } from '[[0]]';\n\nconst title = [[1]]('h1', {\n  [[2]]: 'hero-title',\n  children: 'أهلاً بيك'\n});",
+          "tokens": ["react/jsx-runtime", "_jsx", "className", "class", "react-dom"],
+          "answer": ["react/jsx-runtime", "_jsx", "className"],
+          "why": "المحول التلقائي بيستورد _jsx من react/jsx-runtime، و JSX بتستخدم className بدل الكلمة المحجوزة class."
+        },
+        {
+          "id": "jsx-2-choice",
+          "type": "choice",
+          "prompt": "ليه React بتمنع كتابة class و for وتطلب className و htmlFor في JSX؟",
+          "coach": "فكّر في قواعد لغة JavaScript نفسها.",
+          "hint": "class و for لهم معنى تاني محجوز في JS.",
+          "options": [
+            {
+              "t": "لأن JSX بيترجم لـ JavaScript، وكلمتي class و for كلمات محجوزة في اللغة",
+              "why": "بالظبط! عشان ما يحصلش تضارب مع قواعد JS، اعتمدت React أسماء خصائص الـ DOM القياسية."
+            },
+            {
+              "t": "لأن المتصفح الحديث لغى استخدام class في ملفات HTML",
+              "why": "لا، HTML لسه بتستخدم class عادي؛ التغيير ده خاص بـ JSX لأنه JavaScript."
+            },
+            {
+              "t": "عشان يزود طول اسم الخاصية ويبقى أصعب في الاختراق",
+              "why": "ملهاش علاقة بالأمان، السبب هو الكلمات المحجوزة وتوافق DOM Properties."
+            }
+          ],
+          "answer": 0
+        }
+      ]
+    },
+    {
+      "id": "lvl-3",
+      "num": 3,
+      "title": "درع الأمان $$typeof ضد هجمات XSS",
+      "en": "Security Shield: $$typeof Symbol",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "إزاي $$typeof بيمنع XSS؟",
+          "heading": "ليه JSON ما تقدرش تزوّر عنصر React؟",
+          "body": [
+            "تخيل إن في ثغرة في السيرفر خلت مهاجم يبعتلك كائن <bdi>JSON</bdi> شكله بالظبط زي <bdi>React Element</bdi>: <bdi>{ \"type\": \"script\", \"props\": ... }</bdi>. لو <bdi>React</bdi> رسمت الكائن ده، التطبيق هيُخترق بهجمة <bdi>XSS</bdi>!",
+            "عشان كده فريق <bdi>React</bdi> حط حقل سري على كل عنصر حقيقي: <bdi>$$typeof: Symbol.for('react.element')</bdi>. صيغة <bdi>JSON</bdi> مستحيل تخزن <bdi>JavaScript Symbol</bdi>، فلو أي كائن جاي من السيرفر حاول يزوّر عنصر، <bdi>React</bdi> هترفضه فوراً!"
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "زي العلامة المائية على العملة",
+            "text": "ممكن أي طابعة تطبع شكل ورقة الفلوس (<bdi>JSON</bdi>)، لكن العلامة المائية المحفورة (<bdi>Symbol</bdi>) مستحيل تتقلد في <bdi>JSON.parse</bdi>؛ أول ما <bdi>React</bdi> ما تلاقيهاش بترفض الورقة فوراً."
+          },
+          "filename": "xss-shield.js",
+          "code": "// محاولة حقن عنصر مزيف جاي كـ JSON من API\nconst fakeFromApi = JSON.parse(\n  '{\"type\":\"div\",\"props\":{\"children\":\"hack\"}}'\n);\n\n// فحص بصمة الأمان في React\nconst isValid = [[0|typeof fakeFromApi.$$typeof === 'symbol']];\n[[1|console.log('Valid React node?', isValid);]]",
+          "spots": [
+            {
+              "title": "فحص نوع الـ Symbol",
+              "say": "لأن JSON ما فيهاش Symbols، قيمة $$typeof في الكائن المزيف هتطلع undefined مش symbol."
+            },
+            {
+              "title": "رفض الكائن المزيف",
+              "say": "النتيجة false، فـ React ترفض ترسم الكائن ده وتحمي المستخدم من هجمة XSS."
+            }
+          ],
+          "console": [
+            "Valid React node? false"
+          ]
+        },
+        {
+          "tab": "تطهير النصوص التلقائي",
+          "heading": "حماية إضافية للـ Strings جوا JSX",
+          "body": [
+            "فوق درع <bdi>$$typeof</bdi>، أي نص (<bdi>String</bdi>) بتعرضه جوا أقواس <bdi>{userInput}</bdi>، <bdi>React</bdi> بتعمله <bdi>Escaping</bdi> تلقائياً قبل ما يتحط في الـ <bdi>DOM</bdi>.",
+            "يعني لو مستخدم كتب <bdi>&lt;script&gt;alert(1)&lt;/script&gt;</bdi> في تعليق، هيتعرض كنص عادي غير ضار ومش هيتنفذ ككود أبداً — طالما ما استخدمتش <bdi>dangerouslySetInnerHTML</bdi> بدون تنقية (<bdi>Sanitization</bdi>)."
+          ],
+          "warning": "استخدام <bdi>dangerouslySetInnerHTML</bdi> بيلغي حماية <bdi>JSX</bdi> التلقائية؛ ما تستخدموش أبداً مع بيانات جاية من المستخدم بدون مكتبة تعقيم موثوقة زي <bdi>DOMPurify</bdi>.",
+          "filename": "auto-escape.js",
+          "code": "const userInput = '<img src=x onerror=alert(1)>';\n\n// آمن: React بتحوّله لنص عادي (Escaped Text)\nconst safeView = <p>[[0|{userInput}]]</p>;\n\n// خطير لو النص غير معقم!\n// <div dangerouslySetInnerHTML={{ __html: userInput }} />",
+          "spots": [
+            {
+              "title": "تطهير تلقائي للنصوص",
+              "say": "JSX بيعامل النص كـ Text Node عادي ومش بيفسره كوسوم HTML، فالكود الخبيث ما بيشتغلش."
+            }
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "jsx-3-explore",
+          "type": "explore",
+          "prompt": "اضغط على خطوتي الحماية الأمنية في كود React Element عشان تفهم إزاي بيصد هجمات XSS.",
+          "coach": "بص على نوع الـ Symbol وإزاي JSX بيعرض النصوص.",
+          "hint": "اضغط على الجزئين المعلّمين جوا الكود.",
+          "code": "const el = {\n  [[0|$$typeof: Symbol.for('react.element')]],\n  type: 'p',\n  props: { [[1|children: '<script>steal()</script>']] }\n};",
+          "spots": [
+            {
+              "title": "درع $$typeof Symbol",
+              "say": "بيمنع أي كائن JSON خبيث جاي من السيرفر إنه يتنكر كعنصر React حقيقي."
+            },
+            {
+              "title": "تطهير النصوص (Auto-Escaping)",
+              "say": "أي نص جوا children بيتعرض كـ Text Node عادي وما بيتنفذش كـ HTML أو Script."
+            }
+          ]
+        },
+        {
+          "id": "jsx-3-order",
+          "type": "order",
+          "prompt": "رتّب خطوات صد محاولة حقن كائن JSON مزيف داخل تطبيق React.",
+          "coach": "تتبع رحلة البيانات من أول ما توصل من الـ API لحد ما React ترفضها.",
+          "hint": "تبدأ باستقبال JSON وتنتهي برفض React لرسم الكائن المزيف.",
+          "items": [
+            "السيرفر يرجّع كائن JSON خبيث يشبه شكل React Element",
+            "JSON.parse تحوّل النص لكائن JS بدون أي Symbol",
+            "React تفحص حقل $$typeof قبل رسم العنصر",
+            "React تكتشف غياب Symbol.for('react.element') وترفض الكائن"
+          ],
+          "why": "لأن JSON ما تدعمش Symbols، فحص $$typeof بيوقف محاولات تزوير عناصر React قبل ما توصل للـ DOM."
+        },
+        {
+          "id": "jsx-3-choice",
+          "type": "choice",
+          "prompt": "إيه السبب إن React اختارت Symbol لقيمة $$typeof مش String عادي؟",
+          "coach": "فكّر في أنواع البيانات اللي JSON بتدعمها واللي مش بتدعمها.",
+          "hint": "لو كانت String كان ممكن تتبعت عادي جوا JSON!",
+          "options": [
+            {
+              "t": "لأن بيانات JSON مستحيل تحتوي على Symbol، فالمهاجم ما يقدرش يزوّر عنصر React عبر API",
+              "why": "إجابة ممتازة! لو كانت String عادية كان أي payload JSON قدر يقلدها بسهولة."
+            },
+            {
+              "t": "لأن الـ Strings مش بتشتغل جوا كائنات JavaScript في React 19",
+              "why": "لا طبعاً، الـ Strings بتشتغل عادي، لكن اختيار Symbol سببه أمني ضد تزوير JSON."
+            },
+            {
+              "t": "عشان يسرّع تحميل ملفات CSS في المتصفح",
+              "why": "حقل $$typeof خاص بأمان عناصر React ومنع XSS ومالوش علاقة بـ CSS."
+            }
+          ],
+          "answer": 0
+        }
+      ]
+    },
+    {
+      "id": "lvl-4",
+      "num": 4,
+      "title": "التعبيرات جوا أقواس JSX المعقوفة {}",
+      "en": "Expressions vs Statements in JSX",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "Expressions vs Statements",
+          "heading": "ليه if و for ممنوعين جوا {}؟",
+          "body": [
+            "أي حاجة بتحطها جوا أقواس <bdi>{ }</bdi> في <bdi>JSX</bdi> بتتبعت كـ <bdi>Argument</bdi> (معامل) جوا استدعاء دالة <bdi>_jsx()</bdi>. وجافاسكريبت بتسمح تمرر <strong>Expressions</strong> (تعبيرات بترجّع قيمة) بس كمعاملات دوال.",
+            "أما <bdi>if / else</bdi> و <bdi>for</bdi> فدي <strong>Statements</strong> (جمل تنفيذية ما بترجعش قيمة)، فعشان كده كتابتها جوا <bdi>{ }</bdi> بتعمل <bdi>SyntaxError</bdi> فوراً!"
+          ],
+          "table": {
+            "headers": ["النوع", "أمثلة", "مسموح جوا {} في JSX؟"],
+            "rows": [
+              ["Expression (يرجّع قيمة)", "<code>a ? b : c</code>، <code>arr.map()</code>، <code>name</code>", "مسموح"],
+              ["Statement (أمر تنفيذي)", "<code>if (...) {}</code>، <code>for (...) {}</code>", "ممنوع (SyntaxError)"]
+            ]
+          },
+          "filename": "expressions.js",
+          "code": "function Status({ isOnline, tags }) {\n  return (\n    <div>\n      <span>[[0|{isOnline ? 'متصل' : 'غير متصل'}]]</span>\n      <ul>[[1|{tags.map(t => <li key={t}>{t}</li>)}]]</ul>\n    </div>\n  );\n}",
+          "spots": [
+            {
+              "title": "Ternary Expression",
+              "say": "العامل الثلاثي يرجّع قيمة مباشرة فينفع يتحط جوا أقواس JSX المعقوفة."
+            },
+            {
+              "title": "Array.map Expression",
+              "say": "دالة map بترجّع مصفوفة جديدة من عناصر React، بعكس جملة for اللي ما بترجعش قيمة."
+            }
+          ]
+        },
+        {
+          "tab": "لو عندك منطق معقد؟",
+          "heading": "اكتب if قبل return واحفظ النتيجة",
+          "body": [
+            "لو الشرط بتاعك طويل ومش عايز تكتب <bdi>Ternary</bdi> متداخل وصعب القراءة، ببساطة استخدم <bdi>if / else</bdi> عادية <strong>قبل</strong> جملة <bdi>return</bdi> أو استعمل <bdi>Early Return</bdi>.",
+            "كده الكود يفضل نضيف وسهل القراءة وتلتزم بقواعد جافاسكريبت من غير أي تعقيد جوا الـ <bdi>JSX</bdi>."
+          ],
+          "tip": "اختبار سريع: لو تقدر تحط السطر بعد <bdi>const x = ...</bdi> ويشتغل، يبقى ده <bdi>Expression</bdi> وينفع جوا <bdi>{ }</bdi>.",
+          "filename": "clean-branch.js",
+          "code": "function Badge({ role }) {\n  [[0|let label = 'عضو';]]\n  if (role === 'admin') label = 'مدير';\n  return <span className=\"badge\">[[1|{label}]]</span>;\n}",
+          "spots": [
+            {
+              "title": "منطق if بره الـ JSX",
+              "say": "قبل return إنت في كود JavaScript عادي فمسموح تكتب if و switch و for براحتك."
+            },
+            {
+              "title": "عرض المتغير كـ Expression",
+              "say": "جوا الأقواس بنمرر المتغير label بس لأنه Expression بيرجع قيمة."
+            }
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "jsx-4-buckets",
+          "type": "buckets",
+          "layout": "columns",
+          "prompt": "صنّف كل سطر كود: هل هو Expression ينفع جوا {} في JSX ولا Statement ممنوع؟",
+          "coach": "اسأل نفسك: هل الكود ده بيرجّع قيمة مباشرة؟",
+          "hint": "Ternary و map و المتغيرات Expressions؛ أما if و for فـ Statements.",
+          "buckets": [
+            { "id": "expr", "label": "Expression (مسموح جوا {})" },
+            { "id": "stmt", "label": "Statement (ممنوع جوا {})" }
+          ],
+          "items": [
+            {
+              "t": "isAdmin ? 'مدير' : 'مستخدم'",
+              "b": "expr",
+              "why": "العامل الثلاثي Expression بيرجّع قيمة واحدة فمسموح تماماً جوا {}."
+            },
+            {
+              "t": "if (isAdmin) { return 'مدير'; }",
+              "b": "stmt",
+              "why": "جملة if هي Statement ما بترجعش قيمة فبترمي SyntaxError جوا {}."
+            },
+            {
+              "t": "items.map(i => <li key={i.id}>{i.name}</li>)",
+              "b": "expr",
+              "why": "استدعاء map يرجّع مصفوفة عناصر، يعني Expression صالح تماماً."
+            },
+            {
+              "t": "for (let i = 0; i < 5; i++) {}",
+              "b": "stmt",
+              "why": "حلقة for هي Statement تنفيذية مش Expression."
+            }
+          ]
+        },
+        {
+          "id": "jsx-4-bughunt",
+          "type": "bughunt",
+          "prompt": "اقنص الخطأين جوا الـ JSX ده اللي هيسببوا SyntaxError أثناء الترجمة.",
+          "coach": "دور على أي Statement مكتوبة جوا {} أو كلمة محجوزة غلط.",
+          "hint": "بص على if جوا الأقواس وكلمة class بدل className.",
+          "code": "function Profile({ isVip, name }) {\n  return (\n    <div [[0|class=\"card\"]]>\n      <h2>[[ok|{name}]]</h2>\n      <p>[[1|{if (isVip) 'VIP'}]]</p>\n    </div>\n  );\n}",
+          "bugs": [
+            {
+              "why": "في JSX لازم نكتب className مش class لأن class كلمة محجوزة في JavaScript."
+            },
+            {
+              "why": "جملة if هي Statement ممنوعة جوا {}؛ استخدم ternary مثل isVip ? 'VIP' : ''."
+            }
+          ]
+        },
+        {
+          "id": "jsx-4-patch",
+          "type": "patch",
+          "lang": "js",
+          "prompt": "صلّح مكون PriceTag عشان يستخدم Ternary Expression بدل جملة if الممنوعة جوا JSX.",
+          "coach": "استبدل if بشرط ثلاثي يرجّع 'مجاني' لو free صحيحة، وإلا 'مدفوع'.",
+          "hint": "اكتب {free ? 'مجاني' : 'مدفوع'} جوا الـ span.",
+          "start": "function PriceTag({ free }) {\n  return <span>{if (free) 'مجاني'}</span>;\n}",
+          "chips": ["free ? 'مجاني' : 'مدفوع'", "?"],
+          "checks": [
+            {
+              "label": "استخدام Ternary Expression",
+              "regex": "free\\s*\\?.*:",
+              "fail": "استخدم العامل الثلاثي free ? 'مجاني' : 'مدفوع'."
+            },
+            {
+              "label": "إزالة جملة if من جوا JSX",
+              "notRegex": "\\{\\s*if\\s*\\(",
+              "fail": "شيل جملة if من جوا أقواس JSX المعقوفة."
+            }
+          ],
+          "solution": "function PriceTag({ free }) {\n  return <span>{free ? 'مجاني' : 'مدفوع'}</span>;\n}",
+          "why": "العامل الثلاثي Expression بيرجّع قيمة صالحة تمرر كـ children لدالة _jsx()."
+        }
+      ]
+    },
+    {
+      "id": "lvl-5",
+      "num": 5,
+      "title": "قاعدة الجذر الواحد و React Fragments",
+      "en": "Single Root Rule & React Fragments",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "ليه جذر واحد بس؟",
+          "heading": "فخ إرجاع عنصرين متجاورين والـ Fragment",
+          "body": [
+            "بما إن كل وسم <bdi>JSX</bdi> بيترجم لاستدعاء دالة <bdi>_jsx()</bdi>، فدالة الجافاسكريبت مستحيل تعمل <bdi>return</bdi> لقيمتين متجاورتين في نفس الوقت! عشان كده لو كتبت <bdi>&lt;h2&gt;</bdi> وتحته <bdi>&lt;p&gt;</bdi> من غير أب، المترجم هيرمي <bdi>SyntaxError</bdi>.",
+            "الحل الاحترافي مش إنك تملى الصفحة بـ <bdi>&lt;div&gt;</bdi> ملهاش لازمة (اللي ممكن تبوّظ <bdi>CSS Flexbox/Grid</bdi> أو الجداول). الحل هو <bdi>React.Fragment</bdi> بالاختصار <bdi>&lt;&gt;...&lt;/&gt;</bdi> اللي بيجمع العناصر بدون ما يضيف أي عقدة زيادة في الـ <bdi>Real DOM</bdi>."
+          ],
+          "warning": "تغليف عناصر صف جدول (<bdi>&lt;td&gt;</bdi>) جوا <bdi>&lt;div&gt;</bdi> يكسر بنية <bdi>HTML</bdi> الصحيحة؛ هنا <bdi>Fragment</bdi> هو الحل الوحيد السليم.",
+          "filename": "fragment-fix.js",
+          "code": "// ❌ غلط: عنصرين متجاورين بدون جذر واحد\n// return <h2>Sarah</h2><p>Engineer</p>;\n\n// ✅ صح: Fragment يجمعهم من غير div زيادة\nfunction UserCard() {\n  return (\n    [[0|<>]]\n      <h2>Sarah</h2>\n      <p>Software Engineer</p>\n    [[1|</>]]\n  );\n}",
+          "spots": [
+            {
+              "title": "فتح React.Fragment",
+              "say": "بيجمع العناصر في جذر واحد وقت الترجمة بدون ما ينشئ أي تاج إضافي في المتصفح."
+            },
+            {
+              "title": "إغلاق React.Fragment",
+              "say": "المتصفح هيرسم h2 و p مباشرة جوا العنصر الأب بدون أي div مغلف."
+            }
+          ]
+        },
+        {
+          "tab": "Fragment مع key في القوائم",
+          "heading": "إمتى نكتب <Fragment key={...}>؟",
+          "body": [
+            "الاختصار <bdi>&lt;&gt;...&lt;/&gt;</bdi> سريع ومريح، لكنه ما بيقبلش أي <bdi>Props</bdi> ولا حتى <bdi>key</bdi>.",
+            "فلو بتعمل <bdi>.map()</bdi> وعايز ترجّع عنصرين لكل لفة (مثلاً <bdi>&lt;dt&gt;</bdi> و <bdi>&lt;dd&gt;</bdi>)، استورد <bdi>Fragment</bdi> من <bdi>react</bdi> واكتب <bdi>&lt;Fragment key={item.id}&gt;</bdi>."
+          ],
+          "tip": "<bdi>key</bdi> هي الخاصية الوحيدة اللي <bdi>Fragment</bdi> بيقبلها.",
+          "filename": "keyed-fragment.js",
+          "code": "import { [[0|Fragment]] } from 'react';\n\nfunction Glossary({ terms }) {\n  return terms.map(t => (\n    <Fragment [[1|key={t.id}]]>\n      <dt>{t.word}</dt>\n      <dd>{t.meaning}</dd>\n    </Fragment>\n  ));\n}",
+          "spots": [
+            {
+              "title": "استيراد Fragment صراحةً",
+              "say": "نحتاجه لما نكون عايزين نحط key على الـ Fragment جوا قائمة map."
+            },
+            {
+              "title": "تمرير key للـ Fragment",
+              "say": "الاختصار <> ما بيقبلش key، فـ <Fragment key={t.id}> هو الطريقة الصح."
+            }
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "jsx-5-slot",
+          "type": "slot",
+          "prompt": "كمّل كود قائمة المصطلحات باستخدام Fragment صريح عشان نقدر نمرر له key.",
+          "coach": "افتكر: جوا map بنحتاج Fragment مش الاختصار الفاضي عشان الـ key.",
+          "hint": "نستورد Fragment ونحط key={item.id} ونقفل التاج بـ </Fragment>.",
+          "code": "import { [[0]] } from 'react';\n\nconst list = items.map(item => (\n  <Fragment [[1]]>\n    <dt>{item.term}</dt>\n    <dd>{item.def}</dd>\n  [[2]]\n));",
+          "tokens": ["Fragment", "key={item.id}", "</Fragment>", "<div>", "key={index}"],
+          "answer": ["Fragment", "key={item.id}", "</Fragment>"],
+          "why": "استخدام <Fragment key={item.id}> بيجمع dt و dd مع مفتاح مستقر بدون ما يضيف div يكسر هيكل dl."
+        },
+        {
+          "id": "jsx-5-patch",
+          "type": "patch",
+          "lang": "js",
+          "prompt": "صلّح مكون UserCard بحيث يجمع الـ h2 والـ p باستخدام React Fragment (<>...</>) بدل ما يرمي SyntaxError.",
+          "coach": "غلّف العنصرين بـ <> في الأول و </> في الآخر من غير div.",
+          "hint": "حط <> قبل <h2> و </> بعد </p>.",
+          "start": "function UserCard() {\n  return (\n    <h2>Sarah</h2>\n    <p>Engineer</p>\n  );\n}",
+          "chips": ["<>", "</>"],
+          "checks": [
+            {
+              "label": "فتح Fragment بـ <>",
+              "regex": "<>",
+              "fail": "ضيف <> قبل العناصر المتجاورة."
+            },
+            {
+              "label": "إغلاق Fragment بـ </>",
+              "regex": "</>",
+              "fail": "اقفل الـ Fragment بـ </> بعد العناصر."
+            },
+            {
+              "label": "عدم إضافة div زيادة",
+              "notRegex": "<div",
+              "fail": "استخدم Fragment (<>...</>) مش <div> عشان ما تضيفش عقدة DOM زيادة."
+            }
+          ],
+          "solution": "function UserCard() {\n  return (\n    <>\n      <h2>Sarah</h2>\n      <p>Engineer</p>\n    </>\n  );\n}",
+          "why": "الـ Fragment بيحل خطأ الجذر الواحد ويحافظ على شجرة DOM نضيفة بدون div زيادة."
+        },
+        {
+          "id": "jsx-5-match",
+          "type": "match",
+          "prompt": "وصّل كل حالة في JSX بالحل الهندسي الصح بتاعها.",
+          "coach": "راجع الفرق بين الاختصار <> و Fragment بـ key وخصائص الـ DOM.",
+          "hint": "قائمة بـ map تحتاج Fragment مع key؛ تجميع عادي يكفيه <>.",
+          "pairs": [
+            ["تجميع عنصرين بدون key", "استخدام الاختصار <>...</>"],
+            ["تجميع عنصرين داخل .map()", "استخدام <Fragment key={item.id}>"],
+            ["إضافة CSS class لعنصر JSX", "استخدام الخاصية className"],
+            ["ربط label بحقل input", "استخدام الخاصية htmlFor"]
+          ]
+        }
+      ]
+    },
+    {
+      "id": "lvl-6",
+      "num": 6,
+      "title": "تحدي تشريح الـ JSX في React 19",
+      "en": "Boss: JSX Under the Hood Exam",
+      "boss": true,
+      "stages": [
+        {
+          "id": "jsx-boss-1",
+          "type": "choice",
+          "prompt": "إلى إيه بيترجم وسم JSX زي <h1 className=\"title\">Hi</h1> فعلياً وقت التشغيل؟",
+          "coach": "تذكر طبيعة الـ React Element في الذاكرة.",
+          "hint": "كائن JavaScript خفيف يمثل عقدة في الـ Virtual DOM.",
+          "options": [
+            {
+              "t": "كائن JavaScript عادي يمثل عقدة في الـ Virtual DOM ({ type, props, $$typeof })",
+              "why": "بالظبط! JSX بيترجم لاستدعاء دالة ترجّع كائن وصفي خفيف."
+            },
+            {
+              "t": "عقدة DOM حقيقية فورية عبر document.createElement('h1')",
+              "why": "لا، إنشاء الـ Real DOM بيحصل لاحقاً في مرحلة الـ Commit مش وقت تقييم JSX."
+            },
+            {
+              "t": "نص HTML بيتبعت مباشرة إلى innerHTML",
+              "why": "لا، JSX مش نصوص HTML؛ ده كائنات JS محمية من XSS."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "jsx-boss-2",
+          "type": "choice",
+          "prompt": "إيه الدور الأمني لخاصية $$typeof: Symbol.for('react.element') في عناصر React؟",
+          "coach": "افتكر إيه اللي JSON ما بتقدرش تخزنه.",
+          "hint": "بتحمي من هجمات XSS عن طريق كائنات JSON المزيفة.",
+          "options": [
+            {
+              "t": "الحماية من XSS بمنع كائنات JSON القادمة من السيرفر إنها تتعامل كعناصر React صالحة",
+              "why": "ممتاز! JSON ما فيهاش Symbols، فبتمنع تزوير العناصر."
+            },
+            {
+              "t": "تسريع تحميل خطوط وملفات CSS في المتصفح",
+              "why": "لا، دي خاصية أمنية بحتة للتحقق من شرعية الـ React Element."
+            },
+            {
+              "t": "تشفير بيانات المستخدم قبل إرسالها للـ API",
+              "why": "لا، Symbol مش تشفير؛ هو بصمة نوعية تمنع تزوير الكائنات عبر JSON."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "jsx-boss-3",
+          "type": "bughunt",
+          "prompt": "اقنص الخطأين في المكون ده عشان يترجم بشكل سليم في React 19.",
+          "coach": "بص على الجذر الواحد وجملة if جوا الأقواس.",
+          "hint": "ما ينفعش ترجّع عنصرين من غير Fragment، ولا تحط if جوا {}.",
+          "code": "function Info({ active }) {\n  return (\n    <div [[0|class=\"box\"]]>\n      <h3 [[ok|className=\"title\"]]>الحالة</h3>\n      <p>[[1|{if (active) 'نشط'}]]</p>\n    </div>\n  );\n}",
+          "bugs": [
+            {
+              "why": "لازم تستخدم className مش class لأن class كلمة محجوزة في JavaScript."
+            },
+            {
+              "why": "جملة if هي Statement ممنوعة جوا {}؛ لازم تستخدم Expression زي Ternary."
+            }
+          ]
+        },
+        {
+          "id": "jsx-boss-4",
+          "type": "choice",
+          "prompt": "إيه الفائدة الأساسية من استخدام React.Fragment (<>...</>)؟",
+          "coach": "افتكر تأثيره على شجرة الـ Real DOM.",
+          "hint": "بيجمع العناصر من غير ما يضيف عقدة زيادة في المتصفح.",
+          "options": [
+            {
+              "t": "تجميع عدة عناصر معاً بدون إضافة عنصر DOM مغلّف زيادة زي <div>",
+              "why": "صح 100%! بيحافظ على شجرة DOM نضيفة وما بيكسرش Flexbox أو الجداول."
+            },
+            {
+              "t": "تطبيق تنسيقات CSS Grid تلقائياً على الأبناء",
+              "why": "الـ Fragment مش عنصر DOM أصلاً فمش بيطبّق أي CSS."
+            },
+            {
+              "t": "تخزين المكون في الكاش ومنع إعادة رسمه",
+              "why": "ده دور React.memo مش Fragment."
+            }
+          ],
+          "answer": 0
+        }
+      ]
+    }
+  ],
+  "recall": [
+    {
+      "q": "يعني إيه JSX فعلياً؟",
+      "a": "Syntactic Sugar بيترجم عبر Babel أو SWC لاستدعاءات دوال JavaScript تنتج كائنات React Elements."
+    },
+    {
+      "q": "إيه الفرق بين Classic و Automatic JSX Transform؟",
+      "a": "القديم بيترجم لـ React.createElement ويطلب import React، أما الحديث في React 19 بيستورد _jsx() تلقائياً من react/jsx-runtime."
+    },
+    {
+      "q": "ليه بنكتب className و htmlFor بدل class و for؟",
+      "a": "لأن JSX بيترجم لـ JavaScript، وكلمتي class و for كلمات محجوزة في اللغة، فـ React بتستخدم أسماء DOM Properties."
+    },
+    {
+      "q": "إزاي $$typeof بيحمي التطبيق من XSS؟",
+      "a": "لأن قيمته Symbol.for('react.element')، وبيانات JSON القادمة من السيرفر مستحيل تحتوي على Symbol، فـ React بترفض أي كائن مزيف."
+    },
+    {
+      "q": "ليه if و for ممنوعين جوا أقواس {} في JSX؟",
+      "a": "لأن أقواس JSX بتقبل Expressions بترجّع قيمة بس (زي ternary و map)، بينما if و for جمل تنفيذية Statements."
+    },
+    {
+      "q": "ليه لازم نرجّع جذر واحد بس من المكون؟",
+      "a": "لأن JSX بيترجم لاستدعاء دالة، ودوال JavaScript ما تقدرش ترجّع قيمتين متجاورتين في نفس الوقت؛ فبنستخدم Fragment (<>...</>)."
+    },
+    {
+      "q": "إمتى نكتب <Fragment key={id}> بدل <>؟",
+      "a": "لما نكون جوا .map() ومحتاجين نمرر key لكل مجموعة عناصر، لأن الاختصار <> ما بيقبلش Props."
+    }
+  ]
+}

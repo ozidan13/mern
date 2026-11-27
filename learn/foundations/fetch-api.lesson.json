@@ -1,0 +1,760 @@
+{
+  "id": "foundations-fetch-api",
+  "title": "بروتوكول Fetch API والـ Streams و AbortController",
+  "subtitle": "سر مرحلتي الاستجابة، ليه fetch مش بترمي Error عند 404/500، وإزاي نلغي الطلبات المعلّقة بأمان",
+  "accent": "#15808D",
+  "theme": "js",
+  "lang": "js",
+  "summary": [
+    "فهمنا ليه fetch بتحتاج مرحلتين await: الأولى لوصول الـ Headers وكود الحالة، والتانية لاستهلاك الـ Body Stream.",
+    "كشفنا الفخ الشهير: fetch مش بترمي Reject عند 404 أو 500، فلازم نفحص if (!res.ok) يدوياً في كل طلب.",
+    "بنينا طلبات POST سليمة بتحديد Content-Type وتحويل البيانات بـ JSON.stringify.",
+    "عرفنا كفاءة الـ ReadableStream (O(1) Buffer) وتجنبنا خطأ body stream already read باستخدام res.clone().",
+    "استخدمنا AbortController لعمل Timeout آمن ومنع الـ Race Conditions وتنظيف طلبات useEffect في React."
+  ],
+  "levels": [
+    {
+      "id": "lvl-1",
+      "num": 1,
+      "title": "سر مرحلتي الـ Fetch (Headers + Body)",
+      "en": "Two-Step Fetch Resolution Architecture",
+      "docs": [
+        {
+          "tab": "تشبيه الطرد البريدي والمرحلتين",
+          "heading": "ليه بنكتب <code>await</code> مرتين مع <code>fetch()</code>؟",
+          "body": [
+            "الـ <bdi>Fetch API</bdi> مبنية على مرحلتين عشان الأداء. المرحلة الأولى <code>await fetch(url)</code> بتخلص بمجرد وصول الترويسات (<bdi>Response Headers</bdi>) وكود الحالة <code>200 OK</code> — حتى لو الجسم (<bdi>Body</bdi>) لسه بينزل على الشبكة!",
+            "المرحلة التانية <code>await res.json()</code> بتستهلك تدفق البيانات (<bdi>ReadableStream</bdi>) وتحوّله لكائن جافاسكربت جاهز في الذاكرة."
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "تشبيه استلام الطرد البريدي وفتح الصندوق 📦",
+            "text": "لما تطلب شاشة أونلاين، أول ما المندوب يوصل ويمضّيك على الإيصال (Headers) دي المرحلة الأولى await fetch(). لكن عشان تفتح الكرتونة وتركّب الشاشة وتشتغل (Body Stream)، دي المرحلة التانية await res.json()!"
+          },
+          "filename": "two-step-fetch.js",
+          "code": "async function loadPosts() {\n  [[0|const res = await fetch('/api/posts');]]\n  console.log('الحالة:', res.status);\n  [[1|const posts = await res.json();]]\n  [[2|return posts;]]\n}",
+          "spots": [
+            {
+              "title": "المرحلة ١: وصول الـ Headers",
+              "say": "الـ Promise الأولى بتنجح فور وصول كود الحالة والترويسات (زي Content-Type والحجم)."
+            },
+            {
+              "title": "المرحلة ٢: استهلاك الـ Body Stream",
+              "say": "res.json() بتقرأ الـ ReadableStream بالكامل وتحوله من JSON لكائن جافاسكربت."
+            },
+            {
+              "title": "البيانات الجاهزة",
+              "say": "دلوقتي بس معانا مصفوفة المقالات جاهزة للعرض في الواجهة."
+            }
+          ],
+          "console": [
+            "الحالة: 200"
+          ]
+        },
+        {
+          "tab": "طرق قراءة الـ Body المختلفة",
+          "heading": "مش كل البيانات JSON — اختار القارئ الصح",
+          "body": [
+            "كائن الـ <code>Response</code> بيدّيك أكتر من دالة لاستهلاك الـ <bdi>Body Stream</bdi> حسب نوع الملف اللي راجع من السيرفر. كلها بترجّع <bdi>Promise</bdi> فبنستخدم معاها <code>await</code>."
+          ],
+          "table": {
+            "headers": [
+              "الدالة",
+              "نوع البيانات",
+              "أشهر استخدام"
+            ],
+            "rows": [
+              [
+                "<code>res.json()</code>",
+                "<bdi>JS Object / Array</bdi>",
+                "ردود الـ <bdi>REST APIs</bdi>"
+              ],
+              [
+                "<code>res.text()</code>",
+                "نص عادي (<bdi>String</bdi>)",
+                "ملفات <bdi>HTML</bdi> أو <bdi>CSV</bdi>"
+              ],
+              [
+                "<code>res.blob()</code>",
+                "ملف ثنائي (<bdi>Binary</bdi>)",
+                "الصور والـ <bdi>PDF</bdi> للتنزيل"
+              ],
+              [
+                "<code>res.arrayBuffer()</code>",
+                "بايتات خام (<bdi>Raw Bytes</bdi>)",
+                "الصوتيات ومعالجة الملفات"
+              ]
+            ]
+          },
+          "filename": "body-readers.js",
+          "code": "const imgRes = await fetch('/assets/avatar.png');\nconst blob = await imgRes.blob();\nconst url = URL.createObjectURL(blob);\nconsole.log('رابط الصورة جاهز:', url);"
+        }
+      ],
+      "stages": [
+        {
+          "id": "f1-1",
+          "type": "explore",
+          "prompt": "افحص السطور المتعلّمة عشان تشوف مرحلتي استجابة الـ Fetch API:",
+          "coach": "دوس على كل جزء متعلّم عشان تفهم إيه اللي وصل في كل خطوة.",
+          "hint": "اضغط على الـ 3 نقاط في الكود.",
+          "code": "[[0|const res = await fetch('/api/user');]]\n[[1|const type = res.headers.get('content-type');]]\n[[2|const user = await res.json();]]",
+          "spots": [
+            {
+              "title": "المرحلة ١ (Headers Arrival)",
+              "say": "وصلت الترويسات وكود الحالة، ولسه ما استهلكناش الـ Body."
+            },
+            {
+              "title": "قراءة الـ Headers فوراً",
+              "say": "تقدر تقرأ نوع المحتوى وحجمه من res.headers قبل ما تحمّل جسم الملف كله!"
+            },
+            {
+              "title": "المرحلة ٢ (Stream Parsing)",
+              "say": "استهلاك الـ ReadableStream وتحويله لكائن جافاسكربت جاهز."
+            }
+          ]
+        },
+        {
+          "id": "f1-2",
+          "type": "order",
+          "prompt": "رتّب دورة حياة طلب الـ Fetch الكاملة من الإرسال لحد استلام الكائن:",
+          "coach": "افتكر تشبيه استلام الطرد البريدي ثم فتح الصندوق!",
+          "hint": "إرسال الطلب ← وصول الـ Headers ← فحص res.ok ← تحويل الـ Stream لـ JSON.",
+          "items": [
+            "إرسال طلب HTTP عبر fetch(url) مع الإعدادات والـ Signal",
+            "وصول الـ Response Headers وكود الحالة (المرحلة الأولى)",
+            "فحص res.ok للتأكد إن كود الحالة في النطاق 200–299",
+            "استهلاك الـ ReadableStream عبر await res.json() وتحويله لكائن JS"
+          ],
+          "why": "ممتاز! ده التسلسل الإنتاجي السليم لمرحلتي الـ Fetch: Headers ثم تحقق ثم استهلاك الـ Stream."
+        },
+        {
+          "id": "f1-3",
+          "type": "match",
+          "prompt": "وصّل كل دالة في Fetch API بالاستخدام المناسب ليها:",
+          "coach": "اختار الدالة من اليمين ووصّلها بنوع البيانات اللي بترجّعها من الشمال.",
+          "hint": "blob للصور والملفات، text للنصوص، json لردود الـ API.",
+          "pairs": [
+            [
+              "fetch(url)",
+              "يبدأ الطلب ويرجع Response فور وصول الـ Headers"
+            ],
+            [
+              "res.json()",
+              "يستهلك التدفق ويحوله لكائن أو مصفوفة جافاسكربت"
+            ],
+            [
+              "res.text()",
+              "يقرأ التدفق كنص خام مثل HTML أو CSV"
+            ],
+            [
+              "res.blob()",
+              "يقرأ البيانات الثنائية مثل الصور وملفات PDF"
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "id": "lvl-2",
+      "num": 2,
+      "title": "فخ 404 و 500 وخط الدفاع res.ok",
+      "en": "HTTP Errors vs Network Failures & res.ok",
+      "docs": [
+        {
+          "tab": "ليه 404 مش بيدخل catch؟",
+          "heading": "الفخ الكبير اللي بيقع فيه 90% من المطورين مع <code>fetch()</code>",
+          "body": [
+            "صدمة لأي مطوّر جديد: دالة <code>fetch()</code> <strong>مش بترمي خطأ (<bdi>Reject</bdi>)</strong> لو السيرفر رد بـ <code>404 Not Found</code> أو <code>500 Internal Server Error</code>! الـ <bdi>Promise</bdi> بتعتبر الطلب ناجحاً وتدخل الـ <code>try</code> عادي طالما السيرفر رد بـ <bdi>Headers</bdi>.",
+            "دالة <code>fetch()</code> بتعمل <bdi>Reject</bdi> فقط في حالات <strong>انقطاع الشبكة الحقيقي</strong> (النت فصل، فشل <bdi>DNS</bdi>، أو إلغاء الطلب). عشان كده فحص <code>if (!res.ok)</code> إجباري في كل طلب!"
+          ],
+          "warning": "بدون if (!res.ok) throw new Error(...) هتحاول تقرأ صفحة الخطأ على إنها JSON والواجهة هتتعطّل بأخطاء غامضة.",
+          "filename": "check-res-ok.js",
+          "code": "try {\n  const res = await fetch('/api/missing-item');\n  [[0|if (!res.ok) {]]\n    [[1|throw new Error(`HTTP Error: ${res.status}`);]]\n  }\n  const data = await res.json();\n} [[2|catch (err) {]]\n  console.error('تم اصطياد الخطأ:', err.message);\n}",
+          "spots": [
+            {
+              "title": "خط الدفاع الإجباري (res.ok)",
+              "say": "res.ok بتكون true فقط لما كود الحالة بين 200 و 299، وأي 404 أو 500 بتخليها false."
+            },
+            {
+              "title": "رمي الخطأ يدوياً",
+              "say": "بمجرد ما نكتب throw new Error، الكود بينط فوراً لكتلة catch ومعاه كود الحالة."
+            },
+            {
+              "title": "التقاط كل الأخطاء",
+              "say": "كده catch بتمسك أخطاء الشبكة وأخطاء السيرفر (404 / 500) في مكان واحد!"
+            }
+          ],
+          "console": [
+            "تم اصطياد الخطأ: HTTP Error: 404"
+          ]
+        },
+        {
+          "tab": "متى res.ok بتكون true؟",
+          "heading": "خريطة أكواد الحالة مع <code>res.ok</code>",
+          "body": [
+            "خاصية <code>res.ok</code> هي اختصار جاهز للشرط <code>res.status >= 200 && res.status <= 299</code>. أي كود نجاح (200، 201، 204) بيدّي <code>true</code>، وأي خطأ عميل (4xx) أو سيرفر (5xx) بيدّي <code>false</code>."
+          ],
+          "cards": [
+            {
+              "title": "200–299",
+              "code": "res.ok === true",
+              "desc": "نجاح حقيقي، كمّل قراءة الـ Body بأمان."
+            },
+            {
+              "title": "401 / 404 / 500",
+              "code": "res.ok === false",
+              "desc": "السيرفر رد بخطأ — ارمي Error يدوياً للـ catch."
+            },
+            {
+              "title": "Offline / DNS",
+              "code": "Promise Rejected",
+              "desc": "فشل شبكة حقيقي بيدخل catch تلقائياً."
+            }
+          ],
+          "filename": "status-check.js",
+          "code": "const res = await fetch('/api/users/999');\nconsole.log('status:', res.status); // 404\nconsole.log('ok:', res.ok);         // false",
+          "console": [
+            "status: 404",
+            "ok: false"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "f2-1",
+          "type": "choice",
+          "prompt": "لو السيرفر رجّع 404 Not Found من fetch('/api/x') بدون فحص res.ok، الكود هيدخل في try ولا catch؟",
+          "coach": "افتكر الفخ اللي بيقع فيه 90% من المطورين!",
+          "hint": "هل السيرفر رد بـ Headers ولا الشبكة فصلت؟",
+          "code": "try {\n  const res = await fetch('/api/not-found');\n  console.log('في الـ try:', res.status);\n} catch (e) {\n  console.log('في الـ catch');\n}",
+          "options": [
+            {
+              "t": "هيدخل في الـ catch فوراً لأن 404 خطأ",
+              "why": "ده الفخ الشهير! fetch مش بتعمل Reject على 404 أو 500 طالما السيرفر رد بـ Headers."
+            },
+            {
+              "t": "هيدخل في الـ try ويطبع 'في الـ try: 404'",
+              "why": "صح ١٠٠٪! fetch بتعتبر أي رد وصل من السيرفر Promise ناجحة، فلازم تفحص if (!res.ok) بنفسك."
+            },
+            {
+              "t": "المتصفح هيعيد المحاولة تلقائياً 3 مرات قبل ما يقرر",
+              "why": "fetch مش بتعمل Retry تلقائي؛ ده لازم يتبرمج يدوياً لو محتاجه."
+            }
+          ],
+          "answer": 1
+        },
+        {
+          "id": "f2-2",
+          "type": "bughunt",
+          "prompt": "اقنص السطر اللي محتاج حماية res.ok عشان ما يحاولش يحوّل رد 500 لـ JSON:",
+          "coach": "بص على السطر اللي بيستقبل الـ res وبيكمّل فوراً على res.json() بدون فحص!",
+          "hint": "الخطأ في غياب الفحص مباشرة قبل قراءة الـ JSON.",
+          "code": "[[ok|async function getItem(id) {]]\n[[ok|  const res = await fetch(`/api/items/${id}`);]]\n[[0|  return await res.json();]]\n}",
+          "bugs": [
+            {
+              "why": "برافو! استدعاء res.json() مباشرة بدون if (!res.ok) throw new Error(...) بيخلّي أخطاء 404 و 500 تعدّي للواجهة!"
+            }
+          ]
+        },
+        {
+          "id": "f2-3",
+          "type": "patch",
+          "lang": "js",
+          "prompt": "أضف خط الدفاع if (!res.ok) عشان الدالة ترمي Error لو السيرفر رد بـ 404 أو 500:",
+          "coach": "اكتب شرط !res.ok قبل سطر res.json() وارمي Error واضح.",
+          "hint": "استخدم if (!res.ok) throw new Error(`HTTP ${res.status}`);",
+          "start": "async function fetchUser(id) {\n  const res = await fetch(`/api/users/${id}`);\n  // أضف فحص res.ok هنا\n  return await res.json();\n}",
+          "chips": [
+            "if (!res.ok) ",
+            "throw new Error(`HTTP ${res.status}`);"
+          ],
+          "checks": [
+            {
+              "label": "التحقق من !res.ok",
+              "regex": "if\\s*\\(\\s*!res\\.ok\\s*\\)",
+              "fail": "لازم تكتب شرط if (!res.ok) عشان تصطاد أكواد 4xx و 5xx."
+            },
+            {
+              "label": "رمي استثناء بـ throw new Error",
+              "regex": "throw\\s+new\\s+Error\\s*\\(",
+              "fail": "استخدم throw new Error(...) جوا الشرط عشان الخطأ يوصل للـ catch."
+            }
+          ],
+          "solution": "async function fetchUser(id) {\n  const res = await fetch(`/api/users/${id}`);\n  if (!res.ok) throw new Error(`HTTP ${res.status}`);\n  return await res.json();\n}",
+          "why": "ممتاز! كده أي كود خارج 200–299 هيترمي كـ Error واضح ومش هيكسر الواجهة."
+        }
+      ]
+    },
+    {
+      "id": "lvl-3",
+      "num": 3,
+      "title": "إرسال البيانات بـ POST والـ Headers",
+      "en": "POST Requests, Headers & JSON.stringify",
+      "docs": [
+        {
+          "tab": "تشريح طلب POST سليم",
+          "heading": "إزاي تبعت بيانات JSON للسيرفر بـ <code>fetch</code>؟",
+          "body": [
+            "الوضع الافتراضي لـ <code>fetch(url)</code> هو <code>GET</code>. عشان تبعت بيانات جديدة للسيرفر، بتمرّر كائن إعدادات كـ Parameter تاني فيه 3 حاجات أساسية:",
+            "١) <code>method: 'POST'</code>، ٢) ترويسة <code>'Content-Type': 'application/json'</code> عشان السيرفر يفهم صيغة البيانات، ٣) تحويل الكائن لنص باستخدام <code>JSON.stringify()</code> جوا الـ <code>body</code>."
+          ],
+          "filename": "post-request.js",
+          "code": "const res = await fetch('/api/tasks', {\n  [[0|method: 'POST',]]\n  [[1|headers: { 'Content-Type': 'application/json' },]]\n  [[2|body: JSON.stringify({ title: 'ذاكر Fetch', done: false })]]\n});\nif (!res.ok) throw new Error(`HTTP ${res.status}`);\nconst created = await res.json();",
+          "spots": [
+            {
+              "title": "تحديد نوع الطلب (POST)",
+              "say": "بدون method: 'POST' الطلب هيروح GET ومش هيقبل body."
+            },
+            {
+              "title": "ترويسة Content-Type",
+              "say": "بتبلّغ السيرفر (زي Express) إن النص اللي جاي في الـ body هو JSON عشان يعملّه Parse."
+            },
+            {
+              "title": "تحويل الكائن لنص (JSON.stringify)",
+              "say": "الشبكة بتنقل نصوص وبايتات مش كائنات JS مباشرة، فـ JSON.stringify خطوة إجبارية."
+            }
+          ]
+        },
+        {
+          "tab": "أخطاء شائعة في الـ POST",
+          "heading": "فخاخ بتخلّي السيرفر يستلم <code>req.body</code> فاضي!",
+          "body": [
+            "أكتر سببين بيخلّوا الـ Backend يستلم <code>undefined</code> أو <code>[object Object]</code>: إنك تبعت الكائن مباشرة في <code>body</code> من غير <code>JSON.stringify</code>، أو تنسى ترويسة <code>Content-Type: application/json</code>."
+          ],
+          "tip": "لو بترسل ملفات أو صور من Form، استخدم FormData في الـ body وسيب المتصفح يحط Content-Type بنفسه (مع الـ boundary).",
+          "filename": "post-pitfall.js",
+          "code": "// ❌ غلط: بيبعت '[object Object]' للسيرفر!\n// body: { name: 'أحمد' }\n\n// ✅ صح: نص JSON سليم\nbody: JSON.stringify({ name: 'أحمد' })"
+        }
+      ],
+      "stages": [
+        {
+          "id": "f3-1",
+          "type": "explore",
+          "prompt": "افحص إعدادات طلب الـ POST ده واعرف ليه كل سطر أساسي:",
+          "coach": "دوس على الأجزاء المتعلّمة عشان تشوف دور كل خاصية.",
+          "hint": "اضغط على الـ 3 نقاط في الكود.",
+          "code": "await fetch('/api/login', {\n  [[0|method: 'POST',]]\n  [[1|headers: { 'Content-Type': 'application/json' },]]\n  [[2|body: JSON.stringify({ email, password })]]\n});",
+          "spots": [
+            {
+              "title": "HTTP Method",
+              "say": "POST مناسبة لإرسال بيانات حساسة في الـ body مش في رابط الـ URL."
+            },
+            {
+              "title": "JSON Header",
+              "say": "بدونه السيرفر ممكن يتجاهل الـ body وميعملش JSON parsing."
+            },
+            {
+              "title": "Serialized Body",
+              "say": "JSON.stringify بتحوّل الكائن لنص JSON قياسي جاهز للسفر عبر الشبكة."
+            }
+          ]
+        },
+        {
+          "id": "f3-2",
+          "type": "slot",
+          "prompt": "كمّل طلب POST لإنشاء منتج جديد في الـ API:",
+          "coach": "اسحب القطع الصح في مكان الـ method والـ header والـ body.",
+          "hint": "POST + Content-Type + JSON.stringify.",
+          "code": "await fetch('/api/products', {\n  method: '[[0]]',\n  headers: { '[[1]]': 'application/json' },\n  body: [[2]]({ name: 'Laptop', price: 25000 })\n});",
+          "tokens": [
+            "POST",
+            "Content-Type",
+            "JSON.stringify",
+            "GET",
+            "JSON.parse"
+          ],
+          "answer": [
+            "POST",
+            "Content-Type",
+            "JSON.stringify"
+          ],
+          "why": "عاش! POST للإرسال، Content-Type لتعريف نوع البيانات، و JSON.stringify لتحويل الكائن لنص."
+        },
+        {
+          "id": "f3-3",
+          "type": "bughunt",
+          "prompt": "اقنص السطر اللي هيخلّي السيرفر يستلم '[object Object]' بدل بيانات JSON:",
+          "coach": "بص على الطريقة اللي اتبعت بيها الـ body!",
+          "hint": "هل الكائن اتحوّل لنص بـ JSON.stringify؟",
+          "code": "[[ok|await fetch('/api/comments', {]]\n[[ok|  method: 'POST',]]\n[[ok|  headers: { 'Content-Type': 'application/json' },]]\n[[0|  body: { text: 'ممتاز!' }]]\n});",
+          "bugs": [
+            {
+              "why": "قنّاص! تمرير كائن جافاسكربت مباشرة في body بيحوّله لـ '[object Object]'. لازم JSON.stringify({ text: 'ممتاز!' })."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "lvl-4",
+      "num": 4,
+      "title": "الـ ReadableStream وفخ القراءة مرتين",
+      "en": "Streaming Memory & Body Stream Locked",
+      "docs": [
+        {
+          "tab": "كفاءة الـ ReadableStream",
+          "heading": "إزاي الـ Streams بتعالج ملفات جيجابايت بذاكرة <code>O(1)</code>؟",
+          "body": [
+            "جسم الاستجابة <code>res.body</code> في <bdi>Fetch API</bdi> هو <bdi>ReadableStream</bdi> — يعني تدفق بيانات متتالي بيوصل على أجزاء صغيرة (<bdi>Chunks</bdi>) بدل ما يستنّى الملف كله يتحمّل في رام المتصفح دفعة واحدة!",
+            "ده بيدّيك كفاءة ذاكرة <code>O(1) Streaming Buffer</code>، مثالي لفيديوهات البث، ملفات التحميل الضخمة، وردود الذكاء الاصطناعي اللي بتطبع كلمة بكلمة."
+          ],
+          "filename": "stream-reader.js",
+          "code": "const res = await fetch('/api/large-log');\n[[0|const reader = res.body.getReader();]]\nlet chunks = 0;\nwhile (true) {\n  [[1|const { done, value } = await reader.read();]]\n  if (done) break;\n  chunks++;\n}\nconsole.log('عدد الأجزاء المستلمة:', chunks);",
+          "spots": [
+            {
+              "title": "فتح قارئ التدفق (Stream Reader)",
+              "say": "getReader() بيقفل الـ Stream لصالحك ويسمحلك تقرأه Chunk بـ Chunk بدون امتلاء الرام."
+            },
+            {
+              "title": "قراءة كل Chunk بالتدريج",
+              "say": "كل استدعاء لـ reader.read() يجيب الجزء التالي لحد ما done تبقى true."
+            }
+          ]
+        },
+        {
+          "tab": "فخ قراءة الـ Body مرتين",
+          "heading": "ليه <code>res.json()</code> ثم <code>res.text()</code> بترمي TypeError؟",
+          "body": [
+            "تدفق الـ <bdi>ReadableStream</bdi> بيتفرّغ مرة واحدة بس زي كوباية مية شربتها! لو ناديت <code>await res.json()</code> وبعدها حاولت تقرأ <code>await res.text()</code> على نفس الـ <code>res</code>، المحرك هيرمي <code>TypeError: body stream already read</code>.",
+            "لو مضطر فعلاً تقرأ الـ Body مرتين (مثلاً للتخزين في الـ Cache وللـ UI سوا)، انسخ الاستجابة الأول قبل أي قراءة بـ <code>const clonedRes = res.clone();</code>."
+          ],
+          "warning": "res.clone() لازم تتنادى قبل ما تستهلك الـ Body بأي دالة (json أو text)، وإلا هترمي خطأ هي كمان!",
+          "filename": "clone-response.js",
+          "code": "// ❌ غلط: TypeError: body stream already read\n// const data = await res.json();\n// const raw = await res.text();\n\n// ✅ صح: اعمل clone قبل أول قراءة\n[[0|const clonedRes = res.clone();]]\nconst data = await res.json();\nconst raw = await clonedRes.text();",
+          "spots": [
+            {
+              "title": "نسخ الاستجابة بـ res.clone()",
+              "say": "بتعمل نسخة مستقلة من التدفق عشان تقدر تستهلك واحدة كـ JSON والتانية كـ Text."
+            }
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "f4-1",
+          "type": "choice",
+          "prompt": "إيه اللي هيحصل لما تشغّل السطرين دول ورا بعض على نفس كائن الاستجابة res؟",
+          "coach": "افتكر: الـ ReadableStream بيتشرب مرة واحدة بس!",
+          "hint": "هل ينفع نقرأ نفس الـ Body Stream مرتين من غير clone()؟",
+          "code": "const data = await res.json();\nconst rawText = await res.text();",
+          "options": [
+            {
+              "t": "الاتنين هيشتغلوا عادي ويرجعوا البيانات كـ JSON وكنص",
+              "why": "لأ! بمجرد ما res.json() تخلص، الـ Stream اتفرّغ واتقفل ومينفعش يتقري تاني."
+            },
+            {
+              "t": "السطر التاني هيرمي TypeError: body stream already read",
+              "why": "صح ١٠٠٪! الـ ReadableStream يُستهلك مرة واحدة فقط، والحل هو عمل res.clone() قبل القراءة."
+            },
+            {
+              "t": "السطر التاني هيرجّع نص فاضي '' بدون Error",
+              "why": "المتصفح بيرفض القراءة التانية صراحة ويرمي TypeError عشان ينبّهك."
+            }
+          ],
+          "answer": 1
+        },
+        {
+          "id": "f4-2",
+          "type": "bughunt",
+          "prompt": "اقنص السطر اللي هيرمي خطأ Body Stream Locked / already read:",
+          "coach": "عدّ كام مرة بنستهلك نفس كائن res في الكود ده!",
+          "hint": "تم استهلاك res مرة بـ res.json()، إيه السطر اللي حاول يستهلكها تاني؟",
+          "code": "[[ok|const res = await fetch('/api/report');]]\n[[ok|if (!res.ok) throw new Error('Failed');]]\n[[ok|const json = await res.json();]]\n[[0|const backup = await res.text();]]",
+          "bugs": [
+            {
+              "why": "عاش! res اتقرأت خلاص في السطر اللي قبله. لازم تاخد const copy = res.clone() قبل res.json()."
+            }
+          ]
+        },
+        {
+          "id": "f4-3",
+          "type": "buckets",
+          "layout": "columns",
+          "prompt": "صنّف كل سلوك مع الـ Streams: هل هو سليم وفعّال ولا غلط ويسبب مشكلة؟",
+          "coach": "فرّق بين الاستخدام الصح للـ ReadableStream و res.clone() وبين الأخطاء الشائعة.",
+          "hint": "القراءة Chunk بـ Chunk و clone قبل القراءة سليمين؛ القراءة مرتين بدون clone غلط.",
+          "buckets": [
+            {
+              "id": "good",
+              "label": "سليم وفعّال ✅"
+            },
+            {
+              "id": "bad",
+              "label": "غلط / يرمي Error ❌"
+            }
+          ],
+          "items": [
+            {
+              "t": "قراءة ملف 2GB تدريجياً عبر res.body.getReader()",
+              "b": "good",
+              "why": "بيحافظ على O(1) Streaming Buffer بدون ما يملى رام المتصفح."
+            },
+            {
+              "t": "عمل res.clone() قبل استدعاء res.json() لحفظ نسخة في Cache",
+              "b": "good",
+              "why": "النسخ قبل الاستهلاك بيسمح بقراءة الـ Stream مرتين بأمان."
+            },
+            {
+              "t": "استدعاء res.json() ثم res.text() على نفس الاستجابة",
+              "b": "bad",
+              "why": "هيرمي TypeError: body stream already read."
+            },
+            {
+              "t": "استدعاء res.clone() بعد الانتهاء من await res.json()",
+              "b": "bad",
+              "why": "مينفعش تنسخ Stream بعد ما اتقري واتفرّغ خلاص!"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "lvl-5",
+      "num": 5,
+      "title": "إلغاء الطلبات بـ AbortController في الإنتاج",
+      "en": "AbortController, Timeouts, Race Conditions & React",
+      "docs": [
+        {
+          "tab": "تشريح safeFetch الإنتاجية",
+          "heading": "حماية تطبيقك من الطلبات المعلّقة بـ AbortController",
+          "body": [
+            "لو السيرفر بطيء أو علّق، مش هنسيب المستخدم يستنّى للأبد! بنعمل <code>new AbortController()</code> ونربط <code>controller.signal</code> بطلب الـ <code>fetch</code>، ومع <code>setTimeout</code> نلغيه بـ <code>controller.abort()</code> لو عدّى المهلة.",
+            "ومهم جداً نمسح التايمر بـ <code>clearTimeout(timer)</code> جوا كتلة <code>finally</code> عشان ما نعملش تسريب ذاكرة (<bdi>Memory Leak</bdi>)."
+          ],
+          "filename": "safe-fetch.js",
+          "code": "async function safeFetch(url, timeoutMs = 5000) {\n  [[0|const controller = new AbortController();]]\n  const timer = setTimeout(() => controller.abort(), timeoutMs);\n  try {\n    [[1|const res = await fetch(url, { signal: controller.signal });]]\n    if (!res.ok) throw new Error(`HTTP ${res.status}`);\n    return await res.json();\n  } [[2|finally {]]\n    clearTimeout(timer); // تنظيف الذاكرة\n  }\n}",
+          "spots": [
+            {
+              "title": "إنشاء جهاز الإلغاء (AbortController)",
+              "say": "واجهة قياسية بتدّيك إشارة (signal) وزرار إلغاء (abort) لقطع أي طلب شبكة لحظياً."
+            },
+            {
+              "title": "ربط الإشارة بالطلب",
+              "say": "تمرير { signal: controller.signal } بيخلّي fetch تراقب الإشارة وتوقف الاتصال فور الإلغاء."
+            },
+            {
+              "title": "تنظيف التايمر في finally",
+              "say": "سواء الطلب نجح أو فشل، clearTimeout بتمسح التايمر وتمنع تسريب الذاكرة."
+            }
+          ]
+        },
+        {
+          "tab": "منع الـ Race Conditions و React useEffect",
+          "heading": "إلغاء البحث القديم وتنظيف useEffect في React",
+          "body": [
+            "في مربعات البحث التلقائي (<bdi>Typeahead</bdi>)، لو المستخدم كتب بسرعة، ممكن نتيجة البحث القديم توصل بعد الجديد وتكتب فوقه (<bdi>Race Condition</bdi>). إلغاء الطلب السابق بـ <code>controller.abort()</code> عند كل حرف جديد بيحلها تماماً!",
+            "وفي سؤال المقابلات الشهير في <bdi>React</bdi>: بنعمل <code>new AbortController()</code> جوا <code>useEffect</code>، نمرّر <code>controller.signal</code> لـ <code>fetch</code>، وفي دالة التنظيف نكتب <code>return () => controller.abort()</code> عشان نمنع تحديث حالة مكوّن اتقفل (<bdi>Unmounted</bdi>)."
+          ],
+          "tip": "عند الإلغاء، fetch بترمي خطأ اسمه err.name === 'AbortError' — تجاهله بلطف في catch بدل ما تعرض رسالة خطأ للمستخدم!",
+          "filename": "react-abort.js",
+          "code": "useEffect(() => {\n  const controller = new AbortController();\n  fetch(`/api/search?q=${query}`, { signal: controller.signal })\n    .then(r => r.json())\n    .then(setResults)\n    .catch(e => { if (e.name !== 'AbortError') setError(e); });\n  return () => controller.abort();\n}, [query]);"
+        }
+      ],
+      "stages": [
+        {
+          "id": "f5-1",
+          "type": "slot",
+          "prompt": "كمّل دالة safeFetch الإنتاجية بالـ AbortController وتنظيف التايمر:",
+          "coach": "اسحب القطع الصح عشان تربط الـ signal وتنضّف التايمر في finally.",
+          "hint": "AbortController للتحكم، controller.signal لـ fetch، و clearTimeout في finally.",
+          "code": "async function safeFetch(url, ms) {\n  const ctrl = new [[0]]();\n  const t = setTimeout(() => ctrl.abort(), ms);\n  try {\n    const r = await fetch(url, { signal: [[1]] });\n    return await r.json();\n  } finally { [[2]](t); }\n}",
+          "tokens": [
+            "AbortController",
+            "ctrl.signal",
+            "clearTimeout",
+            "ctrl.abort",
+            "AbortSignal"
+          ],
+          "answer": [
+            "AbortController",
+            "ctrl.signal",
+            "clearTimeout"
+          ],
+          "why": "ممتاز! كده معاك Timeout آمن بيلغي الطلب لو اتأخر وبينضّف التايمر في finally."
+        },
+        {
+          "id": "f5-2",
+          "type": "patch",
+          "lang": "js",
+          "prompt": "اربط AbortController بطلب البحث ده وارجّع دالة Cleanup تلغيه عند التغيير:",
+          "coach": "مرّر { signal: controller.signal } لـ fetch ورجّع () => controller.abort().",
+          "hint": "استخدم الـ chips السريعة تحت المحرر عشان تضيف signal ودالة الـ cleanup.",
+          "start": "function startSearch(query) {\n  const controller = new AbortController();\n  fetch(`/api/search?q=${query}`);\n  // رجّع دالة الإلغاء هنا\n}",
+          "chips": [
+            "{ signal: controller.signal }",
+            "return () => controller.abort();"
+          ],
+          "checks": [
+            {
+              "label": "تمرير controller.signal لطلب fetch",
+              "regex": "signal\\s*:\\s*controller\\.signal",
+              "fail": "لازم تمرّر { signal: controller.signal } كـ Parameter تاني لدالة fetch."
+            },
+            {
+              "label": "إرجاع دالة تنظيف تستدعي controller.abort()",
+              "regex": "return\\s*\\(\\)\\s*=>\\s*controller\\.abort\\s*\\(\\s*\\)",
+              "fail": "رجّع دالة التنظيف: return () => controller.abort();"
+            }
+          ],
+          "solution": "function startSearch(query) {\n  const controller = new AbortController();\n  fetch(`/api/search?q=${query}`, { signal: controller.signal });\n  return () => controller.abort();\n}",
+          "why": "تسلم إيدك! ده بالظبط النمط اللي بيحمي مربعات البحث والـ React useEffect من الـ Race Conditions."
+        },
+        {
+          "id": "f5-3",
+          "type": "buckets",
+          "layout": "columns",
+          "prompt": "صنّف كل مشكلة: هل AbortController بيحلّها ولا محتاجة حل تاني؟",
+          "coach": "ركّز في وظيفة AbortController (إلغاء العمليات غير المتزامنة وطلبات الشبكة).",
+          "hint": "الـ Timeout والـ Race Condition في البحث وتنظيف useEffect اختصاص AbortController.",
+          "buckets": [
+            {
+              "id": "abort",
+              "label": "يحلّها AbortController ⚡"
+            },
+            {
+              "id": "other",
+              "label": "محتاجة حل تاني 🔧"
+            }
+          ],
+          "items": [
+            {
+              "t": "قطع طلب fetch معلّق بعد 5 ثواني (Timeout)",
+              "b": "abort",
+              "why": "نربط setTimeout بـ controller.abort() لقطع الاتصال فوراً."
+            },
+            {
+              "t": "منع نتائج بحث قديمة توصل بعد الجديدة (Race Condition)",
+              "b": "abort",
+              "why": "بنلغي الطلب السابق عند كل حرف جديد يكتبه المستخدم."
+            },
+            {
+              "t": "إلغاء الطلب لما مكوّن React يتقفل (Unmount)",
+              "b": "abort",
+              "why": "في دالة cleanup بتاعة useEffect بننادي controller.abort()."
+            },
+            {
+              "t": "اكتشاف إن السيرفر رجّع كود خطأ 404 Not Found",
+              "b": "other",
+              "why": "دي وظيفة فحص if (!res.ok) مش AbortController."
+            },
+            {
+              "t": "قراءة جسم الـ Response مرتين (JSON و Text)",
+              "b": "other",
+              "why": "دي وظيفة res.clone() قبل القراءة، مش AbortController."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "lvl-6",
+      "num": 6,
+      "title": "تحدي Fetch API الكبير",
+      "en": "Final Boss: Fetch, Streams & AbortController",
+      "boss": true,
+      "stages": [
+        {
+          "id": "fboss-1",
+          "type": "choice",
+          "prompt": "ليه رد 404 أو 500 من السيرفر مش بيدخل كتلة .catch() في دالة fetch() القياسية؟",
+          "coach": "سؤال الـ Mastery Checkpoint! افتكر إمتى fetch بتعمل Reject.",
+          "hint": "fetch بتفرق بين فشل الشبكة الحقيقي وبين رد السيرفر بـ Headers.",
+          "options": [
+            {
+              "t": "لأن fetch بتعمل Reject فقط عند فشل الشبكة الحقيقي (زي انقطاع النت أو DNS)، فلازم تفحص res.ok يدوياً",
+              "why": "صح ١٠٠٪! طالما السيرفر رد بـ Headers الـ Promise بتنجح، فـ if (!res.ok) خط الدفاع الإجباري."
+            },
+            {
+              "t": "لأن كود 404 يُعتبر بروتوكول نقل بيانات ناجح في HTTP",
+              "why": "لأ طبعاً، 404 خطأ عميل (Not Found) بس fetch بتسيبلك قرار التعامل مع أكواد الـ HTTP عبر res.ok."
+            },
+            {
+              "t": "لأن المتصفح بيعيد محاولة أخطاء 500 تلقائياً في الخلفية",
+              "why": "المتصفح مش بيعيد محاولة طلبات fetch تلقائياً."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "fboss-2",
+          "type": "choice",
+          "prompt": "في مقابلة React، إزاي بتمنع تحديث الحالة على مكوّن اتقفل (Unmounted) وقت طلب fetch جوا useEffect؟",
+          "coach": "افتكر دالة التنظيف (Cleanup Function) جوا useEffect.",
+          "hint": "ننشئ AbortController ونمرر signal لـ fetch ثم نعمل abort في الـ cleanup.",
+          "options": [
+            {
+              "t": "نستخدم setTimeout عشان نأخّر الطلب 10 ثواني",
+              "why": "التأخير مش بيمنع التسريب وممكن يزوّد المشكلة لو المكوّن اتقفل!"
+            },
+            {
+              "t": "ننشئ AbortController، نمرر controller.signal لـ fetch، وننادي controller.abort() في دالة cleanup",
+              "why": "إجابة سينيور ١٠٠٪! ده بيقطع الطلب لحظياً عند الـ Unmount ويمنع تسريب الذاكرة والـ Race Conditions."
+            },
+            {
+              "t": "نستخدم res.clone() مرتين جوا useEffect",
+              "why": "res.clone() لقراءة الـ Body مرتين، ملهاش علاقة بإلغاء الطلب عند إغلاق المكوّن."
+            }
+          ],
+          "answer": 1
+        },
+        {
+          "id": "fboss-3",
+          "type": "bughunt",
+          "prompt": "اقنص السطر اللي بيسرّب الذاكرة أو هيرمي Error في دالة الـ Fetch دي:",
+          "coach": "ركّز في عدد مرات استهلاك الـ Body Stream!",
+          "hint": "قرأنا الـ Body مرة بـ res.json()، إيه السطر اللي حاول يقرأه تاني بدون clone؟",
+          "code": "[[ok|const ctrl = new AbortController();]]\n[[ok|const res = await fetch('/api/me', { signal: ctrl.signal });]]\n[[ok|if (!res.ok) throw new Error('Err');]]\n[[ok|const user = await res.json();]]\n[[0|const text = await res.text();]]",
+          "bugs": [
+            {
+              "why": "قناص محترف! res.text() بعد res.json() على نفس الاستجابة بترمي TypeError: body stream already read."
+            }
+          ]
+        },
+        {
+          "id": "fboss-4",
+          "type": "order",
+          "prompt": "آخر تحدي! رتّب خطوات دالة safeFetch الإنتاجية من البداية للتنظيف:",
+          "coach": "ابدأ بـ AbortController وانتهي بتنظيف التايمر في finally.",
+          "hint": "AbortController + Timer ← fetch مع signal ← فحص res.ok و json ← clearTimeout في finally.",
+          "items": [
+            "إنشاء AbortController وتجهيز setTimeout لاستدعاء controller.abort()",
+            "إرسال await fetch(url, { signal: controller.signal }) داخل try",
+            "فحص if (!res.ok) ثم استهلاك التدفق بـ await res.json()",
+            "مسح التايمر بـ clearTimeout(timer) داخل كتلة finally لمنع تسريب الذاكرة"
+          ],
+          "why": "ألف مبروك! كده أتقنت بناء دالة Fetch إنتاجية كاملة بـ Timeout وحماية res.ok وتنظيف ذاكرة."
+        }
+      ]
+    }
+  ],
+  "recall": [
+    {
+      "q": "ليه جلب البيانات بـ fetch بيحتاج مرحلتين await؟",
+      "a": "الأولى await fetch() بتخلص فور وصول الـ Headers وكود الحالة، والتانية await res.json() بتستهلك الـ ReadableStream وتحوله لكائن JS."
+    },
+    {
+      "q": "إمتى fetch() بترمي Reject تلقائياً؟ وإزاي نصطاد 404 و 500؟",
+      "a": "بترمي Reject في انقطاع الشبكة الحقيقي بس (Offline/DNS). أما 404 و 500 فلازم نصطادهم يدوياً بـ if (!res.ok) throw new Error(...)."
+    },
+    {
+      "q": "إيه التلات عناصر الأساسية في طلب POST بـ JSON؟",
+      "a": "١) method: 'POST'، ٢) headers: { 'Content-Type': 'application/json' }، ٣) body: JSON.stringify(data)."
+    },
+    {
+      "q": "إيه ميزة الـ ReadableStream في Fetch API؟",
+      "a": "بيسمح بقراءة البيانات الضخمة على أجزاء (Chunks) بكفاءة ذاكرة O(1) Streaming Buffer بدون تحميل الملف كله في الرام."
+    },
+    {
+      "q": "ليه بيحصل خطأ TypeError: body stream already read؟ وإيه حلّه؟",
+      "a": "لأن الـ ReadableStream يُستهلك مرة واحدة فقط؛ لو محتاج تقرأه مرتين اعمل const copy = res.clone() قبل أول قراءة."
+    },
+    {
+      "q": "إزاي بنعمل Timeout لطلب fetch؟",
+      "a": "بإنشاء AbortController وربط controller.signal بالطلب، واستدعاء controller.abort() داخل setTimeout مع مسح التايمر بـ clearTimeout في finally."
+    },
+    {
+      "q": "إزاي بنستخدم AbortController داخل React useEffect؟",
+      "a": "بنمرر controller.signal لـ fetch ونرجّع دالة تنظيف return () => controller.abort() لمنع الـ Race Conditions وتسريب الذاكرة."
+    }
+  ]
+}

@@ -1,0 +1,645 @@
+{
+  "id": "react-use-state",
+  "title": "هوك useState: كواليس Fiber Linked List والـ Immutability",
+  "subtitle": "إزاي React بتفتكر الـ State بين كل Render والتاني، وليه ترتيب الـ Hooks والـ Immutability مقدسين",
+  "accent": "#15808D",
+  "theme": "js",
+  "lang": "js",
+  "summary": [
+    "فهم الهيكل الداخلي لكائن Fiber وقائمة الـ Hooks المتصلة (memoizedState Linked List)",
+    "ليه ترتيب استدعاء الـ Hooks مقدس وممنوع وضع useState داخل if أو loops",
+    "إتقان مبدأ Immutability وفحص المرجع السريع Object.is(oldState, newState)",
+    "الفرق الحاسم بين القيمة المباشرة ودوال التحديث (Updater Functions) مع Automatic Batching",
+    "استخدام التهيئة الكسولة (Lazy Initial State) ومعرفة متى تختار useReducer بدل useState"
+  ],
+  "levels": [
+    {
+      "id": "fiber-linked-list",
+      "num": 1,
+      "title": "كواليس Fiber وصناديق الأمانات المتسلسلة",
+      "en": "Fiber Linked List",
+      "docs": [
+        {
+          "tab": "تشبيه الصناديق",
+          "heading": "إزاي المكون بيفتكر بياناته بين كل Render؟",
+          "body": [
+            "تخيل إن المكون في <bdi>React</bdi> شخص بيفقد الذاكرة تماماً كل ما يرمش (كل <bdi>Render</bdi> جديد)! أي متغير عادي بـ <bdi>let</bdi> أو <bdi>const</bdi> بيتصفر من أول وجديد.",
+            "عشان تحل ده، <bdi>React</bdi> عاملة في الكواليس صف صناديق أمانات مرقمة ومتسلسلة داخل الـ <bdi>Fiber Node</bdi> اسمه <bdi>memoizedState Linked List</bdi>: أول <bdi>useState</bdi> يفتح الصندوق 1، والتاني يفتح الصندوق 2 عبر مؤشر <bdi>next</bdi>."
+          ],
+          "callout": {
+            "kind": "warn",
+            "title": "ليه ترتيب الـ Hooks مقدس؟",
+            "text": "ممنوع تحط <bdi>useState</bdi> جوه <bdi>if</bdi> أو <bdi>loop</bdi> أبداً! لأن لو الترتيب اتغير في <bdi>Render</bdi> لاحق، المكون هيفتح الصندوق الغلط ويلبس بيانات الاسم في صندوق العمر."
+          }
+        },
+        {
+          "tab": "هيكل الـ Fiber",
+          "heading": "شكل سلسلة العقد داخل Fiber Node",
+          "body": [
+            "في أول <bdi>Render</bdi> (مرحلة <bdi>Mounting</bdi>)، ريآكت بتنشئ <bdi>Hook Object</bdi> لكل استدعاء <bdi>useState</bdi> وتربطهم ورا بعض بمؤشر <bdi>next</bdi>. في كل <bdi>Re-render</bdi> بتمشي على نفس السلسلة بنفس الترتيب بالمللي."
+          ],
+          "code": "// شكل الكواليس داخل Fiber Node:\nconst fiberNode = {\n  memoizedState: {          // Hook 1: useState(0)\n    memoizedState: 0,\n    next: {                 // Hook 2: useState('Ahmed')\n      memoizedState: 'Ahmed',\n      next: null\n    }\n  }\n};"
+        }
+      ],
+      "stages": [
+        {
+          "id": "fl-explore",
+          "type": "explore",
+          "prompt": "افحص إزاي React بتربط استدعاءات useState جوه الـ Fiber Linked List بالترتيب.",
+          "coach": "دوس على الأجزاء المتعلمة عشان تشوف علاقة كل Hook بالصندوق بتاعه في الـ Fiber.",
+          "code": "function Profile() {\n  const [count, setCount] = [[0|useState(0)]];\n  const [name, setName] = [[1|useState('Ahmed')]];\n  // Fiber: Hook1(0) -> [[2|next]] -> Hook2('Ahmed') -> null\n  return <p>{name}: {count}</p>;\n}",
+          "spots": [
+            {
+              "title": "الصندوق الأول (Hook 1)",
+              "say": "أول استدعاء لـ useState بيحجز أول عقدة في memoizedState بقيمة مبدئية 0."
+            },
+            {
+              "title": "الصندوق الثاني (Hook 2)",
+              "say": "ثاني استدعاء بيحجز العقدة الثانية بقيمة 'Ahmed' ويقرأ منها في كل Render."
+            },
+            {
+              "title": "مؤشر الربط (next pointer)",
+              "say": "React بتتنقل من Hook 1 لـ Hook 2 عبر مؤشر next — مفيش أسماء، الاعتماد كله على الترتيب!"
+            }
+          ]
+        },
+        {
+          "id": "fl-choice",
+          "type": "choice",
+          "prompt": "ليه React بتمنع استدعاء useState داخل جملة if أو حلقة for؟",
+          "coach": "افتكر إزاي الـ Fiber Linked List بتوصل لقيمة كل Hook.",
+          "options": [
+            {
+              "t": "لأن React بتتعرف على كل Hook بترتيب استدعائه في الـ Linked List مش باسمه",
+              "why": "عاش! لو شرط if اتغير، الترتيب هيتلخبط وكل Hook هيقرأ قيمة Hook تاني."
+            },
+            {
+              "t": "لأن JavaScript مش بتسمح باستدعاء الدوال داخل جملة if",
+              "why": "لأ، JS بتسمح عادي، لكن القيد ده خاص بهندسة React Hooks داخل Fiber."
+            },
+            {
+              "t": "لأن useState بيشتغل فقط في أول سطر من الملف بره المكون",
+              "why": "بالعكس! الـ Hooks لازم تتندى في المستوى الأعلى داخل جسم المكون نفسه."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "fl-bughunt",
+          "type": "bughunt",
+          "prompt": "اصطاد مخالفتين لقواعد الـ Hooks (Rules of Hooks) في المكون ده!",
+          "coach": "دور على أي useState مستخبي جوه شرط أو بعد return مبكر.",
+          "code": "function Account({ isLoggedIn }) {\n  const [theme, setTheme] = [[ok|useState('light')]];\n  if (!isLoggedIn) {\n    const [msg, setMsg] = [[0|useState('سجل دخول')]];\n    return <p>{msg}</p>;\n  }\n  const [email, setEmail] = [[1|useState('')]];\n  return <p>{email} - {theme}</p>;\n}",
+          "bugs": [
+            {
+              "why": "ممنوع استدعاء useState جوه if! لو isLoggedIn اتغيرت، عدد وترتيب الـ Hooks هيتكسر."
+            },
+            {
+              "why": "استدعاء useState بعد return شرطي مبكر معناه إنه مش هيتندى في كل Render، وده بيكسر سلسلة الـ Fiber."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "immutability",
+      "num": 2,
+      "title": "سر الـ Immutability وفحص Object.is",
+      "en": "Immutability & Object.is",
+      "docs": [
+        {
+          "tab": "ليه Immutability؟",
+          "heading": "إزاي React بتعرف إن الحالة اتغيرت في أجزاء من الثانية؟",
+          "body": [
+            "ريآكت مش بتدخل تلف على كل عنصر جوه المصفوفة أو الكائن عشان تقارنه (ده هيكلف <bdi>O(N)</bdi> ويبطئ الشاشة). بدل كده بتعمل فحص مرجع سريع في الذاكرة: <bdi>Object.is(oldState, newState)</bdi>.",
+            "لو كتبت <bdi>todos.push(newTodo)</bdi> وبعدها <bdi>setTodos(todos)</bdi>، المرجع في الذاكرة فضل هو هو! فـ <bdi>Object.is</bdi> هترجع <bdi>true</bdi> وريآكت هتقول «مفيش جديد» ومش هتعمل <bdi>Re-render</bdi>!"
+          ],
+          "callout": {
+            "kind": "tip",
+            "title": "قاعدة النسخة الجديدة",
+            "text": "لما تحدث مصفوفة أو كائن في <bdi>State</bdi>، اعمل دايماً نسخة جديدة بالـ <bdi>Spread Operator</bdi> زي <bdi>[...todos, newTodo]</bdi> أو <bdi>{ ...user, role }</bdi> عشان المرجع يتغير."
+          }
+        },
+        {
+          "tab": "تشريح التحديث",
+          "heading": "تحديث الكائنات والمصفوفات بشكل نقي",
+          "body": [
+            "باستخدام <bdi>...prevUser</bdi> بننسخ كل الحقول القديمة في كائن جديد تماماً في الذاكرة، وبعدين بنعدل الخاصية المطلوبة بس زي <bdi>role</bdi>."
+          ],
+          "code": "const [user, setUser] = useState({\n  name: 'Omar',\n  role: 'viewer'\n});\n\nfunction promote(newRole) {\n  setUser(prev => ({\n    ...prev,       // 1. نسخ الحقول القديمة\n    role: newRole  // 2. تعديل الحقل المطلوب\n  }));\n}"
+        }
+      ],
+      "stages": [
+        {
+          "id": "im-choice",
+          "type": "choice",
+          "prompt": "مطور كتب: todos.push(item); setTodos(todos); لكن القائمة ما اتحدثتش على الشاشة. إيه السبب؟",
+          "coach": "افتكر إزاي React بتقارن القيمة القديمة بالجديدة عبر Object.is.",
+          "options": [
+            {
+              "t": "لأن push عدلت نفس المرجع في الذاكرة فـ Object.is(todos, todos) رجعت true",
+              "why": "الله ينور! طالما المرجع متطابق، React بتتجاهل التحديث ومش بتعمل Re-render."
+            },
+            {
+              "t": "لأن دالة push محذوفة من JavaScript داخل مكونات React",
+              "why": "لأ، push شغالة عادي في JS، المشكلة إنها بتعدل نفس المصفوفة في مكانها (Mutation)."
+            },
+            {
+              "t": "لأن useState مش بيقبل مصفوفات وبيقبل أرقام ونصوص فقط",
+              "why": "useState بيقبل أي نوع بيانات بما فيها المصفوفات والكائنات بس بتحديث Immutable."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "im-slot",
+          "type": "slot",
+          "prompt": "كمل دالة تحديث دور المستخدم بشكل Immutable باستخدام Spread Operator.",
+          "coach": "انسخ خصائص prevUser الأول وبعدها غير خاصية role.",
+          "code": "function handleRole(newRole) {\n  setUser([[0]] => ({\n    ...[[1]],\n    [[2]]: newRole\n  }));\n}",
+          "tokens": [
+            "prevUser",
+            "prevUser",
+            "role",
+            "push"
+          ],
+          "answer": [
+            "prevUser",
+            "prevUser",
+            "role"
+          ],
+          "why": "كده بننشئ كائن جديد تماماً ينسخ خصائص prevUser ويحدث role، فيتغير المرجع وتحدث React الشاشة."
+        },
+        {
+          "id": "im-patch",
+          "type": "patch",
+          "lang": "js",
+          "prompt": "صلح دالة addTodo عشان تنشئ مصفوفة جديدة بالـ Spread Operator بدل التعديل المباشر بـ push.",
+          "coach": "شيل push ومرر [...todos, newTodo] مباشرة لـ setTodos.",
+          "start": "function addTodo(newTodo) {\n  todos.push(newTodo);\n  setTodos(todos);\n}",
+          "chips": [
+            "setTodos([...todos, newTodo]);",
+            "[...todos, newTodo]"
+          ],
+          "checks": [
+            {
+              "label": "إزالة التعديل المباشر todos.push",
+              "notRegex": "\\.push\\s*\\(",
+              "fail": "لسه فيه .push() في الكود! امسحها عشان نمنع الـ Mutation."
+            },
+            {
+              "label": "استدعاء setTodos بمصفوفة جديدة باستخدام Spread",
+              "regex": "setTodos\\s*\\(\\s*\\[\\s*\\.\\.\\.todos\\s*,\\s*newTodo\\s*\\]\\s*\\)",
+              "fail": "استخدم setTodos([...todos, newTodo]) عشان تنشئ مرجع جديد في الذاكرة."
+            }
+          ],
+          "solution": "function addTodo(newTodo) {\n  setTodos([...todos, newTodo]);\n}",
+          "why": "برافو! دلوقتي [...todos, newTodo] بتعمل مصفوفة جديدة بمرجع مختلف، فـ Object.is تكتشف التغيير فوراً."
+        }
+      ]
+    },
+    {
+      "id": "updater-functions",
+      "num": 3,
+      "title": "دوال التحديث وطابور الـ Update Queue",
+      "en": "Updater Functions & Queue",
+      "docs": [
+        {
+          "tab": "لغز +1 ثلاث مرات",
+          "heading": "ليه 3 استدعاءات setCount(count + 1) بترجع 1 مش 3؟",
+          "body": [
+            "الـ <bdi>State</bdi> في <bdi>React</bdi> عاملة زي صورة فوتوغرافية (<bdi>Snapshot</bdi>) ثابتة طول الـ <bdi>Render</bdi> الحالي. لو <bdi>count = 0</bdi> وناديت <bdi>setCount(count + 1)</bdi> ثلاث مرات، التلاتة بيشوفوا <bdi>0 + 1</bdi>!",
+            "الحل هو تمرير دالة تحديث (<bdi>Updater Function</bdi>): <bdi>setCount(prev => prev + 1)</bdi>. ريآكت بتحطها في طابور (<bdi>Update Queue</bdi>) وتمرر لكل دالة نتيجة الدالة اللي قبلها."
+          ],
+          "callout": {
+            "kind": "info",
+            "title": "متى تستخدم Updater Function؟",
+            "text": "أي وقت الحالة الجديدة بتعتمد على القيمة السابقة (زي العداد أو إضافة عنصر لمصفوفة)، استخدم <bdi>prev => ...</bdi> عشان تضمن قراءة أحدث قيمة في الـ <bdi>Fiber</bdi>."
+          }
+        },
+        {
+          "tab": "المقارنة بالكود",
+          "heading": "القيمة المباشرة مقابل دالة التحديث",
+          "body": [
+            "لاحظ الفرق بين الحالتين لما <bdi>count</bdi> تبدأ من <bdi>0</bdi> في نفس ضغطة الزر:"
+          ],
+          "code": "// ❌ النتيجة هتكون 1 بس (كلهم بيقرأوا count = 0)\nfunction addThreeWrong() {\n  setCount(count + 1);\n  setCount(count + 1);\n  setCount(count + 1);\n}\n\n// ✅ النتيجة هتكون 3 (طابور التحديثات بيشتغل بالتسلسل)\nfunction addThreeRight() {\n  setCount(prev => prev + 1);\n  setCount(prev => prev + 1);\n  setCount(prev => prev + 1);\n}"
+        }
+      ],
+      "stages": [
+        {
+          "id": "uf-explore",
+          "type": "explore",
+          "prompt": "قارن بين القيمة المباشرة و Updater Function وشوف إيه اللي بيحصل في الطابور.",
+          "coach": "دوس على الأجزاء المتعلمة عشان تفهم ليه الأولى بترجع 1 والتانية بترجع 3.",
+          "code": "function Counter() {\n  const [count, setCount] = useState(0);\n  const wrong = () => {\n    [[0|setCount(count + 1)]];\n    setCount(count + 1);\n  };\n  const right = () => {\n    [[1|setCount(prev => prev + 1)]];\n    [[2|setCount(prev => prev + 1)]];\n  };\n}",
+          "spots": [
+            {
+              "title": "قراءة من Snapshot ثابت",
+              "say": "في الـ Render الحالي count قيمتها 0، فكل سطر بيجدول القيمة 1 بدل ما يزود عليها."
+            },
+            {
+              "title": "أول Updater في الطابور",
+              "say": "بتستلم prev = 0 وترجع 1، وبتحتفظ بيها في طابور التحديثات للدالة اللي بعدها."
+            },
+            {
+              "title": "ثاني Updater في الطابور",
+              "say": "بتستلم نتيجة اللي قبلها (prev = 1) وترجع 2، فالتحديثات بتتراكم صح!"
+            }
+          ]
+        },
+        {
+          "id": "uf-order",
+          "type": "order",
+          "prompt": "رتب خطوات تنفيذ التحديث لما المستخدم يضغط زر ينادي setCount(prev => prev + 1) مرتين.",
+          "coach": "تتبع رحلة التحديث من الضغط على الزر لحد الـ Render الجديد.",
+          "items": [
+            "المستخدم يضغط الزر فيشتغل معالج الحدث",
+            "React تضيف دالتي التحديث في طابور Update Queue دون رسم فوري",
+            "تنتهي دالة الحدث فتبدأ React معالجة الطابور بالتسلسل",
+            "تحسب القيمة النهائية الجديدة وتقارنها بـ Object.is",
+            "تعيد رسم المكون مرة واحدة بالقيمة النهائية"
+          ],
+          "why": "ريآكت بتجمع التحديثات في الطابور وتعالجها بالترتيب وتعمل Render واحد بس في الآخر."
+        },
+        {
+          "id": "uf-patch",
+          "type": "patch",
+          "lang": "js",
+          "prompt": "حول دالة addThree عشان تزود العداد 3 فعلياً باستخدام Updater Function بدل count + 1.",
+          "coach": "استبدل كل setCount(count + 1) بـ setCount(prev => prev + 1).",
+          "start": "function addThree() {\n  setCount(count + 1);\n  setCount(count + 1);\n  setCount(count + 1);\n}",
+          "chips": [
+            "setCount(prev => prev + 1);",
+            "prev => prev + 1"
+          ],
+          "checks": [
+            {
+              "label": "إزالة القراءة المباشرة count + 1",
+              "notRegex": "count\\s*\\+\\s*1",
+              "fail": "لسه فيه count + 1! استبدلها بـ prev => prev + 1."
+            },
+            {
+              "label": "استخدام Updater Function في التحديث",
+              "regex": "(setCount\\s*\\(\\s*prev\\s*=>\\s*prev\\s*\\+\\s*1\\s*\\)[\\s\\S]*){3}",
+              "fail": "اكتب setCount(prev => prev + 1) ثلاث مرات عشان العداد يزيد 3."
+            }
+          ],
+          "solution": "function addThree() {\n  setCount(prev => prev + 1);\n  setCount(prev => prev + 1);\n  setCount(prev => prev + 1);\n}",
+          "why": "ممتاز! دلوقتي الـ Update Queue هيمرر 0 -> 1 -> 2 -> 3 في Render واحد."
+        }
+      ]
+    },
+    {
+      "id": "batching-lazy",
+      "num": 4,
+      "title": "التجميع التلقائي والتهيئة الكسولة",
+      "en": "Batching & Lazy Init",
+      "docs": [
+        {
+          "tab": "Automatic Batching",
+          "heading": "دمج التحديثات في Render واحد (60fps)",
+          "body": [
+            "في <bdi>React 19</bdi>، التجميع التلقائي (<bdi>Automatic Batching</bdi>) شغال في كل مكان: جوه معالجات الأحداث، وجوه <bdi>Promises</bdi>، و <bdi>setTimeout</bdi>، والـ <bdi>Microtasks</bdi>.",
+            "لو ناديت <bdi>setName</bdi> و <bdi>setAge</bdi> و <bdi>setRole</bdi> ورا بعض، ريآكت بتدمجهم في <bdi>Render</bdi> واحد بس عشان تمنع الـ <bdi>Layout Thrashing</bdi> وتحافظ على سلاسة 60 إطار في الثانية."
+          ],
+          "callout": {
+            "kind": "tip",
+            "title": "أداء أوتوماتيكي مجاني",
+            "text": "مش محتاج تقلق لو عندك 3 تحديثات <bdi>State</bdi> ورا بعض جوه <bdi>fetch().then()</bdi> — <bdi>React 19</bdi> هتجمعهم في دورة رسم واحدة."
+          }
+        },
+        {
+          "tab": "Lazy Initial State",
+          "heading": "التهيئة الكسولة: useState(() => calc())",
+          "body": [
+            "لو القيمة المبدئية فيها حساب تقيل أو قراءة من <bdi>localStorage</bdi> وكتبت <bdi>useState(readStorage())</bdi>، الدالة <bdi>readStorage()</bdi> هتشتغل في كل <bdi>Re-render</bdi> وتضيع الـ <bdi>CPU</bdi>!",
+            "الحل هو التهيئة الكسولة (<bdi>Lazy Initial State</bdi>): مرر الدالة نفسها من غير أقواس تنفيذ، أو مرر Arrow Function <bdi>useState(() => readStorage())</bdi> فتشتغل مرة واحدة بس في أول <bdi>Render</bdi>."
+          ],
+          "code": "// ❌ ثقيل: بيقرأ localStorage في كل Re-render\nconst [saved, setSaved] = useState(loadDraft());\n\n// ✅ كسول (Lazy): يشتغل في أول Render فقط\nconst [saved, setSaved] = useState(() => loadDraft());"
+        }
+      ],
+      "stages": [
+        {
+          "id": "bl-buckets",
+          "type": "buckets",
+          "layout": "columns",
+          "prompt": "فرز كل سطر كود: هل بيطبق Lazy Initial State صح ولا بيستهلك CPU في كل Render؟",
+          "coach": "بص هل مررنا دالة لـ useState ولا نفذناها مباشرة بأقواس ()!",
+          "buckets": [
+            {
+              "id": "lazy",
+              "label": "Lazy (يعمل أول Render فقط)"
+            },
+            {
+              "id": "eager",
+              "label": "Eager (يتنفذ كل Render)"
+            }
+          ],
+          "items": [
+            {
+              "t": "useState(() => JSON.parse(localStorage.getItem('k')))",
+              "b": "lazy",
+              "why": "مررنا Arrow Function فـ React بتنفذها مرة واحدة فقط عند الـ Mount."
+            },
+            {
+              "t": "useState(JSON.parse(localStorage.getItem('k')))",
+              "b": "eager",
+              "why": "JSON.parse هتتنفذ في كل Re-render وReact هترمي نتيجتها!"
+            },
+            {
+              "t": "useState(buildHeavyTable)",
+              "b": "lazy",
+              "why": "تمرير مرجع الدالة بدون () بيخلي React تشغلها مرة واحدة بس."
+            },
+            {
+              "t": "useState(buildHeavyTable())",
+              "b": "eager",
+              "why": "وجود () معناه تنفيذ فوري للدالة الثقيلة في كل Render."
+            }
+          ]
+        },
+        {
+          "id": "bl-match",
+          "type": "match",
+          "prompt": "وصل كل مصطلح من كواليس useState بوظيفته الحقيقية في React 19.",
+          "coach": "اربط بين المصطلح الهندسي وتأثيره العملي على الذاكرة والأداء.",
+          "pairs": [
+            [
+              "Fiber Node",
+              "وحدة العمل التي تحتفظ بحالة المكون وخصائصه في الذاكرة"
+            ],
+            [
+              "Object.is",
+              "فحص المرجع السريع لاكتشاف تغير الحالة بدون مسح O(N)"
+            ],
+            [
+              "Automatic Batching",
+              "دمج عدة تحديثات متتالية في دورة رسم واحدة"
+            ],
+            [
+              "Lazy Initial State",
+              "تمرير دالة لـ useState لتعمل في أول Render فقط"
+            ]
+          ]
+        },
+        {
+          "id": "bl-slot",
+          "type": "slot",
+          "prompt": "كمل التهيئة الكسولة لقراءة اسم المستخدم من localStorage مرة واحدة فقط عند الـ Mount.",
+          "coach": "مرر Arrow Function لـ useState عشان تقرأ التخزين في أول Render بس.",
+          "code": "const [savedName, setSavedName] = [[0]]([[1]] => {\n  return localStorage.[[2]]('user_name') || '';\n});",
+          "tokens": [
+            "useState",
+            "()",
+            "getItem",
+            "setItem"
+          ],
+          "answer": [
+            "useState",
+            "()",
+            "getItem"
+          ],
+          "why": "تمرير () => localStorage.getItem('user_name') لـ useState بيضمن القراءة مرة واحدة فقط."
+        }
+      ]
+    },
+    {
+      "id": "state-vs-reducer",
+      "num": 5,
+      "title": "قرارات الإنتاج: useState ضد useReducer",
+      "en": "useState vs useReducer",
+      "docs": [
+        {
+          "tab": "سؤال المقابلات",
+          "heading": "إمتى تستخدم useReducer بدل useState؟",
+          "body": [
+            "سؤال مقابلات شهير جداً! بنبدأ دايماً بـ <bdi>useState</bdi> للحالات البسيطة والمستقلة، لكن بننتقل لـ <bdi>useReducer</bdi> في حالتين رئيسيتين:",
+            "1. لما الحالة تكون معقدة وفيها عدة كائنات ومصفوفات مترابطة بتتغير سوا بناءً على أحداث متعددة (زي فورم متعدد الخطوات أو سلة تسوق). 2. لما تحب تفصل الـ <bdi>Business Logic</bdi> في دالة <bdi>reducer</bdi> نقية بره المكون عشان تختبرها بسهولة (<bdi>Unit Testing</bdi>)."
+          ],
+          "table": {
+            "headers": [
+              "المعيار",
+              "useState",
+              "useReducer"
+            ],
+            "rows": [
+              [
+                "شكل البيانات",
+                "بسيطة ومستقلة (نص، رقم، Boolean)",
+                "كائنات ومصفوفات مترابطة معقدة"
+              ],
+              [
+                "منطق التحديث",
+                "مباشر داخل معالجات الأحداث",
+                "مركزي عبر <bdi>dispatch(action)</bdi>"
+              ],
+              [
+                "الاختبار (Unit Test)",
+                "مرتبط بالمكون نفسه",
+                "دالة نقية منفصلة سهلة الاختبار"
+              ]
+            ]
+          }
+        },
+        {
+          "tab": "فخاخ شائعة",
+          "heading": "أخطاء متكررة في مشاريع الإنتاج",
+          "body": [
+            "خلي بالك من فخين في المشاريع الحقيقية: الأول تعديل خاصية داخل كائن الـ <bdi>State</bdi> مباشرة (<bdi>form.email = v</bdi>)، والتاني استدعاء دالة تهيئة ثقيلة بأقواس مباشرة جوه <bdi>useState(init())</bdi>."
+          ],
+          "code": "// ❌ فخ 1: تعديل مباشر | فخ 2: تهيئة غير كسولة\nconst [cfg, setCfg] = useState(parseBigConfig());\nfunction update(v) {\n  cfg.mode = v;\n  setCfg(cfg);\n}"
+        }
+      ],
+      "stages": [
+        {
+          "id": "sr-buckets",
+          "type": "buckets",
+          "layout": "columns",
+          "prompt": "اختر الأداة الأنسب (useState ولا useReducer) لكل سيناريو هندسي.",
+          "coach": "البسيط والمستقل لـ useState، والمعقد المترابط والقابل للـ Unit Test لـ useReducer.",
+          "buckets": [
+            {
+              "id": "state",
+              "label": "useState"
+            },
+            {
+              "id": "reducer",
+              "label": "useReducer"
+            }
+          ],
+          "items": [
+            {
+              "t": "زر فتح وإغلاق قائمة منسدلة (isOpen)",
+              "b": "state",
+              "why": "حالة Boolean بسيطة ومستقلة، useState مثالي ليها."
+            },
+            {
+              "t": "سلة تسوق فيها إضافة وحذف وخصم وحساب شحن مترابط",
+              "b": "reducer",
+              "why": "انتقالات حالة مترابطة ومعقدة — useReducer بيجمعها في مكان واحد منظم."
+            },
+            {
+              "t": "حقل نصي واحد لاسم المستخدم في فورم بسيط",
+              "b": "state",
+              "why": "قيمة نصية واحدة مش محتاجة تعقيد reducer."
+            },
+            {
+              "t": "منطق معقد محتاج نعمله Unit Testing منفصل بره React",
+              "b": "reducer",
+              "why": "دالة الـ reducer دالة JS نقية تقدر تختبرها مباشرة بـ Vitest أو Jest."
+            }
+          ]
+        },
+        {
+          "id": "sr-bughunt",
+          "type": "bughunt",
+          "prompt": "اصطاد الفخين في كود الإعدادات ده قبل ما يدخل الإنتاج!",
+          "coach": "بص على سطر التهيئة وبص على طريقة تحديث الكائن.",
+          "code": "function Settings() {\n  const [cfg, setCfg] = useState([[0|parseBigConfig()]]);\n  function setDark() {\n    [[1|cfg.theme = 'dark']];\n    setCfg(cfg);\n  }\n  return <button onClick={[[ok|setDark]]}>{cfg.theme}</button>;\n}",
+          "bugs": [
+            {
+              "why": "parseBigConfig() بتتنفذ في كل Re-render! لازم تمررها كـ Lazy Initializer: useState(() => parseBigConfig())."
+            },
+            {
+              "why": "تعديل cfg.theme مباشرة مش بيغير المرجع، فـ Object.is هترجع true ومفيش Re-render هيحصل!"
+            }
+          ]
+        },
+        {
+          "id": "sr-choice",
+          "type": "choice",
+          "prompt": "إيه أكبر ميزة هندسية لفصل منطق تحديث الحالة في دالة reducer بره المكون؟",
+          "coach": "فكر في الاختبارات الآلية وصيانة الكود الكبير.",
+          "options": [
+            {
+              "t": "سهولة اختبار منطق الأعمال (Unit Testing) كدالة JS نقية بدون تشغيل واجهة React",
+              "why": "بالظبط! بتبعت للـ reducer حالة و Action وتتأكد من الحالة الجديدة في مللي ثانية."
+            },
+            {
+              "t": "إن useReducer مش بيحتاج Immutability وتقدر تعدل الحالة فيه بـ push()",
+              "why": "لأ! الـ reducer برضه لازم يرجع نسخة جديدة (Immutable) عشان React تكتشف التغيير."
+            },
+            {
+              "t": "إن useReducer بيلغي الحاجة للـ Fiber Linked List في React",
+              "why": "لأ، useReducer هوك زي useState وبيتحفظ برضه في الـ Fiber Linked List."
+            }
+          ],
+          "answer": 0
+        }
+      ]
+    },
+    {
+      "id": "boss",
+      "num": 6,
+      "title": "امتحان كابتن كود: أسرار useState و Fiber",
+      "en": "Final Boss",
+      "boss": true,
+      "stages": [
+        {
+          "id": "ub1-choice",
+          "type": "choice",
+          "prompt": "لو count = 0 وضغطت زر بينفذ setCount(count + 1) ثلاث مرات ورا بعض، القيمة في الـ Render الجاي هتبقى كام؟",
+          "coach": "افتكر إن count ثابتة في الـ Snapshot الحالي!",
+          "options": [
+            {
+              "t": "1 فقط (مش 3)",
+              "why": "مظبوط! التلات أسطر نفذوا setCount(0 + 1). عشان تبقى 3 لازم prev => prev + 1."
+            },
+            {
+              "t": "3 لأن React بتحدث count فوراً بعد أول سطر",
+              "why": "لأ، setCount مش بتغير المتغير المحلي count في نفس الـ Render."
+            },
+            {
+              "t": "0 لأن React 19 بتتجاهل التحديثات المتكررة",
+              "why": "لأ، التحديثات بتتجمع لكن النتيجة النهائية بتكون 1."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "ub2-slot",
+          "type": "slot",
+          "prompt": "أضف منتج جديد لسلة الشراء بشكل Immutable باستخدام Updater Function.",
+          "coach": "استخدم prev والـ Spread Operator جوه setCart.",
+          "code": "function addItem(product) {\n  setCart([[0]] => [...[[1]], [[2]]]);\n}",
+          "tokens": [
+            "prev",
+            "prev",
+            "product",
+            "push"
+          ],
+          "answer": [
+            "prev",
+            "prev",
+            "product"
+          ],
+          "why": "استخدمنا Updater Function مع Spread Operator لإنشاء مصفوفة جديدة تعتمد على أحدث حالة."
+        },
+        {
+          "id": "ub3-bughunt",
+          "type": "bughunt",
+          "prompt": "اصطاد الغلطتين في المكون ده: واحدة في ترتيب الـ Hooks والتانية في الـ Immutability!",
+          "coach": "راجع شروط الـ Fiber Linked List وراجع طريقة إضافة العنصر.",
+          "code": "function TodoBox({ enabled }) {\n  if (enabled) {\n    const [items, setItems] = [[0|useState(null)]];\n  }\n  function add(x) {\n    [[1|items.push(x)]];\n    setItems(items);\n  }\n  return <button onClick={() => [[ok|add('مهمة')]]}>أضف</button>;\n}",
+          "bugs": [
+            {
+              "why": "استدعاء useState داخل شرط if يكسر ترتيب الـ Fiber Linked List!"
+            },
+            {
+              "why": "تعديل المصفوفة بـ push() يحافظ على نفس المرجع في الذاكرة فـ React مش هتعمل Re-render."
+            }
+          ]
+        },
+        {
+          "id": "ub4-order",
+          "type": "order",
+          "prompt": "رتب إزاي React بتتعامل مع استدعاء useState وتحديث الحالة من أول Mount لحد Re-render.",
+          "coach": "ابدأ بإنشاء العقدة في الـ Fiber وانتهي برسم الشاشة المحدثة.",
+          "items": [
+            "إنشاء Hook Object داخل Fiber memoizedState عند أول Mount",
+            "استدعاء دالة التحديث setState وإضافتها في Update Queue",
+            "تجميع التحديثات المتتالية تلقائياً (Automatic Batching)",
+            "فحص تغير المرجع عبر Object.is(oldState, newState)",
+            "إعادة رسم المكون (Re-render) وتحديث الشاشة"
+          ],
+          "why": "دي الدورة الكاملة لـ useState تحت الغطاء في محرك React Fiber!"
+        }
+      ]
+    }
+  ],
+  "recall": [
+    {
+      "q": "إزاي React بتحفظ قيم useState بين كل Render والتاني؟",
+      "a": "عن طريق قائمة متصلة (Linked List) داخل كائن Fiber Node في خاصية memoizedState، وكل Hook بيرتبط باللي بعده عبر مؤشر next."
+    },
+    {
+      "q": "ليه ممنوع تحط useState جوه if أو for؟",
+      "a": "لأن React بتعرف كل Hook بترتيب استدعائه في الـ Linked List؛ لو الترتيب اتغير هتقرأ قيمة Hook غلط."
+    },
+    {
+      "q": "إزاي React بتكتشف إن الـ State اتغيرت؟",
+      "a": "بفحص مرجعي سريع عبر Object.is(oldState, newState) بدون مقارنة عميقة O(N)."
+    },
+    {
+      "q": "ليه todos.push(x) متبوعة بـ setTodos(todos) مش بتحدث الشاشة؟",
+      "a": "لأن المرجع في الذاكرة ماتغيرش، فـ Object.is بترجع true وReact بتتجاهل طلب الـ Re-render."
+    },
+    {
+      "q": "إمتى نستخدم Updater Function زي setCount(prev => prev + 1)؟",
+      "a": "لما التحديث الجديد يعتمد على القيمة السابقة، خصوصاً مع عدة تحديثات متتالية في نفس الحدث."
+    },
+    {
+      "q": "إيه هو Automatic Batching في React 19؟",
+      "a": "دمج عدة استدعاءات setState في دورة Render واحدة حتى داخل Promises و setTimeout للحفاظ على 60fps."
+    },
+    {
+      "q": "إيه فايدة Lazy Initial State زي useState(() => calc())؟",
+      "a": "بتخلي الحساب التقيل أو قراءة localStorage تشتغل مرة واحدة فقط عند أول Mount مش في كل Re-render."
+    },
+    {
+      "q": "إمتى نفضل useReducer على useState؟",
+      "a": "لما الحالة تكون معقدة ومترابطة بأحداث متعددة، أو لما نحتاج نفصل الـ Business Logic لعمل Unit Testing بسهولة."
+    }
+  ]
+}

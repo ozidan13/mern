@@ -1,0 +1,816 @@
+{
+  "id": "foundations-js-error-handling",
+  "title": "هندسة الأخطاء: Custom Errors و Stack Traces",
+  "subtitle": "استوديو تفاعلي — شجرة الأخطاء المخصصة، error.cause، والبرمجة الدفاعية",
+  "accent": "#15808D",
+  "theme": "js",
+  "lang": "js",
+  "summary": [
+    "فرّقت بدقة بين الأخطاء التشغيلية المتوقعة (Operational Errors) وأخطاء المبرمجين الكارثية (Programmer Bugs).",
+    "بنيت شجرة أخطاء مؤسسية مخصصة (AppError و NotFoundError) ترث من Error وتحمل statusCode و isOperational.",
+    "اتعلّمت ليه Error.captureStackTrace() بتنضف الـ Stack Trace، وليه رمي نص عادي بـ throw كارثة.",
+    "ربطت الأخطاء المتسلسلة بخاصية error.cause القياسية في ES2022 وتجنبت فخ ابتلاع الأخطاء بصمت.",
+    "طبّقت البرمجة الدفاعية بـ Guard Clauses وخطوات الـ Graceful Shutdown مع الـ Global Error Guards."
+  ],
+  "levels": [
+    {
+      "id": "lvl-1",
+      "num": 1,
+      "title": "معمارية الأخطاء: Operational vs Bugs",
+      "en": "Operational Errors vs Programmer Bugs",
+      "docs": [
+        {
+          "tab": "ليه console.log مش كفاية؟",
+          "heading": "الفرق بين خطأ متوقع وكارثة برمجية",
+          "body": [
+            "في المشاريع الصغيرة، المبرمج بيكتفي بـ <bdi>console.log(error)</bdi> جوا <bdi>catch</bdi>. بس في الإنتاج، لما السيرفر يضرب وتلاقي رسالة غامضة زي <bdi>Something went wrong</bdi> من غير كود حالة أو تفاصيل، هتلف حوالين نفسك!",
+            "عشان كده في الأنظمة الاحترافية، السيرفر لازم يفرّق تلقائياً بين <strong>خطأ تشغيلي متوقع (<bdi>Operational Error</bdi>)</strong> زي باسورد غلط أو رصيد غير كافي، وبين <strong>خطأ برمجي (<bdi>Programmer Bug</bdi>)</strong> زي قراءة خاصية من <bdi>undefined</bdi>."
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "فكّر فيها زي المستشفى 🏥",
+            "text": "الـ Operational Error زي مريض جاي بكحّة عادية (بنديله دواء ونرجّع له رد واضح 400). أما الـ Programmer Bug زي انقطاع الكهرباء عن غرفة العمليات (لازم إنذار فوري لفريق الصيانة)."
+          },
+          "table": {
+            "headers": [
+              "وجه المقارنة",
+              "Operational Error",
+              "Programmer Bug"
+            ],
+            "rows": [
+              [
+                "السبب",
+                "حالة تشغيلية متوقعة (مدخل غلط، شبكة)",
+                "عيب في كتابة الكود (<code>undefined.x</code>)"
+              ],
+              [
+                "التصرف الصح",
+                "رد واضح للمستخدم بـ <bdi>400/402/404</bdi>",
+                "تسجيل الـ <bdi>Stack Trace</bdi> وتنبيه الفريق"
+              ],
+              [
+                "قيمة <code>isOperational</code>",
+                "<code>true</code>",
+                "<code>false</code>"
+              ]
+            ]
+          }
+        },
+        {
+          "tab": "كلاس AppError الأساسي",
+          "heading": "بناء شجرة أخطاء مخصصة (Custom Error Hierarchy)",
+          "body": [
+            "بدل ما نرمي <bdi>new Error()</bdi> عام في كل مكان، بنبني كلاس أساسي اسمه <bdi>AppError</bdi> بيرث من <bdi>Error</bdi> الأصلية وبيشيل <bdi>statusCode</bdi> و <bdi>isOperational</bdi> و <bdi>name</bdi>.",
+            "بعدين نورّث منه كلاسات متخصصة زي <bdi>NotFoundError</bdi> (كود 404) أو <bdi>PaymentRequiredError</bdi> (كود 402)، عشان الـ Error Handler المركزي يعرف يتصرف مع كل خطأ صح."
+          ],
+          "filename": "app-error.mjs",
+          "code": "[[0|export class AppError extends Error {]]\n  constructor(message, statusCode = 500, isOperational = true) {\n    super(message);\n    [[1|this.name = this.constructor.name;]]\n    this.statusCode = statusCode;\n    this.isOperational = isOperational;\n  }\n}\n\nexport class NotFoundError extends AppError {\n  constructor(resource = \"Item\", id = \"\") {\n    [[2|super(`${resource} (${id}) not found.`, 404);]]\n    this.resource = resource;\n  }\n}",
+          "spots": [
+            {
+              "title": "الوراثة من Error",
+              "say": "الوراثة من Error الأصلية بتضمن إن الكائن يشتغل مع instanceof Error ويحتفظ بالـ Stack Trace."
+            },
+            {
+              "title": "اسم الكلاس الديناميكي",
+              "say": "this.constructor.name بتخلي اسم الخطأ NotFoundError أو AppError تلقائياً بدل Error العامة."
+            },
+            {
+              "title": "تخصيص كود الحالة",
+              "say": "NotFoundError بتمرر كود 404 جاهز لـ AppError ومعاها رسالة واضحة فيها اسم المورد والـ ID."
+            }
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "e-1-1",
+          "type": "explore",
+          "prompt": "افحص كلاس AppError ده واضغط على النقط المضيئة عشان تشوف إزاي بنبني خطأ مؤسسي محترف.",
+          "coach": "بص على الخصائص اللي بنضيفها فوق Error العادية وبتساعدنا في الإنتاج.",
+          "hint": "اضغط على الـ 3 علامات المضيئة في الكود.",
+          "code": "class AppError extends Error {\n  constructor(msg, statusCode = 500) {\n    [[0|super(msg);]]\n    [[1|this.statusCode = statusCode;]]\n    [[2|this.isOperational = true;]]\n  }\n}",
+          "spots": [
+            {
+              "title": "super(msg)",
+              "say": "لازم تنادي super(msg) الأول عشان Error الأصلية تظبط message والـ Stack Trace."
+            },
+            {
+              "title": "statusCode",
+              "say": "بيحدد كود HTTP المناسب زي 400 أو 404 عشان يرجع للعميل صح."
+            },
+            {
+              "title": "isOperational",
+              "say": "العلامة دي بتقول للـ Error Handler إن ده خطأ تشغيلي متوقع مش Bug كارثي."
+            }
+          ]
+        },
+        {
+          "id": "e-1-2",
+          "type": "buckets",
+          "layout": "columns",
+          "prompt": "صنّف كل مشكلة من دول: Operational Error متوقع ولا Programmer Bug؟",
+          "coach": "اسأل نفسك: هل ده خطأ في كود المبرمج نفسه ولا ظرف طبيعي وقت التشغيل؟",
+          "hint": "قراءة خاصية من undefined أو نسيان await دي عيوب كود (Programmer Bugs).",
+          "buckets": [
+            {
+              "id": "op",
+              "label": "Operational Error"
+            },
+            {
+              "id": "bug",
+              "label": "Programmer Bug"
+            }
+          ],
+          "items": [
+            {
+              "t": "المستخدم دخل باسورد غلط",
+              "b": "op",
+              "why": "ده سيناريو متوقع يومياً وبترد عليه بـ 401 برسالة واضحة."
+            },
+            {
+              "t": "TypeError: Cannot read properties of undefined",
+              "b": "bug",
+              "why": "ده عيب في الكود نفسه إن المبرمج ماتأكدش من وجود الكائن."
+            },
+            {
+              "t": "رصيد العميل غير كافي للدفع",
+              "b": "op",
+              "why": "حالة تشغيلية متوقعة بتترجع بكود 402 Payment Required."
+            },
+            {
+              "t": "استدعاء دالة غير موجودة في الكود",
+              "b": "bug",
+              "why": "خطأ برمجي صريح لازم يتسجل ويتصلّح في الكود فوراً."
+            }
+          ]
+        },
+        {
+          "id": "e-1-3",
+          "type": "choice",
+          "prompt": "ليه بنكتب this.name = this.constructor.name جوا مشيد AppError؟",
+          "coach": "تخيل لما NotFoundError ترث من AppError وتطبعها في الـ Logs.",
+          "hint": "من غير السطر ده، كل الأخطاء الموروثة هتظهر باسم Error العام.",
+          "options": [
+            {
+              "t": "عشان اسم الكلاس الفرعي (زي NotFoundError) يظهر بوضوح في الـ Logs والـ Stack Trace",
+              "why": "بالظبط! ده بيخلي قراءة الـ Logs وأدوات الرصد زي Sentry أوضح بكتير."
+            },
+            {
+              "t": "عشان جافاسكريبت بتمنع تشغيل super() من غيره",
+              "why": "لا، super() بتشتغل عادي، بس this.name هتفضل \"Error\" العامة."
+            },
+            {
+              "t": "عشان تشفّر رسالة الخطأ قبل ما تبعتها للعميل",
+              "why": "لا، this.name ملهاش علاقة بالتشفير."
+            }
+          ],
+          "answer": 0
+        }
+      ]
+    },
+    {
+      "id": "lvl-2",
+      "num": 2,
+      "title": "تنظيف الـ Stack Trace",
+      "en": "Clean Stack Traces & captureStackTrace",
+      "docs": [
+        {
+          "tab": "إوعى ترمي نص عادي!",
+          "heading": "ليه throw \"Something failed\" بتعتبر كارثة هندسية؟",
+          "body": [
+            "جافاسكريبت بتسمحلك للأسف تعمل <bdi>throw \"Error!\"</bdi> أو <bdi>throw 404</bdi>، لكن ده من أسوأ الأخطاء اللي ممكن تعملها في كود إنتاجي!",
+            "رمي قيمة بدائية (<bdi>String</bdi> أو <bdi>Number</bdi>) بيحرمك تماماً من الـ <strong><bdi>Stack Trace</bdi></strong> (اسم الملف، رقم السطر، وتسلسل استدعاء الدوال)، وكمان بيكسر أدوات الرصد زي <bdi>Sentry</bdi> و <bdi>Datadog</bdi> اللي بتستنى كائن فيه <bdi>name</bdi> و <bdi>message</bdi> و <bdi>stack</bdi>."
+          ],
+          "warning": "دايماً ارمي كائن بيرث من Error (زي new AppError أو new TypeError) — أوعى ترمي String أو Object فاضي."
+        },
+        {
+          "tab": "Error.captureStackTrace",
+          "heading": "شيل زحمة الـ Constructor من الـ Stack Trace",
+          "body": [
+            "لما تبني كلاس خطأ مخصص، أول سطر في الـ <bdi>Stack Trace</bdi> غالباً بيكون جوا الـ <bdi>constructor</bdi> بتاع الكلاس نفسه، وده بيعمل دوشة وبيشتت المبرمج عن السطر الحقيقي اللي رمى الخطأ.",
+            "الحل في محرك <bdi>V8</bdi> (و <bdi>Node.js</bdi> و <bdi>Chrome</bdi>) هو استدعاء <code>Error.captureStackTrace(this, this.constructor)</code>؛ دي بتنشئ خاصية <bdi>.stack</bdi> نضيفة وتقص أسطر مشيد الكلاس منها عشان التتبع يبدأ مباشرة من مكان المشكلة."
+          ],
+          "filename": "clean-stack.mjs",
+          "code": "class AppError extends Error {\n  constructor(message, statusCode = 500) {\n    super(message);\n    this.name = this.constructor.name;\n    this.statusCode = statusCode;\n    [[0|if (Error.captureStackTrace) {]]\n      [[1|Error.captureStackTrace(this, this.constructor);]]\n    }\n  }\n}\n\nfunction processOrder() {\n  [[2|throw new AppError(\"Order invalid\", 400);]]\n}",
+          "spots": [
+            {
+              "title": "فحص التوافق",
+              "say": "بنعمل if (Error.captureStackTrace) عشان لو الكود اشتغل على محرك مش V8 مايضربش خطأ."
+            },
+            {
+              "title": "تنظيف التتبع",
+              "say": "تاني معامل this.constructor بيقول للمحرك: اقطع كل السطور اللي فوق المشيد ده من الـ stack."
+            },
+            {
+              "title": "نقطة البداية النظيفة",
+              "say": "الـ Stack Trace دلوقتي هيبدأ مباشرة من دالة processOrder اللي رمت الخطأ فعلاً!"
+            }
+          ],
+          "console": [
+            "AppError: Order invalid",
+            "    at processOrder (clean-stack.mjs:13:9)"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "e-2-1",
+          "type": "bughunt",
+          "prompt": "في الدالة دي فيه غلطة بتضيع الـ Stack Trace وتكسر أدوات الرصد زي Sentry. اصطادها!",
+          "coach": "بص كويس على السطور اللي فيها throw — إيه اللي مرمي كـ String بدل كائن Error؟",
+          "hint": "دور على throw اللي بعدها نص مباشر بين علامتين تنصيص.",
+          "code": "function withdraw(balance, amount) {\n  [[ok|if (amount <= 0) throw new RangeError(\"Invalid amount\");]]\n  if (amount > balance) {\n    [[0|throw \"Insufficient funds!\";]]\n  }\n  [[ok|return balance - amount;]]\n}",
+          "bugs": [
+            {
+              "why": "رمي String صريح بيحرمك من الـ Stack Trace ورقم السطر وبيكسر أدوات الرصد؛ ارمي new AppError(\"Insufficient funds!\", 402)."
+            }
+          ]
+        },
+        {
+          "id": "e-2-2",
+          "type": "choice",
+          "prompt": "ليه بنمرر this.constructor كتاني معامل لدالة Error.captureStackTrace(this, this.constructor)؟",
+          "coach": "فكّر إيه اللي بيتحذف من بداية الـ Stack Trace.",
+          "hint": "عايزين التتبع يبدأ من الدالة اللي رمت الخطأ مش من جوا كلاس الخطأ نفسه.",
+          "options": [
+            {
+              "t": "عشان تحذف أسطر الـ constructor بتاع كلاس الخطأ وتبدأ التتبع من السطر الحقيقي للمشكلة",
+              "why": "عاش! كده الـ Stack Trace بيبقى نضيف ومباشر ومبيشتتش المبرمج."
+            },
+            {
+              "t": "عشان تبعت الخطأ أوتوماتيك لسيرفر Sentry",
+              "why": "لا، captureStackTrace بتجهّز خاصية .stack محلياً بس ومبتبعتش حاجة للشبكة."
+            },
+            {
+              "t": "عشان تعمل Freeze لكائن الخطأ وتمنع تعديله",
+              "why": "الـ Freeze بيتعمل بـ Object.freeze() مش captureStackTrace."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "e-2-3",
+          "type": "slot",
+          "prompt": "كمّل استدعاء تنظيف الـ Stack Trace جوا مشيد كلاس AppError.",
+          "coach": "افتكر اسم الدالة على كلاس Error والمعاملين اللي بتاخدهم.",
+          "hint": "Error.captureStackTrace(this, this.constructor);",
+          "code": "if (Error.captureStackTrace) {\n  Error.[[0]]([[1]], [[2]]);\n}",
+          "tokens": [
+            "captureStackTrace",
+            "this",
+            "this.constructor",
+            "logStack",
+            "super"
+          ],
+          "answer": [
+            "captureStackTrace",
+            "this",
+            "this.constructor"
+          ],
+          "why": "ممتاز! كده خاصية .stack بتتجهّز نضيفة من غير زحمة الـ constructor."
+        }
+      ]
+    },
+    {
+      "id": "lvl-3",
+      "num": 3,
+      "title": "سلاسل الأخطاء بـ error.cause",
+      "en": "Error Chaining with error.cause (ES2022)",
+      "docs": [
+        {
+          "tab": "ربط الأسباب بـ cause",
+          "heading": "إزاي تلف الخطأ الجذري من غير ما تخسره؟",
+          "body": [
+            "في المشاريع الحقيقية، بوابة الدفع زي <bdi>Stripe</bdi> ممكن تضرب <bdi>Raw Socket Closed</bdi>. طبعاً مش هتعرض الرسالة التقنية دي للعميل، فبترمي خطأ أعلى زي <bdi>Payment failed at checkout</bdi>.",
+            "زمان كنا بنخسر تفاصيل الخطأ الأصلي! لكن من <bdi>ES2022</bdi> نزل معيار <strong><bdi>{ cause }</bdi></strong> في مشيد <bdi>Error</bdi>: بتربط الخطأ الظاهري بالخطأ الجذري عشان العميل يشوف رسالة مفهومة، والفريق يلاقي السبب الحقيقي في <bdi>appErr.cause</bdi>."
+          ],
+          "filename": "error-cause.mjs",
+          "code": "try {\n  try {\n    [[0|throw new Error(\"Stripe Socket Closed\");]]\n  } catch (rawErr) {\n    [[1|throw new Error(\"Payment failed\", { cause: rawErr });]]\n  }\n} catch (appErr) {\n  console.log(\"User sees:\", appErr.message);\n  [[2|console.log(\"Root cause:\", appErr.cause.message);]]\n}",
+          "spots": [
+            {
+              "title": "الخطأ الجذري (Low-Level)",
+              "say": "ده الخطأ الأصلي اللي جه من الشبكة أو قاعدة البيانات."
+            },
+            {
+              "title": "Error Chaining ({ cause })",
+              "say": "مرّرنا rawErr جوا { cause: rawErr } كمعامل تاني للـ Error حسب معيار ES2022."
+            },
+            {
+              "title": "الوصول للسبب الأصلي",
+              "say": "في الـ Logs بنقدر نقرأ appErr.cause.message بوضوح من غير ما نكشفها للمستخدم."
+            }
+          ],
+          "console": [
+            "User sees: Payment failed",
+            "Root cause: Stripe Socket Closed"
+          ]
+        },
+        {
+          "tab": "فخ ابتلاع الأخطاء",
+          "heading": "Silent Failure: أسوأ جريمة في كتلة catch",
+          "body": [
+            "أسوأ حاجة تشوفها في مراجعة كود (<bdi>Code Review</bdi>) هي كتلة <bdi>catch (error) {}</bdi> فاضية! دي اسمها <strong>ابتلاع الأخطاء بصمت (<bdi>Swallowing Errors</bdi>)</strong>.",
+            "لما تبلع الخطأ من غير تسجيل (<bdi>Logging</bdi>) ولا إعادة رمي (<bdi>Rethrow</bdi>)، الدفع ممكن يفشل والمستخدم يفتكر إنه دفع، والفلوس تتوه ومفيش ولا سطر في الـ Logs يقولك إيه اللي حصل!"
+          ],
+          "callout": {
+            "kind": "warn",
+            "title": "قاعدة كابتن كود في الـ catch 🚨",
+            "text": "يا إما تعالج الخطأ فعلاً ببديل آمن، يا إما تسجّله وتعيد رميه مع { cause: error }. لكن تسيب catch فاضية؟ ممنوع نهائياً!"
+          },
+          "filename": "no-swallow.mjs",
+          "code": "// ❌ كارثة: ابتلاع الخطأ بصمت\n// try { await chargeCard(); } catch (e) {}\n\n// ✅ الحل الهندسي الصح\ntry {\n  await chargeCard(user, amount);\n} catch (error) {\n  [[0|logger.error(\"Payment failed\", { userId: user.id, error });]]\n  [[1|throw new PaymentError(\"Unable to process\", { cause: error });]]\n}",
+          "spots": [
+            {
+              "title": "تسجيل بالسياق",
+              "say": "سجّلنا الخطأ ومعاه userId عشان نعرف بالظبط المشكلة حصلت لمين."
+            },
+            {
+              "title": "إعادة الرمي بـ cause",
+              "say": "لفّينا الخطأ في PaymentError واضح للعميل مع حفظ الخطأ الأصلي في cause."
+            }
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "e-3-1",
+          "type": "bughunt",
+          "prompt": "في الكود ده فيه غلطتين: واحدة في طريقة تمرير cause والتانية في catch فاضية. اصطادهم!",
+          "coach": "افتكر: ES2022 بتاخد { cause: err } ككائن خيارات، و catch الفاضية ممنوعة.",
+          "hint": "بص على المعامل التاني في new Error، وبص على تاني catch.",
+          "code": "try {\n  [[ok|await saveInvoice();]]\n} catch (dbErr) {\n  [[0|throw new Error(\"Invoice failed\", dbErr);]]\n}\n\ntry {\n  [[ok|await sendReceipt();]]\n} [[1|catch (mailErr) {}]]",
+          "bugs": [
+            {
+              "why": "في ES2022 المعامل التاني لازم يكون كائن { cause: dbErr } مش dbErr مباشرة!"
+            },
+            {
+              "why": "دي Silent Failure (ابتلاع خطأ بصمت)! لازم على الأقل تسجّل الخطأ في الـ logger."
+            }
+          ]
+        },
+        {
+          "id": "e-3-2",
+          "type": "match",
+          "prompt": "وصّل كل مصطلح من مفاهيم تتبع الأخطاء بدوره الحقيقي.",
+          "coach": "راجع الفرق بين الرسالة اللي بيشوفها العميل والسبب الجذري اللي بيشوفه المهندس.",
+          "hint": "Silent Failure معناها catch فاضية بتخفي المشكلة.",
+          "pairs": [
+            [
+              "{ cause: rawErr }",
+              "ربط الخطأ الظاهري بالخطأ الجذري حسب معيار ES2022"
+            ],
+            [
+              "Silent Failure",
+              "ترك كتلة catch فاضية بدون تسجيل أو إعادة رمي"
+            ],
+            [
+              "Structured Logging",
+              "تسجيل الخطأ مع بيانات سياقية زي userId و requestId"
+            ],
+            [
+              "appErr.cause",
+              "الخاصية اللي بتوصلك للخطأ الأصلي اللي سبّب العطل"
+            ]
+          ]
+        },
+        {
+          "id": "e-3-3",
+          "type": "patch",
+          "lang": "js",
+          "prompt": "صلّح كتلة catch دي عشان تسجّل الخطأ وتعيد رميه في Error جديد مربوط بـ { cause: err }.",
+          "coach": "شيل التعليق الفاضي واستخدم الـ Chips عشان تكتب الحل بسرعة.",
+          "hint": "اكتب console.error(err); وبعدها throw new Error(\"Checkout failed\", { cause: err });",
+          "start": "try {\n  await chargeCard();\n} catch (err) {\n  // Silent failure!\n}",
+          "chips": [
+            "console.error(err);",
+            "throw new Error(\"Checkout failed\", { cause: err });"
+          ],
+          "checks": [
+            {
+              "label": "تسجيل الخطأ داخل catch",
+              "regex": "(console\\.error|logger\\.error)\\s*\\(",
+              "fail": "سجّل الخطأ بـ console.error(err) أو logger.error داخل catch."
+            },
+            {
+              "label": "إعادة رمي Error مع { cause: err }",
+              "regex": "throw\\s+new\\s+\\w*Error\\s*\\([^,]+,\\s*\\{\\s*cause\\s*:\\s*err\\s*\\}\\s*\\)",
+              "fail": "ارمي new Error(\"Checkout failed\", { cause: err }) عشان تربط السبب الجذري."
+            }
+          ],
+          "solution": "try {\n  await chargeCard();\n} catch (err) {\n  console.error(err);\n  throw new Error(\"Checkout failed\", { cause: err });\n}",
+          "why": "برافو! كده لا بلعت الخطأ ولا خسرت السبب الأصلي للـ Bug."
+        }
+      ]
+    },
+    {
+      "id": "lvl-4",
+      "num": 4,
+      "title": "البرمجة الدفاعية (Defensive Coding)",
+      "en": "Guard Clauses, TypeError & RangeError",
+      "docs": [
+        {
+          "tab": "حراس المداخل (Guards)",
+          "heading": "ارفض المدخل الغلط عند الباب (Fail Fast!)",
+          "body": [
+            "البرمجة الدفاعية (<bdi>Defensive Coding</bdi>) معناها إنك ما تثقش أبداً في المدخلات اللي داخلة لدالتك. في أول سطرين من الدالة بتحط <strong>حراس مداخل (<bdi>Guard Clauses</bdi>)</strong> يتحققوا من النوع والنطاق.",
+            "لو المدخل نوعه غلط، ارمي <bdi>TypeError</bdi> فوراً. لو رقم برا الحدود المسموحة (زي خصم بالسالب أو أكبر من 100%)، ارمي <bdi>RangeError</bdi> قبل ما الكود يكمل ويبوظ الداتابيز!"
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "فكّر فيها زي أمن المطار 🛂",
+            "text": "أمن المطار بيفحص الباسبور والشنط عند البوابة قبل ما تركب الطيارة؛ نفس الفكرة في Guard Clauses — بترفض البيانات البايظة على الباب قبل ما تدخل منطق البزنس."
+          },
+          "filename": "guard-clauses.mjs",
+          "code": "function applyDiscount(price, percent) {\n  [[0|if (typeof price !== \"number\" || Number.isNaN(price)) {]]\n    throw new TypeError(\"price must be a valid number\");\n  }\n  [[1|if (percent < 0 || percent > 100) {]]\n    throw new RangeError(\"percent must be between 0 and 100\");\n  }\n  [[2|return price - (price * percent) / 100;]]\n}\nconsole.log(applyDiscount(200, 15));",
+          "spots": [
+            {
+              "title": "فحص النوع (TypeError)",
+              "say": "لو السعر مش رقم أو NaN بنوقّف التنفيذ فوراً بـ TypeError واضح."
+            },
+            {
+              "title": "فحص النطاق (RangeError)",
+              "say": "نسبة الخصم منطقياً بين 0 و 100، غير كده RangeError بيحمي الحسابات."
+            },
+            {
+              "title": "المنطق النظيف (Happy Path)",
+              "say": "السطر ده بيشتغل بس بعد ما نكون متأكدين 100% إن كل المدخلات سليمة."
+            }
+          ],
+          "console": [
+            "170"
+          ]
+        },
+        {
+          "tab": "أنواع الأخطاء القياسية",
+          "heading": "إمتى تستخدم كل نوع Error في جافاسكريبت؟",
+          "body": [
+            "استخدام نوع الخطأ الدقيق بيخلي الـ <bdi>catch</bdi> يقدر يميز بـ <bdi>instanceof</bdi> بين خطأ نوع وخطأ نطاق وخطأ بزنس مخصص، بدل ما الكل يبقى <bdi>Error</bdi> عام."
+          ],
+          "table": {
+            "headers": [
+              "النوع",
+              "إمتى ترميه؟",
+              "مثال"
+            ],
+            "rows": [
+              [
+                "<code>TypeError</code>",
+                "قيمة من نوع غير متوقع",
+                "تمرير نص بدل رقم أو مصفوفة"
+              ],
+              [
+                "<code>RangeError</code>",
+                "قيمة رقمية خارج النطاق المسموح",
+                "نسبة مئوية = <code>-10</code> أو <code>150</code>"
+              ],
+              [
+                "<code>NotFoundError</code>",
+                "مورد مش موجود في الداتابيز",
+                "مستخدم بـ ID غير موجود (404)"
+              ],
+              [
+                "<code>AppError</code>",
+                "أي خطأ بزنس تشغيلي عام",
+                "رصيد غير كافي أو صلاحية منتهية"
+              ]
+            ]
+          }
+        }
+      ],
+      "stages": [
+        {
+          "id": "e-4-1",
+          "type": "slot",
+          "prompt": "كمّل الـ Guard Clauses في دالة setAge باستخدام أنواع الأخطاء القياسية الصح.",
+          "coach": "نوع غلط = TypeError، وعدد خارج النطاق = RangeError.",
+          "hint": "الأول بيفحص typeof age، والتاني بيفحص هل age أصغر من 0 أو أكبر من 120.",
+          "code": "function setAge(age) {\n  if (typeof age !== \"number\") {\n    throw new [[0]](\"Age must be a number\");\n  }\n  if (age < 0 || age > 120) {\n    throw new [[1]](\"Age out of bounds\");\n  }\n  return age;\n}",
+          "tokens": [
+            "TypeError",
+            "RangeError",
+            "SyntaxError",
+            "ReferenceError"
+          ],
+          "answer": [
+            "TypeError",
+            "RangeError"
+          ],
+          "why": "ممتاز! TypeError لفحص النوع و RangeError لفحص الحدود الرقمية دي الممارسة القياسية في جافاسكريبت."
+        },
+        {
+          "id": "e-4-2",
+          "type": "buckets",
+          "layout": "columns",
+          "prompt": "كل مدخل غلط من دول يستاهل يترمي له TypeError ولا RangeError؟",
+          "coach": "فرّق بين: النوع نفسه غلط (Type) ولا العدد خارج الحدود (Range).",
+          "hint": "أي قيمة مش عدد أصلاً أو null بتاخد TypeError؛ العدد السالب أو الأكبر من الحد بياخد RangeError.",
+          "buckets": [
+            {
+              "id": "type",
+              "label": "TypeError"
+            },
+            {
+              "id": "range",
+              "label": "RangeError"
+            }
+          ],
+          "items": [
+            {
+              "t": "تمرير null بدل اسم المستخدم (String)",
+              "b": "type",
+              "why": "ده اختلاف في نوع البيانات المتوقع فيستاهل TypeError."
+            },
+            {
+              "t": "تمرير كمية طلب = -5",
+              "b": "range",
+              "why": "النوع رقم صح، لكن القيمة خارج النطاق المسموح (RangeError)."
+            },
+            {
+              "t": "تمرير رقم port = 99999 (أكبر من 65535)",
+              "b": "range",
+              "why": "رقم البورت برا النطاق الصالح للبورتات (RangeError)."
+            },
+            {
+              "t": "تمرير Object بدل Array لدالة فرز",
+              "b": "type",
+              "why": "الدالة مستنية Array مش Object، فده TypeError."
+            }
+          ]
+        },
+        {
+          "id": "e-4-3",
+          "type": "patch",
+          "lang": "js",
+          "prompt": "أضف Guard Clause في أول دالة divide(a, b) عشان لو b === 0 ترمي RangeError.",
+          "coach": "ارفض القسمة على صفر عند الباب قبل سطر return a / b.",
+          "hint": "اكتب if (b === 0) throw new RangeError(\"Cannot divide by zero\");",
+          "start": "function divide(a, b) {\n  // أضف Guard Clause هنا للقسمة على صفر\n  return a / b;\n}",
+          "chips": [
+            "if (b === 0) throw new RangeError(\"Cannot divide by zero\");"
+          ],
+          "checks": [
+            {
+              "label": "التحقق من b === 0",
+              "regex": "if\\s*\\(\\s*b\\s*===?\\s*0\\s*\\)",
+              "fail": "لازم تتحقق الأول إن b === 0 باستخدام if."
+            },
+            {
+              "label": "رمي RangeError",
+              "regex": "throw\\s+new\\s+RangeError\\s*\\(",
+              "fail": "ارمي new RangeError(...) لما b تساوي صفر."
+            }
+          ],
+          "solution": "function divide(a, b) {\n  if (b === 0) throw new RangeError(\"Cannot divide by zero\");\n  return a / b;\n}",
+          "why": "عاش! بدل ما الدالة ترجّع Infinity وتبوّظ الحسابات بعدين، وقّفناها عند الباب بـ RangeError."
+        }
+      ]
+    },
+    {
+      "id": "lvl-5",
+      "num": 5,
+      "title": "الحراس العامون و Graceful Shutdown",
+      "en": "Global Error Guards & Graceful Shutdown",
+      "docs": [
+        {
+          "tab": "Global Error Guards",
+          "heading": "شبكة الأمان الأخيرة للأخطاء اللي فلتت",
+          "body": [
+            "حتى مع أحسن <bdi>try/catch</bdi>، ممكن يحصل <bdi>Promise</bdi> مرفوض من غير <bdi>.catch()</bdi> (<bdi>Unhandled Rejection</bdi>) أو خطأ غير متوقع (<bdi>Uncaught Exception</bdi>).",
+            "عشان كده لازم تركّب حراس عامين في نقطة بداية التطبيق: <code>process.on(\"unhandledRejection\")</code> و <code>process.on(\"uncaughtException\")</code> في <bdi>Node.js</bdi>، أو <code>window.addEventListener(\"unhandledrejection\")</code> في المتصفح."
+          ],
+          "filename": "global-guards.mjs",
+          "code": "// في Node.js:\n[[0|process.on(\"unhandledRejection\", (reason) => {]]\n  console.error(\"Unhandled Rejection:\", reason);\n  gracefulShutdown(1);\n});\n\n[[1|process.on(\"uncaughtException\", (err) => {]]\n  console.error(\"Uncaught Exception:\", err);\n  gracefulShutdown(1);\n});\n\n// في المتصفح:\n[[2|window.addEventListener(\"unhandledrejection\", (e) => {]]\n  reportToMonitoring(e.reason);\n});",
+          "spots": [
+            {
+              "title": "unhandledRejection",
+              "say": "بيمسك أي Promise اترفض ومفيش حد عمله catch أو try/await."
+            },
+            {
+              "title": "uncaughtException",
+              "say": "بيمسك أي خطأ تزامني فلت من كل كتل try/catch قبل ما السيرفر يقع."
+            },
+            {
+              "title": "حارس المتصفح",
+              "say": "في الفرونت إند بنستخدم window.addEventListener عشان نبعت العطل لأدوات الرصد."
+            }
+          ]
+        },
+        {
+          "tab": "Graceful Shutdown",
+          "heading": "إزاي تقفل سيرفر مضروب من غير ما تقع الخدمة؟",
+          "body": [
+            "سؤال إنترفيو للمهندسين الكبار: لما يحصل <bdi>uncaughtException</bdi> في <bdi>Node.js</bdi>، حالة الذاكرة بتبقى غير مضمونة (<bdi>Corrupted State</bdi>) فماينفعش تكمّل شغال عادي!",
+            "الاستراتيجية الهندسية السليمة هي <strong>الإغلاق الآمن (<bdi>Graceful Shutdown</bdi>)</strong>: تسجّل الخطأ، توقّف استقبال طلبات جديدة، تخلّص الطلبات الشغالة حالياً بمهلة قصيرة (مثلاً 10 ثواني)، تقفل بـ <bdi>process.exit(1)</bdi>، وتسيب <bdi>PM2</bdi> أو <bdi>Kubernetes</bdi> يشغّل نسخة جديدة نضيفة فوراً ورا <bdi>Load Balancer</bdi>."
+          ],
+          "tip": "الـ Load Balancer مع أكتر من نسخة من السيرفر بيضمن إن المستخدمين ماحدش فيهم يحس بالـ Restart خالص!"
+        }
+      ],
+      "stages": [
+        {
+          "id": "e-5-1",
+          "type": "order",
+          "prompt": "رتّب خطوات الـ Graceful Shutdown الصح لما يحصل uncaughtException في سيرفر Node.js.",
+          "coach": "فكّر بمنطق: سجّل الأول، اقفل الباب، خلّص اللي جوا، اخرج، وسيب المدير يعيد التشغيل.",
+          "hint": "ابدأ بتسجيل الخطأ وانتهي بإعادة التشغيل عبر PM2 أو Kubernetes.",
+          "items": [
+            "تسجيل تفاصيل الخطأ والـ Stack Trace في نظام المراقبة",
+            "إيقاف استقبال اتصالات وطلبات جديدة على السيرفر",
+            "إكمال الطلبات الجارية الحالية بمهلة محددة (مثلاً 10 ثواني)",
+            "إنهاء العملية بـ process.exit(1) وإعادة تشغيل Container نظيف عبر PM2/K8s"
+          ],
+          "why": "ده البروتوكول القياسي في الإنتاج عشان تحمي بيانات الطلبات الشغالة ومتسيبش السيرفر في Corrupted State."
+        },
+        {
+          "id": "e-5-2",
+          "type": "match",
+          "prompt": "وصّل كل حارس أو أداة بدورها في حماية التطبيق من الأعطال المفاجئة.",
+          "coach": "فرّق بين بيئة Node.js وبيئة المتصفح ودور مدير العمليات.",
+          "hint": "process.on تبع Node.js و window.addEventListener تبع المتصفح.",
+          "pairs": [
+            [
+              "process.on(\"unhandledRejection\")",
+              "صيد الـ Promises المرفوضة غير المعالجة في Node.js"
+            ],
+            [
+              "window.addEventListener(\"unhandledrejection\")",
+              "صيد الـ Promises المرفوضة في المتصفح"
+            ],
+            [
+              "process.exit(1)",
+              "إنهاء عملية Node.js بكود خطأ بعد الإغلاق الآمن"
+            ],
+            [
+              "PM2 / Kubernetes",
+              "إعادة تشغيل نسخة نظيفة من السيرفر تلقائياً بعد الإغلاق"
+            ]
+          ]
+        },
+        {
+          "id": "e-5-3",
+          "type": "choice",
+          "prompt": "ليه ماينفعش نسيب سيرفر Node.js يكمّل شغال عادي بعد uncaughtException؟",
+          "coach": "فكّر في حالة الذاكرة والموارد المفتوحة جوا العملية بعد خطأ غير متوقع.",
+          "hint": "المصطلح الأساسي هنا هو Corrupted State.",
+          "options": [
+            {
+              "t": "لأن التطبيق بيكون في حالة ذاكرة غير مضمونة (Corrupted State) فلازم نعمل Graceful Shutdown وإعادة تشغيل",
+              "why": "إجابة سينيور 100%! الاستمرار في Corrupted State ممكن يسبب تسريبات أو تلف بيانات."
+            },
+            {
+              "t": "لأن Node.js بيمنع كتابة أي Logs بعد uncaughtException",
+              "why": "لا، بنقدر نسجّل الخطأ عادي قبل ما نعمل Graceful Shutdown."
+            },
+            {
+              "t": "لأن الـ CPU بيقف تماماً للأبد",
+              "why": "لا، العملية ممكن تفضل شغالة لكن في حالة غير موثوقة."
+            }
+          ],
+          "answer": 0
+        }
+      ]
+    },
+    {
+      "id": "lvl-boss",
+      "num": 6,
+      "title": "اختبار البوس: هندسة معالجة الأخطاء",
+      "en": "Boss Challenge: Error Architecture",
+      "boss": true,
+      "stages": [
+        {
+          "id": "e-boss-1",
+          "type": "choice",
+          "prompt": "إيه الطريقة القياسية في ES2022 لربط خطأ جذري (originalError) بخطأ مخصص أعلى منه؟",
+          "coach": "معاك 3 قلوب — ركّز في شكل المعامل التاني لمشيد Error!",
+          "hint": "المعامل التاني كائن خيارات فيه خاصية cause.",
+          "options": [
+            {
+              "t": "new Error(\"High level message\", { cause: originalError })",
+              "why": "صح جداً! معيار ES2022 أضاف كائن الخيارات { cause } لربط سلسلة الأخطاء."
+            },
+            {
+              "t": "new Error(\"Message\", originalError)",
+              "why": "تمرير الخطأ مباشرة من غير { cause } مش بيحفظه في خاصية .cause."
+            },
+            {
+              "t": "error.setRootCause(originalError)",
+              "why": "مفيش دالة قياسية اسمها setRootCause في جافاسكريبت."
+            },
+            {
+              "t": "Error.chain(originalError, \"Message\")",
+              "why": "مفيش دالة اسمها Error.chain في مواصفات اللغة."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "e-boss-2",
+          "type": "choice",
+          "prompt": "إيه الفايدة الأساسية من استدعاء Error.captureStackTrace() جوا فئات الأخطاء المخصصة؟",
+          "coach": "افتكر إيه اللي بيحصل لخاصية .stack.",
+          "hint": "بتنضف التتبع من أسطر الـ constructor الداخلي.",
+          "options": [
+            {
+              "t": "بتنشئ خاصية .stack نظيفة وتستبعد مشيد كلاس الخطأ نفسه من التتبع",
+              "why": "برافو! كده أول سطر في التتبع بيشاور على المكان الحقيقي اللي رمى الخطأ."
+            },
+            {
+              "t": "بتبعت الـ Stack Trace أوتوماتيك لسيرفر مراقبة خارجي",
+              "why": "لا، هي بتشتغل محلياً على كائن الخطأ بس."
+            },
+            {
+              "t": "بتشفّر البيانات الحساسة جوا الـ Stack Trace",
+              "why": "لا، مش بتشفّر أي حاجة."
+            },
+            {
+              "t": "بتجمّد كائن الخطأ وتمنع تعديله",
+              "why": "لا، ده دور Object.freeze()."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "e-boss-3",
+          "type": "choice",
+          "prompt": "ليه لازم دايماً ترمي كائن بيرث من Error بدل ما ترمي String أو كائن عادي؟",
+          "coach": "فكّر في المعلومات اللي كائن Error بيجمعها أوتوماتيك لحظة إنشائه.",
+          "hint": "اسم الملف، رقم السطر، وتسلسل الاستدعاءات.",
+          "options": [
+            {
+              "t": "لأن كائنات Error بتلتقط تلقائياً الـ Call Stack واسم الملف ورقم السطر",
+              "why": "بالظبط! ده أساسي للـ Debugging وأدوات الرصد زي Sentry و Datadog."
+            },
+            {
+              "t": "لأن رمي String بيقفل محرك جافاسكريبت فوراً",
+              "why": "لا، جافاسكريبت بتقبل throw لنص، بس بتخسر الـ Stack Trace."
+            },
+            {
+              "t": "لأن try/catch مابتمسكش غير كائنات Error بس",
+              "why": "لا، try/catch بتمسك أي قيمة مرمية، بس من غير تفاصيل تتبع."
+            },
+            {
+              "t": "لأن بروتوكول HTTP بيشترط كده",
+              "why": "لا، HTTP ملوش علاقة بـ Error جوا جافاسكريبت."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "e-boss-4",
+          "type": "choice",
+          "prompt": "إزاي بيختلف الـ Operational Error عن الـ Programmer Bug في معمارية الإنتاج؟",
+          "coach": "آخر سؤال في اختبار البوس — ركّز واختار الصح!",
+          "hint": "الفرق بين حالة تشغيلية متوقعة وعيب في كتابة الكود.",
+          "options": [
+            {
+              "t": "الـ Operational Error حالة تشغيلية متوقعة (مدخل غلط، شبكة)، أما الـ Bug فعيب في الكود نفسه",
+              "why": "ممتاز! كده إنت أتقنت معمارية معالجة الأخطاء في الإنتاج."
+            },
+            {
+              "t": "الـ Operational Error دايماً بيوقّع السيرفر",
+              "why": "العكس! الـ Operational Error بنتعامل معاه بهدوء ونرجّع رد مناسب من غير ما نوقّع السيرفر."
+            },
+            {
+              "t": "الـ Programmer Bug بيتحل بزيادة الـ RAM",
+              "why": "لا طبعاً! عيب الكود لازم يتصلّح في الكود."
+            },
+            {
+              "t": "مفيش أي فرق معماري بينهم",
+              "why": "لا، التفريق بينهم هو حجر الأساس في Error Architecture."
+            }
+          ],
+          "answer": 0
+        }
+      ]
+    }
+  ],
+  "recall": [
+    {
+      "q": "إيه الفرق بين Operational Error و Programmer Bug؟",
+      "a": "الـ Operational Error ظرف تشغيلي متوقع (زي رصيد غير كافي أو انقطاع شبكة) بنرد عليه بكود مناسب، أما الـ Programmer Bug فعيب في الكود نفسه بيتسجل ويتصلّح."
+    },
+    {
+      "q": "إيه الخصائص الأساسية اللي بنضيفها في كلاس AppError المخصص؟",
+      "a": "statusCode (زي 400 أو 404)، isOperational (true/false)، this.name = this.constructor.name، وتنظيف الـ stack بـ Error.captureStackTrace."
+    },
+    {
+      "q": "ليه رمي String بـ throw \"failed\" يعتبر خطأ كبير؟",
+      "a": "لأنه بيحرمك من الـ Stack Trace (اسم الملف ورقم السطر) وبيكسر أدوات الرصد زي Sentry و Datadog."
+    },
+    {
+      "q": "إزاي بتربط خطأ جذري بخطأ أعلى منه حسب معيار ES2022؟",
+      "a": "بتمرير { cause: originalError } كمعامل تاني: new Error(\"High-level message\", { cause: originalError })."
+    },
+    {
+      "q": "يعني إيه Silent Failure (ابتلاع الأخطاء) وليه خطير؟",
+      "a": "معناها ترك كتلة catch فاضية بدون تسجيل أو إعادة رمي، وده بيخفي الأعطال المالية والأمنية وبيصعّب تتبعها."
+    },
+    {
+      "q": "إمتى تستخدم TypeError وإمتى تستخدم RangeError في الـ Guard Clauses؟",
+      "a": "TypeError لما نوع المدخل يكون غلط (زي نص بدل رقم)، و RangeError لما الرقم يكون خارج النطاق المسموح (زي نسبة خصم -10)."
+    },
+    {
+      "q": "إيه خطوات الـ Graceful Shutdown لما يحصل uncaughtException في Node.js؟",
+      "a": "1) تسجيل الخطأ 2) وقف استقبال طلبات جديدة 3) إنهاء الطلبات الجارية بمهلة 4) process.exit(1) 5) إعادة التشغيل بـ PM2 أو Kubernetes."
+    }
+  ]
+}

@@ -1,0 +1,738 @@
+{
+  "id": "react-event-handling",
+  "title": "الأحداث المركبة وتفويض الأحداث في React 19",
+  "subtitle": "الـ SyntheticEvent، إلغاء Event Pooling، ومراحل Capture و Bubble — شرح وتطبيق",
+  "accent": "#15808D",
+  "theme": "js",
+  "lang": "js",
+  "summary": [
+    "React بتستخدم تفويض الأحداث (Event Delegation) وبتسجل مستمع واحد لكل نوع حدث على حاوية createRoot(#root) بدل كل عنصر لوحده.",
+    "كائن SyntheticEvent بيغلّف حدث المتصفح الأصلي ويوحّد سلوكه عبر كل المتصفحات، وتقدر توصل للحدث الأصلي عبر e.nativeEvent.",
+    "في React 17+ و 19 اتلغى Event Pooling نهائياً، فبقيت تقرأ e.target بأمان جوا setTimeout و async/await بدون أخطاء.",
+    "استخدم onClick لمرحلة الـ Bubble و onClickCapture لمرحلة الـ Capture، واستدعِ e.preventDefault() و e.stopPropagation() صراحةً بدل return false.",
+    "إوعى تكتب onClick={deleteUser(id)} بأقواس مباشرة؛ مرّر دالة سهمية onClick={() => deleteUser(id)} عشان ما تتنفذش وقت الـ Render."
+  ],
+  "levels": [
+    {
+      "id": "lvl-1",
+      "num": 1,
+      "title": "تفويض الأحداث والـ SyntheticEvent",
+      "en": "Event Delegation & SyntheticEvent",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "التفويض على #root",
+          "heading": "ليه React مش بتحط Listener على كل زرار؟",
+          "body": [
+            "تخيل عندك قائمة فيها 1000 زرار، ولو حطيت <bdi>addEventListener('click')</bdi> على كل زرار هتحجز 1000 مستمع في الذاكرة وتبطّئ المتصفح جداً.",
+            "<bdi>React 19</bdi> حلت ده بمعمارية <strong>تفويض الأحداث (<bdi>Event Delegation</bdi>)</strong>: بتحط مستمع واحد بس لكل نوع حدث على حاوية الجذر اللي مررتها لـ <bdi>createRoot(#root)</bdi> وتلتقط كل الأحداث الصاعدة (<bdi>Bubbling</bdi>) من مكان واحد!"
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "تشبيه موظف الاستقبال المركزي",
+            "text": "بدل ما تحط موظف أمن على باب كل مكتب من 1000 مكتب في الشركة، بتحط مكتب استقبال واحد ذكي على بوابة العمارة (<bdi>#root</bdi>) يستقبل كل الزوار ويوجّههم للمكتب الصح."
+          },
+          "tip": "ربط المستمعين بـ <bdi>#root</bdi> (بدل <bdi>document</bdi> زي زمان) بيخلي دمج أكتر من تطبيق (<bdi>Micro-Frontends</bdi>) آمن من غير ما أحداثهم تتعارض.",
+          "filename": "delegation.js",
+          "code": "// React بتسجل مستمع واحد على حاوية الـ Root\nconst root = [[0|createRoot(document.getElementById('root'))]];\n\n// كل الأزرار دي بتعتمد على نفس المستمع المركزي\nfunction Toolbar() {\n  return (\n    <button [[1|onClick={handleSave}]]>حفظ</button>\n  );\n}",
+          "spots": [
+            {
+              "title": "حاوية الجذر (Root Container)",
+              "say": "React 19 بتربط كل الـ Event Listeners المفوضة على العنصر ده مش على كل عنصر DOM فردي."
+            },
+            {
+              "title": "معالج JSX مش DOM Listener مباشر",
+              "say": "React ما بتحطش listener مباشر على الزرار ده في الـ DOM؛ بتلتقط الضغطة لما تصعد لـ #root."
+            }
+          ]
+        },
+        {
+          "tab": "يعني إيه SyntheticEvent؟",
+          "heading": "واجهة موحدة لكل المتصفحات + Native Interop",
+          "body": [
+            "لما يحصل حدث، <bdi>React</bdi> بتغلف حدث المتصفح الأصلي جوا كائن اسمه <bdi>SyntheticEvent</bdi> بيوفر نفس واجهة <bdi>W3C</bdi> القياسية (<bdi>target</bdi>، <bdi>currentTarget</bdi>، <bdi>preventDefault</bdi>) في كروم وسفاري وفايرفوكس من غير فروق.",
+            "ولو شغال مع مكتبة خارجية (زي خرائط أو محرر نصوص) ومحتاج حدث المتصفح الأصلي نفسه، تقدر توصله في أي لحظة عبر <bdi>e.nativeEvent</bdi>."
+          ],
+          "cards": [
+            {
+              "title": "SyntheticEvent",
+              "code": "onClick={(e) => ...}",
+              "desc": "غلاف <bdi>React</bdi> الموحد اللي بيضمن نفس السلوك عبر كل المتصفحات."
+            },
+            {
+              "title": "Native Event",
+              "code": "e.nativeEvent",
+              "desc": "الحدث الأصلي للمتصفح عند التكامل مع مكتبات خارجية."
+            }
+          ],
+          "filename": "synthetic-wrapper.js",
+          "code": "function handleAction(e) {\n  [[0|e.preventDefault()]];\n  console.log('Target:', e.target.tagName);\n  // الوصول لحدث المتصفح الأصلي وقت الحاجة\n  console.log('Native:', [[1|e.nativeEvent.type]]);\n}",
+          "spots": [
+            {
+              "title": "دالة W3C موحدة",
+              "say": "بتشتغل بنفس الطريقة بالظبط على كل المتصفحات بفضل تغليف SyntheticEvent."
+            },
+            {
+              "title": "التكامل الأصلي (Native Interop)",
+              "say": "e.nativeEvent بيديك كائن حدث المتصفح الحقيقي لو مكتبة خارجية احتاجته."
+            }
+          ],
+          "console": [
+            "Target: BUTTON",
+            "Native: click"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "evt-1-explore",
+          "type": "explore",
+          "prompt": "اضغط على الجزئين المعلّمين عشان تشوف إزاي SyntheticEvent بيتعامل مع الحدث والـ Native Interop.",
+          "coach": "بص على منع السلوك الافتراضي وطريقة الوصول لحدث المتصفح الأصلي.",
+          "hint": "اضغط على السطرين اللي تحتهم خط في الكود.",
+          "code": "function onSend(e) {\n  [[0|e.preventDefault()]];\n  const raw = [[1|e.nativeEvent]];\n  console.log(raw.type, e.target.tagName);\n}",
+          "spots": [
+            {
+              "title": "SyntheticEvent API",
+              "say": "واجهة موحدة عبر كل المتصفحات لمنع السلوك الافتراضي زي إعادة تحميل الصفحة."
+            },
+            {
+              "title": "e.nativeEvent للحدث الأصلي",
+              "say": "بيفتحلك الوصول لحدث المتصفح الأصلي لما تدمج React مع مكتبات DOM خارجية."
+            }
+          ]
+        },
+        {
+          "id": "evt-1-choice",
+          "type": "choice",
+          "prompt": "فين بتسجّل React 19 جميع مستمعي أحداث الـ DOM المفوضة (Event Delegation)؟",
+          "coach": "افتكر المعمارية الحديثة اللي بتسهل دمج أكتر من تطبيق React في نفس الصفحة.",
+          "hint": "الحاوية اللي بتبعتها لدالة createRoot.",
+          "options": [
+            {
+              "t": "على حاوية الـ Root DOM الممررة لـ createRoot(rootContainer)",
+              "why": "مظبوط! تسجيل المستمعين على #root بيمنع تعارض الأحداث ويسهّل الـ Micro-Frontends."
+            },
+            {
+              "t": "مباشرة على كل عنصر HTML فردي في الصفحة",
+              "why": "لا، ده هيهدر الذاكرة لو عندك آلاف العناصر؛ React بتستخدم Event Delegation."
+            },
+            {
+              "t": "على كائن window العام في المتصفح",
+              "why": "لا، React 17+ و 19 بتربطهم بحاوية الـ Root المحددة لـ createRoot."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "evt-1-match",
+          "type": "match",
+          "prompt": "وصّل كل مفهوم في نظام أحداث React بدوره الصح.",
+          "coach": "راجع الفرق بين التفويض والغلاف المركب والحدث الأصلي.",
+          "hint": "SyntheticEvent بيوحّد المتصفحات، و e.nativeEvent بيجيب الحدث الأصلي.",
+          "pairs": [
+            ["Event Delegation", "تسجيل مستمع واحد لكل حدث على حاوية #root"],
+            ["SyntheticEvent", "كائن موحّد يغلّف حدث المتصفح ويضمن سلوك متطابق"],
+            ["e.nativeEvent", "خاصية للوصول لحدث المتصفح الأصلي عند الحاجة"],
+            ["createRoot(#root)", "الحاوية اللي بتستضيف مستمعي الأحداث في React 19"]
+          ]
+        }
+      ]
+    },
+    {
+      "id": "lvl-2",
+      "num": 2,
+      "title": "إلغاء Event Pooling والفرق بين target و currentTarget",
+      "en": "Pooling Removal & target vs currentTarget",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "إلغاء Event Pooling",
+          "heading": "ليه القراءة اللاتزامنية بقت آمنة في React 19؟",
+          "body": [
+            "في إصدارات <bdi>React</bdi> القديمة (قبل 17)، كان في آلية اسمها <bdi>Event Pooling</bdi> بتعيد تدوير كائن الحدث وتصفّر خصائصه فور انتهاء الدالة لتوفير الذاكرة؛ فلو حاولت تقرأ <bdi>e.target</bdi> جوا <bdi>setTimeout</bdi> أو <bdi>async</bdi> كان بيطلعلك <bdi>null</bdi> وخطأ شهير!",
+            "مع تطور محركات المتصفح الحديثة زي <bdi>V8</bdi>، اتلغى <bdi>Event Pooling</bdi> نهائياً في <bdi>React 17+</bdi> و <bdi>React 19</bdi>. دلوقتي تقدر تقرأ <bdi>e.target</bdi> بأمان تام جوا <bdi>setTimeout</bdi> و <bdi>async/await</bdi> من غير <bdi>e.persist()</bdi>."
+          ],
+          "filename": "async-event.js",
+          "code": "function handleAction(e) {\n  e.preventDefault();\n  // آمن تماماً في React 19 (لا يوجد Event Pooling)\n  [[0|setTimeout(() => {]]\n    console.log('Async read:', [[1|e.target.textContent]]);\n  }, 100);\n}",
+          "spots": [
+            {
+              "title": "قراءة لاتزامنية بدون e.persist()",
+              "say": "في React 19 كائن الحدث مش بيتصفّر بعد انتهاء الدالة، فالـ callback اللاتزامني بيقرأه بأمان."
+            },
+            {
+              "title": "قيمة e.target محفوظة",
+              "say": "زمان كانت بترجع null بسبب الـ Pooling، دلوقتي بتطبع النص الصحيح عادي."
+            }
+          ],
+          "console": [
+            "Async read: إرسال البيانات"
+          ]
+        },
+        {
+          "tab": "target vs currentTarget",
+          "heading": "الفرق الدقيق بين العنصر المضغوط وصاحب المعالج",
+          "body": [
+            "سؤال مهم جداً: لو عندك زرار جواه أيقونة <bdi>&lt;svg&gt;</bdi> أو <bdi>&lt;span&gt;</bdi>، وحطيت <bdi>onClick</bdi> على الزرار نفسه، والمستخدم ضغط على الأيقونة؛ إيه الفرق بين <bdi>e.target</bdi> و <bdi>e.currentTarget</bdi>؟",
+            "<bdi>e.target</bdi> بيشير للعنصر الدقيق اللي المستخدم ضغط عليه فعلياً (الأيقونة)، بينما <bdi>e.currentTarget</bdi> بيشير دايماً للعنصر اللي مربوط عليه المعالج في <bdi>JSX</bdi> (الزرار نفسه)."
+          ],
+          "table": {
+            "headers": ["الخاصية", "بتشير لإيه؟", "مثال: ضغطة على span جوا button"],
+            "rows": [
+              ["<code>e.target</code>", "العنصر الفعلي اللي وقع عليه الحدث", "عنصر الـ <code>&lt;span&gt;</code> الداخلي"],
+              ["<code>e.currentTarget</code>", "العنصر اللي مربوط بيه الـ handler", "عنصر الـ <code>&lt;button&gt;</code> نفسه"]
+            ]
+          },
+          "filename": "target-diff.js",
+          "code": "<button data-id=\"42\" onClick={(e) => {\n  console.log('Clicked:', [[0|e.target.tagName]]);\n  console.log('Owner:', [[1|e.currentTarget.dataset.id]]);\n}}>\n  <span>حذف</span>\n</button>",
+          "spots": [
+            {
+              "title": "e.target (العنصر المضغوط)",
+              "say": "لو ضغطت على كلمة حذف، e.target هيبقى الـ span مش الزرار."
+            },
+            {
+              "title": "e.currentTarget (صاحب المعالج)",
+              "say": "دايماً بيكون الـ button اللي عليه onClick، فآمن تقرأ منه dataset.id."
+            }
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "evt-2-buckets",
+          "type": "buckets",
+          "layout": "columns",
+          "prompt": "صنّف كل وصف: هل يخص e.target ولا e.currentTarget لما تضغط على أيقونة جوا زرار؟",
+          "coach": "افتكر: target هو مكان الصباع بالظبط، currentTarget هو صاحب الـ onClick.",
+          "hint": "الزرار اللي عليه onClick هو currentTarget، والأيقونة اللي اتضغطت هي target.",
+          "buckets": [
+            { "id": "target", "label": "e.target" },
+            { "id": "current", "label": "e.currentTarget" }
+          ],
+          "items": [
+            {
+              "t": "العنصر الدقيق الفعلي اللي المستخدم ضغط عليه (الأيقونة)",
+              "b": "target",
+              "why": "e.target دايماً هو أعمق عنصر بدأ منه الحدث الفعلي."
+            },
+            {
+              "t": "العنصر اللي مربوط عليه معالج onClick في JSX (الزرار)",
+              "b": "current",
+              "why": "e.currentTarget بيشير للعنصر اللي المعالج شغال عليه حالياً."
+            },
+            {
+              "t": "الاختيار الأضمن لقراءة data-id المحطوطة على الزرار نفسه",
+              "b": "current",
+              "why": "لأن لو المستخدم ضغط على span داخلي، e.target مش هيكون عليه data-id."
+            },
+            {
+              "t": "يتغير حسب أي عنصر فرعي جوا الزرار ضغط عليه المستخدم",
+              "b": "target",
+              "why": "e.target بيتغير لو ضغطت على الأيقونة أو النص أو حافة الزرار."
+            }
+          ]
+        },
+        {
+          "id": "evt-2-choice",
+          "type": "choice",
+          "prompt": "إيه كان الـ Event Pooling في إصدارات React القديمة، وليه اتلغى في React 17+ و 19؟",
+          "coach": "افتكر اللي كان بيحصل لما تقرأ e.target جوا setTimeout زمان.",
+          "hint": "كان بيعيد تدوير كائن الحدث ويصفّره فبيسبب مشاكل في الـ async.",
+          "options": [
+            {
+              "t": "آلية كانت بتعيد استخدام كائنات الأحداث وتصفّرها فتسبب أخطاء في الـ async؛ اتلغت لتحسين تجربة التطوير",
+              "why": "صح 100%! محركات JS الحديثة بقت سريعة في إدارة الذاكرة فما بقاش له لازمة."
+            },
+            {
+              "t": "مكتبة لإدارة اتصالات قاعدة البيانات داخل React",
+              "why": "لا، Event Pooling كان خاص بإعادة استخدام كائنات SyntheticEvent في الذاكرة."
+            },
+            {
+              "t": "طريقة لإلغاء طلبات fetch المتأخرة تلقائياً",
+              "why": "لا، ده دور AbortController مش Event Pooling."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "evt-2-slot",
+          "type": "slot",
+          "prompt": "كمّل المعالج عشان تقرأ data-id من صاحب المعالج، وتطبع النص بعد تأخير بأمان في React 19.",
+          "coach": "استخدم الخاصية المضمونة للزرار واقرأ النص جوا setTimeout.",
+          "hint": "e.currentTarget للزرار، و e.target.textContent جوا setTimeout.",
+          "code": "function handleClick(e) {\n  const id = e.[[0]].dataset.id;\n  setTimeout(() => {\n    console.log(id, e.[[1]].textContent);\n  }, 100);\n}",
+          "tokens": ["currentTarget", "target", "persist", "nativeEvent"],
+          "answer": ["currentTarget", "target"],
+          "why": "e.currentTarget بيضمن الوصول للزرار صاحب data-id، وبفضل إلغاء Event Pooling بنقرأ e.target بأمان جوا setTimeout."
+        }
+      ]
+    },
+    {
+      "id": "lvl-3",
+      "num": 3,
+      "title": "مراحل الحدث: Capture و Bubble و Portals",
+      "en": "Capture vs Bubble Phases & Portals",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "Capture vs Bubble",
+          "heading": "الاعتراض في المرحلة الهابطة بـ Capture",
+          "body": [
+            "أي حدث في المتصفح بيمر برحلة من 3 خطوات: بينزل من فوق لتحت في <strong>مرحلة الالتقاط (<bdi>Capture Phase</bdi>)</strong>، يوصل للعنصر المستهدف (<bdi>Target</bdi>)، وبعدين يطلع تاني لفوق في <strong>مرحلة الصعود (<bdi>Bubble Phase</bdi>)</strong>.",
+            "في <bdi>React</bdi>، الخصائص العادية زي <bdi>onClick</bdi> بتشتغل في مرحلة الـ <bdi>Bubble</bdi>. لو عايز تعترض الحدث بدري وهو نازل في مرحلة الـ <bdi>Capture</bdi>، ضيف كلمة <bdi>Capture</bdi> لآخر اسم الخاصية زي <bdi>onClickCapture</bdi> أو <bdi>onFocusCapture</bdi>."
+          ],
+          "filename": "capture-bubble.js",
+          "code": "<div\n  [[0|onClickCapture={() => console.log('1. Parent Capture')}]]\n  onClick={() => console.log('3. Parent Bubble')}\n>\n  <button [[1|onClick={() => console.log('2. Button Target')}]]>\n    اضغط هنا\n  </button>\n</div>",
+          "spots": [
+            {
+              "title": "مرحلة الالتقاط الهابطة (Capture)",
+              "say": "بتشتغل أول حاجة والحدث نازل من الأب للابن قبل ما يوصل للزرار."
+            },
+            {
+              "title": "مرحلة الهدف ثم الصعود",
+              "say": "الحدث ينفّذ معالج الزرار وبعدين يصعد تاني ينفّذ onClick بتاع الأب."
+            }
+          ],
+          "console": [
+            "1. Parent Capture",
+            "2. Button Target",
+            "3. Parent Bubble"
+          ]
+        },
+        {
+          "tab": "الـ Bubbling مع Portals",
+          "heading": "ملاحظة إنترفيو: شجرة React مقابل شجرة DOM",
+          "body": [
+            "لو عندك زرار جوا بطاقة (<bdi>Card</bdi>) قابلة للضغط كلها، الضغط على الزرار بيصعد (<bdi>Bubbling</bdi>) ويشغّل <bdi>onClick</bdi> بتاع البطاقة كمان إلا لو وقّفته بـ <bdi>e.stopPropagation()</bdi>.",
+            "والنقطة العبقرية في الإنترفيو: حتى لو رسمت <bdi>Modal</bdi> باستخدام <bdi>React Portal</bdi> في مكان تاني خالص جوا الـ <bdi>Real DOM</bdi>، أحداث <bdi>React</bdi> بتفضل تصعد عبر <strong>شجرة مكونات <bdi>React Tree</bdi></strong> مش شجرة الـ <bdi>DOM</bdi>!"
+          ],
+          "callout": {
+            "kind": "tip",
+            "title": "قاعدة ذهبية للـ Modals و Cards",
+            "text": "لو عندك زرار حذف جوا بطاقة قابلة للنقر، دايماً اعمل <bdi>e.stopPropagation()</bdi> جوا معالج الزرار عشان ما تفتحش تفاصيل البطاقة بالغلط."
+          },
+          "filename": "card-bubble.js",
+          "code": "<article onClick={openCard}>\n  <h3>عرض خاص</h3>\n  <button onClick={(e) => {\n    [[0|e.stopPropagation()]];\n    deleteCard();\n  }}>\n    حذف\n  </button>\n</article>",
+          "spots": [
+            {
+              "title": "إيقاف صعود الحدث للأب",
+              "say": "بيمنع وصول ضغطة زرار الحذف لمعالج openCard الموجود على البطاقة الأب."
+            }
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "evt-3-order",
+          "type": "order",
+          "prompt": "رتّب تسلسل تشغيل المعالجات لما المستخدم يضغط على زرار جوا div عليه onClickCapture و onClick.",
+          "coach": "افتكر رحلة الحدث: ينزل Capture -> يوصل للهدف -> يصعد Bubble.",
+          "hint": "أول حاجة Capture على الأب، وآخر حاجة Bubble على الأب.",
+          "items": [
+            "تشغيل onClickCapture على الـ div الأب (Capture Phase)",
+            "وصول الحدث للزرار وتشغيل onClick الخاص به (Target)",
+            "صعود الحدث للأب وتشغيل onClick على الـ div (Bubble Phase)"
+          ],
+          "why": "الحدث ينزل أولاً في مرحلة Capture، ثم يتنفذ على العنصر المستهدف، ثم يصعد للأب في مرحلة Bubble."
+        },
+        {
+          "id": "evt-3-explore",
+          "type": "explore",
+          "prompt": "اضغط على الجزئين المعلّمين في بطاقة المقال عشان تشوف إزاي بنعترض ونوقّف انتشار الحدث.",
+          "coach": "لاحظ اسم خاصية الـ Capture والدالة اللي بتوقف الصعود للأب.",
+          "hint": "اضغط على السطرين اللي تحتهم خط في الكود.",
+          "code": "<div [[0|onClickCapture={logAnalytics}]] onClick={openDetails}>\n  <button onClick={(e) => {\n    [[1|e.stopPropagation()]];\n    toggleFavorite();\n  }}>مفضلة</button>\n</div>",
+          "spots": [
+            {
+              "title": "الالتقاط المبكر بالـ Capture",
+              "say": "logAnalytics بتشتغل قبل الزرار حتى لو الزرار استدعى stopPropagation بعدين!"
+            },
+            {
+              "title": "منع الصعود بـ stopPropagation",
+              "say": "بتوقف صعود الحدث عشان openDetails على الأب ما تشتغلش لما تضغط على مفضلة."
+            }
+          ]
+        },
+        {
+          "id": "evt-3-choice",
+          "type": "choice",
+          "prompt": "إزاي تستمع لحدث في مرحلة الالتقاط الهابطة (Capture Phase) في React؟",
+          "coach": "افتكر اللاحقة اللي بنضيفها لاسم خاصية الحدث في JSX.",
+          "hint": "بنضيف كلمة Capture في نهاية اسم الـ prop.",
+          "options": [
+            {
+              "t": "نضيف كلمة Capture في آخر اسم الخاصية زي onClickCapture",
+              "why": "بالظبط! React بتدعم نسخة Capture لكل الأحداث بنفس النمط زي onFocusCapture."
+            },
+            {
+              "t": "نمرر كائن { capture: true } كمعامل تاني للـ handler",
+              "why": "ده في addEventListener بتاعة الـ DOM العادي، مش في خصائص JSX."
+            },
+            {
+              "t": "نستدعي e.capture() جوا دالة المعالج",
+              "why": "ما فيش دالة اسمها e.capture()؛ الاختيار بيكون من اسم الخاصية onClickCapture."
+            }
+          ],
+          "answer": 0
+        }
+      ]
+    },
+    {
+      "id": "lvl-4",
+      "num": 4,
+      "title": "منع السلوك الافتراضي وتشريح معالج النماذج",
+      "en": "preventDefault, stopPropagation & Forms",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "ليه return false مش كفاية؟",
+          "heading": "الالتزام الصارم بمعايير W3C في React",
+          "body": [
+            "في <bdi>HTML</bdi> القديم أو <bdi>jQuery</bdi>، كنت ممكن تكتب <bdi>return false;</bdi> جوا معالج الحدث عشان تمنع تحميل الصفحة وتوقف الانتشار. لكن في <bdi>React</bdi>، إرجاع <bdi>false</bdi> <strong>لا يعمل أي شيء</strong>!",
+            "<bdi>React</bdi> بتلتزم بمعايير <bdi>W3C</bdi> القياسية، فلازم تنادي <bdi>e.preventDefault()</bdi> صراحةً لمنع السلوك الافتراضي (زي إعادة تحميل الصفحة في الـ <bdi>form</bdi>)، و <bdi>e.stopPropagation()</bdi> لوقف الانتشار للأب."
+          ],
+          "warning": "نسيان <bdi>e.preventDefault()</bdi> في معالج <bdi>onSubmit</bdi> هيخلي المتصفح يعمل <bdi>Refresh</bdi> كامل للصفحة ويضيع كل الـ <bdi>State</bdi> بتاعة تطبيق <bdi>React</bdi>!",
+          "filename": "search-form.js",
+          "code": "function SearchForm({ onSearch }) {\n  const handleSubmit = (e) => {\n    [[0|e.preventDefault()]];\n    [[1|e.stopPropagation()]];\n    onSearch(e.target.query.value);\n  };\n  return <form onSubmit={handleSubmit}>...</form>;\n}",
+          "spots": [
+            {
+              "title": "منع إعادة تحميل الصفحة",
+              "say": "بيوقف السلوك الافتراضي للـ form عشان ننفذ البحث بـ JavaScript بدون Refresh."
+            },
+            {
+              "title": "منع صعود الحدث للأب",
+              "say": "لو الـ form جوا مكون أب بيسمع لـ onSubmit، بيمنع الحدث يوصل للأب."
+            }
+          ]
+        },
+        {
+          "tab": "الفرق بين الدالتين",
+          "heading": "إمتى preventDefault وإمتى stopPropagation؟",
+          "body": [
+            "مهم جداً ما تخلطش بين الدالتين: <bdi>e.preventDefault()</bdi> بتوقف سلوك المتصفح الافتراضي (زي فتح رابط <bdi>&lt;a&gt;</bdi> أو إرسال <bdi>&lt;form&gt;</bdi>) لكنها <strong>مش بتوقف الـ Bubbling</strong>.",
+            "أما <bdi>e.stopPropagation()</bdi> فبتوقف صعود الحدث للعناصر الأب، لكنها <strong>مش بتوقف سلوك المتصفح الافتراضي</strong>. تقدر تستخدم واحدة منهم أو الاتنين سوا حسب الحاجة."
+          ],
+          "table": {
+            "headers": ["الدالة", "بتوقف إيه؟", "مثال عملي"],
+            "rows": [
+              ["<code>e.preventDefault()</code>", "سلوك المتصفح الافتراضي", "منع الـ form من عمل Refresh للصفحة"],
+              ["<code>e.stopPropagation()</code>", "صعود الحدث للعناصر الأب", "منع ضغطة زرار جوا Card من فتح الـ Card"]
+            ]
+          },
+          "filename": "link-guard.js",
+          "code": "<a href=\"/docs\" onClick={(e) => {\n  if (!isLoggedIn) {\n    [[0|e.preventDefault()]];\n    showLoginModal();\n  }\n}}>\n  افتح التوثيق\n</a>",
+          "spots": [
+            {
+              "title": "منع الانتقال للرابط",
+              "say": "لأن المستخدم مش مسجل دخول، بنوقف فتح الرابط ونعرض نافذة تسجيل الدخول بداله."
+            }
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "evt-4-slot",
+          "type": "slot",
+          "prompt": "كمّل معالج إرسال النموذج عشان تمنع الـ Refresh وتمنع صعود الحدث للأب.",
+          "coach": "استدعِ الدالتين القياسيتين على كائن الحدث e.",
+          "hint": "preventDefault لمنع الـ Refresh و stopPropagation لمنع الصعود.",
+          "code": "const handleSubmit = (e) => {\n  e.[[0]]();\n  e.[[1]]();\n  onSearch(e.target.query.value);\n};",
+          "tokens": ["preventDefault", "stopPropagation", "persist", "returnFalse"],
+          "answer": ["preventDefault", "stopPropagation"],
+          "why": "e.preventDefault() بتمنع إعادة تحميل الصفحة، و e.stopPropagation() بتمنع صعود الحدث للعناصر الأب."
+        },
+        {
+          "id": "evt-4-patch",
+          "type": "patch",
+          "lang": "js",
+          "prompt": "صلّح معالج الـ form ده اللي بيستخدم return false الغلط، واستبدلها بـ e.preventDefault().",
+          "coach": "شيل return false وحط استدعاء e.preventDefault() في أول المعالج.",
+          "hint": "استبدل return false; بـ e.preventDefault();.",
+          "start": "function LoginForm({ onLogin }) {\n  const handleSubmit = (e) => {\n    return false;\n    onLogin();\n  };\n  return <form onSubmit={handleSubmit}>...</form>;\n}",
+          "chips": ["e.preventDefault();"],
+          "checks": [
+            {
+              "label": "استدعاء e.preventDefault()",
+              "regex": "e\\.preventDefault\\s*\\(\\s*\\)",
+              "fail": "ضيف e.preventDefault() داخل handleSubmit."
+            },
+            {
+              "label": "إزالة return false",
+              "notRegex": "return\\s+false",
+              "fail": "شيل return false لأنها مش بتوقف السلوك الافتراضي في React وكمان بتوقف السطر اللي بعدها."
+            }
+          ],
+          "solution": "function LoginForm({ onLogin }) {\n  const handleSubmit = (e) => {\n    e.preventDefault();\n    onLogin();\n  };\n  return <form onSubmit={handleSubmit}>...</form>;\n}",
+          "why": "React بتتطلب استدعاء صريح لـ e.preventDefault() عشان تمنع الـ Refresh وتكمل تنفيذ onLogin()."
+        },
+        {
+          "id": "evt-4-buckets",
+          "type": "buckets",
+          "layout": "columns",
+          "prompt": "صنّف كل سيناريو: هل يحتاج e.preventDefault() ولا e.stopPropagation()؟",
+          "coach": "اسأل نفسك: هل بتوقف سلوك المتصفح الافتراضي ولا بتوقف وصول الحدث لعنصر أب؟",
+          "hint": "الـ form والروابط محتاجين preventDefault، والزرار جوا Card محتاج stopPropagation.",
+          "buckets": [
+            { "id": "prevent", "label": "e.preventDefault()" },
+            { "id": "stop", "label": "e.stopPropagation()" }
+          ],
+          "items": [
+            {
+              "t": "منع نموذج <form> من عمل Refresh للصفحة عند الإرسال",
+              "b": "prevent",
+              "why": "إعادة تحميل الصفحة سلوك افتراضي للمتصفح بيقف بـ e.preventDefault()."
+            },
+            {
+              "t": "منع ضغطة زرار حذف جوا بطاقة Card من فتح البطاقة",
+              "b": "stop",
+              "why": "الحدث بيصعد من الزرار للبطاقة الأب، فبنوقفه بـ e.stopPropagation()."
+            },
+            {
+              "t": "منع رابط <a href> من فتح صفحة جديدة قبل التأكيد",
+              "b": "prevent",
+              "why": "الانتقال للرابط سلوك افتراضي للوسم <a> وبيقف بـ e.preventDefault()."
+            },
+            {
+              "t": "منع ضغطة داخل قائمة منسدلة من تشغيل معالج الإغلاق على الأب",
+              "b": "stop",
+              "why": "محتاجين نوقف صعود الحدث للعنصر الأب عبر e.stopPropagation()."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "lvl-5",
+      "num": 5,
+      "title": "فخ استدعاء الدالة وقت الـ Render",
+      "en": "The Render Invocation Trap",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "كارثة الأقواس ()",
+          "heading": "ليه onClick={deleteUser(id)} خطأ فادح؟",
+          "body": [
+            "أكتر خطأ كلاسيكي في <bdi>React</bdi>: إنك تكتب <bdi>onClick={deleteUser(user.id)}</bdi> بأقواس التنفيذ مباشرة! الأقواس <bdi>()</bdi> بتنفّذ الدالة <strong>فوراً أثناء الـ Render</strong> مش لما المستخدم يضغط على الزرار!",
+            "ولو دالة <bdi>deleteUser</bdi> بتحدث الـ <bdi>State</bdi>، هتدخل في حلقة <bdi>Re-render</bdi> لانهائية (<bdi>Infinite Loop</bdi>) أو تحذف بيانات المستخدم أول ما الصفحة تفتح!"
+          ],
+          "warning": "دايماً مرّر <strong>دالة (Function Reference)</strong> لـ <bdi>onClick</bdi>، مش ناتج استدعاء دالة!",
+          "filename": "render-trap.js",
+          "code": "// ❌ كارثة: بيتنفذ فوراً وقت الـ Render!\n<button onClick={[[0|deleteUser(user.id)]]}>حذف</button>\n\n// ✅ صح: دالة سهمية تتنفذ بس عند الضغط الفعلي\n<button onClick={[[1|() => deleteUser(user.id)]]}>حذف</button>",
+          "spots": [
+            {
+              "title": "استدعاء فوري وقت الـ Render",
+              "say": "JavaScript بتنفذ deleteUser(user.id) فوراً وهي بتحسب الـ JSX وتمرر نتيجتها (غالباً undefined) لـ onClick."
+            },
+            {
+              "title": "تغليف بدالة سهمية (Arrow Function)",
+              "say": "كده بنمرر دالة جديدة لـ React، وما بتتنفذش غير لما المستخدم يضغط فعلاً على الزرار."
+            }
+          ]
+        },
+        {
+          "tab": "مرجع مباشر vs سهمية",
+          "heading": "إمتى نمرر اسم الدالة بس وإمتى سهمية؟",
+          "body": [
+            "لو الدالة مش محتاجة معاملات إضافية (أو بتستقبل كائن الحدث <bdi>e</bdi> بس)، مرّر اسمها مباشرة بدون أقواس: <bdi>onClick={handleSave}</bdi>.",
+            "أما لو محتاج تبعت معامل إضافي زي <bdi>user.id</bdi>، لفّها بدالة سهمية: <bdi>onClick={() => deleteUser(user.id)}</bdi> (ولو محتاج <bdi>e</bdi> كمان: <bdi>(e) => deleteUser(user.id, e)</bdi>)."
+          ],
+          "cards": [
+            {
+              "title": "بدون معاملات زيادة",
+              "code": "onClick={handleSave}",
+              "desc": "تمرير مرجع الدالة مباشرة بدون أقواس <bdi>()</bdi>."
+            },
+            {
+              "title": "مع معامل إضافي",
+              "code": "onClick={() => remove(id)}",
+              "desc": "تغليف الاستدعاء بدالة سهمية عشان يشتغل عند الضغط بس."
+            }
+          ],
+          "filename": "handler-refs.js",
+          "code": "function Actions({ id, onSave, onDelete }) {\n  return (\n    <div>\n      <button [[0|onClick={onSave}]]>حفظ</button>\n      <button [[1|onClick={() => onDelete(id)}]]>حذف</button>\n    </div>\n  );\n}",
+          "spots": [
+            {
+              "title": "مرجع دالة مباشر",
+              "say": "ما فيش أقواس () بعد onSave، فـ React هتناديها بس لما المستخدم يضغط."
+            },
+            {
+              "title": "دالة سهمية لتمرير id",
+              "say": "تستدعي onDelete(id) فقط لحظة الضغط مش لحظة الـ Render."
+            }
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "evt-5-bughunt",
+          "type": "bughunt",
+          "prompt": "اقنص الخطأين اللي هيتنفذوا فوراً وقت الـ Render بدل ما يستنوا ضغطة المستخدم.",
+          "coach": "دور على أي معالج فيه أقواس () بتتنفذ مباشرة من غير دالة سهمية.",
+          "hint": "الزرار الأول سليم لأنه مرجع مباشر؛ ركّز على الزرارين التاني والتالت.",
+          "code": "function Panel({ id, onReset, onDelete, onEdit }) {\n  return (\n    <div>\n      <button [[ok|onClick={onReset}]]>تصفير</button>\n      <button [[0|onClick={onDelete(id)}]]>حذف</button>\n      <button [[1|onClick={onEdit('fast')}]]>تعديل</button>\n    </div>\n  );\n}",
+          "bugs": [
+            {
+              "why": "onDelete(id) بتتنفذ فوراً وقت الـ Render! لازم تتلف بـ () => onDelete(id)."
+            },
+            {
+              "why": "onEdit('fast') بتتنفذ فوراً وقت الـ Render! لازم تتلف بـ () => onEdit('fast')."
+            }
+          ]
+        },
+        {
+          "id": "evt-5-patch",
+          "type": "patch",
+          "lang": "js",
+          "prompt": "صلّح زرار الحذف عشان يستدعي deleteUser(user.id) وقت الضغط بس مش وقت الـ Render.",
+          "coach": "لف الاستدعاء جوا دالة سهمية () => ...",
+          "hint": "غيّر onClick={deleteUser(user.id)} إلى onClick={() => deleteUser(user.id)}.",
+          "start": "<button onClick={deleteUser(user.id)}>\n  حذف المستخدم\n</button>",
+          "chips": ["() => ", "() => deleteUser(user.id)"],
+          "checks": [
+            {
+              "label": "استخدام دالة سهمية في onClick",
+              "regex": "onClick\\s*=\\s*\\{\\s*\\([^)]*\\)\\s*=>\\s*deleteUser\\s*\\(\\s*user\\.id\\s*\\)",
+              "fail": "لف deleteUser(user.id) داخل دالة سهمية: () => deleteUser(user.id)."
+            }
+          ],
+          "solution": "<button onClick={() => deleteUser(user.id)}>\n  حذف المستخدم\n</button>",
+          "why": "الدالة السهمية بتمرر مرجع دالة لـ onClick، فـ deleteUser(user.id) مش هتشتغل إلا لما المستخدم يضغط فعلاً."
+        },
+        {
+          "id": "evt-5-match",
+          "type": "match",
+          "prompt": "وصّل كل طريقة لكتابة onClick بالنتيجة الفعلية بتاعتها.",
+          "coach": "فرّق بين المرجع المباشر، الدالة السهمية، والاستدعاء المباشر الغلط.",
+          "hint": "الاستدعاء بأقواس بدون سهمية بيشتغل فوراً وقت الـ Render.",
+          "pairs": [
+            ["onClick={handleSave}", "مرجع مباشر؛ يشتغل فقط عند ضغط المستخدم"],
+            ["onClick={() => remove(id)}", "دالة سهمية؛ تمرر id وتشتغل عند الضغط فقط"],
+            ["onClick={remove(id)}", "خطأ فادح؛ ينفّذ remove فوراً أثناء الـ Render"],
+            ["onClickCapture={log}", "يعترض الضغطة في مرحلة الالتقاط الهابطة (Capture)"]
+          ]
+        }
+      ]
+    },
+    {
+      "id": "lvl-6",
+      "num": 6,
+      "title": "تحدي نظام الأحداث في React 19",
+      "en": "Boss: Synthetic Events & Delegation Exam",
+      "boss": true,
+      "stages": [
+        {
+          "id": "evt-boss-1",
+          "type": "choice",
+          "prompt": "ليه إرجاع false من معالج حدث في React مش بيوقف انتشار الحدث أو السلوك الافتراضي؟",
+          "coach": "افتكر الفرق بين React ومعايير W3C مقابل jQuery القديم.",
+          "hint": "React بتتطلب استدعاء صريح للدوال القياسية.",
+          "options": [
+            {
+              "t": "لأن React بتلتزم بمعايير W3C وتتطلب استدعاء صريح لـ e.preventDefault() و e.stopPropagation()",
+              "why": "مظبوط! ما فيش اختصار return false في React؛ لازم تستدعي الدالة الصريحة."
+            },
+            {
+              "t": "لأن false بتتعامل كقيمة truthy جوا JSX",
+              "why": "لا طبعاً، false قيمة falsy عادية، لكن React ما بتستخدمش قيمة الإرجاع لإلغاء الأحداث."
+            },
+            {
+              "t": "لأن React مش بتدعم منع السلوك الافتراضي للنماذج",
+              "why": "لا، React بتدعمه تماماً عبر e.preventDefault()."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "evt-boss-2",
+          "type": "choice",
+          "prompt": "عندك زرار حذف جوا بطاقة Card قابلة للنقر كلها. إزاي تمنع فتح البطاقة لما المستخدم يضغط على زرار الحذف؟",
+          "coach": "سؤال إنترفيو عملي جداً — إيه الدالة اللي بتوقف الـ Event Bubbling؟",
+          "hint": "استدعِ الدالة اللي بتوقف صعود الحدث للأب.",
+          "options": [
+            {
+              "t": "استدعاء e.stopPropagation() داخل معالج onClick للزرار الداخلي",
+              "why": "إجابة مهندس صح! كده الحدث بيقف عند الزرار وما بيصعدش للبطاقة الأب."
+            },
+            {
+              "t": "استدعاء e.preventDefault() داخل معالج الزرار",
+              "why": "e.preventDefault() بتوقف سلوك المتصفح الافتراضي بس، ومش بتوقف صعود الحدث للأب!"
+            },
+            {
+              "t": "كتابة return false; في نهاية معالج الزرار",
+              "why": "return false مش بتوقف انتشار الأحداث في React."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "evt-boss-3",
+          "type": "bughunt",
+          "prompt": "اقنص الخطأين في كود نموذج الحذف ده في React 19.",
+          "coach": "بص على return false وطريقة ربط onClick على الزرار.",
+          "hint": "في return false غلط واستدعاء دالة مباشر بأقواس وقت الـ Render.",
+          "code": "function DeleteBox({ id, onDelete }) {\n  const onSubmit = (e) => { [[0|return false;]] };\n  return (\n    <form [[ok|onSubmit={onSubmit}]]>\n      <button [[1|onClick={onDelete(id)}]]>حذف</button>\n    </form>\n  );\n}",
+          "bugs": [
+            {
+              "why": "return false لا تمنع إعادة تحميل الصفحة في React؛ استخدم e.preventDefault()."
+            },
+            {
+              "why": "onDelete(id) هتتنفذ فوراً وقت الـ Render! لازم تلفها بـ () => onDelete(id)."
+            }
+          ]
+        },
+        {
+          "id": "evt-boss-4",
+          "type": "choice",
+          "prompt": "إزاي React 19 بتتعامل مع قراءة e.target داخل دالة setTimeout أو async/await؟",
+          "coach": "افتكر إيه اللي حصل لـ Event Pooling في React 17+ و 19.",
+          "hint": "اتلغى Event Pooling فالقراءة بقت آمنة تماماً.",
+          "options": [
+            {
+              "t": "تشتغل بأمان تام بدون أخطاء لأن Event Pooling اتلغى نهائياً في React 17+ و 19",
+              "why": "ممتاز! ما بقاش محتاج e.persist() وكائن الحدث يفضل صالح جوا الـ async callbacks."
+            },
+            {
+              "t": "بترمي خطأ null فوراً إلا لو استدعيت e.persist() في React 19",
+              "why": "ده كان في الإصدارات القديمة قبل React 17؛ دلوقتي اتلغى Event Pooling نهائياً."
+            },
+            {
+              "t": "React 19 بتمنع استخدام setTimeout داخل معالجات الأحداث",
+              "why": "لا طبعاً، تقدر تستخدم setTimeout و async/await بحرية كاملة."
+            }
+          ],
+          "answer": 0
+        }
+      ]
+    }
+  ],
+  "recall": [
+    {
+      "q": "فين React 19 بتربط مستمعي الأحداث المفوضة؟",
+      "a": "على حاوية الجذر (Root Container) الممررة لـ createRoot(#root)، مش على كل عنصر DOM فردي."
+    },
+    {
+      "q": "إيه هو الـ SyntheticEvent؟",
+      "a": "كائن غلاف من React يوحّد واجهة الأحداث حسب معايير W3C عبر كل المتصفحات مع إتاحة الحدث الأصلي عبر e.nativeEvent."
+    },
+    {
+      "q": "إيه اللي حصل لـ Event Pooling في React 19؟",
+      "a": "اتلغى نهائياً (منذ React 17)، فبقيت تقدر تقرأ e.target بأمان داخل setTimeout و async/await بدون e.persist()."
+    },
+    {
+      "q": "إيه الفرق بين e.target و e.currentTarget؟",
+      "a": "e.target هو العنصر الفعلي اللي المستخدم ضغط عليه (مثلاً أيقونة)، أما e.currentTarget فهو العنصر اللي مربوط بيه المعالج (الزرار)."
+    },
+    {
+      "q": "إزاي تلتقط حدث في مرحلة Capture Phase في JSX؟",
+      "a": "تضيف كلمة Capture لآخر اسم الخاصية، زي onClickCapture أو onFocusCapture."
+    },
+    {
+      "q": "ليه return false مش بتشتغل في معالجات React؟",
+      "a": "لأن React بتلتزم بمعايير W3C وتتطلب استدعاء صريح لـ e.preventDefault() و e.stopPropagation()."
+    },
+    {
+      "q": "ليه onClick={deleteUser(id)} خطأ فادح؟",
+      "a": "لأن الأقواس () بتنفّذ الدالة فوراً أثناء الـ Render؛ الصح تمرر دالة سهمية onClick={() => deleteUser(id)}."
+    }
+  ]
+}

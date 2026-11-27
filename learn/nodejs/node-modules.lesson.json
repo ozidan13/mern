@@ -1,0 +1,629 @@
+{
+  "id": "nodejs-node-modules",
+  "title": "أنظمة الوحدات في Node.js 24 — CommonJS vs ESM",
+  "subtitle": "المعمارية الداخلية لتحميل الملفات، الـ Module Cache، و الـ Dual Packages بالعامية المصرية",
+  "accent": "#15808D",
+  "theme": "js",
+  "lang": "js",
+  "summary": [
+    "عرفت الفرق الجوهري بين CommonJS (تزامني بـ require) و ES Modules (المعيار الرسمي في Node.js 24 بـ import/export).",
+    "فهمت خوارزمية Module Resolution وإزاي Node.js بيخزّن الموديول في الكاش (Singleton) عشان ما يعيدش تنفيذه.",
+    "اتعلّمت تستبدل __dirname و __filename في بيئة ESM باستخدام import.meta.url و fileURLToPath.",
+    "طبّقت Top-Level Await لتهيئة الاتصال بقاعدة البيانات قبل تصدير الـ Pool، واستيراد JSON بـ with { type: 'json' }.",
+    "اتدرّبت على التوافق بين CJS و ESM عبر Dynamic import() وبناء Dual Packages بحقل exports في package.json."
+  ],
+  "levels": [
+    {
+      "id": "lvl-1",
+      "num": 1,
+      "title": "CommonJS مقابل ES Modules",
+      "en": "CommonJS vs ECMAScript Modules (ESM)",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "من CJS لـ ESM",
+          "heading": "ليه Node.js 24 بيعتمد على ES Modules؟",
+          "body": [
+            "سنة 2009 لما ظهر <bdi>Node.js</bdi>، جافاسكريبت ما كانش فيها نظام رسمي لتقسيم الكود لملفات، فمطورو نود اخترعوا <bdi>CommonJS (CJS)</bdi> باستخدام <code>require()</code> و <code>module.exports</code>.",
+            "المشكلة إن <bdi>require()</bdi> تزامنية بالكامل (<bdi>Synchronous Blocking</bdi>) — يعني الخيط الرئيسي بيقف لحد ما الملف يتقري من الهارد. مع ظهور <bdi>ES Modules (ESM)</bdi> بـ <code>import</code> و <code>export</code>، بقى عندنا معيار موحّد بين المتصفح والسيرفر وبيدعم التحليل الثابت (<bdi>Static Analysis</bdi>) والتحميل اللاتزامني."
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "فكّر فيها زي طلب الأكل في المطعم 🍽️",
+            "text": "نظام <bdi>CommonJS</bdi> زي شيف بيقف عند التلاجة مستني الطماطم تيجي قبل ما يلمس أي حاجة تانية، إنما <bdi>ESM</bdi> بيجهّز قائمة المكونات كلها قبل ما يولّع البوتاجاز!"
+          },
+          "table": {
+            "headers": ["المقارنة", "CommonJS (CJS)", "ES Modules (ESM)"],
+            "rows": [
+              ["الاستيراد والتصدير", "<code>require()</code> / <code>module.exports</code>", "<code>import</code> / <code>export</code>"],
+              ["طبيعة التحميل", "تزامني (<bdi>Synchronous</bdi>)", "لاتزامني (<bdi>Asynchronous</bdi>)"],
+              ["الامتدادات الصريحة", "<code>.cjs</code>", "<code>.mjs</code> أو <code>.js</code> مع <code>type: module</code>"],
+              ["<bdi>Top-Level Await</bdi>", "غير مدعوم", "مدعوم أصلياً في <bdi>Node.js 24</bdi>"]
+            ]
+          },
+          "filename": "server.mjs",
+          "code": "[[0|import http from \"node:http\";]]\n[[1|import { formatPrice } from \"./utils.js\";]]\n\nconst server = http.createServer((req, res) => {\n  res.end(formatPrice(250));\n});\n\n[[2|export default server;]]",
+          "spots": [
+            { "title": "بادئة node: الرسمية", "say": "بتأكد لـ Node.js إنك بتستورد وحدة أصلية (Built-in) ومش حزمة من node_modules." },
+            { "title": "الامتداد الإجباري في ESM", "say": "في ES Modules لازم تكتب امتداد الملف النسبي زي .js وإلا هيطلعلك ERR_MODULE_NOT_FOUND." },
+            { "title": "تصدير ESM القياسي", "say": "export default بيصدّر القيمة الأساسية من الملف عشان أي ملف تاني يستوردها بـ import." }
+          ],
+          "console": [
+            "ESM mode active (Node.js v24 LTS)",
+            "Loaded built-in: node:http",
+            "Loaded local module: ./utils.js"
+          ]
+        },
+        {
+          "tab": "تفعيل ESM في المشروع",
+          "heading": "إزاي تحوّل مشروعك لـ ESM بنظافة؟",
+          "body": [
+            "عشان كل ملفات <code>.js</code> في مشروعك تشتغل كـ <bdi>ES Modules</bdi> تلقائياً، كل اللي محتاجه تضيف سطر واحد في ملف <bdi>package.json</bdi> وهو <code>\"type\": \"module\"</code>.",
+            "بمجرد التفعيل، <bdi>Node.js</bdi> بيقفل متغيرات <bdi>CommonJS</bdi> القديمة زي <code>require</code> و <code>__dirname</code> و <code>__filename</code>. لو عندك ملف قديم لسه شغّال CJS، غيّر امتداده لـ <code>.cjs</code> وهيشتغل من غير مشاكل."
+          ],
+          "tip": "دايماً استخدم بادئة <code>node:</code> مع الوحدات المدمجة زي <code>node:fs</code> و <code>node:path</code> عشان تتجنب أي تعارض أمني مع حزم خارجية بنفس الاسم.",
+          "warning": "في <bdi>ESM</bdi> لو نسيت امتداد <code>.js</code> في الاستيراد المحلي زي <code>import './db'</code> هيرميلك خطأ <bdi>ERR_MODULE_NOT_FOUND</bdi> فوراً!",
+          "filename": "package.json",
+          "code": "{\n  \"name\": \"codehub-api\",\n  \"version\": \"1.0.0\",\n  [[0|\"type\": \"module\"]],\n  \"scripts\": {\n    \"start\": \"node src/index.js\"\n  }\n}",
+          "spots": [
+            { "title": "مفتاح تفعيل ESM", "say": "بيخلّي Node.js يعامل كل ملف .js جوا المشروع كـ ES Module قياسي." }
+          ],
+          "console": [
+            "npm start -> node src/index.js",
+            "Module format: ECMAScript Module (ESM)"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "nm-1-1",
+          "type": "explore",
+          "prompt": "افحص ملف ESM الحديث ده واضغط على الـ 3 أجزاء المظللة عشان تفهم قواعد الاستيراد والتصدير في Node.js 24.",
+          "coach": "ركّز على بادئة node: وامتداد الملف المحلي!",
+          "hint": "اضغط على كل جملة تحتها خط في الكود عشان تشوف شرحها.",
+          "code": "[[0|import path from \"node:path\";]]\n[[1|import { calcTax } from \"./tax.js\";]]\n\n[[2|export function total(price) {]]\n  return price + calcTax(price);\n}",
+          "spots": [
+            { "title": "استيراد وحدة أصلية بـ node:", "say": "بادئة node: بتسرّع التحميل وتمنع أي حزمة خبيثة في node_modules تسرق اسم الوحدة." },
+            { "title": "الامتداد الإجباري .js", "say": "في ESM لازم تحدد امتداد الملف المحلي بوضوح (./tax.js) مش بس ./tax." },
+            { "title": "Named Export", "say": "export function بتصدّر الدالة بالاسم عشان تتستورد بين أقواس { total }." }
+          ]
+        },
+        {
+          "id": "nm-1-2",
+          "type": "buckets",
+          "layout": "columns",
+          "prompt": "فرّق بين خصائص CommonJS وخصائص ES Modules — اسحب كل بطاقة للعمود الصح.",
+          "coach": "افتكر: CJS قديم وتزامني، و ESM حديث ولاتزامني!",
+          "hint": "require و .cjs تبع CommonJS، أما import و Top-Level Await تبع ESM.",
+          "buckets": [
+            { "id": "cjs", "label": "CommonJS (CJS)" },
+            { "id": "esm", "label": "ES Modules (ESM)" }
+          ],
+          "items": [
+            { "t": "require('./db')", "b": "cjs", "why": "دالة require() هي أسلوب الاستيراد التزامني في CommonJS." },
+            { "t": "import db from './db.js'", "b": "esm", "why": "جملة import الثابتة هي المعيار الرسمي في ES Modules." },
+            { "t": "Top-Level Await", "b": "esm", "why": "استخدام await مباشرة في أعلى الملف مدعوم في ESM فقط." },
+            { "t": "module.exports = app", "b": "cjs", "why": "التصدير عبر كائن module.exports خاص بنظام CommonJS." },
+            { "t": "\"type\": \"module\" في package.json", "b": "esm", "why": "المفتاح ده بيفعّل نظام ESM لجميع ملفات .js في المشروع." },
+            { "t": "امتداد الملف الصريح .cjs", "b": "cjs", "why": "امتداد .cjs بيجبر Node.js يشغّل الملف كـ CommonJS حتى جوا مشروع ESM." }
+          ]
+        },
+        {
+          "id": "nm-1-3",
+          "type": "choice",
+          "prompt": "مشروعك فيه \"type\": \"module\" في package.json، وكتبت السطر ده في index.js — إيه اللي هيحصل؟",
+          "coach": "بص كويس على مسار الملف المحلي في السطر ده!",
+          "hint": "هل نظام ESM بيكمّل امتداد .js تلقائياً زي CommonJS؟",
+          "code": "import { connectDb } from \"./config/db\";\nconnectDb();",
+          "options": [
+            { "t": "هيرمي ERR_MODULE_NOT_FOUND لأن امتداد .js ناقص", "why": "بالظبط! في ESM لازم تكتب الامتداد كامل: './config/db.js'." },
+            { "t": "هيشتغل عادي ويكمّل .js لوحده زي require", "why": "لأ، التكميل التلقائي للامتدادات ده كان في CommonJS بس، ESM صارم في المسارات." },
+            { "t": "هيحوّل الملف تلقائياً لـ CommonJS", "why": "Node.js ما بيغيّرش نوع الملف تلقائياً لما يلاقي مسار ناقص." },
+            { "t": "هيتجاهل السطر ويكمّل تنفيذ باقي الكود", "why": "أخطاء الاستيراد بتوقف تشغيل البرنامج فوراً قبل ما الكود يبدأ." }
+          ],
+          "answer": 0
+        }
+      ]
+    },
+    {
+      "id": "lvl-2",
+      "num": 2,
+      "title": "خوارزمية البحث وكاش الوحدات",
+      "en": "Module Resolution & require.cache",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "خوارزمية البحث",
+          "heading": "إزاي Node.js بيلاقي الملف اللي بتستورده؟",
+          "body": [
+            "لما تكتب <code>import</code> أو <code>require()</code>، محرك <bdi>Node.js</bdi> بيمشي على خطوات منظمة اسمها <bdi>Module Resolution Algorithm</bdi>.",
+            "أولاً بيشوف لو فيه بادئة <code>node:</code> أو اسم وحدة أصلية زي <bdi>fs</bdi>، ثانياً لو المسار نسبي بيبدأ بـ <code>./</code> أو <code>../</code> بيدوّر في المجلد المحلي، وتالتاً لو اسم حزمة بدون مسار زي <code>express</code> بيدوّر في أقرب مجلد <code>node_modules</code> ويفضل يطلع لفوق مجلد ورا مجلد لحد الجذر (<bdi>Root</bdi>)."
+          ],
+          "cards": [
+            { "title": "1. Core Modules", "code": "node:fs, node:http", "desc": "وحدات مدمجة جوا <bdi>Node.js</bdi> بتتحمّل بأعلى أولوية من غير بحث في الهارد." },
+            { "title": "2. Relative Paths", "code": "./db.js, ../app.js", "desc": "ملفات مشروعك المحلية، البحث بيتم بالنسبة لمكان الملف الحالي." },
+            { "title": "3. Bare Specifiers", "code": "express, zod", "desc": "حزم خارجية — نود بيدوّر عليها في <code>node_modules</code> صعوداً للجذر." }
+          ],
+          "filename": "resolve-order.js",
+          "code": "// 1) Built-in Core Module\n[[0|import fs from \"node:fs\";]]\n// 2) Relative Local File\n[[1|import { cfg } from \"./config.js\";]]\n// 3) Third-party in node_modules\n[[2|import express from \"express\";]]",
+          "spots": [
+            { "title": "أعلى أولوية: Core Module", "say": "بتتحمّل مباشرة من ثنائيات Node.js بدون لمس node_modules." },
+            { "title": "مسار نسبي محلي", "say": "النقطة ./ معناها دوّر جوا نفس المجلد الحالي." },
+            { "title": "بحث تصاعدي في node_modules", "say": "لو مش موجودة في node_modules الحالي، بيطلع للمجلد الأب لحد جذر النظام." }
+          ],
+          "console": [
+            "1. Resolved node:fs -> [builtin]",
+            "2. Resolved ./config.js -> /app/src/config.js",
+            "3. Resolved express -> /app/node_modules/express/index.js"
+          ]
+        },
+        {
+          "tab": "كاش الوحدات (Singleton)",
+          "heading": "ليه الموديول بيتنفذ مرة واحدة بس؟",
+          "body": [
+            "أول مرة تستورد ملف (سواء بـ <bdi>require</bdi> أو <bdi>import</bdi>)، <bdi>Node.js</bdi> بيقرأ الملف وينفّذه ويحفظ النتيجة في الكاش الداخلي (<bdi>require.cache</bdi> في CJS أو <bdi>ESM Module Registry</bdi>).",
+            "أي استيراد تاني لنفس الملف من أي مكان في التطبيق بيرجعلك <strong>نفس النسخة بالظبط (<bdi>Singleton Instance</bdi>)</strong> من غير ما يقرا الهارد أو يعيد تنفيذ الكود! وده السبب إنك لما تصدّر اتصال قاعدة بيانات واحد، كل ملفات المشروع بتشاركه بأمان."
+          ],
+          "callout": {
+            "kind": "tip",
+            "title": "خدعة الـ Hot Module Reloading (HMR) ⚡",
+            "text": "في أدوات التطوير في <bdi>CJS</bdi>، لو مسحت الموديول بـ <code>delete require.cache[require.resolve('./db.js')]</code> واستدعيته تاني، نود هيقرأه من الهارد ويعيد تنفيذه من الصفر — ودي فكرة الـ <bdi>HMR</bdi>!"
+          },
+          "filename": "cache-demo.js",
+          "code": "const cache = new Map();\nfunction mockRequire(file) {\n  [[0|if (cache.has(file)) return cache.get(file);]]\n  const exportsObj = { poolId: Math.random() };\n  [[1|cache.set(file, exportsObj);]]\n  return exportsObj;\n}\nconst db1 = mockRequire(\"./db.js\");\nconst db2 = mockRequire(\"./db.js\");\nconsole.log(db1.poolId === db2.poolId);",
+          "spots": [
+            { "title": "ضربة كاش فورية (Cache Hit)", "say": "لو الموديول اتحمّل قبل كده، بيرجع نفس الكائن من الذاكرة فوراً بدون إعادة تنفيذ." },
+            { "title": "حفظ النسخة في الكاش", "say": "أول مرة بس بيتنفذ الملف ويتخزّن عشان يبقى Singleton لكل التطبيق." }
+          ],
+          "console": [
+            "Compiling fresh module: ./db.js",
+            "Returning cached instance: ./db.js",
+            "true"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "nm-2-1",
+          "type": "order",
+          "prompt": "رتّب خطوات Node.js لما يستورد ملف محلي لأول مرة ثم يستورده مرة تانية من ملف آخر.",
+          "coach": "فكّر في الترتيب المنطقي: تحديد المسار، الكاش، التنفيذ، ثم الإرجاع!",
+          "hint": "أول خطوة دايماً هي Resolve للمسار الكامل عشان نعرف مفتاح الكاش.",
+          "items": [
+            "تحديد المسار الكامل للملف (Module Resolution)",
+            "فحص الكاش الداخلي والتأكد إنه مش متحمّل قبل كده",
+            "قراءة الملف من القرص وتنفيذ الكود وتجهيز الصادرات",
+            "تخزين كائن الصادرات في الكاش الداخلي",
+            "عند الاستيراد الثاني: إرجاع نفس النسخة المحفوظة (Singleton) فوراً"
+          ],
+          "why": "ممتاز! ده بالظبط مسار Module Resolution & Caching اللي بيضمن أداء عالي ونسخة Singleton واحدة."
+        },
+        {
+          "id": "nm-2-2",
+          "type": "slot",
+          "prompt": "كمّل كود محاكي الكاش عشان يرجّع نفس نسخة الموديول لو اتحمّل قبل كده ويحفظها لو جديد.",
+          "coach": "استخدم دوال الـ Map الصح: has و get و set!",
+          "hint": "افحص بـ has، رجّع بـ get، واحفظ الجديد بـ set.",
+          "code": "const cache = new Map();\nfunction loadMod(path) {\n  if (cache.[[0]](path)) {\n    return cache.[[1]](path);\n  }\n  const exp = { id: Date.now() };\n  cache.[[2]](path, exp);\n  return exp;\n}",
+          "tokens": ["has", "get", "set", "delete", "clear"],
+          "answer": ["has", "get", "set"],
+          "why": "برافو! has بتفحص وجود الموديول في الكاش، get بترجّع النسخة المخزّنة، و set بتسجّل النسخة الجديدة."
+        },
+        {
+          "id": "nm-2-3",
+          "type": "bughunt",
+          "prompt": "المطور حاول يمسح موديول من require.cache عشان يعيد تحميله، بس وقع في غلطتين — اصطادهم!",
+          "coach": "بص على اسم الدالة اللي بتجيب المسار الكامل وطريقة مسح الخاصية!",
+          "hint": "نمسح من require.cache باستخدام delete ومع مفتاح require.resolve().",
+          "code": "[[ok|const modPath = require.resolve(\"./db.js\");]]\n[[0|require.cache.remove(modPath);]]\n[[ok|const freshDb = require(\"./db.js\");]]\nconst same = [[1|require(\"./db.js\") !== freshDb]];",
+          "bugs": [
+            { "why": "require.cache كائن JS عادي مش Map وما فيهوش remove() — الصح: delete require.cache[modPath]." },
+            { "why": "بعد ما freshDb اتحمّل تاني بقى في الكاش، فالاستدعاء اللي بعده هيرجّع نفس النسخة (===) مش مختلفة." }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "lvl-3",
+      "num": 3,
+      "title": "Top-Level Await وبدائل __dirname",
+      "en": "Top-Level Await & ESM File Paths",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "Top-Level Await",
+          "heading": "استنى الداتابيز قبل ما تصدّر الـ Pool!",
+          "body": [
+            "في <bdi>CommonJS</bdi>، كنت مضطر تحط أي <code>await</code> جوا دالة <code>async</code>، فكان صعب تصدّر اتصال قاعدة بيانات جاهز 100%.",
+            "في <bdi>ES Modules</bdi> في <bdi>Node.js 24</bdi>، تقدر تكتب <code>await</code> مباشرة في أعلى الملف (<bdi>Top-Level Await</bdi>)! أي ملف تاني بيعمل <code>import</code> للموديول ده هيستنى تلقائياً لحد ما الـ <bdi>Promise</bdi> يخلص عشان ما ياخدش اتصال مش جاهز."
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "زي إشارة المرور قبل الجسر 🚦",
+            "text": "الـ <bdi>Top-Level Await</bdi> بيقفل الإشارة على الموديولات التابعة لحد ما جسر الاتصال بـ <bdi>PostgreSQL</bdi> أو <bdi>Redis</bdi> يتفتح بأمان، وبعدين يعدّيهم كلهم!"
+          },
+          "warning": "ما تبالغش في استخدام <bdi>Top-Level Await</bdi> مع طلبات بطيئة مالهاش داعي عشان ده بيأخّر وقت تشغيل السيرفر (<bdi>Startup Time</bdi>).",
+          "filename": "db.js",
+          "code": "import { createPool } from \"./pg-driver.js\";\n\n// Top-Level Await في أعلى الملف مباشرة\n[[0|export const pool = await createPool({]]\n  host: \"localhost\",\n  database: \"codehub\"\n});\n\n[[1|console.log(\"DB Pool Ready!\");]]",
+          "spots": [
+            { "title": "تصدير بعد اكتمال الاتصال", "say": "الملفات اللي بتستورد pool هتستنى لحد ما createPool تخلص وتاخد pool جاهز للشغل." },
+            { "title": "تنفيذ مرتّب ومضمون", "say": "السطر ده مش هيتطبع غير بعد ما الاتصال ينجح بالكامل." }
+          ],
+          "console": [
+            "Connecting to PostgreSQL...",
+            "DB Pool Ready!",
+            "Server listening on port 3000"
+          ]
+        },
+        {
+          "tab": "بدائل __dirname في ESM",
+          "heading": "فين راحوا __dirname و __filename؟",
+          "body": [
+            "في <bdi>CommonJS</bdi> كان نود بيلف كل ملف جوا دالة فيها <code>__dirname</code> و <code>__filename</code>. في <bdi>ESM</bdi> المتغيرات دي مش موجودة وبتطلعلك <code>ReferenceError</code>!",
+            "الحل المعياري في كل إصدارات <bdi>ESM</bdi> هو استخدام <code>import.meta.url</code> (اللي بيرجّع رابط <code>file:///...</code>) وتحويله لمسار محلي بـ <code>fileURLToPath</code> من <code>node:url</code>، ثم <code>path.dirname()</code> — وكمان في <bdi>Node.js 24</bdi> متاح مباشرة <code>import.meta.dirname</code> و <code>import.meta.filename</code>!"
+          ],
+          "tip": "لو الكود بتاعك هيشتغل على <bdi>Node 18/20</bdi> كمان، استخدم <code>path.dirname(fileURLToPath(import.meta.url))</code> لأنها مضمونة في كل الإصدارات.",
+          "filename": "paths.mjs",
+          "code": "import path from \"node:path\";\n[[0|import { fileURLToPath } from \"node:url\";]]\n\n[[1|const __filename = fileURLToPath(import.meta.url);]]\n[[2|const __dirname = path.dirname(__filename);]]\n\nconsole.log(\"Dir:\", __dirname);",
+          "spots": [
+            { "title": "دالة fileURLToPath", "say": "بتحوّل رابط file:///C:/app/paths.mjs لمسار نظام تشغيل سليم على Windows و Linux." },
+            { "title": "بديل __filename", "say": "import.meta.url فيه رابط الملف الحالي، وبعد التحويل بنحصل على __filename." },
+            { "title": "بديل __dirname", "say": "path.dirname() بتقص اسم الملف وترجّع مسار المجلد الحاوي." }
+          ],
+          "console": [
+            "import.meta.url -> file:///app/src/paths.mjs",
+            "Dir: /app/src"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "nm-3-1",
+          "type": "explore",
+          "prompt": "افحص ملف التهيئة ده في Node.js 24 واضغط على الـ 3 نقاط المظللة لفهم إزاي بتجمع بين ESM Paths و Top-Level Await.",
+          "coach": "شوف إزاي import.meta.url و Top-Level Await بيشتغلوا سوا في نفس الملف!",
+          "hint": "اضغط على التلت أجزاء المظللة في الكود.",
+          "code": "import { fileURLToPath } from \"node:url\";\nimport path from \"node:path\";\n\nconst __file = [[0|fileURLToPath(import.meta.url)]];\nconst __dir = [[1|path.dirname(__file)]];\n\nexport const db = [[2|await connectDb(__dir)]];",
+          "spots": [
+            { "title": "تحويل file:// لمسار محلي", "say": "fileURLToPath بتحوّل رابط الملف الحالي لمسار فيزيائي صالح على أي نظام تشغيل." },
+            { "title": "استخراج مسار المجلد", "say": "path.dirname بترجّع المجلد اللي فيه الملف الحالي (بديل __dirname)." },
+            { "title": "Top-Level Await", "say": "بيوقف تصدير db لحد ما connectDb تخلص عشان مفيش موديول ياخد اتصال فاضي." }
+          ]
+        },
+        {
+          "id": "nm-3-2",
+          "type": "patch",
+          "lang": "js",
+          "prompt": "صلّح كود الـ ESM ده: استبدل __filename و __dirname القديمين باستخدام fileURLToPath(import.meta.url) و path.dirname.",
+          "coach": "استخدم الأزرار السريعة تحت المحرر لو عايز تكتب أسرع!",
+          "hint": "استورد fileURLToPath من node:url، وبعدين احسب __filename و __dirname.",
+          "start": "import path from \"node:path\";\n\nconst file = __filename;\nconst dir = __dirname;",
+          "chips": [
+            "import { fileURLToPath } from \"node:url\";",
+            "fileURLToPath(import.meta.url)",
+            "path.dirname(file)"
+          ],
+          "checks": [
+            {
+              "label": "استيراد fileURLToPath من node:url",
+              "regex": "import\\s*\\{\\s*fileURLToPath\\s*\\}\\s*from\\s*['\"]node:url['\"]",
+              "fail": "لازم تستورد fileURLToPath من \"node:url\"."
+            },
+            {
+              "label": "تحويل import.meta.url عبر fileURLToPath",
+              "regex": "fileURLToPath\\s*\\(\\s*import\\.meta\\.url\\s*\\)",
+              "fail": "حوّل import.meta.url باستخدام fileURLToPath(import.meta.url)."
+            },
+            {
+              "label": "استخراج المجلد بـ path.dirname بدون __dirname القديم",
+              "regex": "path\\.dirname\\s*\\(",
+              "fail": "استخدم path.dirname(...) لاستخراج مسار المجلد."
+            },
+            {
+              "label": "إزالة متغيرات CJS الممنوعة",
+              "notRegex": "__dirname|__filename",
+              "fail": "لسه فيه __dirname أو __filename في الكود — امسحهم!"
+            }
+          ],
+          "solution": "import path from \"node:path\";\nimport { fileURLToPath } from \"node:url\";\n\nconst file = fileURLToPath(import.meta.url);\nconst dir = path.dirname(file);",
+          "why": "عاش! كده الكود بتاعك شغّال 100% في ESM على Windows و Linux و macOS من غير أي ReferenceError."
+        },
+        {
+          "id": "nm-3-3",
+          "type": "match",
+          "prompt": "وصّل كل أداة أو مفهوم في ESM بوظيفته الصح.",
+          "coach": "اقرأ الجنب اليمين الأول وبعدين اختار اللي يناسبه من الشمال!",
+          "hint": "import.meta.url رابط file://، و fileURLToPath بتحوّله لمسار محلي.",
+          "pairs": [
+            ["import.meta.url", "بيرجّع رابط الملف الحالي بصيغة file://"],
+            ["fileURLToPath()", "بيحوّل رابط file:// لمسار نظام تشغيل حقيقي"],
+            ["path.dirname()", "بيستخرج مسار المجلد الحاوي للملف"],
+            ["Top-Level Await", "بيستنى تهيئة غير متزامنة قبل تصدير الموديول"]
+          ],
+          "why": "ممتاز! الأربعة دول هما عُدة الشغل الأساسية في أي مشروع Node.js 24 بنظام ESM."
+        }
+      ]
+    },
+    {
+      "id": "lvl-4",
+      "num": 4,
+      "title": "استيراد JSON والتوافق بين CJS و ESM",
+      "en": "JSON Imports & CJS/ESM Interop",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "استيراد JSON في ESM",
+          "heading": "إزاي تقرأ config.json من غير require()؟",
+          "body": [
+            "في <bdi>CommonJS</bdi> كنا بنكتب <code>const cfg = require('./config.json')</code> بسهولة. لكن في <bdi>ESM</bdi>، استدعاء <code>require()</code> بيرمي <code>ReferenceError: require is not defined</code>!",
+            "الحل القياسي في <bdi>Node.js 24</bdi> هو استخدام <bdi>Import Attributes</bdi> عبر <code>with { type: \"json\" }</code>. ولو محتاج فعلاً تستعمل <code>require</code> جوا ملف ESM لظرف استثنائي، بتنشئها رسمياً بدالة <code>createRequire(import.meta.url)</code> من <code>node:module</code>."
+          ],
+          "warning": "أوعى تكتب <code>import cfg from './config.json'</code> من غير <code>with { type: \"json\" }</code> — <bdi>Node.js 24</bdi> هيرفضها بخطأ <bdi>ERR_IMPORT_ATTRIBUTE_MISSING</bdi>!",
+          "filename": "load-json.mjs",
+          "code": "// 1) الطريقة القياسية في Node.js 24\n[[0|import config from \"./config.json\" with { type: \"json\" };]]\n\n// 2) بديل createRequire للضرورة القصوى\nimport { createRequire } from \"node:module\";\n[[1|const require = createRequire(import.meta.url);]]\nconst pkg = require(\"./package.json\");\nconsole.log(config.port, pkg.version);",
+          "spots": [
+            { "title": "Import Attributes في Node 24", "say": "with { type: 'json' } بتأكد للمحرك إن الملف ده بيانات JSON مش كود JS قابل للتنفيذ." },
+            { "title": "إنشاء require محلي", "say": "createRequire بتديك دالة require سليمة جوا ملف ESM لو بتتعامل مع مكتبات CJS قديمة." }
+          ],
+          "console": [
+            "Loaded config.json via Import Attributes",
+            "3000 1.0.0"
+          ]
+        },
+        {
+          "tab": "التوافق بين CJS و ESM",
+          "heading": "إزاي ملف CJS وملف ESM يكلّموا بعض؟",
+          "body": [
+            "في العالم الحقيقي هتلاقي مشاريع فيها ملفات <bdi>CJS</bdi> قديمة جنب ملفات <bdi>ESM</bdi> جديدة. القاعدة الذهبية بسيطة جداً:",
+            "1) <strong>استيراد CJS من جوا ESM</strong>: سهل ومدعوم أصلياً بـ <code>import legacy from './old.cjs'</code>. 2) <strong>استيراد ESM من جوا CJS</strong>: لو استخدمت <code>require()</code> على ملف ESM فيه <bdi>Top-Level Await</bdi> (أو في نسخ أقدم) بيطلعلك <code>ERR_REQUIRE_ESM</code>؛ والحل العام والمضمون دايماً هو التحميل الديناميكي <code>await import('./modern.mjs')</code> جوا دالة <code>async</code>!"
+          ],
+          "callout": {
+            "kind": "tip",
+            "title": "سؤال إنترفيو مشهور 🎯",
+            "text": "لما تتسأل إزاي تستورد موديول <bdi>ESM</bdi> من جوا ملف <bdi>CommonJS</bdi> بأمان في كل الحالات، إجابتك الفورية هي: التحميل الديناميكي اللاتزامني <code>const mod = await import('./esm.mjs')</code>."
+          },
+          "filename": "interop.cjs",
+          "code": "// جوا ملف CommonJS (.cjs)\nasync function run() {\n  // الحل المضمون لاستيراد ESM من CJS\n  [[0|const { sendMail } = await import(\"./mailer.mjs\");]]\n  await sendMail(\"dev@codehub.eg\");\n}\nrun();",
+          "spots": [
+            { "title": "Dynamic import()", "say": "import() كدالة بترجّع Promise وبتشتغل جوا CJS و ESM على حد سواء." }
+          ],
+          "console": [
+            "Dynamically imported ./mailer.mjs",
+            "Mail sent to dev@codehub.eg"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "nm-4-1",
+          "type": "bughunt",
+          "prompt": "الملف ده شغّال بنظام ESM في Node.js 24 وفيه غلطتين هيعطلوا التشغيل — اصطادهم!",
+          "coach": "بص على استدعاء require واستيراد ملف الـ JSON!",
+          "hint": "require مش موجودة في ESM، واستيراد JSON محتاج with { type: 'json' }.",
+          "code": "[[ok|import express from \"express\";]]\n[[0|const dbCfg = require(\"./db.json\");]]\n[[1|import settings from \"./settings.json\";]]\n[[ok|const app = express();]]",
+          "bugs": [
+            { "why": "في ESM مفيش require() — هيرمي ReferenceError! استخدم import ... with { type: 'json' } أو createRequire." },
+            { "why": "استيراد ملف JSON في Node 24 لازم يكون معاه with { type: 'json' } وإلا هيرمي ERR_IMPORT_ATTRIBUTE_MISSING." }
+          ]
+        },
+        {
+          "id": "nm-4-2",
+          "type": "choice",
+          "prompt": "أنت شغّال جوا ملف CommonJS قديم (legacy.cjs) ومحتاج تستورد دالة من ملف ESM حديث (modern.mjs) فيه Top-Level Await — إيه الحل الصح؟",
+          "coach": "افتكر: إيه طريقة التحميل اللاتزامني اللي بتشتغل جوا CJS؟",
+          "hint": "دالة import() الديناميكية بترجّع Promise وتنفع جوا أي دالة async.",
+          "options": [
+            { "t": "استخدام await import('./modern.mjs') جوا دالة async", "why": "بالظبط! التحميل الديناميكي اللاتزامني هو الحل المعياري والمضمون لاستيراد ESM من CJS." },
+            { "t": "استخدام require('./modern.mjs') مباشرة", "why": "require() تزامنية وهترمي ERR_REQUIRE_ESM لما الموديول يحتوي على Top-Level Await." },
+            { "t": "إضافة \"type\": \"module\" جوا ملف legacy.cjs", "why": "\"type\": \"module\" بيتكتب في package.json مش جوا ملف JS، والملف امتداده .cjs أصلاً." },
+            { "t": "استخدام import x from './modern.mjs' في أول ملف .cjs", "why": "جملة import الثابتة بتطلع SyntaxError جوا ملفات CommonJS." }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "nm-4-3",
+          "type": "slot",
+          "prompt": "كمّل كود استيراد ملف config.json في ESM وكمان إنشاء دالة require محلية بـ createRequire.",
+          "coach": "ركّز على Import Attributes و node:module!",
+          "hint": "مع JSON بنكتب with { type: \"json\" }، و createRequire بتاخد import.meta.url.",
+          "code": "import cfg from \"./config.json\" [[0]] { type: \"json\" };\nimport { [[1]] } from \"node:module\";\nconst req = createRequire([[2]]);",
+          "tokens": ["with", "createRequire", "import.meta.url", "require", "assert"],
+          "answer": ["with", "createRequire", "import.meta.url"],
+          "why": "ممتاز! with هي المعيار الرسمي في Node.js 24 لاستيراد JSON، و createRequire(import.meta.url) للضرورة مع CJS."
+        }
+      ]
+    },
+    {
+      "id": "lvl-5",
+      "num": 5,
+      "title": "بناء الحزم الثنائية (Dual Packages)",
+      "en": "Dual Packages & Package Exports",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "حقل exports في package.json",
+          "heading": "إزاي تخلي مكتبتك تدعم CJS و ESM سوا؟",
+          "body": [
+            "لو بتبني مكتبة (<bdi>npm package</bdi>) وعايز مطوري <bdi>CommonJS</bdi> ومطوري <bdi>ES Modules</bdi> يستخدموها من غير أخطاء، بتبني <strong><bdi>Dual Package</bdi></strong> باستخدام حقل <code>\"exports\"</code> في <bdi>package.json</bdi>.",
+            "الحقل ده بيدعم <bdi>Conditional Exports</bdi>: لو المستهلك نادى المكتبة بـ <code>import</code> بيديله نسخة <code>.mjs</code>، ولو ناداها بـ <code>require()</code> بيديله نسخة <code>.cjs</code>، ومعاهم مفتاح <code>\"types\"</code> عشان <bdi>TypeScript</bdi>!"
+          ],
+          "tip": "حقل <code>\"exports\"</code> كمان بيشتغل كدرع أمان (<bdi>Encapsulation</bdi>) بيمنع أي حد يستورد ملفاتك الداخلية غير المعلنة في الحقل.",
+          "filename": "package.json",
+          "code": "{\n  \"name\": \"@codehub/validator\",\n  \"exports\": {\n    \".\": {\n      [[0|\"types\": \"./dist/index.d.ts\",]]\n      [[1|\"import\": \"./dist/index.mjs\",]]\n      [[2|\"require\": \"./dist/index.cjs\"]]\n    }\n  }\n}",
+          "spots": [
+            { "title": "مفتاح types لـ TypeScript", "say": "دايماً بيتحط الأول عشان TypeScript يلاقيه قبل أي مسار تنفيذ." },
+            { "title": "نقطة دخول ESM", "say": "Node.js بيختار المسار ده تلقائياً لو المستهلك استخدم import." },
+            { "title": "نقطة دخول CommonJS", "say": "Node.js بيختار المسار ده تلقائياً لو المستهلك استخدم require()." }
+          ],
+          "console": [
+            "import '@codehub/validator' -> ./dist/index.mjs",
+            "require('@codehub/validator') -> ./dist/index.cjs"
+          ]
+        },
+        {
+          "tab": "فخ الـ Dual Package Hazard",
+          "heading": "احذر من نسختين لنفس المكتبة في الذاكرة!",
+          "body": [
+            "لو نفس التطبيق استورد مكتبتك مرة بـ <code>require()</code> ومرة تانية بـ <code>import</code>، <bdi>Node.js</bdi> هيحمّل الملفين (<code>.cjs</code> و <code>.mjs</code>) كنسختين منفصلتين في الذاكرة! ده اسمه <strong><bdi>Dual Package Hazard</bdi></strong>.",
+            "المشكلة دي بتكسر الـ <bdi>Singleton State</bdi> (زي كاش مشترك أو فحص <code>instanceof</code>). الحل الهندسي هو إن ملف الـ ESM يكون غلاف خفيف (<bdi>Thin Wrapper</bdi>) بيعيد تصدير نفس نسخة الـ CJS المشتركة، أو تكتب المكتبة كلها ESM وتصدّر State واحدة."
+          ],
+          "callout": {
+            "kind": "warn",
+            "title": "علامة الخطر 🚨",
+            "text": "لو عندك <code>class MyError</code> في <bdi>Dual Package</bdi> من غير Wrapper مشترك، فحص <code>err instanceof MyError</code> ممكن يرجّع <code>false</code> لو اتعملت بـ CJS واتقارنت في ESM!"
+          },
+          "filename": "dist/index.mjs",
+          "code": "// Thin ESM Wrapper لمنع الـ Dual Package Hazard\n[[0|import cjsPkg from \"./index.cjs\";]]\n\n[[1|export const { validate, MyError } = cjsPkg;]]\nexport default cjsPkg;",
+          "spots": [
+            { "title": "استيراد نسخة CJS الواحدة", "say": "بيضمن إن في نسخة واحدة بس من الحالة والـ Classes في الذاكرة." },
+            { "title": "إعادة تصدير بالاسم", "say": "بيوفر Named Exports مريحة لمستخدمي ESM فوق نفس الـ Singleton." }
+          ],
+          "console": [
+            "Shared Singleton Instance: OK",
+            "err instanceof MyError -> true"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "nm-5-1",
+          "type": "patch",
+          "lang": "js",
+          "prompt": "كمّل إعداد الـ Dual Package في package.json: أضف مفتاح \"import\" لـ ./dist/index.mjs ومفتاح \"require\" لـ ./dist/index.cjs جوا \"exports\".",
+          "coach": "تأكد من كتابة الفواصل وأسماء المفاتيح صح جوا كائن \".\"!",
+          "hint": "أضف \"import\": \"./dist/index.mjs\" و \"require\": \"./dist/index.cjs\".",
+          "start": "{\n  \"name\": \"my-lib\",\n  \"exports\": {\n    \".\": {\n      \"types\": \"./dist/index.d.ts\"\n    }\n  }\n}",
+          "chips": [
+            "\"import\": \"./dist/index.mjs\"",
+            "\"require\": \"./dist/index.cjs\""
+          ],
+          "checks": [
+            {
+              "label": "تحديد نقطة دخول import لملف .mjs",
+              "regex": "\"import\"\\s*:\\s*\"\\./dist/index\\.mjs\"",
+              "fail": "أضف \"import\": \"./dist/index.mjs\" داخل كائن \".\"."
+            },
+            {
+              "label": "تحديد نقطة دخول require لملف .cjs",
+              "regex": "\"require\"\\s*:\\s*\"\\./dist/index\\.cjs\"",
+              "fail": "أضف \"require\": \"./dist/index.cjs\" داخل كائن \".\"."
+            },
+            {
+              "label": "الحفاظ على مفتاح types",
+              "regex": "\"types\"\\s*:\\s*\"\\./dist/index\\.d\\.ts\"",
+              "fail": "سيب مفتاح \"types\" زي ما هو عشان TypeScript!"
+            }
+          ],
+          "solution": "{\n  \"name\": \"my-lib\",\n  \"exports\": {\n    \".\": {\n      \"types\": \"./dist/index.d.ts\",\n      \"import\": \"./dist/index.mjs\",\n      \"require\": \"./dist/index.cjs\"\n    }\n  }\n}",
+          "why": "الله ينور! كده حزمتك بقت Dual Package رسمية بتخدم ESM و CommonJS و TypeScript بنظافة."
+        },
+        {
+          "id": "nm-5-2",
+          "type": "match",
+          "prompt": "وصّل كل مفتاح أو مفهوم في Dual Packages بالوظيفة بتاعته.",
+          "coach": "اربط كل مصطلح بالوصف الدقيق ليه!",
+          "hint": "Conditional Exports بتختار الملف حسب طريقة الاستيراد.",
+          "pairs": [
+            ["\"import\" في exports", "المسار اللي بيتحمّل لما المستهلك يستخدم ES Modules"],
+            ["\"require\" في exports", "المسار اللي بيتحمّل لما المستهلك يستخدم CommonJS"],
+            ["Dual Package Hazard", "تحميل نسختين منفصلتين من نفس الحزمة وكسر الـ Singleton"],
+            ["Encapsulation بـ exports", "منع استيراد الملفات الداخلية غير المعلنة في package.json"]
+          ],
+          "why": "ممتاز! فاهم كويس إزاي تبني حزم احترافية من غير مشاكل في الإنتاج."
+        },
+        {
+          "id": "nm-5-3",
+          "type": "buckets",
+          "layout": "columns",
+          "prompt": "صنّف كل قرار هندسي: هل هو ممارسة سليمة (Best Practice) ولا خطأ شائع (Anti-Pattern)؟",
+          "coach": "فكّر في أمان المشروع وتوافق Node.js 24!",
+          "hint": "استخدام node: و with { type: 'json' } و exports ممارسات سليمة.",
+          "buckets": [
+            { "id": "good", "label": "ممارسة سليمة ✅" },
+            { "id": "bad", "label": "خطأ شائع ❌" }
+          ],
+          "items": [
+            { "t": "import fs from 'node:fs/promises'", "b": "good", "why": "بادئة node: بتحمي من تعارض الأسماء وتوضح إنها وحدة أصلية." },
+            { "t": "استخدام require() جوا ملف ESM مباشر", "b": "bad", "why": "بيرمي ReferenceError في بيئة ESM." },
+            { "t": "تحديد \"exports\" بمفاتيح import و require", "b": "good", "why": "بيدعم كل المستهلكين ويحمي الملفات الداخلية." },
+            { "t": "نسيان امتداد .js في import محلي في ESM", "b": "bad", "why": "بيرمي ERR_MODULE_NOT_FOUND في Node.js." }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "lvl-6",
+      "num": 6,
+      "title": "اختبار الـ Boss: أنظمة الوحدات",
+      "en": "Boss Exam: Module Systems in Node.js 24",
+      "boss": true,
+      "stages": [
+        {
+          "id": "nm-b-1",
+          "type": "choice",
+          "prompt": "أي خاصية في package.json بتفعّل نظام ES Modules افتراضياً لكل ملفات .js في مشروع Node.js؟",
+          "coach": "دي البوابة الأولى لأي مشروع Node.js 24 حديث!",
+          "hint": "المفتاح اسمه type.",
+          "options": [
+            { "t": "\"type\": \"module\"", "why": "صح 100%! ده بيخلّي Node.js يعامل كل ملفات .js كـ ES Modules قياسية." },
+            { "t": "\"module\": true", "why": "لأ، المفتاح ده مش معترف بيه في مواصفات package.json لـ Node.js." },
+            { "t": "\"esm\": true", "why": "مفيش مفتاح اسمه esm في package.json." },
+            { "t": "\"target\": \"esnext\"", "why": "ده إعداد خاص بـ tsconfig.json مش package.json." }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "nm-b-2",
+          "type": "choice",
+          "prompt": "إزاي تجيب بديل __dirname القياسي والمضمون جوا ملف ES Module في Node.js؟",
+          "coach": "افتكر دالة التحويل من node:url ومعاها node:path!",
+          "hint": "حوّل import.meta.url الأول وبعدين هات اسم المجلد.",
+          "options": [
+            { "t": "path.dirname(fileURLToPath(import.meta.url))", "why": "بالظبط! fileURLToPath بتحوّل الرابط لمسار محلي و path.dirname بتطلع المجلد." },
+            { "t": "process.__dirname", "why": "مفيش خاصية اسمها __dirname على كائن process." },
+            { "t": "global.__dirname", "why": "__dirname أصلاً مش global، كانت متغير محلي جوا wrapper الـ CJS." },
+            { "t": "require.resolve('.')", "why": "require غير موجودة في ESM أصلاً!" }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "nm-b-3",
+          "type": "choice",
+          "prompt": "إيه الميزة المعمارية الكبرى لـ Top-Level Await في وحدات ESM في Node.js؟",
+          "coach": "فكّر في تهيئة الاتصال بقاعدة البيانات قبل ما باقي الملفات تستورد الـ Pool!",
+          "hint": "بيخلي الوحدات التابعة تستنى لحد ما التهيئة تخلص.",
+          "options": [
+            { "t": "بيسمح بإيقاف تحميل الوحدات التابعة لحد ما التهيئة اللاتزامنية (زي اتصال DB) تخلص عشان ما تتصدّرش كائنات مش جاهزة", "why": "عاش! ده بيضمن إن أي ملف يستورد الـ pool ياخده جاهز للعمل." },
+            { "t": "بيخلي كل الدوال المتزامنة أسرع بـ 10 أضعاف", "why": "ملوش علاقة بسرعة الدوال المتزامنة." },
+            { "t": "بيعطّل الـ Garbage Collector في V8", "why": "خالص! الـ GC شغّال طبيعي جداً." },
+            { "t": "بيلغي الحاجة لكلمة async في باقي الدوال", "why": "أي دالة عادية فيها await لسه لازم تكون async." }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "nm-b-4",
+          "type": "choice",
+          "prompt": "ليه Node.js بيخزّن صادرات الوحدات في الكاش الداخلي بعد أول استدعاء؟",
+          "coach": "افتكر تجربة mockRequire اللي عملناها في المستوى التاني!",
+          "hint": "عشان ما نعيدش قراءة الهارد ونضمن Singleton.",
+          "options": [
+            { "t": "عشان يضمن نسخة Singleton واحدة ويتفادى قراءة القرص وإعادة التنفيذ المتكرر", "why": "ممتاز! الكاش بيحقق سرعة رهيبة ونسخة مشتركة واحدة عبر التطبيق كله." },
+            { "t": "عشان يشفّر الكود المصدري للملفات", "why": "الكاش مش للتشفير." },
+            { "t": "عشان يضغط حجم الملف في الرام", "why": "هو بيخزّن مرجع لكائن الصادرات مش بيضغط الملف." },
+            { "t": "عشان يمنع استيراد الملف من ملفات تانية", "why": "بالعكس، الكاش بيخدم كل الملفات اللي بتستورده." }
+          ],
+          "answer": 0
+        }
+      ]
+    }
+  ],
+  "recall": [
+    { "q": "إيه الفرق الأساسي بين CommonJS و ES Modules في التحميل؟", "a": "CommonJS تزامني (Synchronous) بـ require()، أما ES Modules فلاتزامني (Async) ويدعم التحليل الثابت و Top-Level Await." },
+    { "q": "إزاي نفعّل ESM لكل ملفات .js في المشروع؟", "a": "نضيف \"type\": \"module\" في ملف package.json." },
+    { "q": "ليه بنكتب بادئة node: زي node:path و node:fs؟", "a": "عشان نضمن تحميل الوحدة الأصلية المدمجة في Node.js مباشرة ونمنع أي تعارض مع حزم node_modules." },
+    { "q": "إيه بديل __dirname في بيئة ES Modules؟", "a": "path.dirname(fileURLToPath(import.meta.url)) — أو import.meta.dirname في Node.js 24." },
+    { "q": "إزاي نستورد ملف JSON قياسياً في ESM في Node.js 24؟", "a": "import config from './config.json' with { type: 'json' };" },
+    { "q": "إزاي نستورد موديول ESM من جوا ملف CommonJS؟", "a": "بالتحميل الديناميكي اللاتزامني: const mod = await import('./modern.mjs') جوا دالة async." },
+    { "q": "يعني إيه Dual Package وإزاي بنجهّزها؟", "a": "حزمة تدعم CJS و ESM سوا عن طريق حقل \"exports\" في package.json بمفاتيح \"import\" و \"require\" و \"types\"." }
+  ]
+}

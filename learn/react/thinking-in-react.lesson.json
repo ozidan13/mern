@@ -1,0 +1,701 @@
+{
+  "id": "react-thinking-in-react",
+  "title": "التفكير بعقلية React: شجرة المكونات وتدفق البيانات",
+  "subtitle": "إزاي تبني واجهات معقدة بمكعبات ليجو بسيطة وتتقن Props و State و Lifting State Up",
+  "accent": "#15808D",
+  "theme": "js",
+  "lang": "js",
+  "summary": [
+    "تفكيك أي تصميم UI إلى شجرة مكونات هرمية مستقلة بمبدأ Single Responsibility",
+    "الفرق القاطع بين Props للقراءة فقط و State كذاكرة حية للمكون مع معادلة UI = f(State)",
+    "اختبار الأسئلة الثلاثة لتحديد Minimal State وتجنب Derived State الزائد",
+    "تطبيق Lifting State Up وتدفق البيانات العكسي لتنسيق المكونات الشقيقة",
+    "معالجة Prop Drilling باستخدام Component Composition و Context API ومكتبات الحالة"
+  ],
+  "levels": [
+    {
+      "id": "hierarchy",
+      "num": 1,
+      "title": "شجرة المكونات ومعادلة UI = f(State)",
+      "en": "Component Hierarchy",
+      "docs": [
+        {
+          "tab": "تشبيه الليجو",
+          "heading": "ليه React حولت الواجهة لمكعبات ليجو؟",
+          "body": [
+            "تخيل إنك بتبني قلعة ضخمة من مكعبات الليجو. بدل ما تصبها كتلة إسمنت واحدة مستحيل تعدل فيها، بتبنيها من قطع مستقلة: برج، بوابة، وسور. في <bdi>React</bdi> كل قطعة هي <bdi>Component</bdi> مستقل بذاته.",
+            "زمان في <bdi>Vanilla JS</bdi> أو <bdi>jQuery</bdi>، لما قيمة تتغير كنت بتلف على عناصر الـ <bdi>DOM</bdi> يدوي وتعدل <bdi>innerHTML</bdi>، فالكود بيتحول لعش دبابير (<bdi>Spaghetti Code</bdi>).",
+            "ريآكت حلت الكارثة دي بالمعادلة الذهبية: <bdi>UI = f(State)</bdi>. إنت بس بتوصف الحالة والـ <bdi>JSX</bdi>، وريآكت بتحدث الـ <bdi>DOM</bdi> أوتوماتيكياً."
+          ],
+          "callout": {
+            "kind": "tip",
+            "title": "قاعدة كابتن كود الذهبية",
+            "text": "الواجهة في <bdi>React</bdi> نتيجة مباشرة للبيانات (<bdi>UI = f(State)</bdi>). غير البيانات، والواجهة هتتحدث لوحدها من غير ما تلمس <bdi>document.getElementById</bdi>."
+          }
+        },
+        {
+          "tab": "المسؤولية الواحدة",
+          "heading": "تفكيك التصميم لشجرة هرمية",
+          "body": [
+            "أول خطوة قبل ما تكتب سطر كود هي إنك ترسم مربعات حوالين كل جزء في التصميم. كل مربع بيمثل <bdi>Component</bdi> بيعمل مهمة واحدة بس (<bdi>Single Responsibility Principle</bdi>).",
+            "لو لقيت مكون واحد بيعرض البحث، والجدول، وبطاقة المنتج، وسلة الشراء سوا، ده إنذار إنك محتاج تقسمه لشجرة واضحة من أب وأبناء."
+          ],
+          "table": {
+            "headers": [
+              "المقارنة",
+              "Vanilla JS / jQuery",
+              "React Declarative UI"
+            ],
+            "rows": [
+              [
+                "تحديث الشاشة",
+                "تعديل يدوي عبر <bdi>innerHTML</bdi>",
+                "تلقائي عبر <bdi>UI = f(State)</bdi>"
+              ],
+              [
+                "هيكل الكود",
+                "ملفات متشابكة (<bdi>Spaghetti Code</bdi>)",
+                "شجرة مكونات مستقلة (<bdi>Components</bdi>)"
+              ],
+              [
+                "تتبع التغييرات",
+                "صعب تعرف مين غير إيه",
+                "تدفق بيانات أحادي واضح من فوق لتحت"
+              ]
+            ]
+          }
+        }
+      ],
+      "stages": [
+        {
+          "id": "h-explore",
+          "type": "explore",
+          "prompt": "استكشف شجرة المكونات في جدول المنتجات واعرف دور كل جزء في الكود.",
+          "coach": "دوس على الأجزاء المتعلمة في الكود عشان تشوف إزاي React بتقسم الواجهة لمكعبات ليجو!",
+          "code": "function [[0|ProductPage]]() {\n  return (\n    <main>\n      <[[1|SearchBar]] placeholder=\"ابحث عن منتج\" />\n      <[[2|ProductList]] items={products} />\n    </main>\n  );\n}",
+          "spots": [
+            {
+              "title": "المكون الأب (Parent Component)",
+              "say": "ده الحاوية الرئيسية اللي بتجمع المكونات الفرعية وتنسق البيانات بينها في الشجرة."
+            },
+            {
+              "title": "مكون البحث (SearchBar)",
+              "say": "مكون مستقل مهمته الوحيدة استقبال نص البحث من المستخدم بمبدأ المسؤولية الواحدة."
+            },
+            {
+              "title": "قائمة المنتجات (ProductList)",
+              "say": "مكون فرعي بيستقبل قائمة المنتجات عبر Props ويعرضها من غير ما يشغل باله بالبحث."
+            }
+          ]
+        },
+        {
+          "id": "h-choice",
+          "type": "choice",
+          "prompt": "إيه المعادلة الأساسية اللي بتلخص إزاي React بتحدث الواجهة مقارنة بالـ DOM اليدوي؟",
+          "coach": "فكر في الفرق بين إنك تعدل العناصر بنفسك وبين إن الواجهة تكون دالة في البيانات.",
+          "options": [
+            {
+              "t": "UI = f(State) — الواجهة دالة في الحالة وReact بتحدث الـ DOM تلقائياً",
+              "why": "الله ينور! إنت بتحدد الحالة والـ JSX، وReact بتتولى تحديث الـ DOM بكفاءة."
+            },
+            {
+              "t": "DOM = innerHTML(Props) — بنعدل الـ HTML يدوي جوه كل مكون",
+              "why": "لأ، التعديل اليدوي للـ innerHTML ده أسلوب Vanilla JS القديم اللي بيسبب Spaghetti Code."
+            },
+            {
+              "t": "State = f(DOM) — بنقرأ البيانات دايماً من عناصر الشاشة",
+              "why": "العكس تماماً! في React الحالة هي مصدر الحقيقة، والـ DOM هو مجرد انعكاس ليها."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "h-buckets",
+          "type": "buckets",
+          "layout": "columns",
+          "prompt": "وزع كل مهمة على المكون المناسب حسب مبدأ المسؤولية الواحدة (Single Responsibility).",
+          "coach": "كل مكعب ليجو ليه وظيفة واحدة واضحة، ركز مين بيعمل إيه!",
+          "buckets": [
+            {
+              "id": "search",
+              "label": "SearchBar"
+            },
+            {
+              "id": "list",
+              "label": "ProductList"
+            },
+            {
+              "id": "card",
+              "label": "ProductCard"
+            }
+          ],
+          "items": [
+            {
+              "t": "عرض مربع إدخال نص البحث",
+              "b": "search",
+              "why": "مربع البحث جزء من مسؤولية SearchBar فقط."
+            },
+            {
+              "t": "عمل map على مصفوفة المنتجات",
+              "b": "list",
+              "why": "ProductList هي اللي بتلف على القائمة وتوزعها على كروت."
+            },
+            {
+              "t": "عرض اسم وسعر منتج واحد",
+              "b": "card",
+              "why": "تفاصيل المنتج الواحد هي وظيفة ProductCard."
+            },
+            {
+              "t": "فلتر التبديل للمنتجات المتاحة فقط",
+              "b": "search",
+              "why": "أدوات الفلترة والبحث بتعيش جوه SearchBar."
+            },
+            {
+              "t": "عرض رسالة (لا توجد نتائج) للقائمة الفارغة",
+              "b": "list",
+              "why": "القائمة هي اللي بتعرف هل عدد العناصر صفر ولا لأ."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "five-steps",
+      "num": 2,
+      "title": "خطوات التفكير الـ 5 وتحديد Minimal State",
+      "en": "The 5 Steps & Minimal State",
+      "docs": [
+        {
+          "tab": "الخطوات الـ 5",
+          "heading": "خريطة الطريق الرسمية لبناء أي شاشة",
+          "body": [
+            "فريق <bdi>React</bdi> لخص طريقة بناء أي ميزة في 5 خطوات مرتبة: أولاً تقسيم التصميم لشجرة مكونات، ثانياً بناء نسخة ثابتة (<bdi>Static Version</bdi>) باستخدام <bdi>Props</bdi> بس من غير أي <bdi>useState</bdi>.",
+            "ثالثاً تحديد أقل حالة ممكنة (<bdi>Minimal State</bdi>)، رابعاً تحديد أنسب مكان تعيش فيه الحالة، وخامساً إضافة التدفق العكسي للبيانات (<bdi>Inverse Data Flow</bdi>)."
+          ],
+          "callout": {
+            "kind": "info",
+            "title": "ليه النسخة الثابتة الأول؟",
+            "text": "بناء النسخة الثابتة بالـ <bdi>Props</bdi> الأول بيفصل التفكير في الهيكل عن التفكير في التفاعل، فبتضمن إن الشجرة سليمة قبل ما تضيف <bdi>useState</bdi>."
+          }
+        },
+        {
+          "tab": "اختبار الـ 3 أسئلة",
+          "heading": "إزاي تعرف المتغير ده State ولا لأ؟",
+          "body": [
+            "عشان تحافظ على <bdi>Minimal State</bdi> وما تملاش المكون بحالات مكررة، اسأل نفسك 3 أسئلة على أي متغير:",
+            "1. هل بيتمرر من الأب عبر <bdi>Props</bdi>؟ 2. هل بيفضل ثابت مع الوقت؟ 3. هل تقدر تحسبه من <bdi>State</bdi> أو <bdi>Props</bdi> موجودة أصلاً؟ لو الإجابة «آه» على أي سؤال فيهم، يبقى ده مش <bdi>State</bdi>!"
+          ],
+          "code": "function Cart({ items }) {\n  // ✅ محسوب في نفس السطر - مش State\n  const count = items.length;\n  const total = items.reduce((s, i) => s + i.price, 0);\n  return <p>{count} منتجات - {total} ج.م</p>;\n}"
+        }
+      ],
+      "stages": [
+        {
+          "id": "fs-order",
+          "type": "order",
+          "prompt": "رتب خطوات Thinking in React الخمسة بالترتيب الهندسي الصح من البداية للنهاية.",
+          "coach": "ابدأ دايماً بتقسيم التصميم، وبعدها النسخة الثابتة، واختم بالتدفق العكسي.",
+          "items": [
+            "تفكيك التصميم إلى شجرة مكونات هرمية",
+            "بناء النسخة الثابتة باستخدام Props فقط بدون State",
+            "تحديد الحالة الأدنى الكافية (Minimal State)",
+            "تحديد المكون المالك لكل State في الشجرة",
+            "إضافة التدفق العكسي للبيانات (Inverse Data Flow)"
+          ],
+          "why": "الترتيب ده بيخليك تبني الهيكل صح الأول، وبعدها تضيف أقل State ممكنة في مكانها المظبوط."
+        },
+        {
+          "id": "fs-buckets",
+          "type": "buckets",
+          "layout": "columns",
+          "prompt": "طبق اختبار الـ 3 أسئلة وفرز كل متغير: هل يستاهل useState ولا لأ؟",
+          "coach": "لو بيتحسب من بيانات تانية أو ثابت أو جاي من الأب، يبقى مش State!",
+          "buckets": [
+            {
+              "id": "is-state",
+              "label": "يحتاج useState"
+            },
+            {
+              "id": "not-state",
+              "label": "ليس State"
+            }
+          ],
+          "items": [
+            {
+              "t": "نص البحث اللي المستخدم بيكتبه حالياً",
+              "b": "is-state",
+              "why": "بيتغير مع الوقت ومش محسوب من حاجة تانية، فده State أساسي."
+            },
+            {
+              "t": "قائمة المنتجات المفلترة حسب البحث",
+              "b": "not-state",
+              "why": "بتتحسب مباشرة بـ filter من القائمة الأصلية ونص البحث."
+            },
+            {
+              "t": "حالة مربع الاختيار (متاح في المخزن فقط)",
+              "b": "is-state",
+              "why": "اختيار تفاعلي بيتغير بضغطة المستخدم ومش جاي من حساب تاني."
+            },
+            {
+              "t": "عدد المنتجات الظاهرة (filtered.length)",
+              "b": "not-state",
+              "why": "قيمة محسوبة (Derived) نقدر نقرأها مباشرة من length."
+            },
+            {
+              "t": "قائمة المنتجات الأصلية الممررة من الأب",
+              "b": "not-state",
+              "why": "طالما ممررة من الأب تبقى Props مش State داخلي."
+            }
+          ]
+        },
+        {
+          "id": "fs-slot",
+          "type": "slot",
+          "prompt": "كمل النسخة الثابتة من ProductRow بحيث تستقبل Props وتعرض الاسم والسعر.",
+          "coach": "في النسخة الثابتة بنعتمد على Props بس من غير أي useState.",
+          "code": "function ProductRow({ [[0]] }) {\n  return (\n    <tr>\n      <td>{product.[[1]]}</td>\n      <td>{product.[[2]]} ج.م</td>\n    </tr>\n  );\n}",
+          "tokens": [
+            "product",
+            "name",
+            "price",
+            "useState"
+          ],
+          "answer": [
+            "product",
+            "name",
+            "price"
+          ],
+          "why": "عملنا Destructuring للـ prop product وعرضنا product.name و product.price مباشرة في النسخة الثابتة."
+        }
+      ]
+    },
+    {
+      "id": "props-vs-state",
+      "num": 3,
+      "title": "الـ Props ضد الـ State ونقاء المكونات",
+      "en": "Props vs State & Purity",
+      "docs": [
+        {
+          "tab": "Props ضد State",
+          "heading": "إيه الفرق القاطع بين الاتنين؟",
+          "body": [
+            "الـ <bdi>Props</bdi> عاملة زي المعاملات (<bdi>Arguments</bdi>) اللي الأب بيبعتها للابن؛ دايماً للقراءة فقط (<bdi>Read-Only</bdi>) وممنوع الابن يعدل فيها مباشرة.",
+            "أما الـ <bdi>State</bdi> فهي الذاكرة الداخلية الحية للمكون. أول ما تتغير عبر دالة التحديث، بتطلب من <bdi>React</bdi> تعيد رسم المكون (<bdi>Re-render</bdi>)."
+          ],
+          "table": {
+            "headers": [
+              "الخاصية",
+              "Props",
+              "State"
+            ],
+            "rows": [
+              [
+                "المصدر",
+                "ممررة من المكون الأب",
+                "معرفة داخل المكون نفسه بـ <bdi>useState</bdi>"
+              ],
+              [
+                "قابلية التعديل",
+                "للقراءة فقط (<bdi>Read-Only</bdi>)",
+                "تتحدث عبر دالة <bdi>setter</bdi>"
+              ],
+              [
+                "التأثير",
+                "تتحكم في شكل الابن من الخارج",
+                "تسبب <bdi>Re-render</bdi> عند تغيرها"
+              ]
+            ]
+          }
+        },
+        {
+          "tab": "نقاء المكون",
+          "heading": "Component Purity وقاعدة Derived State",
+          "body": [
+            "مكونات <bdi>React</bdi> لازم تكون دوال نقية (<bdi>Pure Functions</bdi>): نفس الـ <bdi>Props</bdi> دايماً ترجع نفس الـ <bdi>JSX</bdi> من غير تعديل كائنات خارجية أو <bdi>Side Effects</bdi> أثناء الـ <bdi>Render</bdi>.",
+            "وكمان قاعدة <bdi>Derived State = 0 State</bdi>: ما تعملش <bdi>useState</bdi> لمتغير تقدر تحسبه في نفس السطر زي <bdi>const count = items.length</bdi>."
+          ],
+          "code": "// ❌ كارثة: تعديل Props مباشر (Mutation)\nfunction UserCard({ user }) {\n  user.name = 'Ahmed';\n  return <h3>{user.name}</h3>;\n}\n\n// ✅ صح: استدعاء callback من الأب\nfunction UserCard({ user, onUpdate }) {\n  const rename = () => onUpdate({ ...user, name: 'Ahmed' });\n  return <button onClick={rename}>{user.name}</button>;\n}"
+        }
+      ],
+      "stages": [
+        {
+          "id": "ps-bughunt",
+          "type": "bughunt",
+          "prompt": "اصطاد الغلطتين في المكون ده: واحدة بتكسر قاعدة Props وواحدة Derived State ملوش لازمة!",
+          "coach": "دور على أي تعديل مباشر في الـ Props أو useState لقيمة ممكن تتحسب مباشرة.",
+          "code": "function CartBadge({ [[ok|items]], onClear }) {\n  const [count, setCount] = [[0|useState(items.length)]];\n  [[1|items.push({ id: 9, name: 'Bonus' })]];\n  return (\n    <button onClick={[[ok|onClear]]}>العناصر: {count}</button>\n  );\n}",
+          "bugs": [
+            {
+              "why": "count قيمة محسوبة من items.length (Derived State) — عمل useState ليها بيخليها تخرج عن التزامن مع items!"
+            },
+            {
+              "why": "ممنوع تعدل الـ prop items مباشرة بـ push()! الـ Props للقراءة فقط والتعديل المباشر بيكسر الـ Reconciliation."
+            }
+          ]
+        },
+        {
+          "id": "ps-match",
+          "type": "match",
+          "prompt": "وصل كل مصطلح أساسي في React بالوصف الهندسي المظبوط بتاعه.",
+          "coach": "فرق كويس بين البيانات الممررة، والذاكرة الحية، والقيمة المحسوبة.",
+          "pairs": [
+            [
+              "Props",
+              "بيانات للقراءة فقط تمرر من الأب إلى الابن"
+            ],
+            [
+              "State",
+              "ذاكرة المكون الحية التي تسبب Re-render عند تغيرها"
+            ],
+            [
+              "Derived State",
+              "قيمة تحسب مباشرة أثناء Render بدون useState"
+            ],
+            [
+              "Pure Component",
+              "نفس المدخلات ترجع نفس الـ JSX بدون Side Effects"
+            ]
+          ]
+        },
+        {
+          "id": "ps-choice",
+          "type": "choice",
+          "prompt": "ليه React بتجمد كائن الـ Props (Object.freeze) في وضع التطوير وبتمنع تعديله مباشرة؟",
+          "coach": "افتكر اللي بيحصل لشجرة الـ Reconciliation لو الابن غير بيانات الأب من وراه.",
+          "options": [
+            {
+              "t": "عشان تحمي تدفق البيانات الأحادي وتمنع كسر تتبع التحديثات (Reconciliation)",
+              "why": "بالظبط! تعديل Props مباشر بيكسر نقاء المكون وبيخلي React متعرفش إن البيانات اتغيرت."
+            },
+            {
+              "t": "عشان الـ Props مش بتدعم الكائنات أو المصفوفات في JavaScript",
+              "why": "لأ، الـ Props بتدعم أي نوع بيانات في JS، بس بتكون للقراءة فقط داخل الابن."
+            },
+            {
+              "t": "عشان تجبرك تحط كل البيانات في متغيرات global بره React",
+              "why": "أبداً! المتغيرات الـ global بتكسر عزل المكونات ومش بتشغل Re-render."
+            }
+          ],
+          "answer": 0
+        }
+      ]
+    },
+    {
+      "id": "lifting-state",
+      "num": 4,
+      "title": "رفع الحالة للأب المشترك (Lifting State Up)",
+      "en": "Lifting State Up",
+      "docs": [
+        {
+          "tab": "شجرة العائلة",
+          "heading": "إزاي مكونين إخوات يتشاركوا نفس البيانات؟",
+          "body": [
+            "تخيل شجرة عائلة: الأب يقدر يدي لأبنائه هدايا (<bdi>Props</bdi>) بتنزل من فوق لتحت في اتجاه واحد (<bdi>Unidirectional Data Flow</bdi>).",
+            "طب لو في ابنين (<bdi>SearchBar</bdi> و <bdi>ProductList</bdi>) محتاجين يتشاركوا نفس نص البحث؟ الحل هو <bdi>Lifting State Up</bdi>: بنرفع الـ <bdi>State</bdi> للأب المشترك الأقرب، والأب يمرر القيمة للاتنين، ويمرر دالة التحديث (<bdi>callback</bdi>) للابن اللي بيحصل فيه الحدث."
+          ],
+          "callout": {
+            "kind": "tip",
+            "title": "قاعدة المصدر الواحد للحقيقة",
+            "text": "لما مكونين شقيقين يحتاجوا يتزامنوا، ما تكررش الـ <bdi>State</bdi> في الاتنين. ارفعها للأب المشترك عشان يكون في <bdi>Single Source of Truth</bdi>."
+          }
+        },
+        {
+          "tab": "تشريح الكود",
+          "heading": "نمط رفع الحالة في FilterableProductTable",
+          "body": [
+            "شوف إزاي الأب <bdi>FilterableProductTable</bdi> بيمسك الـ <bdi>query</bdi> عنده، ويبعت <bdi>onQueryChange={setQuery}</bdi> لـ <bdi>SearchBar</bdi> عشان يكلمه لما المستخدم يكتب، وفي نفس الوقت يبعت <bdi>filterText={query}</bdi> لـ <bdi>ProductList</bdi>."
+          ],
+          "code": "function FilterableProductTable() {\n  const [query, setQuery] = useState('');\n  return (\n    <>\n      <SearchBar\n        query={query}\n        onQueryChange={setQuery}\n      />\n      <ProductList filterText={query} />\n    </>\n  );\n}"
+        }
+      ],
+      "stages": [
+        {
+          "id": "ls-explore",
+          "type": "explore",
+          "prompt": "افحص نمط رفع الحالة في FilterableProductTable واعرف وظيفة كل سطر.",
+          "coach": "دوس على الأجزاء المتعلمة عشان تشوف التدفق من فوق لتحت والتدفق العكسي.",
+          "code": "function FilterableProductTable() {\n  const [query, setQuery] = [[0|useState('')]];\n  return (\n    <>\n      <SearchBar query={query} [[1|onQueryChange={setQuery}]] />\n      <ProductList [[2|filterText={query}]] />\n    </>\n  );\n}",
+          "spots": [
+            {
+              "title": "الحالة المرفوعة للأب (Shared State)",
+              "say": "الأب المشترك هو اللي بيمتلك query ودالة setQuery عشان يكون مصدر الحقيقة الوحيد."
+            },
+            {
+              "title": "التدفق العكسي (Inverse Data Flow)",
+              "say": "بنمرر دالة setQuery كـ prop اسمه onQueryChange عشان SearchBar يبلغ الأب بالتغيير."
+            },
+            {
+              "title": "تحديث الشقيق بالـ Props",
+              "say": "أول ما query تتغير في الأب، بتوصل القيمة الجديدة لـ ProductList فتتفلتر فوراً."
+            }
+          ]
+        },
+        {
+          "id": "ls-slot",
+          "type": "slot",
+          "prompt": "اكمل كود الأب المشترك عشان يربط شريط البحث بقائمة النتائج.",
+          "coach": "الأب بيمتلك الحالة وبيمرر الدالة للبحث والقيمة للقائمة.",
+          "code": "function ShopApp() {\n  const [query, [[0]]] = useState('');\n  return (\n    <>\n      <SearchBar query={query} onQueryChange={[[1]]} />\n      <ProductList filterText={[[2]]} />\n    </>\n  );\n}",
+          "tokens": [
+            "setQuery",
+            "setQuery",
+            "query",
+            "props"
+          ],
+          "answer": [
+            "setQuery",
+            "setQuery",
+            "query"
+          ],
+          "why": "حجزنا دالة التحديث setQuery، مررناها لـ SearchBar عبر onQueryChange، وبعتنا القيمة query لـ ProductList."
+        },
+        {
+          "id": "ls-patch",
+          "type": "patch",
+          "lang": "js",
+          "prompt": "المكون UserCard بيعدل user.name مباشرة وده بيكسر React! عدله عشان ينادي onUpdate بنسخة جديدة.",
+          "coach": "استقبل onUpdate في الـ props وناديها بكائن جديد باستخدام spread (...user).",
+          "start": "function UserCard({ user }) {\n  function handleRename() {\n    user.name = 'Ahmed';\n  }\n  return <button onClick={handleRename}>{user.name}</button>;\n}",
+          "chips": [
+            "onUpdate",
+            "onUpdate({ ...user, name: 'Ahmed' })",
+            "{ user, onUpdate }"
+          ],
+          "checks": [
+            {
+              "label": "استقبال دالة onUpdate في الـ Props",
+              "regex": "function\\s+UserCard\\s*\\(\\s*\\{[^}]*onUpdate[^}]*\\}\\s*\\)",
+              "fail": "لازم تستقبل onUpdate جنب user في معاملات UserCard."
+            },
+            {
+              "label": "إزالة التعديل المباشر user.name =",
+              "notRegex": "user\\.name\\s*=",
+              "fail": "لسه فيه تعديل مباشر على user.name! امسحه واستخدم onUpdate."
+            },
+            {
+              "label": "استدعاء onUpdate بنسخة جديدة (...user)",
+              "regex": "onUpdate\\s*\\(\\s*\\{\\s*\\.\\.\\.user\\s*,\\s*name\\s*:\\s*['\"]Ahmed['\"]\\s*\\}\\s*\\)",
+              "fail": "نادي onUpdate({ ...user, name: 'Ahmed' }) عشان تبعت نسخة جديدة للأب."
+            }
+          ],
+          "solution": "function UserCard({ user, onUpdate }) {\n  function handleRename() {\n    onUpdate({ ...user, name: 'Ahmed' });\n  }\n  return <button onClick={handleRename}>{user.name}</button>;\n}",
+          "why": "كده UserCard بقى مكون نقي: بيبلغ الأب بالتغيير عبر onUpdate من غير ما يلمس الـ Props."
+        }
+      ]
+    },
+    {
+      "id": "prop-drilling",
+      "num": 5,
+      "title": "الـ Prop Drilling وحلول المشاريع الكبيرة",
+      "en": "Prop Drilling & Composition",
+      "docs": [
+        {
+          "tab": "مشكلة Prop Drilling",
+          "heading": "إيه هو الـ Prop Drilling وإمتى بيبقى مشكلة؟",
+          "body": [
+            "الـ <bdi>Prop Drilling</bdi> بيحصل لما تمرر نفس الـ <bdi>prop</bdi> عبر 5 أو 6 طبقات من مكونات وسيطة مش محتاجاه أصلاً، بس عشان توصله لمكون عميق في آخر الشجرة.",
+            "ده بيخلي الكود صعب في الصيانة وأي تغيير في اسم الـ <bdi>prop</bdi> بيضطرك تعدل في كل المكونات الوسيطة."
+          ],
+          "cards": [
+            {
+              "title": "1. Component Composition",
+              "desc": "مرر المكون النهائي مباشرة كـ <bdi>children</bdi> عشان تتخطى الطبقات الوسيطة."
+            },
+            {
+              "title": "2. React Context API",
+              "desc": "مثالي للبيانات العامة زي المظهر (<bdi>Theme</bdi>)، اللغة، وبيانات المستخدم المسجل."
+            },
+            {
+              "title": "3. Zustand / Redux Toolkit",
+              "desc": "مكتبات إدارة الحالة لما تطبيقك يكبر ويبقى فيه حالات مشتركة معقدة."
+            }
+          ]
+        },
+        {
+          "tab": "نمط Composition",
+          "heading": "حل Prop Drilling بـ children من غير مكتبات",
+          "body": [
+            "قبل ما تجري على <bdi>Context</bdi> أو <bdi>Redux</bdi>، جرب <bdi>Component Composition</bdi>. بدل ما <bdi>Layout</bdi> ياخد <bdi>user</bdi> ويبعته لـ <bdi>Header</bdi>، خلي <bdi>App</bdi> يبني <bdi>Header</bdi> ويبعته جوه <bdi>Layout</bdi> عبر <bdi>children</bdi>."
+          ],
+          "code": "function App({ user }) {\n  return (\n    <Layout>\n      <Header user={user} />\n    </Layout>\n  );\n}\n\nfunction Layout({ children }) {\n  return <div className=\"shell\">{children}</div>;\n}"
+        }
+      ],
+      "stages": [
+        {
+          "id": "pd-choice",
+          "type": "choice",
+          "prompt": "في مقابلة عمل، سألوك عن أبسط طريقة تحل بيها Prop Drilling في مكون Layout من غير مكتبات خارجية. هتقول إيه؟",
+          "coach": "فكر في أول حل في القائمة قبل Context و Redux.",
+          "options": [
+            {
+              "t": "Component Composition بتمرير المكونات الفرعية عبر children",
+              "why": "ممتاز! الـ Composition بيخلي Layout مش محتاج يعرف عن user أصلاً."
+            },
+            {
+              "t": "تخزين البيانات في window.globalUser وقراءتها من أي مكان",
+              "why": "لأ، المتغيرات العالمية على window بتكسر React ومش بتعمل Re-render لما تتغير."
+            },
+            {
+              "t": "نسخ نفس useState في كل مكون وسيط في الشجرة",
+              "why": "تكرار الـ State بيعمل عدم تزامن وبيكسر مبدأ المصدر الواحد للحقيقة."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "pd-bughunt",
+          "type": "bughunt",
+          "prompt": "اكتشف المشكلتين في كود التمرير ده اللي بيسبب Prop Drilling غير ضروري وتعديل مباشر.",
+          "coach": "ركز على المكون الوسيط اللي بيستلم prop مش بيستخدمه، وعلى طريقة تحديث الاسم.",
+          "code": "function Page({ [[ok|user]] }) {\n  return <Sidebar [[0|user={user}]] />;\n}\nfunction Sidebar({ user }) {\n  return <Avatar user={user} />;\n}\nfunction Avatar({ user }) {\n  [[1|user.role = 'guest']];\n  return <span>{[[ok|user.name]]}</span>;\n}",
+          "bugs": [
+            {
+              "why": "Sidebar مش بيستخدم user أصلاً، مجرد كوبري لـ Avatar (Prop Drilling) — الأفضل تمرير Avatar عبر children."
+            },
+            {
+              "why": "تعديل user.role مباشرة داخل Avatar يكسر قاعدة Read-Only Props في React."
+            }
+          ]
+        },
+        {
+          "id": "pd-patch",
+          "type": "patch",
+          "lang": "js",
+          "prompt": "حول Layout لنمط Component Composition بحيث يستقبل children ويعرضها بدل ما يعمل Prop Drilling لـ user.",
+          "coach": "استبدل { user } بـ { children } واعرض {children} جوه الـ div.",
+          "start": "function Layout({ user }) {\n  return (\n    <div className=\"shell\">\n      <Header user={user} />\n    </div>\n  );\n}",
+          "chips": [
+            "{ children }",
+            "{children}"
+          ],
+          "checks": [
+            {
+              "label": "استقبال children في Layout",
+              "regex": "function\\s+Layout\\s*\\(\\s*\\{\\s*children\\s*\\}\\s*\\)",
+              "fail": "خلي Layout يستقبل { children } بدل { user }."
+            },
+            {
+              "label": "إزالة تمرير user من Layout",
+              "notRegex": "user",
+              "fail": "شيل أي إشارة لـ user من جوه Layout عشان ننهي الـ Prop Drilling."
+            },
+            {
+              "label": "عرض {children} داخل الـ div",
+              "regex": "\\{\\s*children\\s*\\}",
+              "fail": "اعرض {children} داخل عنصر الـ div."
+            }
+          ],
+          "solution": "function Layout({ children }) {\n  return (\n    <div className=\"shell\">\n      {children}\n    </div>\n  );\n}",
+          "why": "برافو! دلوقتي Layout بقى مرن ونظيف ومش مربوط بـ user ولا Header."
+        }
+      ]
+    },
+    {
+      "id": "boss",
+      "num": 6,
+      "title": "امتحان كابتن كود: عقلية React",
+      "en": "Final Boss",
+      "boss": true,
+      "stages": [
+        {
+          "id": "b1-choice",
+          "type": "choice",
+          "prompt": "عندك مكونين شقيقين A و B، والحدث في A بيغير بيانات محتاجها B. فين المكان الصح للـ State؟",
+          "coach": "افتكر تشبيه اللعبة المشتركة بين ابنين في شجرة العائلة!",
+          "options": [
+            {
+              "t": "في المكون الأب المشترك عبر Lifting State Up",
+              "why": "تمام التمام! الأب بيحتفظ بالحالة، يبعت القيمة لـ B، ويبعت دالة التحديث لـ A."
+            },
+            {
+              "t": "في المكون A بس ونقرأها من الـ DOM في المكون B",
+              "why": "لأ، قراءة الـ DOM بين المكونات بتكسر معادلة UI = f(State)."
+            },
+            {
+              "t": "نكرر نفس useState في A وفي B بنفس القيمة",
+              "why": "التكرار بيخلي كل واحد يعيش في عالم تاني ومش بيتزامنوا."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "b2-slot",
+          "type": "slot",
+          "prompt": "احسب عدد المنتجات المتاحة كقيمة محسوبة (Derived) من غير ما تضيف useState زيادة.",
+          "coach": "استخدم filter و length مباشرة في جسم المكون.",
+          "code": "function StockSummary({ products }) {\n  const inStock = products.[[0]](p => p.available);\n  const count = inStock.[[1]];\n  return <p>متاح حالياً: {[[2]]}</p>;\n}",
+          "tokens": [
+            "filter",
+            "length",
+            "count",
+            "useState"
+          ],
+          "answer": [
+            "filter",
+            "length",
+            "count"
+          ],
+          "why": "حسبنا inStock بـ filter و count بـ length مباشرة أثناء Render — صفر State زيادة!"
+        },
+        {
+          "id": "b3-bughunt",
+          "type": "bughunt",
+          "prompt": "اصطاد الغلطتين في المكون النهائي قبل ما يطلع على الـ Production!",
+          "coach": "بص على تعديل الـ prop وبص على الـ Derived State.",
+          "code": "function PriceTag({ [[ok|item]], onDiscount }) {\n  const [finalPrice] = [[0|useState(item.price * 0.9)]];\n  function apply() {\n    [[1|item.price = finalPrice]];\n    onDiscount(finalPrice);\n  }\n  return <button onClick={[[ok|apply]]}>{finalPrice}</button>;\n}",
+          "bugs": [
+            {
+              "why": "finalPrice مشتق من item.price — لو item.price اتغيرت، useState مش هتتحدث! احسبها بـ const مباشرة."
+            },
+            {
+              "why": "ممنوع تعديل item.price مباشرة لأن item جاي عبر Props للقراءة فقط."
+            }
+          ]
+        },
+        {
+          "id": "b4-order",
+          "type": "order",
+          "prompt": "رتب دورة تحديث البيانات لما المستخدم يكتب حرف في SearchBar بعد تطبيق Lifting State Up.",
+          "coach": "تابع الرحلة من ضغطة المستخدم لحد ما ProductList تتحدث.",
+          "items": [
+            "المستخدم يكتب حرف جديد في SearchBar",
+            "SearchBar يستدعي دالة onQueryChange الممررة من الأب",
+            "الأب يحدث حالة query عبر setQuery ويعيد الرسم",
+            "الأب يمرر query الجديدة كـ Prop إلى ProductList",
+            "ProductList تعرض المنتجات المفلترة تلقائياً"
+          ],
+          "why": "دي الرحلة الكاملة للتدفق العكسي (Inverse Data Flow) والتدفق الأحادي (Unidirectional Data Flow)!"
+        }
+      ]
+    }
+  ],
+  "recall": [
+    {
+      "q": "إيه هي المعادلة الأساسية اللي بتلخص فكرة React؟",
+      "a": "UI = f(State) — الواجهة دالة نقية في الحالة، وأول ما الحالة تتغير React بتحدث الـ DOM تلقائياً."
+    },
+    {
+      "q": "ليه بنبني النسخة الثابتة بالـ Props الأول في Thinking in React؟",
+      "a": "عشان نفصل بناء هيكل الشجرة (JSX و Props) عن منطق التفاعل والـ State فنتجنب التعقيد المبكر."
+    },
+    {
+      "q": "إيه هي الأسئلة الـ 3 اللي بتكشف إن المتغير مش State؟",
+      "a": "هل جاي من الأب كـ Props؟ هل ثابت لا يتغير؟ هل يمكن حسابه من State أو Props تانية؟ لو آه يبقى مش State."
+    },
+    {
+      "q": "إيه الفرق بين Props و State؟",
+      "a": "الـ Props ممررة من الأب وللقراءة فقط (Read-Only)، أما الـ State فذاكرة داخلية حية تسبب Re-render عند تحديثها."
+    },
+    {
+      "q": "يعني إيه Derived State = 0 State؟",
+      "a": "إن أي قيمة تقدر تحسبها أثناء Render زي items.length ما تعملهاش useState عشان ما تفقدش التزامن."
+    },
+    {
+      "q": "إمتى بنستخدم Lifting State Up؟",
+      "a": "لما مكونين شقيقين أو أكتر يحتاجوا يتشاركوا ويتزامنوا على نفس البيانات، بنرفع الحالة لأقرب أب مشترك."
+    },
+    {
+      "q": "إيه هو الـ Prop Drilling وإيه أشهر 3 حلول ليه؟",
+      "a": "تمرير Props عبر طبقات وسيطة مش محتاجاها. الحلول: Component Composition (children)، ثم Context API، ثم Zustand أو Redux Toolkit."
+    }
+  ]
+}

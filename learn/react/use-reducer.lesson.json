@@ -1,0 +1,565 @@
+{
+  "id": "react-use-reducer",
+  "title": "خطاف useReducer وآلات الحالة (State Machines)",
+  "subtitle": "من فوضى الـ useState لآلة حالة منضبطة، Pure Reducers، و Lazy Init بالعامية المصرية",
+  "accent": "#15808D",
+  "theme": "js",
+  "lang": "js",
+  "summary": [
+    "استخدم useReducer بدل كذا useState متشابكين عشان تقضي تماماً على الحالات المستحيلة (Impossible States).",
+    "دالة الـ Reducer لازم تكون Pure Function: بتاخد (state, action) وترجع كائن جديد بالـ Spread Operator بدون أي Mutation أو Side Effects.",
+    "دالة dispatch مرجعها ثابت في React ومش بتتغير بين الـ Re-renders، فتقدر تمررها للـ Children بأمان.",
+    "المعامل التالت init في useReducer(reducer, initialArg, init) بيحسب الحالة الابتدائية التقيلة مرة واحدة بس وقت الـ Mount.",
+    "نمط Reducer Composition بيقسم الـ Reducer الضخم لـ Reducers فرعية صغيرة سهلة الاختبار والصيانة."
+  ],
+  "levels": [
+    {
+      "id": "lvl-1",
+      "num": 1,
+      "title": "وداعاً للحالات المستحيلة",
+      "en": "Why useReducer & Impossible States",
+      "docs": [
+        {
+          "tab": "فوضى الـ useState",
+          "heading": "لما كذا useState يعملوا كوارث في الشاشة",
+          "body": [
+            "لما تبني فورم معقدة أو شاشة بتجيب داتا من <bdi>API</bdi>، تلاقي نفسك كاتب 4 أو 5 <bdi>useState</bdi> منفصلين: <bdi>isLoading</bdi> و <bdi>isSuccess</bdi> و <bdi>error</bdi> و <bdi>data</bdi>.",
+            "المصيبة هنا اسمها <strong>الحالات المستحيلة (<bdi>Impossible States</bdi>)</strong>: بالغلط ممكن تنسى تصفر واحد فيهم، فتلاقي <bdi>isLoading: true</bdi> و <bdi>error: \"Failed\"</bdi> و <bdi>isSuccess: true</bdi> شغالين في نفس اللحظة!"
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "فكّر فيها زي إشارة المرور 🚦",
+            "text": "لو كل لمبة (أحمر، أصفر، أخضر) ليها مفتاح منفصل، ممكن بالغلط تنور الأحمر والأخضر سوا وتعمل حادثة! الحل إن الإشارة يكون ليها حالة واحدة بس <bdi>status</bdi> في أي وقت."
+          },
+          "warning": "تعدد الـ <bdi>boolean flags</bdi> المستقلة بيضاعف الاحتمالات الغلط: 4 متغيرات <bdi>boolean</bdi> يعني 16 تركيبة، أغلبها مستحيل منطقياً!",
+          "filename": "messy-state.jsx",
+          "code": "const [isLoading, setLoading] = [[0|useState(false)]];\nconst [isSuccess, setSuccess] = useState(false);\nconst [error, setError] = [[1|useState(null)]];\n\n// بالغلط نسينا نصفر isSuccess قبل الطلب الجديد!\nfunction handleSubmit() {\n  [[2|setLoading(true);]]\n  // دلوقتي isLoading=true و isSuccess=true سوا!\n}",
+          "spots": [
+            { "title": "حالات متفرقة", "say": "كل flag شغال في وادي لوحده، ومفيش ضمان إنهم متناسقين مع بعض." },
+            { "title": "تشتت التحديثات", "say": "مع كل حدث لازم تفتكر تحدث 3 أو 4 setters بالترتيب الصح." },
+            { "title": "الحالة المستحيلة", "say": "الـ Spinner هيظهر فوق شاشة النجاح القديمة لأن isSuccess فضلت true!" }
+          ],
+          "console": [
+            "State snapshot: { isLoading: true, isSuccess: true, error: null }",
+            "UI Bug: Spinner and Success Banner rendered together!"
+          ]
+        },
+        {
+          "tab": "آلة الحالة المحدودة",
+          "heading": "useReducer كـ Finite State Machine",
+          "body": [
+            "خطاف <bdi>useReducer</bdi> بيحول الـ State بتاعتك لـ <strong>آلة حالة محدودة (<bdi>Finite State Machine</bdi>)</strong>: متغير <bdi>status</bdi> واحد قيمته يا <bdi>\"idle\"</bdi> يا <bdi>\"loading\"</bdi> يا <bdi>\"success\"</bdi> يا <bdi>\"error\"</bdi>.",
+            "الحالة مش بتتغير غير عن طريق إرسال «فعل صريح» بـ <bdi>dispatch()</bdi>، وكل انتقال بين الحالات مكتوب في مكان واحد مركزي بره الـ <bdi>JSX</bdi>."
+          ],
+          "table": {
+            "headers": ["المعيار", "useState", "useReducer"],
+            "rows": [
+              ["شكل البيانات", "قيمة بسيطة ومستقلة (<bdi>count</bdi>, <bdi>open</bdi>)", "كائن متشابك أو <bdi>State Machine</bdi>"],
+              ["مكان المنطق", "متوزع جوه <bdi>event handlers</bdi>", "مجمّع في دالة <bdi>reducer</bdi> نقية واحدة"],
+              ["الحالات المستحيلة", "سهلة تحصل مع الـ <bdi>booleans</bdi>", "ممنوعة بتصميم الـ <bdi>status</bdi> الصريح"],
+              ["اختبار المنطق", "محتاج تركّب الـ <bdi>Component</bdi>", "دالة <bdi>JS</bdi> عادية تتختبر لوحدها"]
+            ]
+          },
+          "filename": "auth-machine.js",
+          "code": "[[0|const initial = { status: \"idle\", data: null, error: null };]]\n\nfunction authReducer(state, action) {\n  switch (action.type) {\n    case \"SUBMIT\":\n      [[1|return { status: \"loading\", data: null, error: null };]]\n    case \"RESOLVE\":\n      [[2|return { status: \"success\", data: action.payload, error: null };]]\n    default:\n      return state;\n  }\n}",
+          "spots": [
+            { "title": "الحالة الابتدائية الموحدة", "say": "حقل status واحد بيوصف وضع الشاشة بدقة بدل 3 booleans منفصلين." },
+            { "title": "انتقال نظيف للتحميل", "say": "بمجرد SUBMIT بنصفر error و data تلقائياً مع status: loading." },
+            { "title": "انتقال صريح للنجاح", "say": "مستحيل يكون فيه error و success في نفس اللحظة." }
+          ],
+          "console": [
+            "Action [SUBMIT] -> { status: 'loading', data: null, error: null }",
+            "Action [RESOLVE] -> { status: 'success', data: { user: 'Sarah' }, error: null }"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "ur-1-explore",
+          "type": "explore",
+          "prompt": "اضغط على الأجزاء المتعلمة في آلة حالة تسجيل الدخول عشان تفهم إزاي بتمنع الحالات المستحيلة.",
+          "coach": "دوس على التلات علامات عشان تشوف إزاي كل Action بيقفل الحالة القديمة ويفتح الجديدة بنضافة.",
+          "hint": "اضغط على كل جزء تحته خط داخل الكود.",
+          "code": "const initial = { [[0|status: \"idle\"]], data: null, error: null };\n\nfunction authReducer(state, action) {\n  switch ([[1|action.type]]) {\n    case \"REJECT\":\n      return { status: \"error\", [[2|data: null, error: action.error]] };\n    default:\n      return state;\n  }\n}",
+          "spots": [
+            { "title": "حقل status الموحّد", "say": "بدل isLoading و isError، حقل status واحد بيضمن إن الشاشة في وضع واحد بس." },
+            { "title": "فحص نوع الفعل", "say": "الـ switch بتحدد مسار التحول بناءً على action.type الصريح." },
+            { "title": "تنظيف الحقول التانية", "say": "لما يحصل REJECT بنخلي data بـ null عشان متفضلش بيانات قديمة مع رسالة الخطأ." }
+          ]
+        },
+        {
+          "id": "ur-1-buckets",
+          "type": "buckets",
+          "layout": "columns",
+          "prompt": "صنّف كل سيناريو: هل الأنسب ليه useState ولا useReducer؟",
+          "coach": "الحاجة البسيطة المستقلة تروح لـ useState، والـ State المتشابك أو الـ Multi-step يروح لـ useReducer.",
+          "hint": "اسأل نفسك: هل فيه أكتر من حقل بيعتمدوا على بعض وقت التحديث؟",
+          "buckets": [
+            { "id": "state", "label": "useState" },
+            { "id": "reducer", "label": "useReducer" }
+          ],
+          "items": [
+            { "t": "زرار فتح وقفل Modal واحد (open)", "b": "state", "why": "قيمة boolean واحدة مستقلة، useState أبسط وأخف بكتير." },
+            { "t": "فورم تسجيل من 4 خطوات فيها loading و error و validation", "b": "reducer", "why": "حالات متشابكة جداً ومحتاجة State Machine تمنع الحالات المستحيلة." },
+            { "t": "سلة مشتريات فيها إضافة وحذف وكوبون خصم وحساب إجمالي", "b": "reducer", "why": "تحولات كتير على نفس الكائن؛ تجميعها في Reducer بيخلي المنطق منظم وسهل الاختبار." },
+            { "t": "قيمة حقل بحث نصي واحد (query)", "b": "state", "why": "نص واحد بسيط مش محتاج actions ولا switch." }
+          ]
+        },
+        {
+          "id": "ur-1-choice",
+          "type": "choice",
+          "prompt": "إيه هي مشكلة «الحالة المستحيلة» (Impossible State) لما نستخدم كذا useState لطلب API؟",
+          "coach": "افتكر مثال إشارة المرور اللي منورة أحمر وأخضر في نفس الثانية.",
+          "hint": "فكّر في اللي بيحصل لو نسيت تصفر flag قديم.",
+          "options": [
+            { "t": "ممكن isLoading و error و isSuccess يبقوا true في نفس اللحظة", "why": "بالظبط! تعدد الـ booleans المستقلة بيسمح بتركيبات متناقضة تبوظ شكل الواجهة." },
+            { "t": "إن React بتمنع كتابة أكتر من 3 useState في نفس المكون", "why": "لأ، React مش بتمنع عدد الـ useState، المشكلة في منطق التناسق مش في العدد." },
+            { "t": "إن useState مش بيشتغل مع البيانات اللي جاية من fetch", "why": "useState بيشتغل مع أي بيانات عادي، بس إدارته للانتقالات المتشابكة بتبقى عرضة للأخطاء." },
+            { "t": "إن المتصفح بيوقف تنفيذ الجافاسكريبت تلقائياً", "why": "المتصفح مش هيوقف الكود، لكن الشاشة هتعرض حاجات متناقضة زي Spinner ورسالة نجاح سوا." }
+          ],
+          "answer": 0
+        }
+      ]
+    },
+    {
+      "id": "lvl-2",
+      "num": 2,
+      "title": "الـ Pure Reducer والـ Actions",
+      "en": "Pure Reducer & Discriminated Actions",
+      "docs": [
+        {
+          "tab": "عقد الـ Pure Reducer",
+          "heading": "ليه الـ Reducer لازم يكون دالة نقية 100%؟",
+          "body": [
+            "دالة الـ <bdi>Reducer</bdi> ليها عقد صارم: بتستقبل <bdi>(state, action)</bdi> وترجع <bdi>newState</bdi> بس. ممنوع تماماً تعمل جواها أي <bdi>Side Effects</bdi> زي <bdi>fetch()</bdi> أو <bdi>localStorage</bdi> أو <bdi>Math.random()</bdi>.",
+            "ليه؟ لأن في <bdi>React Strict Mode</bdi> ومع ميزات <bdi>Concurrent React</bdi>، ريآكت ممكن تنادي الـ <bdi>Reducer</bdi> مرتين عشان تتأكد إنه نقي! لو جواه <bdi>API call</bdi> هتتبعت مرتين وتعمل كوارث في الداتا."
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "زي الآلة الحاسبة 🧮",
+            "text": "لما تدخلها <bdi>2 + 3</bdi> لازم دايماً تطلع <bdi>5</bdi> بدون ما تبعت إيميل ولا تغير ملف على الجهاز. نفس الـ <bdi>state</bdi> + نفس الـ <bdi>action</bdi> = نفس النتيجة بالظبط."
+          },
+          "warning": "أي <bdi>fetch</bdi> أو <bdi>setTimeout</bdi> يتعمل في الـ <bdi>event handler</bdi> أو <bdi>useEffect</bdi>، وبعد ما النتيجة ترجع تبعت <bdi>dispatch()</bdi> للـ <bdi>Reducer</bdi>.",
+          "filename": "pure-contract.js",
+          "code": "[[0|function counterReducer(state, action) {]]\n  switch (action.type) {\n    case \"INC\":\n      [[1|return { count: state.count + action.step };]]\n    case \"RESET\":\n      return { count: 0 };\n    default:\n      [[2|throw new Error(\"Unknown: \" + action.type);]]\n  }\n}",
+          "spots": [
+            { "title": "المعاملين الأساسيين", "say": "الـ Reducer دايماً بياخد (state, action) بس ومعتمدش على أي متغير خارجي بيتغير." },
+            { "title": "إرجاع نقي بدون آثار جانبية", "say": "الحساب بيعتمد فقط على state و action، وبيرجع كائن جديد." },
+            { "title": "كشف الأخطاء بدري", "say": "رمي Error في default بيكشفلك فوراً لو كتبت اسم action غلط (typo)." }
+          ]
+        },
+        {
+          "tab": "هيكلة الـ Actions",
+          "heading": "نمط Discriminated Unions في الـ Actions",
+          "body": [
+            "كل فعل بتبعته بـ <bdi>dispatch</bdi> بيكون كائن اسمه <bdi>Action Object</bdi> فيه خاصية أساسية <bdi>type</bdi> بتوصف «إيه اللي حصل» (مش «اعمل إيه في الـ UI»)، واختيارياً <bdi>payload</bdi> شايلة البيانات المطلوبة.",
+            "لما كل <bdi>action.type</bdi> يحدد بالظبط شكل البيانات اللي معاه (زي <bdi>RESOLVE</bdi> معاه <bdi>payload</bdi> و <bdi>REJECT</bdi> معاه <bdi>error</bdi>)، ده بنسميه نمط <bdi>Discriminated Unions</bdi> وبيخلي الكود واضح جداً في <bdi>JS</bdi> و <bdi>TypeScript</bdi>."
+          ],
+          "cards": [
+            { "title": "type", "code": "\"CART_ADD\"", "desc": "نص واضح بيوصف الحدث اللي حصل (مثلاً <bdi>SUBMIT</bdi> أو <bdi>ADD_ITEM</bdi>)." },
+            { "title": "payload", "code": "{ id: 7, qty: 1 }", "desc": "البيانات الإضافية اللي الـ <bdi>Reducer</bdi> محتاجها عشان يحسب الحالة الجديدة." }
+          ],
+          "filename": "dispatch-actions.jsx",
+          "code": "const [state, dispatch] = [[0|useReducer(cartReducer, initCart)]];\n\nfunction onAdd(item) {\n  [[1|dispatch({ type: \"CART_ADD\", payload: item });]]\n}\n\nfunction onClear() {\n  [[2|dispatch({ type: \"CART_CLEAR\" });]]\n}",
+          "spots": [
+            { "title": "ربط الخطاف", "say": "useReducer بترجع مصفوفة فيها [state, dispatch] زي useState." },
+            { "title": "Action ببيانات (payload)", "say": "بنبعت نوع الحدث ومعاه العنصر الجديد في payload." },
+            { "title": "Action بدون payload", "say": "أحداث زي RESET أو CLEAR مش محتاجة payload، الـ type لوحده كفاية." }
+          ],
+          "console": [
+            "Dispatched: { type: 'CART_ADD', payload: { id: 7, qty: 1 } }",
+            "Dispatched: { type: 'CART_CLEAR' }"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "ur-2-slot",
+          "type": "slot",
+          "prompt": "كمّل توقيع دالة الـ Reducer وخطوة إرسال الـ Action الصح بالـ Tokens المناسبة.",
+          "coach": "افتكر: الـ Reducer بياخد state و action، وبنفحص action.type، وبنبعت بالـ dispatch.",
+          "hint": "الترتيب: معاملات الـ Reducer ثم الخاصية اللي في الـ switch ثم دالة الإرسال.",
+          "code": "function cartReducer([[0]], action) {\n  switch (action.[[1]]) {\n    case \"ADD\":\n      return { ...state, count: state.count + 1 };\n    default:\n      return state;\n  }\n}\n[[2]]({ type: \"ADD\" });",
+          "tokens": ["state", "type", "dispatch", "setState", "payload"],
+          "answer": ["state", "type", "dispatch"],
+          "why": "الـ Reducer بيستقبل (state, action)، وبيفحص action.type، وبننادي dispatch لإرسال الإجراء."
+        },
+        {
+          "id": "ur-2-bughunt",
+          "type": "bughunt",
+          "prompt": "الـ Reducer ده فيه خطأين بيكسروا نقاء الدالة (Purity). اصطاد الغلطتين!",
+          "coach": "دوّر على أي Side Effect أو استدعاء API جوه الـ Reducer نفسه.",
+          "hint": "الـ switch و return الجداد سلام؛ ركّز في السطور اللي بتلمس العالم الخارجي.",
+          "code": "function orderReducer(state, action) {\n  [[ok|switch (action.type)]] {\n    case \"SUBMIT\":\n      [[0|fetch(\"/api/order\", { method: \"POST\" });]]\n      [[1|localStorage.setItem(\"lastOrder\", \"1\");]]\n      return [[ok|{ ...state, status: \"loading\" }]];\n    default:\n      return state;\n  }\n}",
+          "bugs": [
+            { "why": "ممنوع استدعاء fetch جوه الـ Reducer! في Strict Mode ممكن يتنفذ مرتين ويعمل طلبين مكررين." },
+            { "why": "الكتابة في localStorage ده Side Effect؛ مكانه في Event Handler أو useEffect مش جوه الـ Reducer." }
+          ]
+        },
+        {
+          "id": "ur-2-match",
+          "type": "match",
+          "prompt": "وصّل كل مصطلح في عالم useReducer بدوره الحقيقي.",
+          "coach": "اربط كل اسم إنجليزي بوظيفته الدقيقة.",
+          "hint": "فكّر في دورة حياة الـ Action من لحظة الـ click لحد الـ newState.",
+          "pairs": [
+            ["Reducer Function", "دالة نقية بتاخد (state, action) وترجع newState"],
+            ["Action Object", "كائن فيه type واختيارياً payload يوصف الحدث"],
+            ["dispatch()", "الدالة اللي بتبعت الـ Action لريآكت عشان تنفذ التحول"],
+            ["default branch", "بيحمي الـ Reducer من أي action.type غير معروف"]
+          ]
+        }
+      ]
+    },
+    {
+      "id": "lvl-3",
+      "num": 3,
+      "title": "الـ Immutability واستقرار dispatch",
+      "en": "Immutable Updates & Stable dispatch",
+      "docs": [
+        {
+          "tab": "فخ الـ Mutation",
+          "heading": "ليه state.todos.push() بيدمر التحديث؟",
+          "body": [
+            "أكتر غلطة مشهورة في <bdi>useReducer</bdi> هي تعديل الكائن أو المصفوفة الأصلية مباشرة زي <bdi>state.todos.push(action.payload)</bdi> وبعدها <bdi>return state</bdi>.",
+            "محرك ريآكت بيقارن الحالة القديمة بالجديدة باستخدام <bdi>Object.is(oldState, newState)</bdi>. لما تعمل <bdi>push</bdi>، المرجع في الذاكرة ماتغيرش! فريآكت بتفتكر إن مفيش حاجة اتغيرت وتطنش الـ <bdi>Re-render</bdi> تماماً."
+          ],
+          "warning": "إوعى تعمل <bdi>push</bdi> أو <bdi>splice</bdi> أو <bdi>state.x = 5</bdi> جوه الـ <bdi>Reducer</bdi>! دايماً ارجع كائن جديد بالـ <bdi>Spread Operator</bdi>.",
+          "filename": "immutable-fix.js",
+          "code": "// ❌ غلط: Mutation مباشر بنفس المرجع\n// state.todos.push(action.payload);\n// return state;\n\n// ✅ صح: كائن جديد ومصفوفة جديدة\ncase \"ADD_TODO\":\n  return {\n    [[0|...state]],\n    todos: [ [[1|...state.todos, action.payload]] ]\n  };",
+          "spots": [
+            { "title": "نسخ باقي الخصائص", "say": "...state بتنسخ باقي حقول الحالة في كائن جديد بمرجع مختلف." },
+            { "title": "مصفوفة جديدة", "say": "[...state.todos, action.payload] بتعمل Array جديدة بدون ما تلمس القديمة." }
+          ],
+          "console": [
+            "Object.is(oldState, newState) === false -> Re-render triggered!"
+          ]
+        },
+        {
+          "tab": "ثبات مرجع dispatch",
+          "heading": "ميزة مجانية: dispatch مش بيتغير أبداً",
+          "body": [
+            "ريآكت بتضمنلك إن دالة <bdi>dispatch</bdi> اللي بترجع من <bdi>useReducer</bdi> ليها <strong>هوية ثابتة (<bdi>Stable Identity</bdi>)</strong> ومش بتتغير أبداً بين الـ <bdi>Re-renders</bdi>.",
+            "ده معناه إنك مش محتاج تلفها بـ <bdi>useCallback</bdi>، وتقدر تمررها كـ <bdi>prop</bdi> لمكونات فرعية متغلفة بـ <bdi>React.memo</bdi> من غير ما تكسر التحسين، وكمان آمن إنك تسيبها بره <bdi>useEffect</bdi> dependency array."
+          ],
+          "callout": {
+            "kind": "tip",
+            "title": "ميزة معمارية دهبية ✨",
+            "text": "بدل ما تمرر 5 دوال <bdi>onAdd</bdi>, <bdi>onDelete</bdi>, <bdi>onEdit</bdi> للـ <bdi>Child</bdi>، مرر <bdi>dispatch</bdi> واحدة بس ومرجعها ثابت طول عمر المكون!"
+          },
+          "filename": "stable-dispatch.jsx",
+          "code": "function TodoApp() {\n  const [state, [[0|dispatch]]] = useReducer(todoReducer, init);\n\n  return (\n    [[1|<MemoTodoList items={state.todos} dispatch={dispatch} />]]\n  );\n}",
+          "spots": [
+            { "title": "مرجع ثابت 100%", "say": "React بتضمن إن dispatch نفس الدالة في الذاكرة في كل Render." },
+            { "title": "صديق React.memo", "say": "تمرير dispatch لمكون Memo مش هيخليه يعيد الرسم بدون داعي." }
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "ur-3-order",
+          "type": "order",
+          "prompt": "رتّب خطوات تحديث الشاشة الصح لما المستخدم يضغط زرار «إضافة للمفضلة» في useReducer.",
+          "coach": "ابدأ من ضغطة المستخدم لحد ما ريآكت ترسم الشاشة الجديدة.",
+          "hint": "المستخدم يضغط -> dispatch -> Reducer -> Object.is -> Re-render.",
+          "items": [
+            "المستخدم يضغط على الزرار فيشتغل الـ Event Handler",
+            "الـ Handler ينادي dispatch({ type: 'ADD_FAV', payload: item })",
+            "React تنادي الـ Reducer بـ (currentState, action) ويرجع كائن جديد",
+            "React تقارن بـ Object.is وتلاقي مرجع جديد فتعيد رسم الواجهة"
+          ],
+          "why": "دي الدورة الكاملة لـ useReducer: فعل صريح -> Reducer نقي -> كائن جديد -> Object.is -> Re-render."
+        },
+        {
+          "id": "ur-3-patch",
+          "type": "patch",
+          "lang": "js",
+          "prompt": "صلّح كود حالة ADD_TODO عشان يرجع كائن جديد ومصفوفة جديدة بدون push ولا Mutation.",
+          "coach": "استخدم الـ Spread Operator (...state و ...state.todos) بدل push.",
+          "hint": "امسح push وارجع { ...state, todos: [...state.todos, action.payload] }.",
+          "start": "function reducer(state, action) {\n  if (action.type === \"ADD_TODO\") {\n    state.todos.push(action.payload);\n    return state;\n  }\n  return state;\n}",
+          "chips": [
+            "return { ...state, todos: [...state.todos, action.payload] };",
+            "...state.todos"
+          ],
+          "checks": [
+            { "label": "ممنوع استخدام push", "notRegex": "\\.push\\s*\\(", "fail": "لسه فيه .push() بيعمل Mutation مباشر للمصفوفة!" },
+            { "label": "نسخ state بالـ spread", "regex": "\\{\\s*\\.\\.\\.state", "fail": "لازم ترجع كائن جديد بيبدأ بـ { ...state }." },
+            { "label": "نسخ todos بالـ spread", "regex": "\\[\\s*\\.\\.\\.state\\.todos\\s*,\\s*action\\.payload\\s*\\]", "fail": "اعمل مصفوفة جديدة بالشكل [...state.todos, action.payload]." }
+          ],
+          "solution": "function reducer(state, action) {\n  if (action.type === \"ADD_TODO\") {\n    return { ...state, todos: [...state.todos, action.payload] };\n  }\n  return state;\n}",
+          "why": "إنتاج كائن جديد ومصفوفة جديدة بيغير المرجع فـ Object.is تكتشف التحديث وتعمل Re-render فوراً."
+        },
+        {
+          "id": "ur-3-choice",
+          "type": "choice",
+          "prompt": "هل محتاج تلف دالة dispatch اللي جاية من useReducer جوه useCallback قبل ما تمررها لابن متغلف بـ React.memo؟",
+          "coach": "افتكر ضمان ريآكت الرسمي لهوية دالة dispatch.",
+          "hint": "هل مرجع dispatch بيتغير مع كل Render؟",
+          "options": [
+            { "t": "لأ، ريآكت بتضمن إن مرجع dispatch ثابت ومش بيتغير بين الـ Renders", "why": "ممتاز! dispatch مستقرة الهوية دايماً، فتغليفها بـ useCallback مالوش أي لازمة." },
+            { "t": "آه، لأن dispatch بتتخلق من جديد في كل Render", "why": "غلط، دي من أهم مميزات useReducer إن dispatch مرجعها ثابت زي setState." },
+            { "t": "آه، بس لو شغالين في Production Mode", "why": "ثبات dispatch مضمون في كل الأوضاع (Development و Production)." },
+            { "t": "ممنوع أصلاً تمرير dispatch كـ prop للأبناء", "why": "بالعكس! تمرير dispatch للأبناء ده نمط ممتاز وموصى بيه في وثائق React." }
+          ],
+          "answer": 0
+        }
+      ]
+    },
+    {
+      "id": "lvl-4",
+      "num": 4,
+      "title": "التهيئة الكسولة (Lazy Init)",
+      "en": "Lazy Initialization via 3rd Argument",
+      "docs": [
+        {
+          "tab": "مشكلة الحساب المتكرر",
+          "heading": "فخ استدعاء دالة تقيلة جوه useReducer",
+          "body": [
+            "لو الحالة الابتدائية بتاعتك محتاجة حساب تقيل — زي قراءة وتحويل <bdi>JSON.parse(localStorage.getItem(...))</bdi> أو تجهيز مصفوفة من 5000 عنصر — وكتبتها كمعامل تاني مباشر <bdi>useReducer(reducer, buildInitial())</bdi>، هتقع في فخ أداء!",
+            "جافاسكريبت هتنفذ <bdi>buildInitial()</bdi> في <strong>كل Render</strong> حتى لو ريآكت هترمي النتيجة بعد أول <bdi>Mount</bdi> وتجاهلها."
+          ],
+          "warning": "تمرير نتيجة دالة <bdi>compute()</bdi> كمعامل تاني بيشغّل الدالة في كل إعادة رسم، ويحرق وقت الـ <bdi>CPU</bdi> على الفاضي!",
+          "filename": "eager-init.jsx",
+          "code": "function App({ userId }) {\n  // ❌ بتتنفذ في كل Render حتى لو React بتتجاهلها!\n  const [state, dispatch] = useReducer(\n    cartReducer,\n    [[0|loadFromStorage(userId)]]\n  );\n  return <div>{state.items.length}</div>;\n}",
+          "spots": [
+            { "title": "تنفيذ مبكر (Eager)", "say": "وجود الأقواس () بيخلي JS تنادي loadFromStorage في كل Render للمكون." }
+          ]
+        },
+        {
+          "tab": "المعامل التالت init",
+          "heading": "التهيئة الكسولة useReducer(reducer, arg, init)",
+          "body": [
+            "الحل الاحترافي في ريآكت هو المعامل التالت <bdi>init</bdi>: بتمرر القيمة الأولية <bdi>initialArg</bdi> كمعامل تاني، ومرجع دالة التهيئة <bdi>init</bdi> (بدون أقواس!) كمعامل تالت.",
+            "ريآكت هتنادي <bdi>init(initialArg)</bdi> <strong>مرة واحدة فقط</strong> عند أول <bdi>Mount</bdi>. وكمان تقدر تعيد استخدام نفس دالة <bdi>init</bdi> جوه حالة <bdi>RESET</bdi> في الـ <bdi>Reducer</bdi>!"
+          ],
+          "callout": {
+            "kind": "tip",
+            "title": "إعادة استخدام init في RESET 🔄",
+            "text": "لما المستخدم يدوس <bdi>RESET</bdi>، تقدر تعمل <bdi>return init(action.payload)</bdi> وتضمن نفس منطق التهيئة من غير تكرار كود."
+          },
+          "filename": "lazy-init.jsx",
+          "code": "function [[0|initCart]](userId) {\n  const raw = localStorage.getItem(\"cart_\" + userId);\n  return { items: raw ? JSON.parse(raw) : [] };\n}\n\nfunction App({ userId }) {\n  const [state, dispatch] = useReducer(\n    cartReducer,\n    [[1|userId]],\n    [[2|initCart]]\n  );\n  return <div>{state.items.length}</div>;\n}",
+          "spots": [
+            { "title": "دالة init الكسولة", "say": "بتاخد initialArg وتحسب الحالة الابتدائية مرة واحدة بس وقت الـ Mount." },
+            { "title": "المعامل التاني initialArg", "say": "القيمة اللي ريآكت هتمررها تلقائياً كمدخل لدالة initCart." },
+            { "title": "مرجع الدالة بدون أقواس", "say": "بنمرر initCart نفسها مش initCart()، عشان React تناديها مرة واحدة فقط." }
+          ],
+          "console": [
+            "Mount: initCart('u42') ran ONCE -> { items: [...] }",
+            "Re-render #2: initCart skipped completely!"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "ur-4-explore",
+          "type": "explore",
+          "prompt": "افحص استدعاء useReducer بالتهيئة الكسولة عشان تعرف كل معامل بيعمل إيه بالظبط.",
+          "coach": "دوس على التلات معاملات في استدعاء useReducer.",
+          "hint": "اضغط على المعامل الأول والتاني والتالت في السطر.",
+          "code": "function init(initialCount) {\n  return { count: initialCount };\n}\n\nconst [state, dispatch] = useReducer(\n  [[0|counterReducer]],\n  [[1|startFrom]],\n  [[2|init]]\n);",
+          "spots": [
+            { "title": "المعامل 1: reducer", "say": "الدالة النقية اللي بتدير كل انتقالات الحالة بعد التركيب." },
+            { "title": "المعامل 2: initialArg", "say": "القيمة اللي بتتبعت لدالة init لحساب الحالة الابتدائية." },
+            { "title": "المعامل 3: init", "say": "دالة التهيئة الكسولة؛ React بتشغلها مرة واحدة بس وقت الـ Mount." }
+          ]
+        },
+        {
+          "id": "ur-4-slot",
+          "type": "slot",
+          "prompt": "ركّب استدعاء useReducer الكسول صح عشان دالة buildState متشتغلش غير مرة واحدة وقت الـ Mount.",
+          "coach": "خلي بالك: بنمرر اسم الدالة من غير أقواس، والـ initialArg في النص.",
+          "hint": "useReducer(reducer, initialArg, init) + إعادة استخدام init في RESET.",
+          "code": "function reducer(state, action) {\n  if (action.type === \"RESET\") {\n    return [[0]](action.payload);\n  }\n  return state;\n}\nconst [state, dispatch] = [[1]](reducer, [[2]], buildState);",
+          "tokens": ["buildState", "useReducer", "initialSeed", "buildState()", "useState"],
+          "answer": ["buildState", "useReducer", "initialSeed"],
+          "why": "تمرير initialSeed كمعامل تاني و buildState (بدون أقواس) كمعامل تالت بيشغلها مرة واحدة فقط، وبنعيد استخدامها في RESET."
+        },
+        {
+          "id": "ur-4-bughunt",
+          "type": "bughunt",
+          "prompt": "المطور حاول يعمل Lazy Init بس غلط غلطة خلت الدالة التقيلة تشتغل في كل Render. اصطادها!",
+          "coach": "بص كويس على طريقة تمرير دالة التهيئة في useReducer.",
+          "hint": "هل ينفع نحط أقواس () بعد اسم دالة الـ init؟",
+          "code": "function parseHugeData(raw) {\n  return { rows: JSON.parse(raw) };\n}\n\nfunction Table({ rawJson }) {\n  const [state, dispatch] = [[ok|useReducer]](\n    [[ok|tableReducer]],\n    rawJson,\n    [[0|parseHugeData(rawJson)]]\n  );\n  return <div>{state.rows.length}</div>;\n}",
+          "bugs": [
+            { "why": "كتابة parseHugeData(rawJson) بالأقواس بتشغلها في كل Render وترجع كائن بدل دالة! الصح نمرر parseHugeData بس." }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "lvl-5",
+      "num": 5,
+      "title": "تقسيم الـ Reducers واختبارها",
+      "en": "Reducer Composition & Pure Unit Testing",
+      "docs": [
+        {
+          "tab": "Reducer Composition",
+          "heading": "إزاي تقسّم Reducer ضخم فيه 50 حالة؟",
+          "body": [
+            "لو تطبيقك كبر وبقى عندك 50 <bdi>case</bdi> في ملف واحد، بنطبق نمط <strong><bdi>Reducer Composition</bdi></strong> (زي <bdi>combineReducers</bdi> في <bdi>Redux</bdi>).",
+            "بنعمل <bdi>rootReducer</bdi> يستدعي <bdi>Reducers</bdi> فرعية متخصصة (<bdi>userReducer</bdi> و <bdi>cartReducer</bdi> و <bdi>uiReducer</bdi>)، وكل واحد يستقبل شريحته الخاصة بس من الـ <bdi>state</bdi>!"
+          ],
+          "cards": [
+            { "title": "userReducer", "code": "state.user", "desc": "مسؤول عن تسجيل الدخول والصلاحيات بس." },
+            { "title": "cartReducer", "code": "state.cart", "desc": "مسؤول عن المنتجات والخصومات بس." },
+            { "title": "uiReducer", "code": "state.ui", "desc": "مسؤول عن الـ Modals والـ Notifications بس." }
+          ],
+          "filename": "root-reducer.js",
+          "code": "function rootReducer(state, action) {\n  return {\n    [[0|user: userReducer(state.user, action)]],\n    [[1|cart: cartReducer(state.cart, action)]],\n    ui: uiReducer(state.ui, action)\n  };\n}",
+          "spots": [
+            { "title": "شريحة المستخدم", "say": "userReducer بيشوف state.user بس، ومش فارق معاه باقي التطبيق." },
+            { "title": "شريحة السلة", "say": "كل Reducer فرعي لو معرفش الـ action.type بيرجع شريحته كما هي بدون تعديل." }
+          ]
+        },
+        {
+          "tab": "الاختبار المستقل",
+          "heading": "اختبار المنطق بدون ما تركّب React أصلاً!",
+          "body": [
+            "أكبر هدية بيديهالك <bdi>useReducer</bdi> هي إن منطق التطبيق كله بقى <strong>دالة جافاسكريبت نقية منفصلة عن الواجهة</strong>.",
+            "تقدر تكتب <bdi>Unit Tests</bdi> سريعة بالمللي ثانية: تدخل <bdi>state</bdi> و <bdi>action</bdi> وتتأكد من <bdi>nextState</bdi> من غير <bdi>DOM</bdi> ولا <bdi>React Testing Library</bdi>."
+          ],
+          "callout": {
+            "kind": "tip",
+            "title": "نصيحة للإنترفيو 💼",
+            "text": "لو اتسألت إزاي تتعامل مع <bdi>Reducer</bdi> ضخم، اذكر <bdi>Reducer Composition</bdi> وقول إنه بيسهّل الـ <bdi>Unit Testing</bdi> لكل شريحة <bdi>state</bdi> لوحدها."
+          },
+          "filename": "auth-reducer.test.js",
+          "code": "const s0 = { status: \"idle\", data: null, error: null };\nconst s1 = [[0|authReducer(s0, { type: \"SUBMIT\" })]];\nconst s2 = authReducer(s1, {\n  type: \"RESOLVE\",\n  [[1|payload: { user: \"Sarah\" }]]\n});\nconsole.assert(s2.status === \"success\");",
+          "spots": [
+            { "title": "استدعاء مباشر", "say": "بنختبر الـ Reducer كدالة JS عادية بدون أي Component أو DOM." },
+            { "title": "تأكيد الانتقال", "say": "نقدر نختبر كل مسار انتقال (SUBMIT -> RESOLVE -> RESET) بسهولة." }
+          ],
+          "console": [
+            "s1 -> { status: 'loading', data: null, error: null }",
+            "s2 -> { status: 'success', data: { user: 'Sarah' }, error: null }",
+            "PASS: All assertions succeeded in 2ms!"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "ur-5-match",
+          "type": "match",
+          "prompt": "وصّل كل جزء في نمط Reducer Composition بدوره المعماري.",
+          "coach": "فكّر إزاي الـ Root Reducer بيوزع الشغل على الـ Sub-reducers.",
+          "hint": "كل شريحة ليها Reducer مستقل بيرجع نفس الشريحة لو الـ Action مش تبعها.",
+          "pairs": [
+            ["rootReducer", "بيجمع ناتج الـ Sub-reducers في كائن State واحد"],
+            ["Sub-reducer (cartReducer)", "بيدير شريحة state.cart فقط بمعزل عن باقي التطبيق"],
+            ["default: return state", "بيضمن إن الشرائح التانية متتأثرش بأفعال مش تبعها"],
+            ["Pure Unit Test", "بيختبر تحولات الحالة مباشرة بدون تركيب Component"]
+          ]
+        },
+        {
+          "id": "ur-5-patch",
+          "type": "patch",
+          "lang": "js",
+          "prompt": "كمّل الـ rootReducer عشان يمرر شريحة user لـ userReducer وشريحة cart لـ cartReducer.",
+          "coach": "كل خاصية في الكائن الراجع بتنادي الـ Reducer بتاعها بـ (state.slice, action).",
+          "hint": "استخدم userReducer(state.user, action) و cartReducer(state.cart, action).",
+          "start": "function rootReducer(state, action) {\n  return {\n    user: state.user,\n    cart: state.cart\n  };\n}",
+          "chips": [
+            "userReducer(state.user, action)",
+            "cartReducer(state.cart, action)"
+          ],
+          "checks": [
+            { "label": "استدعاء userReducer بشريحة user", "regex": "user\\s*:\\s*userReducer\\s*\\(\\s*state\\.user\\s*,\\s*action\\s*\\)", "fail": "مرر state.user و action لدالة userReducer." },
+            { "label": "استدعاء cartReducer بشريحة cart", "regex": "cart\\s*:\\s*cartReducer\\s*\\(\\s*state\\.cart\\s*,\\s*action\\s*\\)", "fail": "مرر state.cart و action لدالة cartReducer." }
+          ],
+          "solution": "function rootReducer(state, action) {\n  return {\n    user: userReducer(state.user, action),\n    cart: cartReducer(state.cart, action)\n  };\n}",
+          "why": "كده كل Sub-reducer بقى مستقل ونظيف وبيستقبل شريحته بس من الـ state."
+        },
+        {
+          "id": "ur-5-order",
+          "type": "order",
+          "prompt": "رتّب خطوات تنفيذ نمط Reducer Composition لـ Reducer ضخم.",
+          "coach": "ابدأ بتقسيم البيانات لشرائح لحد ما تربطها بـ useReducer.",
+          "hint": "قسّم الشرائح -> اكتب Sub-reducers -> اجمعهم في rootReducer -> اربطه بـ useReducer.",
+          "items": [
+            "قسّم شجرة الـ State لشرائح منطقية مستقلة مثل user و cart و ui",
+            "اكتب Sub-reducer نقي لكل شريحة بيرجع شريحته كما هي في default",
+            "اكتب rootReducer ينادي كل Sub-reducer بشريحته الخاصة والـ action",
+            "مرر الـ rootReducer لـ useReducer في المكون الجذري"
+          ],
+          "why": "الترتيب المعماري ده بيخلي الكود قابل للتوسع وسهل الاختبار حتى لو وصل لـ 50 حالة."
+        }
+      ]
+    },
+    {
+      "id": "lvl-boss",
+      "num": 6,
+      "title": "الاختبار النهائي: معماري useReducer",
+      "en": "Boss Challenge: useReducer Mastery",
+      "boss": true,
+      "stages": [
+        {
+          "id": "ur-boss-1",
+          "type": "choice",
+          "prompt": "إيه هي المعاملات اللي بتستقبلها دالة الـ Reducer القياسية في React؟",
+          "coach": "عندك 3 قلوب في الاختبار النهائي — ركّز قبل ما تختار!",
+          "hint": "الـ Reducer بياخد الحالة الحالية والإجراء.",
+          "options": [
+            { "t": "(state, action) => newState", "why": "ممتاز! بتستقبل الحالة الحالية وكائن الإجراء وترجع الحالة الجديدة بدون Mutation." },
+            { "t": "(dispatch, action) => void", "why": "غلط، الـ Reducer مش بياخد dispatch ولا بيرجع void." },
+            { "t": "(prevState, nextState) => boolean", "why": "دي دالة مقارنة زي React.memo، مش توقيع الـ Reducer." },
+            { "t": "(action, payload) => state", "why": "الـ payload جزء من الـ action، والمعامل الأول دايماً هو الـ state." }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "ur-boss-2",
+          "type": "choice",
+          "prompt": "إمتى تفضّل استخدام useReducer على استخدام كذا useState منفصلين؟",
+          "coach": "افتكر الفرق بين الحالة البسيطة والـ State Machine.",
+          "hint": "دور على تشابك الحالات ومنع الحالات المستحيلة.",
+          "options": [
+            { "t": "لما منطق الحالة يكون معقد بقيم مترابطة أو انتقالات بتعتمد على الحالة السابقة", "why": "صح 100%! useReducer بيوحد التحولات ويمنع الحالات المستحيلة ويفصل المنطق عن العرض." },
+            { "t": "فقط لما تكون شغال بمكتبة Redux", "why": "useReducer خطاف أساسي جوه React ومش محتاج Redux خالص." },
+            { "t": "في أي مكون فيه أكتر من متغير واحد", "why": "مش شرط! متغيرين مستقلين زي open و title أسهل بكتير في useState." },
+            { "t": "عشان تعمل استدعاءات API غير متزامنة جواه", "why": "بالعكس! الـ Reducer لازم يكون نقي وممنوع جواه API calls." }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "ur-boss-3",
+          "type": "choice",
+          "prompt": "إيه وظيفة المعامل التالت (init) في useReducer(reducer, initialArg, init)؟",
+          "coach": "فكّر في الأداء وقت الـ Mount مقابل كل Re-render.",
+          "hint": "اسمه Lazy Initializer.",
+          "options": [
+            { "t": "دالة تهيئة كسولة بتحسب الحالة الابتدائية التقيلة مرة واحدة بس وقت الـ Mount", "why": "برافو! ده بيمنع إعادة الحساب التقيل في كل Re-render." },
+            { "t": "دالة بتشتغل تلقائياً بعد كل تحديث للـ State", "why": "لأ، دي وظيفة useEffect مش init." },
+            { "t": "معالج أخطاء (Error Handler) للـ Reducer", "why": "لأ، init للتهيئة الابتدائية فقط مش لمعالجة الأخطاء." },
+            { "t": "Middleware لتسجيل الـ Actions في الكونسول", "why": "useReducer مفيش فيه Middleware مدمج، المعامل التالت هو Lazy Initializer." }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "ur-boss-4",
+          "type": "choice",
+          "prompt": "هل دالة dispatch اللي بترجع من useReducer مستقرة المرجع بين عمليات الـ Re-render؟",
+          "coach": "آخر سؤال في الـ Boss — ركّز في ضمان React الرسمي!",
+          "hint": "هل بتحتاج تلفها بـ useCallback؟",
+          "options": [
+            { "t": "آه، React بتضمن ثبات مرجع dispatch ومش بتتغير بين الـ Renders", "why": "كفو عليك! عشان كده آمنة للتمرير للـ Memo Children ومش محتاجة useCallback." },
+            { "t": "لأ، بتتغير مع كل Render جديد", "why": "غلط، React بتثبت هوية dispatch طول عمر المكون." },
+            { "t": "بس لو لفيتها بـ useCallback", "why": "مش محتاجة useCallback أصلاً لأن React مثبتاها داخلياً." },
+            { "t": "في Production Mode فقط", "why": "ثبات dispatch مضمون في كل البيئات." }
+          ],
+          "answer": 0
+        }
+      ]
+    }
+  ],
+  "recall": [
+    { "q": "يعني إيه Impossible States؟", "a": "حالات متناقضة تحصل مع كذا boolean في useState، زي إن isLoading و error و isSuccess يبقوا true في نفس اللحظة." },
+    { "q": "إيه هو عقد الـ Pure Reducer؟", "a": "دالة بتاخد (state, action) وترجع كائن حالة جديد بدون أي Mutation أو Side Effects زي fetch أو localStorage." },
+    { "q": "ليه ممنوع state.todos.push() جوه الـ Reducer؟", "a": "لأن React بتقارن بـ Object.is(oldState, newState)؛ الـ push مش بيغير المرجع فبتتجاهل التحديث." },
+    { "q": "إيه فايدة المعامل التالت init في useReducer؟", "a": "بيحسب الحالة الابتدائية التقيلة مرة واحدة فقط وقت الـ Mount (Lazy Init) ومش بيتكرر في كل Re-render." },
+    { "q": "هل مرجع dispatch بيتغير بين الـ Renders؟", "a": "لأ، React بتضمن استقرار مرجع dispatch طول عمر المكون، فممكن تمرره للأبناء بدون useCallback." },
+    { "q": "يعني إيه Reducer Composition؟", "a": "تقسيم Reducer ضخم لـ Sub-reducers صغيرة (زي userReducer و cartReducer) بيجمعهم rootReducer." }
+  ]
+}

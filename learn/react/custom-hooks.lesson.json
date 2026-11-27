@@ -1,0 +1,636 @@
+{
+  "id": "react-custom-hooks",
+  "title": "هندسة الـ Custom Hooks: معمارية Headless UI وفصل المنطق",
+  "subtitle": "الدرس ١٢ — كبسلة الحالة ودمج الخطافات بالعامية المصرية",
+  "accent": "#15808D",
+  "theme": "js",
+  "lang": "js",
+  "summary": [
+    "عرفنا إن الـ Custom Hook دالة جافاسكريبت تبدأ بـ use عشان الـ Linter و React Compiler يفحصوا قواعد الـ Hooks.",
+    "فرّقنا بوضوح بين مشاركة المنطق (Custom Hooks) ومشاركة البيانات (Context أو Zustand)؛ كل مكون بياخد State مستقلة تماماً.",
+    "طبّقنا معمارية Headless UI لفصل المنطق وحالات التفاعل عن الـ JSX والـ CSS.",
+    "بنينا Hooks إنتاجية زي useLocalStorage و useDebounce مع تنظيف الموارد (Cleanup) لمنع تسريب الذاكرة.",
+    "اتعلّمنا دمج الـ Hooks سوا (Hook Composition) ونمط useEvent / useEffectEvent في React 19."
+  ],
+  "levels": [
+    {
+      "id": "lvl-1",
+      "num": 1,
+      "title": "ميثاق التسمية وعزل الحالة",
+      "en": "Naming Contract & Isolated State",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "ليه بادئة use؟",
+          "heading": "ميثاق التسمية وقواعد الـ Hooks الصارمة",
+          "body": [
+            "الـ <bdi>Custom Hook</bdi> هي دالة <bdi>JavaScript</bdi> عادية بتبدأ بكلمة <bdi>use</bdi> (زي <bdi>useDebounce</bdi> أو <bdi>useWindowWidth</bdi>) وبتقدر تندّه جواها خطافات ريآكت زي <bdi>useState</bdi> و <bdi>useEffect</bdi>.",
+            "بادئة <bdi>use</bdi> مش مجرد شكل جمالي؛ دي العلامة اللي أدوات الـ <bdi>ESLint</bdi> و <bdi>React Compiler</bdi> بتعتمد عليها عشان تتأكد إنك بتستدعي الخطافات في المستوى الأعلى (<bdi>Top-level</bdi>) ومش جوا <bdi>if</bdi> أو <bdi>for</bdi>."
+          ],
+          "warning": "لو سمّيت دالة بتستدعي <bdi>useState</bdi> باسم <bdi>getWindowWidth</bdi> بدل <bdi>useWindowWidth</bdi>، أداة الفحص هتطلعلك تحذير خطير ومش هتقدر تحميك من كسر قواعد الـ Hooks.",
+          "filename": "naming-rule.jsx",
+          "code": "// ❌ بدون بادئة use — الـ Linter هيرفضها\nfunction calculateWidth() {\n  const [w, setW] = useState(window.innerWidth);\n  return w;\n}\n\n// ✅ تبدأ بـ use — متوافقة مع قواعد ريآكت\nfunction [[0|useWindowWidth]]() {\n  const [w, setW] = [[1|useState(window.innerWidth)]];\n  return w;\n}",
+          "spots": [
+            { "title": "بادئة use الإلزامية", "say": "بتعرّف ريآكت والـ Linter إن الدالة دي Custom Hook تخضع لقواعد الـ Hooks." },
+            { "title": "استدعاء Top-level", "say": "لازم كل Hook جواها يتندّه مباشرة في المستوى الأعلى بدون شروط if." }
+          ],
+          "console": [
+            "ESLint react-hooks/rules-of-hooks: OK for useWindowWidth"
+          ]
+        },
+        {
+          "tab": "المنطق مش البيانات!",
+          "heading": "عزل مساحات الحالة بين المكونات",
+          "body": [
+            "أكبر سوء فهم عند المبتدئين: «لو مكونين نادوا نفس الـ <bdi>Custom Hook</bdi>، هل بيتشاركوا نفس الـ <bdi>State</bdi>؟» الإجابة: **قطعاً لأ!**",
+            "الـ <bdi>Custom Hook</bdi> بيشارك **المنطق البرمجي والهيكل** (<bdi>Stateful Logic</bdi>) بس، لكن كل مكون بيناديه بياخد نسخة معزولة ومستقلة تماماً من الـ <bdi>State</bdi> في شجرة الـ <bdi>Fiber</bdi> بتاعته. لو عايز تشارك نفس البيانات، استخدم <bdi>React Context</bdi> أو <bdi>Zustand</bdi>."
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "زي وصفة كوباية شاي ☕",
+            "text": "لو اتنين استخدموا نفس الوصفة (الـ <bdi>Custom Hook</bdi>)، كل واحد فيهم هيطلع بكوباية شاي منفصلة بتاعته (<bdi>Isolated State</bdi>) — لو واحد زوّد سكر، كوباية التاني مش هتتأثر!"
+          },
+          "filename": "isolated-state.jsx",
+          "code": "function useCounter() {\n  const [n, setN] = useState(0);\n  return { n, inc: () => setN(c => c + 1) };\n}\n\nfunction CardA() { const a = [[0|useCounter()]]; /* n مستقل */ }\nfunction CardB() { const b = [[1|useCounter()]]; /* n مستقل */ }",
+          "spots": [
+            { "title": "نسخة CardA", "say": "زيادة a.inc() بتغير حالة CardA بس ومالهاش علاقة بـ CardB." },
+            { "title": "نسخة CardB", "say": "CardB عنده مساحة State منفصلة تماماً في الذاكرة." }
+          ],
+          "console": [
+            "CardA.n = 3 | CardB.n = 0  (Isolated!)"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "c1-1",
+          "type": "explore",
+          "prompt": "افحص الـ Custom Hook ده واضغط على الأجزاء المتعلمة عشان تشوف قواعد بنائه الصح.",
+          "coach": "ركّز في الاسم، طريقة الاستدعاء، والواجهة اللي بيرجعها.",
+          "hint": "اضغط على التلات علامات المتعلمة في الكود.",
+          "code": "export function [[0|useToggle]](init = false) {\n  const [on, setOn] = [[1|useState(init)]];\n  const toggle = () => setOn(v => !v);\n  return [[2|{ on, toggle }]];\n}",
+          "spots": [
+            { "title": "بادئة use", "say": "بتفعّل فحص Rules of Hooks في الـ Linter والـ Compiler." },
+            { "title": "كبسلة الـ State", "say": "المكون المستهلك مش مضطر يعرف تفاصيل useState جواها." },
+            { "title": "واجهة نظيفة", "say": "بيرجّع بس القيمة والدالة اللي المكون محتاجهم." }
+          ]
+        },
+        {
+          "id": "c1-2",
+          "type": "choice",
+          "prompt": "لو مكون Header ومكون Sidebar نادوا نفس الـ Custom Hook اللي اسمه useToggle()، إيه اللي هيحصل لما Header يعمل toggle؟",
+          "coach": "افتكر تشبيه وصفة كوباية الشاي!",
+          "hint": "الـ Custom Hooks بتشارك المنطق بس، مش البيانات.",
+          "options": [
+            {
+              "t": "حالة Header بس اللي هتتغير، وحالة Sidebar هتفضل مستقلة تماماً زي ما هي",
+              "why": "صح ١٠٠٪! كل استدعاء للـ Custom Hook بيعمل State معزولة خاصة بالمكون بتاعه."
+            },
+            {
+              "t": "الاتنين هيتغيروا سوا لأنهم بيقروا من نفس الـ State في الذاكرة",
+              "why": "لا، ده بيحصل بس مع Context أو Zustand، إنما Custom Hooks بتعزل الحالة لكل مكون."
+            },
+            {
+              "t": "ريآكت هترمي Error عشان ممنوع مكونين ينادوا نفس الـ Hook",
+              "why": "بالعكس! الهدف الأساسي من الـ Custom Hook إن عشرات المكونات تعيد استخدامه."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "c1-3",
+          "type": "bughunt",
+          "prompt": "في الكود ده غلطتين بيكسروا قواعد الـ Custom Hooks. اصطادهم الاتنين!",
+          "coach": "بص على اسم الدالة ومكان استدعاء useState.",
+          "hint": "الاسم مش بادئ بـ use، وفيه Hook جوا شرط if.",
+          "code": "function [[0|fetchTheme]](enabled) {\n  if (enabled) {\n    const [t, setT] = [[1|useState('light')]];\n    return [[ok|t]];\n  }\n  return 'dark';\n}",
+          "bugs": [
+            { "why": "الدالة بتستدعي Hook فلازم اسمها يبدأ بـ use (زي useTheme) عشان الـ Linter يفحصها." },
+            { "why": "ممنوع استدعاء useState جوا شرط if؛ لازم كل الـ Hooks تتندّه في المستوى الأعلى دايماً." }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "lvl-2",
+      "num": 2,
+      "title": "معمارية Headless UI وفصل المنطق",
+      "en": "Headless UI Architecture & API Design",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "يعني إيه Headless UI؟",
+          "heading": "فصل المنطق والسلوك عن الشكل والتنسيق",
+          "body": [
+            "فلسفة <bdi>Headless UI</bdi> معناها إنك تبني كل المنطق المعقد — الـ <bdi>State</bdi>، اختصارات الكيبورد، وإمكانية الوصول (<bdi>Accessibility / a11y</bdi>) — جوا <bdi>Custom Hook</bdi> من غير ما تفرض أي تاج <bdi>HTML</bdi> أو كود <bdi>CSS</bdi>.",
+            "بالمعمارية دي، نفس الـ <bdi>useModal</bdi> أو <bdi>useDropdown</bdi> تقدر تستعمله في تصميم <bdi>Tailwind</bdi>، وفي تصميم موبايل، وتختبر المنطق بتاعه بـ Unit Tests بسهولة تامة من غير شاشة!"
+          ],
+          "callout": {
+            "kind": "tip",
+            "title": "ليه الشركات الكبيرة بتعشق Headless UI؟ ✨",
+            "text": "لأن التصميم البصري بيتغير كل سنة، إنما منطق الـ <bdi>Dropdown</bdi> أو الـ <bdi>Pagination</bdi> ثابت. فصلهم بيخلي إعادة التصميم سهلة ومضمونة."
+          },
+          "filename": "headless-modal.jsx",
+          "code": "// Headless Hook: منطق بس بدون أي JSX أو CSS\nfunction useModal() {\n  const [open, setOpen] = useState(false);\n  return {\n    isOpen: open,\n    [[0|openModal]]: () => setOpen(true),\n    [[1|closeModal]]: () => setOpen(false),\n    dialogProps: { role: 'dialog', 'aria-modal': true }\n  };\n}",
+          "spots": [
+            { "title": "أفعال واضحة", "say": "المكون بيستدعي openModal من غير ما يعرف التفاصيل الداخلية." },
+            { "title": "حرية التصميم الكاملة", "say": "أي مكون يقدر يرسم الشكل اللي يعجبه ويربطه بـ dialogProps." }
+          ],
+          "console": [
+            "Headless Hook ready -> 0 CSS, 0 JSX, 100% reusable logic"
+          ]
+        },
+        {
+          "tab": "Tuple ولا Object؟",
+          "heading": "إمتى الـ Hook يرجّع Array وإمتى يرجّع Object؟",
+          "body": [
+            "تصميم القيمة الراجعة (<bdi>Return API</bdi>) بيفرق جداً في راحة المطورين اللي هيستعملوا الـ <bdi>Hook</bdi> بتاعك:",
+            "لو بترجّع قيمتين بس وشبه <bdi>useState</bdi> (زي <bdi>[value, setValue]</bdi>)، ارجّع <bdi>Tuple (Array)</bdi> عشان المطور يقدر يسمّيهم بأي اسم يحبه. لكن لو بترجّع ٣ حاجات أو أكتر (زي <bdi>{ data, loading, error, refetch }</bdi>)، ارجّع <bdi>Object</bdi> عشان الترتيب ما يلخبطش حد."
+          ],
+          "table": {
+            "headers": ["النوع", "مثال", "أفضل حالة استخدام"],
+            "rows": [
+              ["<code>Tuple []</code>", "<code>[val, setVal]</code>", "قيمتين بس وسهل تغيّر أسمائهم في الـ destructuring"],
+              ["<code>Object {}</code>", "<code>{ data, loading, error }</code>", "٣ قيم أو أكتر وتاخد بس اللي محتاجه بالاسم"]
+            ]
+          },
+          "filename": "return-api.jsx",
+          "code": "// Tuple: مريح مع قيمتين زي useState\nconst [theme, setTheme] = useLocalStorage('theme', 'dark');\n\n// Object: مريح مع قيم كتير وتختار اللي عايزه\nconst { data, [[0|isLoading]] } = useFetch('/api/users');",
+          "spots": [
+            { "title": "اختيار بالاسم", "say": "مش مضطر تفتكر الترتيب ولا تعمل فواصل فاضية زي [, , error]." }
+          ],
+          "console": [
+            "Rule of thumb: <= 2 items -> Tuple | >= 3 items -> Object"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "c2-1",
+          "type": "buckets",
+          "layout": "columns",
+          "prompt": "في معمارية Headless UI، صنّف كل مسؤولية: مكانها جوا الـ Custom Hook ولا جوا مكون العرض (UI Component)؟",
+          "coach": "الـ Headless Hook بيمسك السلوك والحالة، والمكون بيمسك الشكل والـ JSX.",
+          "hint": "أي ألوان أو CSS أو JSX مكانه الـ UI Component.",
+          "buckets": [
+            { "id": "hook", "label": "جوا الـ Headless Hook" },
+            { "id": "ui", "label": "جوا الـ UI Component" }
+          ],
+          "items": [
+            { "t": "إدارة حالة الفتح والإغلاق (isOpen)", "b": "hook", "why": "إدارة الـ State مسؤولية أساسية للـ Headless Hook." },
+            { "t": "اختصار مفتاح Escape لإغلاق النافذة", "b": "hook", "why": "سلوك الكيبورد والـ a11y جزء من منطق التفاعل في الـ Hook." },
+            { "t": "ألوان الخلفية وكلاسات الـ CSS", "b": "ui", "why": "التنسيق البصري دايماً مسؤولية مكون العرض عشان نسيب حرية التصميم." },
+            { "t": "تاچات الـ JSX وترتيب الأزرار على الشاشة", "b": "ui", "why": "الـ Headless Hook ما بيفرضش أي HTML أو JSX." }
+          ]
+        },
+        {
+          "id": "c2-2",
+          "type": "slot",
+          "prompt": "كمّل الـ Headless Hook ده عشان يرجّع Object فيه الحالة ودالة الفتح ودالة الإغلاق.",
+          "coach": "اختار اسم الـ Hook الصح والـ Object اللي بيرجّع الواجهة.",
+          "hint": "لازم يبدأ بـ use ويرجّع { isOpen, open, close }.",
+          "code": "export function [[0]]() {\n  const [isOpen, setIsOpen] = useState(false);\n  const open = () => setIsOpen(true);\n  const close = () => setIsOpen(false);\n  return [[1]];\n}",
+          "tokens": ["useDisclosure", "{ isOpen, open, close }", "createDisclosure", "[isOpen, open, close, setIsOpen]"],
+          "answer": ["useDisclosure", "{ isOpen, open, close }"],
+          "why": "الاسم بيبدأ بـ use، ولما نرجّع ٣ قيم أو أكتر الأفضل نرجّع Object عشان نختار بالاسم بدون لخبطة."
+        },
+        {
+          "id": "c2-3",
+          "type": "match",
+          "prompt": "وصّل كل مفهوم في هندسة الـ Custom Hooks بمعناه الصح.",
+          "coach": "افتكر الفرق بين Tuple و Object و Headless UI.",
+          "hint": "Tuple للقيمتين زي useState، و Object لـ ٣ قيم أو أكتر.",
+          "pairs": [
+            ["Headless UI", "منطق وحالة و a11y بدون أي CSS أو JSX"],
+            ["Tuple Return []", "مثالي لقيمتين وسهل تغيّر أسمائهم"],
+            ["Object Return {}", "مثالي لـ ٣ قيم أو أكتر للاختيار بالاسم"],
+            ["State Encapsulation", "إخفاء تفاصيل useState و useEffect جوا Hook بسيط"]
+          ]
+        }
+      ]
+    },
+    {
+      "id": "lvl-3",
+      "num": 3,
+      "title": "بناء useLocalStorage و useDebounce",
+      "en": "Production Hooks: useLocalStorage & useDebounce",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "تشريح useLocalStorage",
+          "heading": "بناء useLocalStorage بـ Lazy Init وحماية Try/Catch",
+          "body": [
+            "بدل ما نكرر قراءة وكتابة <bdi>localStorage</bdi> في ١٠ ملفات، بنكبسله في <bdi>useLocalStorage(key, initialValue)</bdi>. لاحظ إننا بنمرر دالة لـ <bdi>useState(() => ...)</bdi> (<bdi>Lazy Initialization</bdi>) عشان نقرأ من المتصفح أول مرة بس مش في كل <bdi>Render</bdi>!",
+            "وكمان بنحوط <bdi>JSON.parse</bdi> بـ <bdi>try / catch</bdi> عشان لو القيمة المخزنة بايظة أو التخزين مقفول في وضع التصفح الخفي، التطبيق ما يضربش ويرجّع <bdi>initialValue</bdi> بأمان."
+          ],
+          "filename": "useLocalStorage.js",
+          "code": "export function useLocalStorage(key, initVal) {\n  const [val, setVal] = [[0|useState(() => {]]\n    try {\n      const item = window.localStorage.getItem(key);\n      return item ? JSON.parse(item) : initVal;\n    } catch { return initVal; }\n  });\n  const setValue = (v) => {\n    setVal(v);\n    [[1|window.localStorage.setItem(key, JSON.stringify(v))]];\n  };\n  return [val, setValue];\n}",
+          "spots": [
+            { "title": "Lazy Initialization", "say": "الدالة دي بتشتغل مرة واحدة بس عند أول Render لتوفير قراءة الـ Disk." },
+            { "title": "مزامنة التخزين", "say": "بنحدّث حالة ريآكت ونحفظ النسخة النصية في localStorage في خطوة واحدة." }
+          ],
+          "console": [
+            "Saved key='theme' -> '\"dark\"'"
+          ]
+        },
+        {
+          "tab": "بناء useDebounce",
+          "heading": "حماية الـ API من البحث السريع بـ useDebounce",
+          "body": [
+            "لما المستخدم بيكتب <bdi>React 19</bdi> في خانة بحث، لو بعتنا طلب <bdi>API</bdi> مع كل حرف هنبعت ٨ طلبات عالفاضي! خطاف <bdi>useDebounce(value, delay)</bdi> بيستنى المستخدم يوقف كتابة لمدة مثلاً <bdi>300ms</bdi> وبعدها يحدّث القيمة مرة واحدة بس.",
+            "السر كله في <bdi>clearTimeout(timer)</bdi> جوا دالة الـ <bdi>Cleanup</bdi> بتاعة <bdi>useEffect</bdi>: كل حرف جديد بيلغي التايمر القديم ويبدأ عدّاد جديد!"
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "زي باب الأسانسير 🛗",
+            "text": "كل ما حد يدخل الأسانسير، الباب بيلغي العدّ التنازلي ويستنى ٣ ثواني من الأول. مش بيقفل غير لما الناس تبطل تدخل!"
+          },
+          "filename": "useDebounce.js",
+          "code": "export function useDebounce(value, delay = 300) {\n  const [debounced, setDebounced] = useState(value);\n  useEffect(() => {\n    const id = [[0|setTimeout(() => setDebounced(value), delay)]];\n    return () => [[1|clearTimeout(id)]];\n  }, [value, delay]);\n  return debounced;\n}",
+          "spots": [
+            { "title": "تأجيل التحديث", "say": "مش بنحدّث debounced إلا بعد مرور delay ملي ثانية بدون كتابة جديدة." },
+            { "title": "إلغاء التايمر القديم", "say": "لو المستخدم كتب حرف جديد قبل انتهاء الوقت، التايمر اللي فات بيتلغي فوراً." }
+          ],
+          "console": [
+            "Typing: 'R' -> timer reset",
+            "Typing: 'Rea' -> timer reset",
+            "Typing: 'React 19' -> ✅ Committed after 300ms!"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "c3-1",
+          "type": "explore",
+          "prompt": "افحص كود useDebounce واضغط على الأجزاء المتعلمة عشان تعرف إزاي بيلغي الطلبات الزيادة.",
+          "coach": "ركّز في اللي بيحصل لما value تتغير بسرعة.",
+          "hint": "اضغط على التلات علامات المتعلمة في الكود.",
+          "code": "function useDebounce(val, ms) {\n  const [out, setOut] = useState(val);\n  useEffect(() => {\n    const t = [[0|setTimeout(() => setOut(val), ms)]];\n    return [[1|() => clearTimeout(t)]];\n  }, [ [[2|val, ms]] ]);\n  return out;\n}",
+          "spots": [
+            { "title": "بدء العدّ التنازلي", "say": "بيأجّل تحديث out لحد ما يعدّي ms ملي ثانية." },
+            { "title": "دالة الـ Cleanup", "say": "بتشتغل قبل كل Effect جديد وعند الـ Unmount عشان تلغي التايمر القديم." },
+            { "title": "مصفوفة الاعتماديات", "say": "كل تغيير في val بيشغّل الـ Cleanup ويجدد التايمر من الصفر." }
+          ]
+        },
+        {
+          "id": "c3-2",
+          "type": "order",
+          "prompt": "رتّب اللي بيحصل جوا useDebounce لما المستخدم يكتب حرف R وبعده بـ 100ms يكتب Re (والـ delay هو 300ms).",
+          "coach": "امشي مع الزمن خطوة بخطوة زي باب الأسانسير.",
+          "hint": "أول تايمر بيبدأ عند R، ولما ييجي Re بيتلغي قبل ما يكمل 300ms.",
+          "items": [
+            "المستخدم يكتب R فيبدأ تايمر أول مدته 300ms",
+            "بعد 100ms المستخدم يكتب Re فتشتغل دالة Cleanup وتعمل clearTimeout للتايمر الأول",
+            "يبدأ تايمر جديد لـ Re مدته 300ms",
+            "يمر 300ms بدون كتابة فيتحدث debouncedValue إلى Re ويبعت طلب واحد للـ API"
+          ],
+          "why": "كده بدل طلبين للـ API، السيرفر وصله طلب واحد بس بالقيمة النهائية بعد ما المستخدم خلص كتابة."
+        },
+        {
+          "id": "c3-3",
+          "type": "patch",
+          "lang": "js",
+          "prompt": "أضف دالة الـ Cleanup جوا useEffect في useDebounce عشان تلغي التايمر القديم بـ clearTimeout.",
+          "coach": "ارجّع دالة من useEffect تنادي clearTimeout(timer).",
+          "hint": "اكتب return () => clearTimeout(timer); تحت سطر setTimeout.",
+          "start": "useEffect(() => {\n  const timer = setTimeout(() => setDebounced(val), delay);\n  // أضف الـ cleanup هنا\n}, [val, delay]);",
+          "chips": ["return () => clearTimeout(timer);", "clearTimeout(timer)"],
+          "checks": [
+            {
+              "label": "إرجاع دالة Cleanup من useEffect",
+              "regex": "return\\s*\\(\\s*\\)\\s*=>\\s*\\{?\\s*clearTimeout\\s*\\(\\s*timer\\s*\\)",
+              "fail": "لازم ترجّع دالة cleanup بالشكل return () => clearTimeout(timer); جوا useEffect."
+            }
+          ],
+          "solution": "useEffect(() => {\n  const timer = setTimeout(() => setDebounced(val), delay);\n  return () => clearTimeout(timer);\n}, [val, delay]);",
+          "why": "من غير clearTimeout، كل حرف هيفضل شغال تايمر بتاعه وهيبعت طلبات API متأخرة ورا بعضها!"
+        }
+      ]
+    },
+    {
+      "id": "lvl-4",
+      "num": 4,
+      "title": "تنظيف الموارد ومستمعي الأحداث",
+      "en": "Cleanup Contracts & Memory Leaks",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "useWindowWidth الآمن",
+          "heading": "إدارة Event Listeners من غير Memory Leaks",
+          "body": [
+            "لما تبني <bdi>Custom Hook</bdi> بيسمع لأحداث المتصفح زي <bdi>resize</bdi> أو <bdi>keydown</bdi>، لازم تسجّل المستمع جوا <bdi>useEffect</bdi> وترجّع دالة <bdi>Cleanup</bdi> تعمل <bdi>removeEventListener</bdi> بنفس مرجع الدالة بالظبط.",
+            "لو نسيت الـ <bdi>Cleanup</bdi>، كل مرة المكون المستهلك يتعمله <bdi>Unmount</bdi> ويرجع يتعمله <bdi>Mount</bdi>، المستمع القديم هيفضل عايش في الذاكرة ويسبب <bdi>Memory Leak</bdi> وتباطؤ متراكم!"
+          ],
+          "warning": "لازم تمرر **نفس مرجع الدالة** (<bdi>onResize</bdi>) لـ <bdi>addEventListener</bdi> و <bdi>removeEventListener</bdi>. لو كتبت دالة سهمية جديدة جوا <bdi>removeEventListener</bdi> مش هتتشال أبداً!",
+          "filename": "useWindowWidth.js",
+          "code": "export function useWindowWidth() {\n  const [w, setW] = useState(window.innerWidth);\n  useEffect(() => {\n    const onResize = () => setW(window.innerWidth);\n    [[0|window.addEventListener('resize', onResize)]];\n    return () => [[1|window.removeEventListener('resize', onResize)]];\n  }, []);\n  return w;\n}",
+          "spots": [
+            { "title": "تسجيل المستمع", "say": "بنربط onResize بحدث resize مرة واحدة عند الـ Mount." },
+            { "title": "إزالة المستمع عند الـ Unmount", "say": "بنفس المرجع onResize عشان المتصفح يشيله فعلياً من الذاكرة." }
+          ],
+          "console": [
+            "Mounted -> 1 resize listener active",
+            "Unmounted -> 0 resize listeners (Clean!)"
+          ]
+        },
+        {
+          "tab": "عقد التنظيف (Cleanup Contract)",
+          "heading": "كل مورد تفتحه جوا Hook لازم تقفله",
+          "body": [
+            "القاعدة الذهبية في هندسة الـ <bdi>Custom Hooks</bdi> اسمها <bdi>Cleanup Contract</bdi>: أي اشتراك (<bdi>Subscription</bdi>) أو تايمر أو طلب شبكة بتفتحه جوا الـ <bdi>Hook</bdi>، لازم الـ <bdi>Hook</bdi> نفسه ينضّفه تلقائياً عند الـ <bdi>Unmount</bdi>.",
+            "المكون المستهلك مش مفروض يشيل هم التنظيف؛ بمجرد ما يختفي من الشاشة، الـ <bdi>Hook</bdi> بيقفل كل حاجة وراه بأمان."
+          ],
+          "table": {
+            "headers": ["المورد المفتوح", "تنظيفه في الـ Cleanup"],
+            "rows": [
+              ["<code>addEventListener</code>", "<code>removeEventListener</code> بنفس المرجع"],
+              ["<code>setTimeout / setInterval</code>", "<code>clearTimeout / clearInterval</code>"],
+              ["<code>fetch(url, { signal })</code>", "<code>controller.abort()</code> عبر <bdi>AbortController</bdi>"]
+            ]
+          },
+          "filename": "cleanup-abort.js",
+          "code": "useEffect(() => {\n  const ctrl = [[0|new AbortController()]];\n  fetch(url, { signal: ctrl.signal }).then(r => r.json());\n  return () => [[1|ctrl.abort()]];\n}, [url]);",
+          "spots": [
+            { "title": "AbortController", "say": "بيربط طلب الشبكة بإشارة إلغاء نتحكم فيها." },
+            { "title": "إلغاء الطلب القديم", "say": "لو url اتغير أو المكون اتشال، الطلب القديم بيتلغي فوراً." }
+          ],
+          "console": [
+            "URL changed -> Previous request aborted cleanly."
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "c4-1",
+          "type": "bughunt",
+          "prompt": "في كود useKeyPress ده غلطتين هيسببوا Memory Leak وتراكم مستمعين. اصطادهم الاتنين!",
+          "coach": "بص على مكان تسجيل الـ listener وعلى دالة الإزالة.",
+          "hint": "addEventListener محطوطة بره useEffect أو بدون إزالة بنفس المرجع.",
+          "code": "function useEscape(onEsc) {\n  [[ok|useEffect]](() => {\n    const fn = (e) => e.key === 'Escape' && onEsc();\n    [[0|window.addEventListener('keydown', () => fn())]];\n    return () => [[1|window.removeEventListener('keydown', () => fn())]];\n  }, [onEsc]);\n}",
+          "bugs": [
+            { "why": "تغليف fn في arrow function جديدة هنا بيمنعك من إزالتها بعدين؛ مرّر fn نفسها مباشرة!" },
+            { "why": "الـ arrow function دي مرجع مختلف تماماً عن اللي اتسجل، فـ removeEventListener مش هتشيل حاجة وهيحصل Memory Leak!" }
+          ]
+        },
+        {
+          "id": "c4-2",
+          "type": "slot",
+          "prompt": "كمّل الـ Custom Hook ده عشان يربط حدث online ويشيله بأمان لما المكون يتعمله Unmount.",
+          "coach": "استخدم addEventListener مع التسجيل و removeEventListener في الـ Cleanup.",
+          "hint": "مرّر نفس المرجع goOnline في الاتنين.",
+          "code": "useEffect(() => {\n  const goOnline = () => setOnline(true);\n  window.[[0]]('online', goOnline);\n  return () => window.[[1]]('online', goOnline);\n}, []);",
+          "tokens": ["addEventListener", "removeEventListener", "dispatchEvent", "clearTimeout"],
+          "answer": ["addEventListener", "removeEventListener"],
+          "why": "تسجيل المستمع بـ addEventListener وإزالته بـ removeEventListener بنفس المرجع بيضمن صفر تسريب ذاكرة."
+        },
+        {
+          "id": "c4-3",
+          "type": "choice",
+          "prompt": "ليه ممنوع نكتب window.addEventListener مباشرة في جسم دالة الـ Custom Hook بره useEffect؟",
+          "coach": "افتكر إن دالة الـ Hook بتتندّه في كل Render للمكون.",
+          "hint": "لو اتندّهت في كل Render من غير Cleanup، إيه هيحصل لعدد المستمعين؟",
+          "options": [
+            {
+              "t": "لأنها هتضيف مستمع جديد مع كل Render من غير ما تشيل القديم، فتعمل Memory Leak رهيب",
+              "why": "مظبوط جداً! مكان الـ Side Effects دايماً جوا useEffect مع دالة Cleanup."
+            },
+            {
+              "t": "لأن المتصفح بيمنع الوصول لـ window جوا الدوال",
+              "why": "المتصفح بيسمح عادي، لكن المشكلة في تكرار التسجيل مع كل Render وعدم التنظيف."
+            },
+            {
+              "t": "لأن addEventListener بتوقف الـ JSX عن الرسم",
+              "why": "هي مش بتوقف الرسم، لكنها بتسبب تسريب ذاكرة وتنفيذ الحدث عشرات المرات."
+            }
+          ],
+          "answer": 0
+        }
+      ]
+    },
+    {
+      "id": "lvl-5",
+      "num": 5,
+      "title": "دمج الخطافات ونمط useEffectEvent",
+      "en": "Hook Composition & React 19 useEffectEvent",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "دمج الخطافات (Composition)",
+          "heading": "بناء Hooks متقدمة من Hooks أبسط",
+          "body": [
+            "أقوى ميزة في الـ <bdi>Custom Hooks</bdi> هي <bdi>Hook Composition</bdi>: تقدر تبني <bdi>Hook</bdi> كبير ومعقد زي <bdi>useAuth</bdi> عن طريق دمج اتنين <bdi>Hooks</bdi> صغيرين زي <bdi>useLocalStorage</bdi> و <bdi>useFetch</bdi>!",
+            "كده كل <bdi>Hook</bdi> بيفضل صغير، مسؤول عن حاجة واحدة (<bdi>Single Responsibility</bdi>)، وسهل جداً يتختبر ويتعاد استخدامه في أي حتة في المشروع."
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "زي مكعبات الليجو 🧱",
+            "text": "بدل ما تبني قلعة من قطعة بلاستيك واحدة ضخمة، بتركّب مكعبات صغيرة نضيفة (<bdi>useLocalStorage</bdi> + <bdi>useDebounce</bdi>) فوق بعض عشان تبني ميزة كاملة."
+          },
+          "filename": "useAuth-compose.js",
+          "code": "export function useAuth() {\n  const [token, setToken] = [[0|useLocalStorage('token', null)]];\n  const { data: user } = [[1|useFetch(token ? '/api/me' : null)]];\n  const logout = () => setToken(null);\n  return { user, token, setToken, logout };\n}",
+          "spots": [
+            { "title": "إعادة استخدام useLocalStorage", "say": "شال عننا هم قراءة وحفظ التوكن في المتصفح." },
+            { "title": "إعادة استخدام useFetch", "say": "بيجيب بيانات المستخدم تلقائياً أول ما التوكن يبقى موجود." }
+          ],
+          "console": [
+            "useAuth = useLocalStorage + useFetch (Clean Composition)"
+          ]
+        },
+        {
+          "tab": "نمط useEvent / useEffectEvent",
+          "heading": "سؤال إنترفيو: قراءة أحدث State بدون إعادة تشغيل الـ Effect",
+          "body": [
+            "سؤال إنترفيو للمهندسين الكبار: إزاي تقرأ أحدث قيم <bdi>Props</bdi> و <bdi>State</bdi> جوا <bdi>useEffect</bdi> من غير ما تحطها في مصفوفة الاعتماديات وتخلي الـ <bdi>Effect</bdi> يعيد تشغيل نفسه كل شوية؟",
+            "الحل هو نمط <bdi>useEvent</bdi> (وخطاف <bdi>useEffectEvent</bdi> في <bdi>React 19</bdi>): بنخزّن الدالة جوا <bdi>useRef</bdi> ونحدّث <bdi>ref.current = fn</bdi> في كل <bdi>Render</bdi>، ونرجّع دالة ثابتة بـ <bdi>useCallback((...args) => ref.current(...args), [])</bdi>!"
+          ],
+          "tip": "المرجع اللي بيرجّعه <bdi>useEvent</bdi> ثابت للأبد، لكنه جوا بيشاور على <bdi>ref.current</bdi> اللي فيها أحدث قيم <bdi>State</bdi> و <bdi>Props</bdi> دايماً!",
+          "filename": "useEvent-pattern.js",
+          "code": "function useEvent(handler) {\n  const ref = [[0|useRef(handler)]];\n  ref.current = handler;\n  return [[1|useCallback]]((...args) => ref.current(...args), []);\n}",
+          "spots": [
+            { "title": "صندوق useRef", "say": "بنحدّث ref.current بأحدث نسخة من handler في كل Render بدون إعادة رسم." },
+            { "title": "دالة ثابتة للأبد", "say": "مرجعها ما بيتغيرش أبداً، فمش بتعيد تشغيل useEffect لكنها بتقرأ أحدث قيم!" }
+          ],
+          "console": [
+            "Socket stays connected while callback reads latest theme!"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "c5-1",
+          "type": "order",
+          "prompt": "رتّب خطوات بناء نمط useEvent (شبيه useEffectEvent) عشان الدالة تقرأ أحدث State بمرجع ثابت.",
+          "coach": "ابدأ بإنشاء الـ ref وتحديثه ثم تغليفه في useCallback.",
+          "hint": "نخزّن handler في ref.current وبعدين نرجّع useCallback بمصفوفة فاضية.",
+          "items": [
+            "إنشاء مرجع const ref = useRef(handler)",
+            "تحديث ref.current = handler ليحمل أحدث Closure في كل Render",
+            "إرجاع دالة ثابتة عبر useCallback((...args) => ref.current(...args), [])",
+            "استدعاء الدالة الثابتة جوا useEffect بدون إعادة تشغيله عند تغيّر الـ State"
+          ],
+          "why": "التوليفة دي بتدينا أحسن ما في العالمين: مرجع ثابت للأبد مع قراءة أحدث State بدون Stale Closures."
+        },
+        {
+          "id": "c5-2",
+          "type": "patch",
+          "lang": "js",
+          "prompt": "كمّل hook الـ useDebouncedSearch بدمج useState مع useDebounce عشان يرجّع القيمة المؤجلة.",
+          "coach": "نادي useDebounce(query, 300) وخزّن الناتج في متغير debouncedQuery.",
+          "hint": "اكتب const debouncedQuery = useDebounce(query, 300);",
+          "start": "export function useDebouncedSearch() {\n  const [query, setQuery] = useState('');\n  // ادمج useDebounce هنا\n  return { query, setQuery, debouncedQuery };\n}",
+          "chips": ["const debouncedQuery = useDebounce(query, 300);", "useDebounce(query, 300)"],
+          "checks": [
+            {
+              "label": "استدعاء useDebounce وتمرير query",
+              "regex": "const\\s+debouncedQuery\\s*=\\s*useDebounce\\s*\\(\\s*query\\s*,",
+              "fail": "لازم تعرّف const debouncedQuery = useDebounce(query, 300); قبل الـ return."
+            }
+          ],
+          "solution": "export function useDebouncedSearch() {\n  const [query, setQuery] = useState('');\n  const debouncedQuery = useDebounce(query, 300);\n  return { query, setQuery, debouncedQuery };\n}",
+          "why": "ده مثال عملي على Hook Composition: بنبني Hook بحث متكامل من دمج useState و useDebounce في سطرين!"
+        },
+        {
+          "id": "c5-3",
+          "type": "buckets",
+          "layout": "columns",
+          "prompt": "صنّف كل أداة حسب هدفها المعماري الصحيح في تطبيقات React.",
+          "coach": "فرّق بين إعادة استخدام المنطق ومشاركة الحالة العامة وتثبيت قراءة أحدث القيم.",
+          "hint": "Custom Hooks للمنطق، Context/Zustand للبيانات المشتركة.",
+          "buckets": [
+            { "id": "custom", "label": "Custom Hook" },
+            { "id": "global", "label": "Context / Zustand" }
+          ],
+          "items": [
+            { "t": "مشاركة منطق الـ Debounce بين ٥ صفحات بحث", "b": "custom", "why": "ده منطق متكرر وكل صفحة ليها بحثها المستقل، فمكانه Custom Hook." },
+            { "t": "مشاركة بيانات المستخدم المسجّل بين الـ Navbar والـ Profile", "b": "global", "why": "دي بيانات مشتركة واحدة لازم تتزامن بين المكونات، فمكانها Context أو Zustand." },
+            { "t": "تغليف منطق localStorage والـ JSON.parse", "b": "custom", "why": "كبسلة منطق المتصفح مثال كلاسيكي لـ Custom Hook." },
+            { "t": "مشاركة محتويات سلة المشتريات في كل صفحات المتجر", "b": "global", "why": "سلة المشتريات حالة عالمية مشتركة بين مكونات كتير." }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "lvl-6",
+      "num": 6,
+      "title": "تحدي البوس: اختبار هندسة الـ Custom Hooks",
+      "en": "Boss Exam: Custom Hooks Architecture",
+      "boss": true,
+      "stages": [
+        {
+          "id": "cboss-1",
+          "type": "choice",
+          "prompt": "إيه اللي بيتم مشاركته فعلياً لما مكونين مختلفين يستدعوا نفس الـ Custom Hook؟",
+          "coach": "افتكر تشبيه وصفة كوباية الشاي!",
+          "hint": "المنطق بس مش الـ State.",
+          "options": [
+            {
+              "t": "المنطق البرمجي والسلوك بس؛ وكل مكون بيحتفظ بنسخة مستقلة تماماً من الـ State بتاعته",
+              "why": "صح جداً! الـ Custom Hooks بتعيد استخدام الـ Stateful Logic لكن كل استدعاء بيعزل حالته."
+            },
+            {
+              "t": "نفس الـ Global State المشتركة في الذاكرة",
+              "why": "لا، مشاركة نفس البيانات بتحتاج Context أو مكتبة إدارة حالة زي Zustand."
+            },
+            {
+              "t": "عنصر DOM واحد مشترك بين المكونين",
+              "why": "الـ Custom Hooks مالهاش علاقة بمشاركة عناصر DOM."
+            },
+            {
+              "t": "اتصال قاعدة بيانات واحد مشترك",
+              "why": "الـ Hooks بتشتغل في المتصفح وتعيد استخدام منطق الواجهة مش اتصالات قواعد البيانات."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "cboss-2",
+          "type": "choice",
+          "prompt": "ليه لازم أسماء الـ Custom Hooks تبدأ دايماً ببادئة use؟",
+          "coach": "فكّر في أدوات الفحص الآلي والـ React Compiler.",
+          "hint": "بتخلي الـ Linter يتأكد من التزام الدالة بـ Rules of Hooks.",
+          "options": [
+            {
+              "t": "بتخلي أدوات الـ React Linter والـ Compiler تطبق Rules of Hooks تلقائياً على الدالة",
+              "why": "إجابة نموذجية! بادئة use هي المعيار اللي أدوات التحليل الثابت بتعتمد عليه."
+            },
+            {
+              "t": "لأنها قاعدة syntax إلزامية في لغة JavaScript نفسها",
+              "why": "JavaScript ما تعرفش حاجة عن use، دي قاعدة معمارية خاصة بـ React."
+            },
+            {
+              "t": "عشان تخلي الدالة تشتغل بشكل Asynchronous",
+              "why": "بادئة use مالهاش علاقة بالـ async/await."
+            },
+            {
+              "t": "عشان تربط الدالة بكائن window في المتصفح",
+              "why": "لا خالص، هي مجرد علامة لقواعد الـ Hooks."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "cboss-3",
+          "type": "choice",
+          "prompt": "إيه هي فلسفة معمارية Headless UI في ريآكت؟",
+          "coach": "ركّز في معنى كلمة Headless (بدون شكل مفروض).",
+          "hint": "فصل المنطق والـ a11y عن الـ CSS والـ HTML.",
+          "options": [
+            {
+              "t": "تقديم منطق التفاعل والـ State وإمكانية الوصول (a11y) كاملة بدون فرض أي CSS أو تاجات HTML",
+              "why": "برافو! ده بيدّي المطور حرية التصميم الكاملة مع منطق جاهز ومختبر."
+            },
+            {
+              "t": "بناء تطبيقات ويب بدون متصفح خالص",
+              "why": "Headless UI بتشتغل جوا المتصفح عادي، كلمة Headless هنا معناها بدون ستايل مفروض."
+            },
+            {
+              "t": "رسم المكونات على السيرفر بس",
+              "why": "ده اسمه SSR مش Headless UI."
+            },
+            {
+              "t": "تطبيق ريآكت من غير شريط تنقل (Header)",
+              "why": "لا طبعاً! المقصود فصل المنطق عن الواجهة البصرية."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "cboss-4",
+          "type": "choice",
+          "prompt": "إزاي الـ Custom Hook يتعامل مع مستمعي أحداث المتصفح (زي window resize) عشان يمنع تسريب الذاكرة؟",
+          "coach": "افتكر عقد التنظيف (Cleanup Contract).",
+          "hint": "استخدم useEffect مع دالة cleanup تنادي removeEventListener.",
+          "options": [
+            {
+              "t": "يسجّل المستمع جوا useEffect ويرجّع دالة cleanup تنادي removeEventListener بنفس المرجع",
+              "why": "مظبوط ١٠٠٪! كده أول ما المكون يتشال، المستمع بيتنضّف تلقائياً من الذاكرة."
+            },
+            {
+              "t": "يستدعي window.addEventListener مباشرة في جسم الدالة",
+              "why": "ده هيضيف مستمع جديد في كل Render ويعمل Memory Leak."
+            },
+            {
+              "t": "يخزّن الحدث جوا useRef وخلاص",
+              "why": "تخزين الحدث في ref مش بيشيل المستمع من window."
+            },
+            {
+              "t": "يمتنع تماماً عن استخدام أحداث المتصفح جوا الـ Hooks",
+              "why": "بالعكس، الـ Custom Hooks ممتازة لتغليف أحداث المتصفح طالما فيه Cleanup."
+            }
+          ],
+          "answer": 0
+        }
+      ]
+    }
+  ],
+  "recall": [
+    { "q": "ليه الـ Custom Hook لازم يبدأ بـ use؟", "a": "عشان React Linter و React Compiler يتعرفوا عليه ويفرضوا Rules of Hooks (الاستدعاء في المستوى الأعلى فقط)." },
+    { "q": "هل الـ Custom Hook بيشارك الـ State بين المكونات؟", "a": "لأ! بيشارك المنطق بس؛ كل مكون بيناديه بياخد نسخة State مستقلة تماماً." },
+    { "q": "إيه هي فلسفة Headless UI؟", "a": "تقديم المنطق وحالات التفاعل واختصارات الكيبورد والـ a11y بدون فرض أي JSX أو CSS." },
+    { "q": "إمتى أرجّع Tuple [] وإمتى أرجّع Object {} من Custom Hook؟", "a": "Tuple لو قيمتين بس (زي useState)، و Object لو ٣ قيم أو أكتر عشان المطور يختار بالاسم." },
+    { "q": "ليه بنستخدم Lazy Init في useLocalStorage؟", "a": "عشان نقرأ localStorage ونعمل JSON.parse مرة واحدة بس عند أول Render مش في كل إعادة رسم." },
+    { "q": "إيه سر نجاح useDebounce؟", "a": "دالة الـ Cleanup في useEffect اللي بتعمل clearTimeout للتايمر القديم مع كل حرف جديد." },
+    { "q": "إزاي نمنع Memory Leak في useWindowWidth؟", "a": "نسجّل المستمع جوا useEffect ونرجّع cleanup تنادي removeEventListener بنفس مرجع الدالة." },
+    { "q": "إزاي بيشتغل نمط useEvent / useEffectEvent؟", "a": "بنحدّث ref.current بأحدث handler في كل Render ونرجّع دالة ثابتة بـ useCallback بتندّه ref.current." }
+  ]
+}

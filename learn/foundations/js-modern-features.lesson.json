@@ -1,0 +1,871 @@
+{
+  "id": "foundations-js-modern-features",
+  "title": "جافاسكريبت الحديثة: ?? و WeakRefs و Temporal",
+  "subtitle": "استوديو تفاعلي — ES2020–ES2026+، إدارة الذاكرة، وميزات ES2024 العملية",
+  "accent": "#15808D",
+  "theme": "js",
+  "lang": "js",
+  "summary": [
+    "استخدمت Optional Chaining (?.) للتنقل الآمن في الكائنات والدوال المتداخلة بدون أخطاء TypeError.",
+    "فرّقت بدقة بين Nullish Coalescing (??) و Logical OR (||) وحميت القيم الصالحة زي 0 و false و \"\".",
+    "فهمت إزاي WeakMap و WeakRef و FinalizationRegistry بيمنعوا تسريبات الذاكرة (Memory Leaks) مع الـ Garbage Collector.",
+    "اتعرّفت على واجهة Temporal API الحديثة غير القابلة للتعديل كبديل لمشاكل كائن Date التاريخية.",
+    "طبّقت ميزات ES2023–ES2024 زي Promise.withResolvers() و Object.groupBy() و Array.prototype.with()."
+  ],
+  "levels": [
+    {
+      "id": "lvl-1",
+      "num": 1,
+      "title": "التحقق الآمن بـ Optional Chaining",
+      "en": "Optional Chaining (?.)",
+      "docs": [
+        {
+          "tab": "وداعاً لـ TypeError",
+          "heading": "التنقل في الكائنات المتداخلة بأمان مع (?.)",
+          "body": [
+            "زمان عشان تقرأ خاصية جوة كائن متداخل زي <bdi>user.profile.address.city</bdi> كنت بتضطر تكتب سلسلة <bdi>if (user && user.profile && user.profile.address)</bdi> عشان الكود مايضربش <bdi>TypeError</bdi> لو أي حلقة طلعت <bdi>undefined</bdi>.",
+            "من <bdi>ES2020</bdi> نزل عامل <strong><bdi>Optional Chaining (?.)</bdi></strong>: أول ما يلاقي <bdi>null</bdi> أو <bdi>undefined</bdi> في السكة، بيوقف التقييم فوراً (<bdi>Short-Circuit</bdi>) ويرجّع <bdi>undefined</bdi> بهدوء من غير أي Crash!"
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "فكّر فيها زي مفاتيح الأوض المتسلسلة 🔑",
+            "text": "بدل ما تكسر الباب التاني لو الباب الأول مقفول، عامل ?. بيسأل بهدوء: الباب ده مفتوح؟ لو مقفول (null/undefined) بيرجع فاضي بهدوء من غير ما يكسّر التطبيق."
+          },
+          "filename": "optional-chaining.mjs",
+          "code": "const user = {\n  name: \"Salma\",\n  profile: null\n};\n\n[[0|const city = user?.profile?.city;]]\nconst firstTag = user?.tags[[1|?.]][0];\n[[2|const addr = user?.getAddress?.();]]\n\nconsole.log(city, firstTag, addr);",
+          "spots": [
+            {
+              "title": "قراءة خاصية بأمان",
+              "say": "لأن profile قيمتها null، ?. وقفت فوراً ورجّعت undefined من غير TypeError."
+            },
+            {
+              "title": "الوصول لمصفوفة ?.[0]",
+              "say": "تقدر تستخدم ?.[index] عشان تقرأ عنصر من مصفوفة ممكن ماتكونش موجودة."
+            },
+            {
+              "title": "استدعاء دالة بأمان ?.()",
+              "say": "لو دالة getAddress مش معرّفة، ?.() بترجع undefined بدل ما تضرب is not a function."
+            }
+          ],
+          "console": [
+            "undefined undefined undefined"
+          ]
+        },
+        {
+          "tab": "دمج ?. مع ??",
+          "heading": "الثنائي الذهبي في قراءة الإعدادات والـ API",
+          "body": [
+            "القوة الحقيقية لـ <bdi>?.</bdi> بتظهر لما تدمجها مع <bdi>??</bdi> عشان ترجّع قيمة افتراضية نظيفة في سطر واحد بس زي: <code>const city = user?.address?.city ?? \"Cairo\";</code>.",
+            "كده لو <bdi>user</bdi> أو <bdi>address</bdi> أو <bdi>city</bdi> مش موجودين، النتيجة هتكون <bdi>\"Cairo\"</bdi> تلقائياً وبأمان تام."
+          ],
+          "table": {
+            "headers": [
+              "الصيغة",
+              "الاستخدام",
+              "لو القيمة null/undefined"
+            ],
+            "rows": [
+              [
+                "<code>obj?.prop</code>",
+                "قراءة خاصية كائن",
+                "ترجّع <code>undefined</code>"
+              ],
+              [
+                "<code>arr?.[0]</code>",
+                "قراءة عنصر مصفوفة أو مفتاح ديناميكي",
+                "ترجّع <code>undefined</code>"
+              ],
+              [
+                "<code>fn?.(arg)</code>",
+                "استدعاء دالة اختيارية",
+                "ترجّع <code>undefined</code>"
+              ],
+              [
+                "<code>obj?.a ?? \"default\"</code>",
+                "قراءة آمنة + قيمة افتراضية",
+                "ترجّع <code>\"default\"</code>"
+              ]
+            ]
+          }
+        }
+      ],
+      "stages": [
+        {
+          "id": "f-1-1",
+          "type": "explore",
+          "prompt": "افحص كود قراءة إعدادات السيرفر ده واضغط على النقط المضيئة عشان تشوف ?. و ?? شغالين سوا إزاي.",
+          "coach": "بص على إزاي الكود حمى نفسه من TypeError ووفّر قيمة افتراضية في سطر واحد.",
+          "hint": "اضغط على الـ 3 علامات المضيئة في الكود.",
+          "code": "const config = { db: { host: \"localhost\" } };\n\nconst pass = [[0|config.db?.credentials?.password]] [[1|?? \"No password\"]];\nconst onInit = [[2|config.hooks?.onStart?.()]];\nconsole.log(pass, onInit);",
+          "spots": [
+            {
+              "title": "Optional Chaining المتداخل",
+              "say": "credentials مش موجودة فالتعبير رجّع undefined بأمان من غير أي خطأ."
+            },
+            {
+              "title": "القيمة الافتراضية ??",
+              "say": "لما الطرف الشمال رجّع undefined، عامل ?? بدّلها بـ \"No password\"."
+            },
+            {
+              "title": "استدعاء Hook اختياري",
+              "say": "onStart?.() بتتأكد إن الدالة موجودة قبل ما تناديها، ولو لأ بترجع undefined."
+            }
+          ]
+        },
+        {
+          "id": "f-1-2",
+          "type": "slot",
+          "prompt": "كمّل السطر ده عشان تقرأ city بأمان من user، وتنادي onDone لو موجودة.",
+          "coach": "استخدم صيغ Optional Chaining و Nullish Coalescing المناسبة.",
+          "hint": "استخدم ?. للخاصية، و ?? للقيمة الافتراضية، و ?.() لاستدعاء الدالة.",
+          "code": "const city = user[[0]]address?.city [[1]] \"Cairo\";\nconst res = callbacks?.onDone[[2]];",
+          "tokens": [
+            "?.",
+            "??",
+            "?.()",
+            "||"
+          ],
+          "answer": [
+            "?.",
+            "??",
+            "?.()"
+          ],
+          "why": "برافو! ?. للخصائص، و ?? للقيمة الافتراضية، و ?.() لاستدعاء الدالة لو موجودة."
+        },
+        {
+          "id": "f-1-3",
+          "type": "choice",
+          "prompt": "إيه اللي هيحصل لما تشغّل const x = null?.profile?.name; في جافاسكريبت؟",
+          "coach": "افتكر قاعدة الـ Short-Circuit في Optional Chaining.",
+          "hint": "أول ما ?. تلاقي null بتقف بهدوء من غير ما تضرب خطأ.",
+          "options": [
+            {
+              "t": "x هتساوي undefined من غير أي خطأ",
+              "why": "مظبوط! Optional Chaining بتوقف التقييم عند null وترجع undefined بهدوء."
+            },
+            {
+              "t": "هتضرب TypeError: Cannot read properties of null",
+              "why": "ده بيحصل مع النقطة العادية (.) مش مع Optional Chaining (?.)."
+            },
+            {
+              "t": "x هتساوي null",
+              "why": "نتيجة Short-Circuit في ?. دايماً بتكون undefined حتى لو القيمة الأصلية null."
+            }
+          ],
+          "answer": 0
+        }
+      ]
+    },
+    {
+      "id": "lvl-2",
+      "num": 2,
+      "title": "Nullish Coalescing (??) مقابل ||",
+      "en": "Nullish Coalescing (??) vs Logical OR (||)",
+      "docs": [
+        {
+          "tab": "ليه || بتبوظ الصفر؟",
+          "heading": "الفرق القاتل بين || و ?? في القيم الافتراضية",
+          "body": [
+            "كم مرة كتبت <code>const timeout = delay || 1000;</code> وتفاجأت إن لما المبرمج يمرر <bdi>0</bdi> (يعني بدون تأخير)، الكود تجاهل الصفر وطبّق <bdi>1000ms</bdi>؟",
+            "السبب إن عامل <bdi>||</bdi> بيعتبر كل الـ <strong><bdi>Falsy Values</bdi></strong> (<bdi>0</bdi>, <bdi>false</bdi>, <bdi>\"\"</bdi>, <bdi>NaN</bdi>, <bdi>null</bdi>, <bdi>undefined</bdi>) قيم غير صالحة! أما <strong><bdi>Nullish Coalescing (??)</bdi></strong> فبيتحقق حصراً من <bdi>null</bdi> و <bdi>undefined</bdi> بس، وبيحترم <bdi>0</bdi> و <bdi>false</bdi> و <bdi>\"\"</bdi>."
+          ],
+          "table": {
+            "headers": [
+              "التعبير",
+              "نتيجة <code>|| \"fallback\"</code>",
+              "نتيجة <code>?? \"fallback\"</code>"
+            ],
+            "rows": [
+              [
+                "<code>0</code>",
+                "<code>\"fallback\"</code> ❌",
+                "<code>0</code> ✅"
+              ],
+              [
+                "<code>false</code>",
+                "<code>\"fallback\"</code> ❌",
+                "<code>false</code> ✅"
+              ],
+              [
+                "<code>\"\"</code>",
+                "<code>\"fallback\"</code> ❌",
+                "<code>\"\"</code> ✅"
+              ],
+              [
+                "<code>null</code> / <code>undefined</code>",
+                "<code>\"fallback\"</code> ✅",
+                "<code>\"fallback\"</code> ✅"
+              ]
+            ]
+          }
+        },
+        {
+          "tab": "مقارنة عملية في الكود",
+          "heading": "إعدادات السيرفر: احترام port = 0 و debug = false",
+          "body": [
+            "في إعدادات السيرفرات والـ <bdi>UI</bdi>، قيم زي <bdi>port: 0</bdi> (بورت عشوائي متاح) أو <bdi>retries: 0</bdi> أو <bdi>darkMode: false</bdi> قيم صالحة ومقصودة 100%. استخدام <bdi>??</bdi> بيمنع bugs خفية كانت بتدوّخ المبرمجين سنين."
+          ],
+          "tip": "كمان فيه عامل الإسناد Nullish Assignment (??=): بيكتب a ??= 10 عشان يدي a قيمة 10 بس لو كانت null أو undefined.",
+          "filename": "nullish-demo.mjs",
+          "code": "const serverConfig = { port: 0, retries: 0 };\n\n[[0|const badPort = serverConfig.port || 8080;]]\n[[1|const goodPort = serverConfig.port ?? 8080;]]\n[[2|const host = serverConfig.host ?? \"localhost\";]]\n\nconsole.log(\"OR:\", badPort, \"| Nullish:\", goodPort, \"| Host:\", host);",
+          "spots": [
+            {
+              "title": "فخ عامل ||",
+              "say": "|| شاف إن 0 قيمة Falsy فمسحها وحط 8080 بالغلط!"
+            },
+            {
+              "title": "دقة عامل ??",
+              "say": "?? شاف إن 0 مش null ولا undefined، فاحترم الصفر ورجّع 0."
+            },
+            {
+              "title": "حالة undefined",
+              "say": "host مش موجودة (undefined)، فـ ?? طبّق القيمة الافتراضية \"localhost\"."
+            }
+          ],
+          "console": [
+            "OR: 8080 | Nullish: 0 | Host: localhost"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "f-2-1",
+          "type": "buckets",
+          "layout": "columns",
+          "prompt": "لو حطينا كل قيمة من دول على شمال عامل ?? \"default\"، هترجّع نفسها ولا هترجّع \"default\"؟",
+          "coach": "افتكر القاعدة الذهبية: ?? بتستبدل null و undefined بس!",
+          "hint": "0 و false و \"\" قيم معرّفة، فـ ?? بتحافظ عليهم.",
+          "buckets": [
+            {
+              "id": "keep",
+              "label": "ترجّع القيمة نفسها"
+            },
+            {
+              "id": "fallback",
+              "label": "ترجّع \"default\""
+            }
+          ],
+          "items": [
+            {
+              "t": "0",
+              "b": "keep",
+              "why": "0 قيمة رقمية معرّفة ومش nullish، فـ 0 ?? \"default\" ترجّع 0."
+            },
+            {
+              "t": "null",
+              "b": "fallback",
+              "why": "null قيمة nullish فـ ?? بتبدّلها بالقيمة الافتراضية."
+            },
+            {
+              "t": "false",
+              "b": "keep",
+              "why": "false قيمة منطقية صالحة، ?? بتحترمها ومابتستبدلهاش."
+            },
+            {
+              "t": "undefined",
+              "b": "fallback",
+              "why": "undefined قيمة nullish فـ ?? بترجّع \"default\"."
+            },
+            {
+              "t": "\"\" (نص فاضي)",
+              "b": "keep",
+              "why": "النص الفاضي قيمة معرّفة مش null ولا undefined."
+            }
+          ]
+        },
+        {
+          "id": "f-2-2",
+          "type": "bughunt",
+          "prompt": "في دالة إعدادات الـ Timeout دي فيه غلطة بتخلي delay = 0 يتحول لـ 1000ms بالغلط. اصطاد السطر!",
+          "coach": "دور على عامل || المستخدم مكان ?? مع قيمة رقمية ممكن تبقى صفر.",
+          "hint": "السطر اللي فيه delay || 1000 هو سبب المشكلة.",
+          "code": "function setupTimeout(delay, label) {\n  [[0|const timeout = delay || 1000;]]\n  [[ok|const name = label ?? \"default-timer\";]]\n  [[ok|return { timeout, name };]]\n}",
+          "bugs": [
+            {
+              "why": "استخدام || بيتجاهل القيمة 0 ويحولها لـ 1000! الصح هنا const timeout = delay ?? 1000;"
+            }
+          ]
+        },
+        {
+          "id": "f-2-3",
+          "type": "patch",
+          "lang": "js",
+          "prompt": "صلّح دالة getPort عشان تحترم config?.port = 0 وترجّع 3000 بس لو كان null أو undefined.",
+          "coach": "استبدل || بـ ?? واستخدم ?. للأمان لو config نفسها undefined.",
+          "hint": "return config?.port ?? 3000;",
+          "start": "function getPort(config) {\n  return config.port || 3000;\n}",
+          "chips": [
+            "config?.port ?? 3000"
+          ],
+          "checks": [
+            {
+              "label": "استخدام ?? بدل ||",
+              "regex": "\\?\\?\\s*3000",
+              "fail": "استخدم Nullish Coalescing (?? 3000) عشان تحترم الصفر."
+            },
+            {
+              "label": "إزالة ||",
+              "notRegex": "\\|\\|",
+              "fail": "شيل عامل || عشان مايتجاهلش port = 0."
+            },
+            {
+              "label": "استخدام Optional Chaining ?.",
+              "regex": "config\\?\\.port",
+              "fail": "استخدم config?.port عشان الكود مايضربش لو config كانت undefined."
+            }
+          ],
+          "solution": "function getPort(config) {\n  return config?.port ?? 3000;\n}",
+          "why": "ممتاز! كده getPort({ port: 0 }) هترجّع 0، و getPort(null) هترجّع 3000 بأمان."
+        }
+      ]
+    },
+    {
+      "id": "lvl-3",
+      "num": 3,
+      "title": "الروابط الضعيفة وإدارة الذاكرة",
+      "en": "WeakMap, WeakSet, WeakRef & Memory Leaks",
+      "docs": [
+        {
+          "tab": "WeakMap ضد Memory Leaks",
+          "heading": "ليه WeakMap مفيهاش .size ولا for..of؟",
+          "body": [
+            "لو خزّنت عناصر <bdi>DOM</bdi> أو كائنات جلسات مستخدمين كمفاتيح في <bdi>Map</bdi> عادية، الـ <bdi>Map</bdi> بتمسك فيهم برابط قوي (<bdi>Strong Reference</bdi>) وتمنع جامع القمامة (<bdi>Garbage Collector</bdi>) إنه يمسحهم حتى بعد ما المستخدم يخرج، وده بيعمل <strong>تسريب ذاكرة (<bdi>Memory Leak</bdi>)</strong>.",
+            "الحل هو <strong><bdi>WeakMap</bdi></strong> (و <bdi>WeakSet</bdi>): بتمسك مفاتيح الكائنات برابط ضعيف (<bdi>Weak Reference</bdi>)، فأول ما الكائن يختفي من باقي التطبيق، الـ <bdi>GC</bdi> بيمسحه أوتوماتيك! ولأن توقيت شغل الـ <bdi>GC</bdi> غير محدد (<bdi>Non-deterministic</bdi>)، اللغة بتمنع <bdi>.size</bdi> و <bdi>for..of</bdi> على <bdi>WeakMap</bdi> عشان الكود مايديش نتائج عشوائية."
+          ],
+          "table": {
+            "headers": [
+              "المقارنة",
+              "Map العادية",
+              "WeakMap"
+            ],
+            "rows": [
+              [
+                "نوع المفاتيح",
+                "أي نوع (نصوص، أرقام، كائنات)",
+                "كائنات (<bdi>Objects</bdi>) و Symbols بس"
+              ],
+              [
+                "تأثيرها على الـ <bdi>GC</bdi>",
+                "تمنع حذف المفتاح (قد تسبب Leak)",
+                "تسمح للـ <bdi>GC</bdi> بحذف المفتاح فوراً"
+              ],
+              [
+                "التكرار و <code>.size</code>",
+                "مدعومين بالكامل",
+                "غير مدعومين (بسبب عدم تحديد وقت الـ GC)"
+              ]
+            ]
+          }
+        },
+        {
+          "tab": "WeakRef و FinalizationRegistry",
+          "heading": "بناء كاش متقدم من غير OOM Crashes (سؤال إنترفيو)",
+          "body": [
+            "لما تبني كاش في الذاكرة (<bdi>In-Memory Cache</bdi>) لكائنات ضخمة زي صور أو ملفات، استخدم <strong><bdi>WeakRef</bdi></strong>: بتقرأ الكائن بـ <code>ref.deref()</code>. لو لسه في الذاكرة بتجيبه بسرعة، ولو الذاكرة ضاقت فمحرك <bdi>V8</bdi> حرّره، <bdi>deref()</bdi> بترجع <bdi>undefined</bdi> فتعيد تحميله بدون <bdi>Out Of Memory Crash</bdi>.",
+            "ومع <strong><bdi>FinalizationRegistry</bdi></strong> بتسجّل دالة تنظيف بتشتغل تلقائياً بعد ما الـ <bdi>GC</bdi> يحذف الكائن عشان تنضف مفتاحه من الـ <bdi>Cache Metadata</bdi>."
+          ],
+          "filename": "weak-cache.mjs",
+          "code": "const cache = new Map();\n[[0|const cleanup = new FinalizationRegistry((key) => {]]\n  cache.delete(key);\n});\n\nfunction cacheItem(key, bigObj) {\n  [[1|cache.set(key, new WeakRef(bigObj));]]\n  cleanup.register(bigObj, key);\n}\n\nfunction readCache(key) {\n  [[2|return cache.get(key)?.deref();]]\n}",
+          "spots": [
+            {
+              "title": "FinalizationRegistry",
+              "say": "بتسجّل Callback ينضف المفتاح من الـ Map أوتوماتيك بعد ما الـ GC يمسح الكائن الضخم."
+            },
+            {
+              "title": "new WeakRef(bigObj)",
+              "say": "رابط ضعيف بيسمح لـ V8 يحرر bigObj لو الذاكرة قربت تتملي بدل ما السيرفر يقع بـ OOM."
+            },
+            {
+              "title": "ref.deref()",
+              "say": "بترجّع الكائن لو لسه عايش في الذاكرة، أو undefined لو الـ GC مسحه."
+            }
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "f-3-1",
+          "type": "choice",
+          "prompt": "ليه لغة جافاسكريبت بتمنع إنك تلف على WeakMap بـ for..of أو تقرأ .size؟",
+          "coach": "فكّر في طبيعة عمل جامع القمامة (Garbage Collector).",
+          "hint": "توقيت مسح الذاكرة بالـ GC غير محدد مسبقاً (Non-deterministic).",
+          "options": [
+            {
+              "t": "لأن الـ Garbage Collector ممكن يحذف المفاتيح في أي لحظة غير محددة، فـ .size و for..of هيبقوا غير مستقرين",
+              "why": "إجابة مهندس صح 100%! عدم تحديد توقيت الـ GC هو السبب المباشر وراء منع التكرار."
+            },
+            {
+              "t": "لأن WeakMap مابتخزنش غير مفتاح واحد بس",
+              "why": "لا، WeakMap بتشيل آلاف المفاتيح عادي."
+            },
+            {
+              "t": "لأن WeakMap أبطأ من Map في القراءة",
+              "why": "لا، القراءة فيها سريعة O(1)، المنع سببه الـ GC مش السرعة."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "f-3-2",
+          "type": "buckets",
+          "layout": "columns",
+          "prompt": "صنّف كل خاصية: تبع Map العادية ولا WeakMap؟",
+          "coach": "ركز في نوع المفاتيح، والـ Garbage Collection، وخاصية .size.",
+          "hint": "الروابط الضعيفة ومنع Memory Leaks تبع WeakMap.",
+          "buckets": [
+            {
+              "id": "map",
+              "label": "Map العادية"
+            },
+            {
+              "id": "weak",
+              "label": "WeakMap"
+            }
+          ],
+          "items": [
+            {
+              "t": "تقبل نصوص وأرقام كمفاتيح",
+              "b": "map",
+              "why": "Map بتقبل أي نوع كمفتاح، أما WeakMap فبتقبل كائنات (و Symbols) بس."
+            },
+            {
+              "t": "تسمح للـ GC بحذف المفتاح عند زوال مراجعه الأخرى",
+              "b": "weak",
+              "why": "ده السبب الأساسي لوجود WeakMap عشان تمنع تسريبات الذاكرة."
+            },
+            {
+              "t": "تدعم .size و for..of",
+              "b": "map",
+              "why": "Map روابطها قوية ومستقرة فبتدعم التكرار وحساب الحجم."
+            },
+            {
+              "t": "مثالية لتخزين Metadata مؤقتة لعناصر DOM",
+              "b": "weak",
+              "why": "أول ما عنصر الـ DOM يتشال من الصفحة، بياناته في WeakMap بتتحرر تلقائياً."
+            }
+          ]
+        },
+        {
+          "id": "f-3-3",
+          "type": "match",
+          "prompt": "وصّل كل أداة من أدوات إدارة الذاكرة الحديثة بوظيفتها.",
+          "coach": "راجع كود الـ Weak Cache اللي لسه شارحينه.",
+          "hint": "deref() بتجيب الكائن من جوا WeakRef، و FinalizationRegistry للتنظيف بعد الـ GC.",
+          "pairs": [
+            [
+              "WeakMap",
+              "خريطة بروابط ضعيفة لمفاتيح الكائنات تمنع Memory Leaks"
+            ],
+            [
+              "WeakRef",
+              "تخزين كائن ضخم برابط ضعيف يسمح للـ GC بتحريره عند ضغط الذاكرة"
+            ],
+            [
+              "ref.deref()",
+              "قراءة الكائن من WeakRef أو إرجاع undefined لو اتحذف"
+            ],
+            [
+              "FinalizationRegistry",
+              "تسجيل دالة تنظيف بتشتغل تلقائياً بعد حذف الكائن بالـ GC"
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "id": "lvl-4",
+      "num": 4,
+      "title": "ثورة التواريخ بـ Temporal API",
+      "en": "Temporal API vs Legacy Date",
+      "docs": [
+        {
+          "tab": "ليه Date القديم وجع دماغ؟",
+          "heading": "نهاية مشاكل كائن Date التاريخية مع Temporal",
+          "body": [
+            "كائن <bdi>Date</bdi> القديم في جافاسكريبت مشهور بمشاكله من سنة 1995: الشهور بتبدأ من صفر (<bdi>0 = يناير</bdi>)، الكائن قابل للتعديل (<bdi>Mutable</bdi>) فأي دالة ممكن تبوّظ التاريخ الأصلي، ودعم المناطق الزمنية (<bdi>Timezones</bdi>) ضعيف جداً، وده اللي كان بيجبر الناس تحمّل مكتبات ضخمة زي <bdi>Moment.js</bdi>.",
+            "الحل الحديث المدمج في معيار اللغة هو <strong><bdi>Temporal API</bdi></strong>: كائنات <strong>غير قابلة للتعديل (<bdi>Immutable</bdi>)</strong>، الشهور بتبدأ من 1، ودعم أصلي ودقيق للمناطق الزمنية والتقاويم المختلفة (زي الهجري والميلادي)."
+          ],
+          "table": {
+            "headers": [
+              "المشكلة",
+              "كائن Date القديم",
+              "Temporal API الحديثة"
+            ],
+            "rows": [
+              [
+                "التعديل (<bdi>Mutability</bdi>)",
+                "قابل للتعديل (يسبب Bugs خفية)",
+                "غير قابل للتعديل (<bdi>Immutable</bdi>) ✅"
+              ],
+              [
+                "ترقيم الشهور",
+                "يبدأ من 0 (يناير = 0) 😵",
+                "يبدأ من 1 (يناير = 1) ✅"
+              ],
+              [
+                "المناطق الزمنية",
+                "ضعيف (المحلي أو UTC بس)",
+                "دعم كامل بـ <code>ZonedDateTime</code> ✅"
+              ]
+            ]
+          }
+        },
+        {
+          "tab": "Temporal في الكود",
+          "heading": "PlainDate و ZonedDateTime والعمليات الحسابية",
+          "body": [
+            "في <bdi>Temporal</bdi> بتختار النوع الدقيق حسب احتياجك: لو عايز تاريخ عيد ميلاد من غير وقت ولا منطقة زمنية، بتستخدم <bdi>Temporal.PlainDate</bdi>. ولو عايز ميعاد اجتماع دولي مرتبط بمدينة زي <bdi>Africa/Cairo</bdi>، بتستخدم <bdi>Temporal.ZonedDateTime</bdi>.",
+            "وأي عملية زي <bdi>.add({ days: 7 })</bdi> بترجع نسخة جديدة تماماً من غير ما تلمس التاريخ الأصلي."
+          ],
+          "filename": "temporal-demo.mjs",
+          "code": "[[0|const launch = Temporal.PlainDate.from(\"2026-05-01\");]]\n[[1|const deadline = launch.add({ days: 14 });]]\n\n[[2|const meeting = Temporal.Now.zonedDateTimeISO(\"Africa/Cairo\");]]\n\nconsole.log(\"Launch:\", launch.toString());\nconsole.log(\"Deadline:\", deadline.toString());\nconsole.log(\"Cairo TZ:\", meeting.timeZoneId);",
+          "spots": [
+            {
+              "title": "PlainDate",
+              "say": "تاريخ صافي (سنة-شهر-يوم) من غير وجع دماغ الساعات ولا فروق التوقيت."
+            },
+            {
+              "title": "عملية Immutable",
+              "say": "launch.add() بترجّع كائن جديد deadline وتسيب launch زي ما هو 2026-05-01."
+            },
+            {
+              "title": "ZonedDateTime",
+              "say": "وقت مرتبط بالمنطقة الزمنية Africa/Cairo بدقة كاملة ويدعم التوقيت الصيفي."
+            }
+          ],
+          "console": [
+            "Launch: 2026-05-01",
+            "Deadline: 2026-05-15",
+            "Cairo TZ: Africa/Cairo"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "f-4-1",
+          "type": "match",
+          "prompt": "وصّل كل نوع أو ميزة في Temporal API بالاستخدام الصح بتاعها.",
+          "coach": "فرّق بين التاريخ الصافي والوقت المرتبط بمنطقة زمنية.",
+          "hint": "PlainDate للتاريخ بس، و ZonedDateTime للمواعيد المرتبطة بمنطقة زمنية.",
+          "pairs": [
+            [
+              "Temporal.PlainDate",
+              "تاريخ تقويمي صافي (زي عيد ميلاد) بدون وقت أو منطقة زمنية"
+            ],
+            [
+              "Temporal.ZonedDateTime",
+              "تاريخ ووقت مرتبطين بدقة بمنطقة زمنية زي Africa/Cairo"
+            ],
+            [
+              "Immutability",
+              "أي تعديل بـ .add() يرجّع كائن جديد ويحافظ على الأصلي"
+            ],
+            [
+              "1-based Months",
+              "شهر يناير رقمه 1 مش 0 زي كائن Date القديم"
+            ]
+          ]
+        },
+        {
+          "id": "f-4-2",
+          "type": "order",
+          "prompt": "رتّب خطوات حساب موعد انتهاء اشتراك بعد 30 يوم بتوقيت القاهرة باستخدام Temporal.",
+          "coach": "ابدأ بالوقت الحالي في القاهرة، زود عليه 30 يوم، وبعدين اعرضه.",
+          "hint": "أول خطوة تجيب الوقت الحالي بـ Temporal.Now، وآخر خطوة طباعة النتيجة.",
+          "items": [
+            "قراءة الوقت الحالي بتوقيت القاهرة بـ Temporal.Now.zonedDateTimeISO(\"Africa/Cairo\")",
+            "إضافة 30 يوم بكائن جديد غير قابل للتعديل عبر .add({ days: 30 })",
+            "التحقق إن الكائن الأصلي ماتغيّرش بفضل الـ Immutability",
+            "تحويل موعد الانتهاء لنص مقروء عبر .toString() لعرضه للمستخدم"
+          ],
+          "why": "ممتاز! كده بتتعامل مع التواريخ والمناطق الزمنية بدقة عالية ومن غير أي تعديلات غير مقصودة."
+        },
+        {
+          "id": "f-4-3",
+          "type": "choice",
+          "prompt": "لما تنفّذ const next = d.add({ days: 5 }); على كائن Temporal.PlainDate، إيه اللي بيحصل للكائن الأصلي d؟",
+          "coach": "افتكر الفرق الجوهري بين Temporal وكائن Date القديم في التعديل.",
+          "hint": "Temporal كائنات Immutable (غير قابلة للتعديل).",
+          "options": [
+            {
+              "t": "d بيفضل زي ما هو من غير تغيير، و next بيكون كائن جديد متضاف عليه 5 أيام",
+              "why": "بالظبط! الـ Immutability في Temporal بتمنع الـ Bugs اللي كانت بتحصل مع Date.setDate()."
+            },
+            {
+              "t": "d بيتعدّل في مكانه ويزيد 5 أيام",
+              "why": "ده سلوك كائن Date القديم (Mutable)، مش Temporal."
+            },
+            {
+              "t": "d بيتمسح من الذاكرة فوراً",
+              "why": "لا، d بيفضل موجود بقيمته الأصلية عادي."
+            }
+          ],
+          "answer": 0
+        }
+      ]
+    },
+    {
+      "id": "lvl-5",
+      "num": 5,
+      "title": "ميزات ES2023–ES2024+ العملية",
+      "en": "Promise.withResolvers, Object.groupBy & Array.with",
+      "docs": [
+        {
+          "tab": "Promise.withResolvers",
+          "heading": "التحكم في Promise من برا بأناقة (ES2024)",
+          "body": [
+            "زمان لو عايز تنشئ <bdi>Promise</bdi> وتعملها <bdi>resolve</bdi> أو <bdi>reject</bdi> من برا الـ executor (زي في الـ Streams أو Events)، كنت بتضطر تعرّف متغيرات <bdi>let resolve, reject;</bdi> فوق الكود بشكل مزعج.",
+            "في <bdi>ES2024</bdi> نزلت <strong><bdi>Promise.withResolvers()</bdi></strong>: في سطر واحد بترجعلك كائن فيه <code>{ promise, resolve, reject }</code> جاهزين للتحكم من أي مكان!"
+          ],
+          "filename": "with-resolvers.mjs",
+          "code": "[[0|const { promise, resolve, reject } = Promise.withResolvers();]]\n\npromise.then((msg) => console.log(\"Done:\", msg));\n\n// نقدر نعمل resolve من برا مباشرة:\n[[1|resolve(\"Async Success via withResolvers!\");]]",
+          "spots": [
+            {
+              "title": "تفكيك جاهز في سطر واحد",
+              "say": "Promise.withResolvers() بتنشئ الـ Promise وتطلعلك معاها دالتين resolve و reject مباشرة."
+            },
+            {
+              "title": "تحكم خارجي نظيف",
+              "say": "تقدر تنادي resolve() أو reject() من أي Event Handler أو Timeout برا الـ Promise."
+            }
+          ],
+          "console": [
+            "Done: Async Success via withResolvers!"
+          ]
+        },
+        {
+          "tab": "groupBy و Array.with",
+          "heading": "تجميع المصفوفات وتعديلها بدون Mutation (بدون Lodash!)",
+          "body": [
+            "ميزة تانية رائعة في <bdi>ES2024</bdi> هي <strong><bdi>Object.groupBy(items, callback)</bdi></strong>: بتجمّع عناصر مصفوفة في مجموعات حسب أي مفتاح في سطر واحد من غير <bdi>reduce()</bdi> المعقدة ولا <bdi>Lodash</bdi>.",
+            "ومع <bdi>ES2023</bdi> نزلت <strong><bdi>Array.prototype.with(index, value)</bdi></strong> (و <bdi>toSorted</bdi> و <bdi>toReversed</bdi>): بتعمل نسخة جديدة من المصفوفة متعدل فيها العنصر المطلوب بس، من غير ما تلمس المصفوفة الأصلية (مثالية لـ <bdi>React State</bdi>!)."
+          ],
+          "filename": "es2024-helpers.mjs",
+          "code": "const items = [\n  { name: \"Tea\", cat: \"drink\" },\n  { name: \"Cake\", cat: \"food\" },\n  { name: \"Latte\", cat: \"drink\" }\n];\n\n[[0|const grouped = Object.groupBy(items, (i) => i.cat);]]\nconsole.log(\"Drinks:\", grouped.drink.length);\n\nconst scores = [10, 20, 30];\n[[1|const updated = scores.with(1, 99);]]\nconsole.log(\"Original:\", scores, \"| New:\", updated);",
+          "spots": [
+            {
+              "title": "Object.groupBy (ES2024)",
+              "say": "بتقسم المصفوفة أوتوماتيك لمجموعات { drink: [...], food: [...] } في سطر واحد."
+            },
+            {
+              "title": "Array.prototype.with (ES2023)",
+              "say": "بترجع مصفوفة جديدة [10, 99, 30] وتسيب scores الأصلية [10, 20, 30] زي ما هي!"
+            }
+          ],
+          "console": [
+            "Drinks: 2",
+            "Original: [10, 20, 30] | New: [10, 99, 30]"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "f-5-1",
+          "type": "bughunt",
+          "prompt": "في الكود ده فيه غلطة بتعدّل المصفوفة الأصلية state مباشرة (Mutation) بدل استخدام .with() الحديثة. اصطادها!",
+          "coach": "دور على السطر اللي بيعدّل المصفوفة الأصلية مباشرة بـ splice بدل نسخة جديدة.",
+          "hint": "state.splice(...) بتعمل Mutation؛ المفروض نستخدم const next = state.with(1, \"Done\").",
+          "code": "const state = [\"Todo\", \"Doing\", \"Review\"];\n[[ok|const { promise, resolve } = Promise.withResolvers();]]\n[[0|state.splice(1, 1, \"Done\");]]\n[[ok|resolve(state);]]",
+          "bugs": [
+            {
+              "why": "استخدام state.splice() بيعمل Mutation للمصفوفة الأصلية وبيعمل مشاكل في React؛ استخدم const next = state.with(1, \"Done\");"
+            }
+          ]
+        },
+        {
+          "id": "f-5-2",
+          "type": "slot",
+          "prompt": "كمّل كود تجميع المنتجات حسب الفئة، وإنشاء Promise بتحكم خارجي باستخدام ميزات ES2024.",
+          "coach": "افتكر أسماء الدوال القياسية الجديدة على Object و Promise.",
+          "hint": "Object.groupBy لتجميع العناصر، و Promise.withResolvers للتحكم الخارجي.",
+          "code": "const grouped = Object.[[0]](products, (p) => p.category);\nconst { promise, resolve } = Promise.[[1]]();",
+          "tokens": [
+            "groupBy",
+            "withResolvers",
+            "sortBy",
+            "defer"
+          ],
+          "answer": [
+            "groupBy",
+            "withResolvers"
+          ],
+          "why": "عاش! Object.groupBy و Promise.withResolvers من أقوى وأنظف إضافات ES2024."
+        },
+        {
+          "id": "f-5-3",
+          "type": "patch",
+          "lang": "js",
+          "prompt": "استخدم Object.groupBy لتجميع مصفوفة users حسب الخاصية u.role واحفظ النتيجة في byRole.",
+          "coach": "تقدر تستخدم الـ Chip الجاهزة تحت وتكمل اسم الخاصية.",
+          "hint": "const byRole = Object.groupBy(users, (u) => u.role);",
+          "start": "const users = [\n  { name: \"Ali\", role: \"admin\" },\n  { name: \"Mona\", role: \"user\" }\n];\n// اكتب سطر Object.groupBy هنا\n",
+          "chips": [
+            "const byRole = Object.groupBy(users, (u) => u.role);"
+          ],
+          "checks": [
+            {
+              "label": "تعريف المتغير byRole",
+              "regex": "(const|let)\\s+byRole\\s*=",
+              "fail": "احفظ النتيجة في متغير اسمه byRole."
+            },
+            {
+              "label": "استخدام Object.groupBy(users, ...)",
+              "regex": "Object\\.groupBy\\s*\\(\\s*users\\s*,",
+              "fail": "استخدم Object.groupBy(users, ...) لتجميع المستخدمين."
+            },
+            {
+              "label": "التجميع حسب role",
+              "regex": "\\.role",
+              "fail": "رجّع u.role من دالة الـ callback عشان التجميع يتم حسب الدور."
+            }
+          ],
+          "solution": "const users = [\n  { name: \"Ali\", role: \"admin\" },\n  { name: \"Mona\", role: \"user\" }\n];\nconst byRole = Object.groupBy(users, (u) => u.role);",
+          "why": "ممتاز! في سطر واحد عملت Grouping نظيف وأصلي في اللغة من غير أي مكتبات خارجية."
+        }
+      ]
+    },
+    {
+      "id": "lvl-boss",
+      "num": 6,
+      "title": "اختبار البوس: جافاسكريبت الحديثة",
+      "en": "Boss Challenge: Modern JavaScript ES2020–ES2026+",
+      "boss": true,
+      "stages": [
+        {
+          "id": "f-boss-1",
+          "type": "choice",
+          "prompt": "إيه نتيجة تقييم التعبير (0 ?? 42) في جافاسكريبت؟",
+          "coach": "معاك 3 قلوب في اختبار البوس الأخير — ركّز!",
+          "hint": "عامل ?? بيتحقق من null و undefined بس.",
+          "options": [
+            {
+              "t": "0",
+              "why": "صح 100%! لأن 0 قيمة معرّفة ومش null ولا undefined فـ ?? بترجّع 0."
+            },
+            {
+              "t": "42",
+              "why": "42 كانت هتطلع مع عامل || مش مع ??."
+            },
+            {
+              "t": "undefined",
+              "why": "لا، الطرف الشمال قيمته 0 مش undefined."
+            },
+            {
+              "t": "TypeError",
+              "why": "التعبير سليم تماماً ومبيطلعش أي خطأ."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "f-boss-2",
+          "type": "choice",
+          "prompt": "إيه الفايدة الأساسية لـ WeakMap مقارنة بـ Map العادية؟",
+          "coach": "فكّر في الـ Garbage Collector ومنع تسريبات الذاكرة.",
+          "hint": "المفاتيح بتتمسك بروابط ضعيفة (Weak References).",
+          "options": [
+            {
+              "t": "بتحتفظ بروابط ضعيفة لمفاتيح الكائنات فتسمح للـ Garbage Collector بحذفها ومنع تسريبات الذاكرة",
+              "why": "برافو! ده جوهر WeakMap في حماية التطبيقات من الـ Memory Leaks."
+            },
+            {
+              "t": "مفاتيح WeakMap ممكن تكون نصوص وأرقام عادية",
+              "why": "العكس! WeakMap مفاتيحها كائنات (و Symbols) بس."
+            },
+            {
+              "t": "WeakMap أسرع في التكرار على كل المفاتيح بـ for..of",
+              "why": "WeakMap أصلاً مش بتدعم التكرار على مفاتيحها."
+            },
+            {
+              "t": "WeakMap بتتزامن أوتوماتيك مع localStorage",
+              "why": "لا، ملهاش أي علاقة بـ localStorage."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "f-boss-3",
+          "type": "choice",
+          "prompt": "إيه الميزة الأساسية لواجهة Temporal API الحديثة مقارنة بكائن Date القديم؟",
+          "coach": "افتكر مشاكل Date الثلاثة: التعديل، والشهور، والمناطق الزمنية.",
+          "hint": "Temporal بتقدم كائنات Immutable مع دعم أصلي للـ Timezones.",
+          "options": [
+            {
+              "t": "كائنات غير قابلة للتعديل (Immutable)، دعم دقيق للمناطق الزمنية والتقاويم، وتجنب أخطاء Date",
+              "why": "بالظبط! Temporal بتحل مشاكل عمرها 30 سنة في كائن Date."
+            },
+            {
+              "t": "إنها مكتوبة بـ WebAssembly",
+              "why": "لا، هي API قياسية مدمجة في محرك جافاسكريبت."
+            },
+            {
+              "t": "إنها بتشتغل بس مع التقويم الميلادي",
+              "why": "العكس! Temporal بتدعم التقاويم المتعددة زي الهجري والميلادي."
+            },
+            {
+              "t": "إنها بتستبدل دالة setTimeout",
+              "why": "لا، Temporal للتواريخ والأوقات مش للـ Timers."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "f-boss-4",
+          "type": "choice",
+          "prompt": "إيه اللي بترجّعه دالة Promise.withResolvers() المضافة في ES2024؟",
+          "coach": "آخر سؤال في مسار الأساسيات كله — قفّله بامتياز!",
+          "hint": "كائن فيه الـ Promise ودالتين التحكم فيه من الخارج.",
+          "options": [
+            {
+              "t": "كائن فيه { promise, resolve, reject } للتحكم في الـ Promise من الخارج مباشرة",
+              "why": "عاش يا بطل! كده إنت أتقنت أحدث ميزات جافاسكريبت وخلصت مسار الأساسيات."
+            },
+            {
+              "t": "مصفوفة من الـ Promises المحلولة",
+              "why": "لا، ده شبه Promise.all، مش withResolvers."
+            },
+            {
+              "t": "دالة Promise تزامنية (Synchronous)",
+              "why": "الـ Promises دايماً غير تزامنية في ردها."
+            },
+            {
+              "t": "غلاف لتشغيل Web Worker",
+              "why": "لا، ملهاش علاقة بالـ Web Workers."
+            }
+          ],
+          "answer": 0
+        }
+      ]
+    }
+  ],
+  "recall": [
+    {
+      "q": "إيه الفرق بين Optional Chaining (?.) والنقطة العادية (.)؟",
+      "a": "?. بتعمل Short-Circuit وترجع undefined بهدوء لو لقت null أو undefined بدل ما تضرب TypeError."
+    },
+    {
+      "q": "إمتى تستخدم ?? بدل || في القيم الافتراضية؟",
+      "a": "لما تكون قيم زي 0 أو false أو \"\" قيماً صالحة ومقصودة، لأن ?? بتستبدل null و undefined بس."
+    },
+    {
+      "q": "ليه ماينفعش تلف على WeakMap بـ for..of أو تعرف حجمها بـ .size؟",
+      "a": "لأن الـ Garbage Collector ممكن يحذف مفاتيحها في أي وقت غير محدد (Non-deterministic)، فالتكرار أو الحجم مش هيكونوا مستقرين."
+    },
+    {
+      "q": "إزاي بتبني In-Memory Cache محمي ضد OOM Crashes؟",
+      "a": "بتخزين الكائنات الضخمة في WeakRef وقراءتها بـ ref.deref()، واستخدام FinalizationRegistry لتنظيف مفاتيح الكاش بعد ما الـ GC يحذفها."
+    },
+    {
+      "q": "إيه أهم 3 مميزات لـ Temporal API مقارنة بـ Date القديم؟",
+      "a": "1) كائنات غير قابلة للتعديل (Immutable) 2) شهور بتبدأ من 1 مش 0 3) دعم أصلي ودقيق للمناطق الزمنية والتقاويم."
+    },
+    {
+      "q": "إيه فايدة Promise.withResolvers() في ES2024؟",
+      "a": "بترجّع كائن { promise, resolve, reject } في سطر واحد عشان تتحكم في إنهاء أو رفض الـ Promise من برا بسهولة."
+    },
+    {
+      "q": "إيه الفرق بين Object.groupBy() و Array.prototype.with()؟",
+      "a": "Object.groupBy() بتجمّع مصفوفة لمجموعات حسب مفتاح، و Array.prototype.with(i, val) بترجع نسخة جديدة من المصفوفة بعد تعديل عنصر واحد بدون Mutation."
+    }
+  ]
+}

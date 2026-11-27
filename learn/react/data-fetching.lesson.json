@@ -1,0 +1,723 @@
+{
+  "id": "react-data-fetching",
+  "title": "جلب البيانات وإدارة حالة السيرفر: TanStack Query",
+  "subtitle": "معمارية Server State والكاش الذكي بالعامية المصرية — شرح تفاعلي + لعبة تطبيق",
+  "accent": "#15808D",
+  "theme": "js",
+  "lang": "js",
+  "summary": [
+    "حالة العميل (Client State) محلية ومتزامنة زي فتح Modal، أما حالة السيرفر (Server State) بعيدة وغير متزامنة ومحتاجة كاش ومزامنة.",
+    "استخدام useEffect البسيط مع fetch بيوقعك في Race Conditions وتكرار طلبات الشبكة وغياب الكاش والتنظيف.",
+    "مفاتيح الكاش الهيكلية (Query Keys) زي ['users', userId] بتخليك تطهّر وتحدّث أجزاء محددة بدقة عالية.",
+    "استراتيجية Stale-While-Revalidate و staleTime بتعرض البيانات المخزنة فوراً وتحدّثها في الخلفية بدون ما تعطل المستخدم.",
+    "مع useMutation و Optimistic Updates تقدر تعدل الواجهة لحظياً وترجع الحالة (Rollback) تلقائياً لو السيرفر فشل."
+  ],
+  "levels": [
+    {
+      "id": "lvl-1",
+      "num": 1,
+      "title": "Client vs Server State وكوارث useEffect",
+      "en": "Client vs Server State & useEffect Pitfalls",
+      "docs": [
+        {
+          "tab": "Client ضد Server State",
+          "heading": "ليه بيانات السيرفر مينفعش تتعامل زي State عادية؟",
+          "body": [
+            "لسنين طويلة كنا بنحط أي بيانات جوا <bdi><code>useState</code></bdi> وخلاص. لكن الحقيقة المعمارية إن في نوعين مختلفين تماماً من الحالة: <bdi><strong>Client State</strong></bdi> و <bdi><strong>Server State</strong></bdi>.",
+            "حالة العميل (<bdi>Client State</bdi>) بتاعتك إنت بالكامل: متزامنة، محلية في المتصفح، ومحدش غيرك بيغيرها زي حالة زرار <bdi>Dark Mode</bdi> أو نص جوا <bdi>Input</bdi>.",
+            "أما حالة السيرفر (<bdi>Server State</bdi>) فهي بيانات عايشة بعيد على <bdi>Backend</bdi>، غير متزامنة، ممكن تتغير من مستخدمين تانيين، ومحتاجة <bdi>Caching</bdi> و <bdi>Deduplication</bdi> وتحديث مستمر."
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "فكّر فيها زي تلاجتك ضد السوبرماركت",
+            "text": "الـ <bdi>Client State</bdi> زي أكل في تلاجتك: متأكد هو موجود ولا لأ في لحظتها. أما الـ <bdi>Server State</bdi> زي مخزون السوبرماركت: بتبعت تسأل عليه، وممكن يخلص قبل ما توصله، فبتحتاج نظام ذكي يتابع حالته."
+          },
+          "table": {
+            "headers": ["المقارنة", "Client State", "Server State"],
+            "rows": [
+              ["المكان", "محلية في ذاكرة المتصفح", "مخزنة عن بعد على <bdi>Server</bdi>"],
+              ["الطبيعة", "متزامنة (<bdi>Synchronous</bdi>)", "غير متزامنة (<bdi>Async</bdi>)"],
+              ["أمثلة", "<bdi>Modal open</bdi>، <bdi>Theme</bdi>", "قائمة المستخدمين، الطلبات"],
+              ["الأداة الأنسب", "<bdi>useState</bdi> / <bdi>Zustand</bdi>", "<bdi>TanStack Query</bdi>"]
+            ]
+          },
+          "filename": "state-types.jsx",
+          "code": "const [isOpen, setIsOpen] = [[0|useState(false)]];\n\n[[1|const { data: users, isPending } = useQuery({]]\n  queryKey: ['users'],\n  queryFn: fetchUsers,\n});",
+          "spots": [
+            { "title": "Client State", "say": "حالة محلية متزامنة لفتح وقفل نافذة في الواجهة — useState مثالية ليها." },
+            { "title": "Server State", "say": "بيانات جاية من السيرفر — TanStack Query بيدير الكاش والتحميل والأخطاء تلقائياً." }
+          ],
+          "console": [
+            "Client State: isOpen = false (sync)",
+            "Server State: users = [...] (cached + synced)"
+          ]
+        },
+        {
+          "tab": "كوارث useEffect",
+          "heading": "ليه fetch جوا useEffect بيبوظ في الإنتاج؟",
+          "body": [
+            "كتابة <bdi><code>fetch()</code></bdi> جوا <bdi><code>useEffect</code></bdi> بتبان سهلة في الأول، لكنها بتسبب كوارث حقيقية: مفيش <bdi>Caching</bdi>، مفيش منع للطلبات المكررة، ومفيش <bdi>Retry</bdi> تلقائي لو النت فصل لحظة.",
+            "أخطر مشكلة هي سباق الطلبات (<bdi><strong>Race Condition</strong></bdi>): لو المستخدم غيّر فلتر البحث بسرعة من <bdi>React</bdi> لـ <bdi>Node</bdi>، الطلب الأول الأبطأ ممكن يرجع بعد التاني ويمسح النتيجة الصح!",
+            "لو مضطر تستخدم <bdi><code>useEffect</code></bdi>، لازم تلغي الطلب القديم بـ <bdi><code>AbortController</code></bdi> في دالة التنظيف (<bdi>cleanup</bdi>)، أو الأفضل تعتمد على <bdi>TanStack Query</bdi>."
+          ],
+          "warning": "بدون <bdi>AbortController</bdi> أو مكتبة <bdi>Server State</bdi>، أي تنقل سريع بين الصفحات ممكن يعرض بيانات مستخدم قديم في صفحة مستخدم جديد!",
+          "filename": "race-condition.jsx",
+          "code": "useEffect(() => {\n  [[0|const controller = new AbortController();]]\n  fetch(`/api/user/${id}`, [[1|{ signal: controller.signal }]])\n    .then((r) => r.json())\n    .then((data) => setUser(data))\n    .catch((e) => {\n      if (e.name !== 'AbortError') setErr(e);\n    });\n  [[2|return () => controller.abort();]]\n}, [id]);",
+          "spots": [
+            { "title": "AbortController", "say": "كائن متصفح قياسي بيسمحلك تلغي طلب الشبكة قبل ما يخلص." },
+            { "title": "signal", "say": "بتربط طلب fetch بالـ controller عشان يتوقف فوراً عند الإلغاء." },
+            { "title": "Cleanup Function", "say": "بتشتغل لما الـ id يتغير أو المكون يتشال، فتلغي الطلب القديم وتمنع الـ Race Condition." }
+          ],
+          "console": [
+            "Switch id: 1 -> 2",
+            "Aborted stale request for user 1",
+            "Loaded fresh user 2 safely"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s1-1",
+          "type": "buckets",
+          "layout": "columns",
+          "prompt": "صنّف كل حالة من دول: هل هي Client State محلية ولا Server State محتاجة كاش ومزامنة؟",
+          "coach": "اسأل نفسك: هل البيانات دي أصلها على قاعدة بيانات السيرفر ولا مجرد حالة واجهة في المتصفح؟",
+          "hint": "الـ Modals والـ Theme والـ Input محليين، أما المستخدمين والمنتجات والإشعارات فجايين من السيرفر.",
+          "buckets": [
+            { "id": "client", "label": "Client State" },
+            { "id": "server", "label": "Server State" }
+          ],
+          "items": [
+            { "t": "حالة فتح وقفل الـ Sidebar", "b": "client", "why": "دي حالة واجهة محلية متزامنة في المتصفح ومش بتتخزن على السيرفر." },
+            { "t": "قائمة طلبات المستخدم من API", "b": "server", "why": "البيانات دي محفوظة على السيرفر ومحتاجة كاش وتحديث غير متزامن." },
+            { "t": "الـ Theme الحالي (Light / Dark)", "b": "client", "why": "إعداد واجهة محلي في المتصفح ومش محتاج Query Cache." },
+            { "t": "ملف المستخدم الشخصي من /api/me", "b": "server", "why": "بيانات بعيدة جاية من الخادم وممكن تتغير من جهاز تاني." },
+            { "t": "النص المكتوب لحظياً في Search Input", "b": "client", "why": "قيمة محلية متزامنة يتحكم فيها المستخدم لحظياً." }
+          ]
+        },
+        {
+          "id": "s1-2",
+          "type": "bughunt",
+          "prompt": "اقنص المشكلتين في كود جلب البيانات بـ useEffect اللي ممكن يسببوا Race Condition وتحديث بعد الإغلاق!",
+          "coach": "بص على fetch وهل في signal أو دالة تنظيف بتلغي الطلب القديم.",
+          "hint": "الـ fetch مفيش فيه signal، وكمان الـ useEffect مفيش فيه cleanup function.",
+          "code": "function Profile({ id }) {\n  const [user, setUser] = [[ok|useState(null)]];\n  useEffect(() => {\n    [[0|fetch('/api/user/' + id)]]\n      .then((res) => res.json())\n      .then((data) => setUser(data));\n    [[1|// no cleanup here]]\n  }, [id]);\n  return <h1>{user?.name}</h1>;\n}",
+          "bugs": [
+            { "why": "استدعاء fetch بدون signal من AbortController بيخلي الطلبات القديمة تكمّل وتكتب فوق البيانات الجديدة." },
+            { "why": "غياب دالة التنظيف (return () => controller.abort()) بيمنع إلغاء الطلب لما id يتغير أو المكون يتفك." }
+          ]
+        },
+        {
+          "id": "s1-3",
+          "type": "choice",
+          "prompt": "المستخدم كتب 'React' في البحث وبعدها بنص ثانية غيرها لـ 'Node'. لو شغال بـ useEffect بدون AbortController والطلب الأول اتأخر في الشبكة، إيه اللي هيحصل؟",
+          "coach": "تخيل ترتيب وصول الردود من السيرفر لما الأول ياخد ثانيتين والتاني ياخد نص ثانية.",
+          "hint": "الرد المتأخر لما يوصل هيشغّل setResults تاني!",
+          "options": [
+            {
+              "t": "رد 'React' المتأخر هيوصل بعد 'Node' ويكتب فوقه نتائج غلط (Race Condition)",
+              "why": "بالظبط! ده تعريف الـ Race Condition: الطلب الأبطأ بيوصل آخر واحد ويمسح النتيجة الأحدث."
+            },
+            {
+              "t": "ريآكت بيلغي طلب fetch القديم تلقائياً",
+              "why": "لأ، ريآكت مش بيلغي طلبات الشبكة تلقائياً؛ إنت اللي لازم تلغيها بـ AbortController أو TanStack Query."
+            },
+            {
+              "t": "المتصفح بيدمج النتيجتين مع بعض في Array واحد",
+              "why": "لأ، كل then بينادي setState بقيمته ويستبدل القيمة اللي قبلها بالكامل."
+            }
+          ],
+          "answer": 0
+        }
+      ]
+    },
+    {
+      "id": "lvl-2",
+      "num": 2,
+      "title": "أساسيات useQuery وهيكلة Query Keys",
+      "en": "useQuery Basics & Query Keys",
+      "docs": [
+        {
+          "tab": "تشريح useQuery",
+          "heading": "إزاي useQuery بيختصر 50 سطر في 6 سطور؟",
+          "body": [
+            "في <bdi>TanStack Query v5</bdi>، الخطاف <bdi><code>useQuery</code></bdi> بياخد <bdi>Object</bdi> واحد فيه خاصيتين أساسيتين: <bdi><code>queryKey</code></bdi> (عنوان البيانات في الكاش) و <bdi><code>queryFn</code></bdi> (دالة بترجّع <bdi>Promise</bdi>).",
+            "الخطاف بيرجعلك كل الحالات جاهزة: <bdi><code>data</code></bdi>، و <bdi><code>isPending</code></bdi> (أول تحميل بدون كاش)، و <bdi><code>isError</code></bdi> و <bdi><code>error</code></bdi>.",
+            "ومش محتاج تكتب <bdi><code>useEffect</code></bdi> ولا <bdi><code>useState</code></bdi> — المكتبة بتدير الكاش وإعادة المحاولة ومنع التكرار أوتوماتيك."
+          ],
+          "tip": "في الإصدار v5 من <bdi>TanStack Query</bdi>، دايماً مرّر <bdi>Object</bdi> واحد لـ <bdi><code>useQuery({ queryKey, queryFn })</code></bdi> لأن الصيغة القديمة بـ 3 بارامترات اتشالت.",
+          "filename": "UserProfile.jsx",
+          "code": "function UserProfile({ userId }) {\n  const { data, isPending, isError, error } = [[0|useQuery]]({\n    [[1|queryKey]]: ['users', userId],\n    [[2|queryFn: () => fetchUserById(userId),]]\n    staleTime: 1000 * 60 * 5,\n  });\n  [[3|if (isPending) return <Spinner />;]]\n  if (isError) return <Alert msg={error.message} />;\n  return <h1>{data.name}</h1>;\n}",
+          "spots": [
+            { "title": "useQuery Hook", "say": "بيدير جلب البيانات، الكاش، الـ Deduplication، والـ Retry تلقائياً." },
+            { "title": "queryKey", "say": "مصفوفة فريدة بتعرف البيانات في الكاش؛ لما userId يتغير بيجيب بيانات المستخدم الجديد فوراً." },
+            { "title": "queryFn", "say": "دالة Async بترجع Promise فيها البيانات، ولو فشلت بترمي Error." },
+            { "title": "isPending", "say": "بتكون true لما مفيش أي بيانات في الكاش لسه، فتعرض Spinner أو Skeleton." }
+          ],
+          "console": [
+            "Query ['users', 42] -> fetching...",
+            "Query ['users', 42] -> success (cached 5m)"
+          ]
+        },
+        {
+          "tab": "هيكلة Query Keys",
+          "heading": "مفاتيح الكاش الهيكلية (Hierarchical Query Keys)",
+          "body": [
+            "في <bdi>TanStack Query</bdi>، الـ <bdi><code>queryKey</code></bdi> لازم يكون <bdi>Array</bdi> متدرجة من العام للخاص، زي <bdi><code>['todos', 'list', { filter }]</code></bdi> أو <bdi><code>['users', userId, 'orders']</code></bdi>.",
+            "ليه التدرج ده عبقري؟ لأنه بيخليك تعمل تطهير موجه (<bdi>Fine-grained Invalidation</bdi>): لو طهّرت <bdi><code>['users']</code></bdi> بتتحدث كل استعلامات المستخدمين، ولو طهّرت <bdi><code>['users', 5]</code></bdi> بتحدث مستخدم رقم 5 بس!",
+            "كمان أي متغير بتستخدمه جوا <bdi><code>queryFn</code></bdi> (زي <bdi><code>userId</code></bdi> أو <bdi><code>page</code></bdi>) لازم تحطه جوا <bdi><code>queryKey</code></bdi> عشان الكاش يفرق بينهم."
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "زي عنوان البريد من العام للخاص",
+            "text": "الدولة ثم المحافظة ثم الشارع ثم رقم الشقة: <bdi><code>['users', userId, 'orders']</code></bdi>. تقدر تبعت إشعار للعمارة كلها أو لشقة واحدة بالاسم."
+          },
+          "cards": [
+            { "title": "قائمة عامة", "code": "['todos']", "desc": "يمثل كل قوائم الـ <bdi>todos</bdi> في الكاش." },
+            { "title": "قائمة بفلتر", "code": "['todos', { status }]", "desc": "كاش مستقل لكل فلتر، والـ <bdi>Object keys</bdi> ترتيبها مش بيفرق." },
+            { "title": "عنصر محدد", "code": "['todos', todoId]", "desc": "تفاصيل مهمة واحدة بعينها." }
+          ],
+          "filename": "query-keys.js",
+          "code": "export const todoKeys = {\n  all: ['todos'],\n  [[0|lists]]: () => [...todoKeys.all, 'list'],\n  list: (filter) => [...todoKeys.lists(), { filter }],\n  [[1|detail]]: (id) => [...todoKeys.all, 'detail', id],\n};",
+          "spots": [
+            { "title": "Query Key Factory", "say": "نمط احترافي يجمع كل مفاتيح الكاش في مكان واحد لمنع الأخطاء الإملائية." },
+            { "title": "Detail Key", "say": "مفتاح فرعي متدرج يسمح بتحديث مهمة واحدة بدون مسح باقي الكاش." }
+          ],
+          "console": [
+            "todoKeys.list('done') -> ['todos', 'list', { filter: 'done' }]",
+            "todoKeys.detail(9)    -> ['todos', 'detail', 9]"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s2-1",
+          "type": "explore",
+          "prompt": "افحص تشريح useQuery ده واضغط على كل جزء متعلم عشان تفهم دوره في إدارة الـ Server State.",
+          "coach": "اضغط على الـ 3 نقاط المضيئة بالترتيب وشوف كل واحدة بتعمل إيه.",
+          "hint": "اضغط على queryKey و queryFn و isError في الكود.",
+          "code": "const { data, isPending, [[2|isError]] } = useQuery({\n  [[0|queryKey]]: ['orders', userId],\n  [[1|queryFn: () => api.getOrders(userId),]]\n});",
+          "spots": [
+            { "title": "queryKey المتدرج", "say": "بيخزن الكاش تحت عنوان فريد لكل userId، ولما userId يتغير بيطلب البيانات الجديدة تلقائياً." },
+            { "title": "queryFn", "say": "دالة بترجع Promise تجيب الطلبات من السيرفر؛ أي متغير جواها لازم يكون في queryKey." },
+            { "title": "isError", "say": "بتقلب true تلقائياً لو الـ Promise فشلت بعد محاولات الـ Retry." }
+          ]
+        },
+        {
+          "id": "s2-2",
+          "type": "slot",
+          "prompt": "كمّل كود useQuery عشان يجيب بيانات الكورس حسب courseId ويخلي الكاش طازج لمدة دقيقة.",
+          "coach": "في TanStack Query v5 بنمرر queryKey كمصفوفة، و queryFn كدالة، و staleTime بالملي ثانية.",
+          "hint": "المفتاح هو ['courses', courseId]، الدالة هي queryFn، والمدة هي staleTime.",
+          "code": "const { data } = useQuery({\n  queryKey: [[0]],\n  [[1]]: () => fetchCourse(courseId),\n  [[2]]: 60 * 1000,\n});",
+          "tokens": [
+            "['courses', courseId]",
+            "queryFn",
+            "staleTime",
+            "'courses'",
+            "timeout"
+          ],
+          "answer": [
+            "['courses', courseId]",
+            "queryFn",
+            "staleTime"
+          ],
+          "why": "لازم queryKey يكون Array فيها المتغير courseId، والدالة اسمها queryFn، ومدة طزاجة الكاش اسمها staleTime."
+        },
+        {
+          "id": "s2-3",
+          "type": "match",
+          "prompt": "وصّل كل مصطلح في TanStack Query بالوظيفة الصح بتاعته.",
+          "coach": "ركز في الفرق بين المفتاح، الدالة، وحالات التحميل والخطأ.",
+          "hint": "queryKey للعنوان في الكاش، و isPending لأول تحميل بدون بيانات.",
+          "pairs": [
+            ["queryKey", "عنوان هيكلي فريد للبيانات جوا الكاش"],
+            ["queryFn", "دالة Async بترجع Promise فيها البيانات"],
+            ["isPending", "true لما مفيش أي بيانات في الكاش لسه"],
+            ["Query Key Factory", "كائن منظم يولّد مفاتيح الكاش بدون أخطاء"]
+          ]
+        }
+      ]
+    },
+    {
+      "id": "lvl-3",
+      "num": 3,
+      "title": "الكاش واستراتيجية Stale-While-Revalidate",
+      "en": "Caching & Stale-While-Revalidate",
+      "docs": [
+        {
+          "tab": "staleTime ضد gcTime",
+          "heading": "إزاي محرك الكاش بيقرر يقرأ من الذاكرة ولا من الشبكة؟",
+          "body": [
+            "استراتيجية <bdi><strong>Stale-While-Revalidate (SWR)</strong></bdi> هي سر سرعة <bdi>TanStack Query</bdi>: لو في بيانات في الكاش بتتعرض للمستخدم فوراً بدون انتظار، ولو قديمة (<bdi>Stale</bdi>) بيتبعت طلب خفي في الخلفية يحدّثها بسلاسة.",
+            "الـ <bdi><code>staleTime</code></bdi> بيحدد المدة اللي البيانات بتفضل فيها طازجة (<bdi>Fresh</bdi>) وتتقري من الكاش فوراً من غير أي طلب شبكة في الخلفية (الافتراضي 0).",
+            "أما الـ <bdi><code>gcTime</code></bdi> (كان اسمه <bdi>cacheTime</bdi> قبل v5) فبيحدد المدة اللي البيانات غير المستخدمة بتفضل محفوظة في الذاكرة قبل ما يتمسح مكانها (الافتراضي 5 دقائق)."
+          ],
+          "cards": [
+            { "title": "Fresh (طازج)", "code": "now - ts < staleTime", "desc": "يتقري فوراً من الكاش بدون أي طلب شبكة." },
+            { "title": "Stale (قديم)", "code": "now - ts >= staleTime", "desc": "يعرض الكاش فوراً ويحدثه في الخلفية." },
+            { "title": "gcTime", "code": "default: 5 min", "desc": "مدة بقاء الكاش غير النشط قبل المسح من الذاكرة." }
+          ],
+          "filename": "simple-cache.js",
+          "code": "class SimpleQueryCache {\n  constructor() { this.cache = new Map(); }\n  async query(key, fetcher, staleTime = 2000) {\n    const cached = this.cache.get(key);\n    [[0|if (cached && Date.now() - cached.ts < staleTime) {]]\n      return cached.data; // Cache Hit!\n    }\n    [[1|const data = await fetcher();]]\n    this.cache.set(key, { data, ts: Date.now() });\n    return data;\n  }\n}",
+          "spots": [
+            { "title": "Cache Hit (Fresh)", "say": "البيانات لسه جوا فترة staleTime، فبترجع فوراً من الذاكرة بدون Network Request." },
+            { "title": "Network Revalidate", "say": "البيانات مش موجودة أو عدّت staleTime، فبنجيب نسخة طازجة ونخزنها بوقت جديد." }
+          ],
+          "console": [
+            "🌐 Cache Stale for [course_1]: Fetching fresh...",
+            "⚡ Cache Hit for [course_1]: Serving instantly!"
+          ]
+        },
+        {
+          "tab": "التحديث في الخلفية",
+          "heading": "الفرق بين isPending و isFetching في تجربة المستخدم",
+          "body": [
+            "ميزة رهيبة في <bdi>TanStack Query</bdi> إنه بيعمل <bdi>Refetch</bdi> تلقائي في الخلفية لما المستخدم يرجع للتاب (<bdi>Window Focus</bdi>) أو لما النت يرجع (<bdi>Reconnect</bdi>).",
+            "عشان الشاشة متعملش وميض مزعج كل شوية، افرق بين <bdi><code>isPending</code></bdi> (مفيش بيانات خالص فاعرض <bdi>Skeleton</bdi>) و <bdi><code>isFetching</code></bdi> (في تحديث خفي شغال في الخلفية فاعرض مؤشر صغير جنب العنوان).",
+            "كمان لو 3 مكونات في نفس الصفحة طلبوا نفس <bdi><code>queryKey</code></bdi> في نفس اللحظة، المكتبة بتعمل <bdi><strong>Deduplication</strong></bdi> وتبعت طلب شبكة واحد بس!"
+          ],
+          "tip": "استخدم <bdi><code>isPending</code></bdi> لشاشة التحميل الأولى، و <bdi><code>isFetching</code></bdi> لأيقونة تحديث هادية في الزاوية عشان المستخدم يفضل شايف البيانات.",
+          "filename": "OrdersList.jsx",
+          "code": "function OrdersList() {\n  const { data, isPending, [[0|isFetching]] } = useQuery({\n    queryKey: ['orders'],\n    queryFn: fetchOrders,\n    [[1|staleTime: 30_000,]]\n  });\n  if (isPending) return <OrdersSkeleton />;\n  return (\n    <section>\n      {isFetching && <span>جاري التحديث...</span>}\n      <List items={data} />\n    </section>\n  );\n}",
+          "spots": [
+            { "title": "isFetching", "say": "بتكون true في أي طلب شبكة سواء أول مرة أو تحديث خفي في الخلفية." },
+            { "title": "staleTime: 30_000", "say": "البيانات تفضل طازجة 30 ثانية بدون ما تعيد الطلب مع كل تبديل تاب." }
+          ],
+          "console": [
+            "Mount: isPending=true, isFetching=true",
+            "Window Focus (after 30s): isPending=false, isFetching=true"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s3-1",
+          "type": "order",
+          "prompt": "رتّب خطوات دورة حياة استراتيجية Stale-While-Revalidate لما المستخدم يرجع لصفحة بياناتها بقت Stale.",
+          "coach": "فكر في معنى الاسم: عرض الـ Stale الأول، وبعدها Revalidate في الخلفية.",
+          "hint": "أول خطوة هي عرض البيانات المخزنة فوراً عشان المستخدم مايستناش.",
+          "items": [
+            "عرض البيانات المخزنة في الكاش فوراً على الشاشة بدون Spinner",
+            "إطلاق طلب شبكة خفي في الخلفية (isFetching = true)",
+            "استلام البيانات الجديدة وتحديث الكاش بـ timestamp جديد",
+            "تحديث الواجهة بسلاسة بالبيانات الأحدث لو اتغيرت"
+          ],
+          "why": "ده جوهر Stale-While-Revalidate: سرعة فورية من الكاش + مزامنة صامتة في الخلفية."
+        },
+        {
+          "id": "s3-2",
+          "type": "choice",
+          "prompt": "إيه اللي بتتحكم فيه خاصية staleTime في TanStack Query؟",
+          "coach": "فرق كويس بين طزاجة البيانات (staleTime) وبين مسحها من الذاكرة (gcTime).",
+          "hint": "طول ما البيانات Fresh، الكاش بيرد فوراً من غير طلب في الخلفية.",
+          "options": [
+            {
+              "t": "المدة اللي البيانات بتعتبر فيها طازجة وتتقري من الكاش فوراً بدون Background Refetch",
+              "why": "ممتاز! staleTime بيحدد قد إيه البيانات تفضل Fresh قبل ما تصبح Stale وتحتاج إعادة فحص."
+            },
+            {
+              "t": "المدة القصوى قبل ما طلب الشبكة يفشل بـ Timeout",
+              "why": "لأ، staleTime ملوش علاقة بـ Network Timeout؛ ده خاص بطزاجة الكاش."
+            },
+            {
+              "t": "المدة اللي بعدها Garbage Collector بيمسح الكاش غير النشط من الذاكرة",
+              "why": "دي وظيفة gcTime مش staleTime."
+            },
+            {
+              "t": "وقت تأخير ظهور الـ Loading Skeleton",
+              "why": "لأ، دي خاصية كاش مش أنيميشن."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "s3-3",
+          "type": "patch",
+          "lang": "js",
+          "prompt": "عدّل استدعاء useQuery عشان يستخدم queryKey فيه ['products', category]، ويجيب البيانات بـ fetchProducts(category)، ويخلي staleTime يساوي 5 دقائق (300000).",
+          "coach": "تقدر تستخدم الـ Chips الجاهزة أو تكتب الكود مباشرة جوا المحرر.",
+          "hint": "أضف queryKey: ['products', category] و queryFn و staleTime: 300000.",
+          "start": "const query = useQuery({\n  queryKey: ['products'],\n  queryFn: () => fetchProducts(),\n});",
+          "chips": [
+            "['products', category]",
+            "fetchProducts(category)",
+            "staleTime: 300000,"
+          ],
+          "checks": [
+            {
+              "label": "تضمين category في queryKey",
+              "regex": "queryKey\\s*:\\s*\\[\\s*['\"]products['\"]\\s*,\\s*category\\s*\\]",
+              "fail": "لازم تضيف category جوا مصفوفة queryKey زي ['products', category]."
+            },
+            {
+              "label": "تمرير category لـ fetchProducts",
+              "regex": "fetchProducts\\(\\s*category\\s*\\)",
+              "fail": "مرّر المتغير category لدالة fetchProducts جوا queryFn."
+            },
+            {
+              "label": "ضبط staleTime على 5 دقائق",
+              "regex": "staleTime\\s*:\\s*(300000|300_000|1000\\s*\\*\\s*60\\s*\\*\\s*5|5\\s*\\*\\s*60\\s*\\*\\s*1000)",
+              "fail": "أضف خاصية staleTime بقيمة 300000 (أو 1000 * 60 * 5)."
+            }
+          ],
+          "solution": "const query = useQuery({\n  queryKey: ['products', category],\n  queryFn: () => fetchProducts(category),\n  staleTime: 300000,\n});",
+          "why": "بكده كل تصنيف (category) ليه كاش مستقل وبيفضل طازج لمدة 5 دقائق بدون طلبات متكررة."
+        }
+      ]
+    },
+    {
+      "id": "lvl-4",
+      "num": 4,
+      "title": "التعديلات وتطهير الكاش بـ useMutation",
+      "en": "Mutations & Cache Invalidation",
+      "docs": [
+        {
+          "tab": "useMutation للكتابة",
+          "heading": "الفرق بين القراءة (useQuery) والتعديل (useMutation)",
+          "body": [
+            "الـ <bdi><code>useQuery</code></bdi> معمول لعمليات القراءة (<bdi>GET</bdi>) بس وبيشتغل تلقائياً أول ما المكون يظهر. أما عمليات الإضافة والتعديل والحذف (<bdi>POST / PUT / DELETE</bdi>) فبنستخدم معاها <bdi><code>useMutation</code></bdi>.",
+            "الـ <bdi><code>useMutation</code></bdi> مش بيشتغل لوحده؛ بيرجعلك دالة <bdi><code>mutate(payload)</code></bdi> تناديها إنت لما المستخدم يضغط زرار الحفظ أو الحذف.",
+            "وكمان بيديك حالة <bdi><code>isPending</code></bdi> عشان تعطل الزرار وقت الإرسال وتمنع المستخدم يضغط مرتين ويعمل طلبات مكررة."
+          ],
+          "filename": "CreateTodo.jsx",
+          "code": "function CreateTodo() {\n  const { mutate, isPending } = [[0|useMutation]]({\n    [[1|mutationFn: (title) => api.createTodo(title),]]\n  });\n  return (\n    <button\n      disabled={isPending}\n      [[2|onClick={() => mutate('مذاكرة React Query')}]]\n    >\n      {isPending ? 'جاري الحفظ...' : 'إضافة مهمة'}\n    </button>\n  );\n}",
+          "spots": [
+            { "title": "useMutation", "say": "خطاف مخصص لعمليات الكتابة على السيرفر وإدارة حالتها." },
+            { "title": "mutationFn", "say": "الدالة اللي بتنفذ POST أو PUT أو DELETE لما تنادي mutate." },
+            { "title": "mutate()", "say": "بتشغّل العملية وتمرر البيانات لـ mutationFn عند ضغط المستخدم." }
+          ],
+          "console": [
+            "POST /api/todos -> 201 Created",
+            "isPending: true -> false"
+          ]
+        },
+        {
+          "tab": "تطهير الكاش الذكي",
+          "heading": "إزاي تحدّث الشاشة تلقائياً بعد التعديل بـ invalidateQueries؟",
+          "body": [
+            "بعد ما تضيف مهمة جديدة بـ <bdi><code>useMutation</code></bdi>، قائمة المهام اللي في الكاش بقت قديمة! الحل مش إنك تعيد تحميل الصفحة، الحل هو تطهير الكاش بـ <bdi><code>queryClient.invalidateQueries</code></bdi>.",
+            "جوا <bdi><code>onSuccess</code></bdi>، بتنادي <bdi><code>queryClient.invalidateQueries({ queryKey: ['todos'] })</code></bdi>، فالمكتبة تعلّم كل الاستعلامات اللي بتبدأ بـ <bdi><code>['todos']</code></bdi> إنها قديمة وتعيد جلب النشط منها فوراً.",
+            "هنا بتظهر قوة هيكلة <bdi>Query Keys</bdi> كمصفوفات: سطر واحد بيحدث القائمة والعداد والفلتر المتعلق بيها في نفس اللحظة!"
+          ],
+          "callout": {
+            "kind": "tip",
+            "title": "قاعدة ذهبية بعد أي Mutation",
+            "text": "لو عايز <bdi><code>isPending</code></bdi> بتاعة الزرار تستنى لحد ما القائمة الجديدة ترجع، رجّع الـ <bdi>Promise</bdi> من <bdi><code>onSuccess: () => queryClient.invalidateQueries(...)</code></bdi>."
+          },
+          "filename": "invalidate-cache.jsx",
+          "code": "[[0|const queryClient = useQueryClient();]]\n\nconst addTodo = useMutation({\n  mutationFn: api.createTodo,\n  [[1|onSuccess: () => {]]\n    return [[2|queryClient.invalidateQueries]]({ queryKey: ['todos'] });\n  },\n});",
+          "spots": [
+            { "title": "useQueryClient", "say": "بيديك نسخة الـ QueryClient المركزية عشان تتحكم في الكاش." },
+            { "title": "onSuccess", "say": "بتشتغل تلقائياً أول ما السيرفر يرد بنجاح على عملية التعديل." },
+            { "title": "invalidateQueries", "say": "بتعلّم كل الكاش اللي بيبدأ بـ ['todos'] إنه قديم وتعيد جلبه تلقائياً." }
+          ],
+          "console": [
+            "Mutation success -> invalidating ['todos']",
+            "Active query ['todos', 'list'] refetched!"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s4-1",
+          "type": "explore",
+          "prompt": "افحص كود حذف المهمة ده واضغط على الـ 3 نقاط المضيئة عشان تعرف إزاي الكاش بيتحدث بعد الحذف.",
+          "coach": "بص إزاي useQueryClient بيشتغل مع onSuccess.",
+          "hint": "اضغط على useQueryClient و mutationFn و invalidateQueries.",
+          "code": "const qc = [[0|useQueryClient()]];\nconst del = useMutation({\n  [[1|mutationFn: (id) => api.deleteTodo(id),]]\n  onSuccess: () => [[2|qc.invalidateQueries]]({ queryKey: ['todos'] }),\n});",
+          "spots": [
+            { "title": "useQueryClient()", "say": "بيوصلك بالـ QueryClient اللي شايل كل كاش التطبيق." },
+            { "title": "mutationFn", "say": "بتستقبل الـ id من del.mutate(id) وتبعت طلب DELETE للسيرفر." },
+            { "title": "invalidateQueries", "say": "بتجبر كل القوائم اللي مفتاحها يبدأ بـ ['todos'] إنها تجيب أحدث نسخة من السيرفر." }
+          ]
+        },
+        {
+          "id": "s4-2",
+          "type": "slot",
+          "prompt": "كمّل كود useMutation عشان يضيف منتج جديد ويطهّر كاش ['products'] أول ما ينجح.",
+          "coach": "اختار اسم الدالة الصح و callback النجاح وميثود تطهير الكاش.",
+          "hint": "mutationFn للتنفيذ، onSuccess بعد النجاح، و invalidateQueries لتطهير الكاش.",
+          "code": "const addProduct = useMutation({\n  [[0]]: (item) => api.postProduct(item),\n  [[1]]: () => {\n    queryClient.[[2]]({ queryKey: ['products'] });\n  },\n});",
+          "tokens": [
+            "mutationFn",
+            "onSuccess",
+            "invalidateQueries",
+            "queryFn",
+            "clearCache"
+          ],
+          "answer": [
+            "mutationFn",
+            "onSuccess",
+            "invalidateQueries"
+          ],
+          "why": "عمليات الكتابة بتستخدم mutationFn، وبعد النجاح بنستخدم onSuccess وننادي queryClient.invalidateQueries."
+        },
+        {
+          "id": "s4-3",
+          "type": "bughunt",
+          "prompt": "في مشكلتين في كود إضافة التعليق ده — واحدة في اختيار الـ Hook والتانية في استدعاء التطهير. اقنصهم!",
+          "coach": "هل الإضافة POST بتتعمل بـ useQuery؟ وهل invalidateQueries بياخد String مباشرة في v5؟",
+          "hint": "بص على useQuery بدل useMutation، وعلى شكل البارامتر جوا invalidateQueries.",
+          "code": "const qc = useQueryClient();\nconst addComment = [[0|useQuery]]({\n  [[ok|mutationFn: (txt) => api.addComment(txt),]]\n  onSuccess: () => {\n    [[1|qc.invalidateQueries('comments');]]\n  },\n});",
+          "bugs": [
+            { "why": "عمليات الإضافة والتعديل بتستخدم useMutation مش useQuery." },
+            { "why": "في TanStack Query v5 لازم تمرر Object فيه queryKey كمصفوفة: { queryKey: ['comments'] }." }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "lvl-5",
+      "num": 5,
+      "title": "التحديث المتفائل والـ Infinite Scroll",
+      "en": "Optimistic Updates & Infinite Queries",
+      "docs": [
+        {
+          "tab": "Optimistic Updates",
+          "heading": "واجهة بسرعة البرق (Zero-Latency UX) مع التحديث المتفائل",
+          "body": [
+            "تخيل لما تضغط زرار Like في تطبيق كبير: القلب بيتلون أحمر في نفس اللحظة قبل ما السيرفر يرد! ده اسمه <bdi><strong>Optimistic Update</strong></bdi>.",
+            "الفكرة: في <bdi><code>onMutate</code></bdi> بنلغي أي جلب شغال بـ <bdi><code>cancelQueries</code></bdi>، ونحتفظ بنسخة احتياطية (<bdi>Snapshot</bdi>) من الكاش القديم، وبعدين نعدل الكاش فوراً بـ <bdi><code>setQueryData</code></bdi>.",
+            "لو الطلب فشل في <bdi><code>onError</code></bdi>، بنعمل تراجع تلقائي (<bdi><strong>Rollback</strong></bdi>) ونرجّع النسخة الاحتياطية! وفي <bdi><code>onSettled</code></bdi> بنطهّر الكاش عشان نضمن التطابق مع السيرفر."
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "زي شيك ثقة مع ضمان استرجاع",
+            "text": "إنت بتفترض إن العملية هتنجح (99% من الوقت) فتسعد المستخدم فوراً، بس محتفظ بـ <bdi>Snapshot</bdi> عشان لو السيرفر رفض ترجّع كل حاجة زي ما كانت."
+          },
+          "filename": "optimistic-like.jsx",
+          "code": "useMutation({\n  mutationFn: api.toggleLike,\n  [[0|onMutate: async (postId) => {]]\n    await qc.cancelQueries({ queryKey: ['posts'] });\n    const prev = qc.getQueryData(['posts']);\n    qc.setQueryData(['posts'], (old) => toggle(old, postId));\n    return { prev };\n  },\n  [[1|onError: (_err, _id, ctx) => {]]\n    qc.setQueryData(['posts'], ctx.prev);\n  },\n  [[2|onSettled]]: () => qc.invalidateQueries({ queryKey: ['posts'] }),\n});",
+          "spots": [
+            { "title": "onMutate", "say": "بتشتغل قبل ما السيرفر يرد: تلغي الجلب الجاري، تاخد Snapshot، وتعدل الكاش فوراً." },
+            { "title": "onError (Rollback)", "say": "لو الشبكة فشلت، بترجّع ctx.prev للكاش وكأن شيئاً لم يكن." },
+            { "title": "onSettled", "say": "بتشتغل سواء نجح أو فشل عشان تضمن مزامنة نهائية مع السيرفر." }
+          ],
+          "console": [
+            "Click Like -> UI updated in 0ms!",
+            "Network failed -> Rollback to prev snapshot"
+          ]
+        },
+        {
+          "tab": "useInfiniteQuery",
+          "heading": "التمرير اللانهائي (Infinite Scrolling) باحترافية",
+          "body": [
+            "لو عندك <bdi>Feed</bdi> فيها آلاف المنشورات، مينفعش تجيبها كلها مرة واحدة. هنا بنستخدم <bdi><code>useInfiniteQuery</code></bdi> اللي بيحمّل البيانات على دفعات (<bdi>Pages</bdi>) باستخدام مؤشر (<bdi>Cursor</bdi>).",
+            "بتمرر دالة <bdi><code>getNextPageParam</code></bdi> عشان تقول للمكتبة إيه رقم الصفحة أو الـ <bdi><code>nextCursor</code></bdi> الجاي من رد السيرفر.",
+            "وفي الواجهة، بتحط عنصر مراقب (<bdi>Sentinel div</bdi>) في آخر القائمة وتراقبه بـ <bdi><code>IntersectionObserver</code></bdi>؛ أول ما يظهر على الشاشة وتكون <bdi><code>hasNextPage && !isFetchingNextPage</code></bdi> تنادي <bdi><code>fetchNextPage()</code></bdi>."
+          ],
+          "tip": "دايماً افحص <bdi><code>hasNextPage && !isFetchingNextPage</code></bdi> قبل استدعاء <bdi><code>fetchNextPage()</code></bdi> عشان متبعتش طلبات مكررة أثناء التمرير السريع.",
+          "filename": "InfiniteFeed.jsx",
+          "code": "const {\n  data, [[0|fetchNextPage]], [[1|hasNextPage]], isFetchingNextPage\n} = useInfiniteQuery({\n  queryKey: ['feed'],\n  queryFn: ({ pageParam }) => api.getFeed(pageParam),\n  initialPageParam: 0,\n  [[2|getNextPageParam: (last) => last.nextCursor ?? undefined,]]\n});",
+          "spots": [
+            { "title": "fetchNextPage", "say": "دالة تناديها لما الـ Sentinel يدخل الشاشة فتجيب الدفعة التالية." },
+            { "title": "hasNextPage", "say": "بتكون true طول ما getNextPageParam بترجع قيمة مش undefined." },
+            { "title": "getNextPageParam", "say": "بتستخرج مؤشر الصفحة الجاية (nextCursor) من آخر رد جالنا من السيرفر." }
+          ],
+          "console": [
+            "Page 0 loaded (nextCursor: 20)",
+            "Sentinel visible -> fetchNextPage(20)"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s5-1",
+          "type": "order",
+          "prompt": "رتّب الـ 4 خطوات الصح لتنفيذ Optimistic Update آمن مع Rollback في TanStack Query.",
+          "coach": "فكر: قبل ما تعدل الكاش لازم تحمي نفسك من أي refetch وتاخد نسخة احتياطية.",
+          "hint": "نبدأ بإلغاء الطلبات الجارية، ثم أخذ Snapshot، ثم تحديث الكاش، ثم Rollback عند الخطأ.",
+          "items": [
+            "إلغاء أي طلبات جلب جارية بـ queryClient.cancelQueries",
+            "حفظ نسخة احتياطية (Snapshot) من الكاش القديم بـ getQueryData",
+            "تعديل الكاش فوراً بـ setQueryData لتحديث الواجهة لحظياً",
+            "استرجاع النسخة الاحتياطية في onError لو فشل السيرفر ثم invalidate في onSettled"
+          ],
+          "why": "الترتيب ده بيمنع أي Refetch متأخر يمسح تعديلك المتفائل، ويضمن Rollback نظيف لو حصل خطأ."
+        },
+        {
+          "id": "s5-2",
+          "type": "match",
+          "prompt": "وصّل كل أداة في Optimistic Updates و useInfiniteQuery بدورها المعماري.",
+          "coach": "ركز في الفرق بين أدوات التحديث المتفائل وأدوات التمرير اللانهائي.",
+          "hint": "onMutate قبل الرد، و getNextPageParam بتحدد مؤشر الدفعة الجاية.",
+          "pairs": [
+            ["onMutate", "تعديل الكاش فوراً وحفظ Snapshot قبل رد السيرفر"],
+            ["onError", "تنفيذ Rollback وإرجاع الكاش القديم عند فشل الشبكة"],
+            ["getNextPageParam", "استخراج nextCursor للدفعة التالية من آخر رد"],
+            ["IntersectionObserver", "مراقبة عنصر Sentinel أسفل القائمة لتشغيل fetchNextPage"]
+          ]
+        },
+        {
+          "id": "s5-3",
+          "type": "patch",
+          "lang": "js",
+          "prompt": "أضف كود التراجع (Rollback) جوا onError عشان يرجّع ctx.prev للكاش ['todos']، وأضف onSettled لتطهير الكاش.",
+          "coach": "استخدم qc.setQueryData في onError و qc.invalidateQueries في onSettled.",
+          "hint": "جوا onError اكتب qc.setQueryData(['todos'], ctx.prev) وفي onSettled استدعِ invalidateQueries.",
+          "start": "useMutation({\n  mutationFn: api.toggleTodo,\n  onError: (err, id, ctx) => {\n    // TODO: rollback cache\n  },\n  onSettled: () => {\n    // TODO: sync cache\n  },\n});",
+          "chips": [
+            "qc.setQueryData(['todos'], ctx.prev);",
+            "qc.invalidateQueries({ queryKey: ['todos'] });"
+          ],
+          "checks": [
+            {
+              "label": "استرجاع الكاش القديم في onError",
+              "regex": "setQueryData\\(\\s*\\[['\"]todos['\"]\\]\\s*,\\s*ctx\\.prev\\s*\\)",
+              "fail": "لازم تستدعي qc.setQueryData(['todos'], ctx.prev) جوا onError."
+            },
+            {
+              "label": "تطهير الكاش في onSettled",
+              "regex": "invalidateQueries\\(\\s*\\{\\s*queryKey\\s*:\\s*\\[['\"]todos['\"]\\]\\s*\\}\\s*\\)",
+              "fail": "لازم تستدعي qc.invalidateQueries({ queryKey: ['todos'] }) جوا onSettled."
+            }
+          ],
+          "solution": "useMutation({\n  mutationFn: api.toggleTodo,\n  onError: (err, id, ctx) => {\n    qc.setQueryData(['todos'], ctx.prev);\n  },\n  onSettled: () => {\n    qc.invalidateQueries({ queryKey: ['todos'] });\n  },\n});",
+          "why": "كده التحديث المتفائل بقى محصن: لو فشل يرجع للنسخة القديمة، وفي كل الأحوال يتزامن مع السيرفر."
+        }
+      ]
+    },
+    {
+      "id": "lvl-boss",
+      "num": 6,
+      "title": "امتحان البوس: معمارية TanStack Query",
+      "en": "Boss: Server State & TanStack Query",
+      "boss": true,
+      "stages": [
+        {
+          "id": "b1",
+          "type": "choice",
+          "prompt": "إيه الفرق المعماري الجوهري بين Client State و Server State؟",
+          "coach": "اختار الإجابة الأدق معمارياً.",
+          "hint": "فكر في مكان تخزين البيانات ومين مالكها الحقيقي.",
+          "options": [
+            {
+              "t": "الـ Server State غير متزامنة ومحفوظة عن بعد ومحتاجة كاش وتطهير، أما Client State محلية ومتزامنة",
+              "why": "مظبوط 100%! الفرق في الملكية والتزامن والحاجة للـ Caching و Deduplication."
+            },
+            {
+              "t": "الـ Server State بتتخزن في ملفات CSS بس",
+              "why": "لأ طبعاً، Server State هي بيانات الـ API والـ Backend."
+            },
+            {
+              "t": "الـ Client State مش بتشتغل غير مع Redux",
+              "why": "لأ، Client State بتشتغل مع useState و useReducer و Zustand وغيرها."
+            },
+            {
+              "t": "مفيش أي فرق بينهم في React 19",
+              "why": "الفرق المعماري موجود وثابت لأن بيانات السيرفر خارج تحكم المتصفح."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "b2",
+          "type": "choice",
+          "prompt": "ليه بنبني الـ Query Keys كمصفوفات متدرجة زي ['todos', 'list', { filter }]؟",
+          "coach": "افتكر لما بتحتاج تطهّر مجموعة استعلامات مع بعض.",
+          "hint": "فكر في التطهير الدقيق (Selective Cache Invalidation).",
+          "options": [
+            {
+              "t": "بتسمح بتطهير دقيق وموجه لمجموعات محددة من الكاش (Selective Invalidation)",
+              "why": "بالظبط! تقدر تطهّر ['todos'] بالكامل أو عنصر واحد زي ['todos', id]."
+            },
+            {
+              "t": "لأن المصفوفات أسرع في الـ Babel Compilation",
+              "why": "لأ، السبب معماري خاص بتنظيم وتطهير الكاش مش الـ Compilation."
+            },
+            {
+              "t": "عشان تدعم كتابة استعلامات SQL جوا المتصفح",
+              "why": "لأ، Query Keys ملهاش علاقة بـ SQL."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "b3",
+          "type": "choice",
+          "prompt": "إيه هو التعديل المتفائل (Optimistic Update) في معمارية الواجهات؟",
+          "coach": "افتكر مثال زرار الـ Like اللي بيتلون فوراً.",
+          "hint": "تعديل الواجهة قبل رد السيرفر مع التراجع لو فشل.",
+          "options": [
+            {
+              "t": "تحديث الواجهة والكاش فوراً بافتراض نجاح الطلب، مع Rollback تلقائي لو فشل",
+              "why": "ممتاز! بيدي المستخدم إحساس سرعة فورية مع أمان كامل لو الشبكة وقعت."
+            },
+            {
+              "t": "عرض رسالة نجاح دايماً حتى لو السيرفر رجّع Error",
+              "why": "لأ، ده تضليل للمستخدم؛ التحديث المتفائل لازم يعمل Rollback عند الفشل."
+            },
+            {
+              "t": "تعطيل كل الزراير في الصفحة لحد ما السيرفر يرد",
+              "why": "ده العكس تماماً (Pessimistic UI)."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "b4",
+          "type": "slot",
+          "prompt": "كمّل معمارية Infinite Scrolling باستخدام useInfiniteQuery ومراقبة الـ Sentinel.",
+          "coach": "اختار الدالة اللي بتحدد الصفحة الجاية والشرط اللي بيمنع التكرار.",
+          "hint": "getNextPageParam بتحدد المؤشر الجاي، و hasNextPage و fetchNextPage للتحميل.",
+          "code": "const { fetchNextPage, [[0]], isFetchingNextPage } = useInfiniteQuery({\n  queryKey: ['posts'],\n  queryFn: ({ pageParam }) => getPosts(pageParam),\n  initialPageParam: 0,\n  [[1]]: (last) => last.nextCursor,\n});\nif (inView && hasNextPage && !isFetchingNextPage) [[2]]();",
+          "tokens": [
+            "hasNextPage",
+            "getNextPageParam",
+            "fetchNextPage",
+            "staleTime",
+            "invalidateQueries"
+          ],
+          "answer": [
+            "hasNextPage",
+            "getNextPageParam",
+            "fetchNextPage"
+          ],
+          "why": "التركيبة دي بتضمن تحميل الدفعة التالية تلقائياً أول ما الـ Sentinel يظهر بدون أي طلبات مكررة."
+        },
+        {
+          "id": "b5",
+          "type": "bughunt",
+          "prompt": "اختبار البوس الأخير: اقنص الغلطتين في كود التحديث المتفائل ده!",
+          "coach": "بص على نوع الـ Hook، وبص هل الـ Rollback بيرجع النسخة الصح ولا لأ.",
+          "hint": "قبل تعديل الكاش لازم cancelQueries، وفي onError لازم نرجّع ctx.prev مش null.",
+          "code": "const mut = useMutation({\n  [[ok|mutationFn: api.updateName,]]\n  onMutate: async (name) => {\n    [[0|// missing cancelQueries]]\n    const prev = qc.getQueryData(['me']);\n    qc.setQueryData(['me'], { name });\n    return { prev };\n  },\n  onError: (_e, _v, ctx) => {\n    qc.setQueryData(['me'], [[1|null]]);\n  },\n});",
+          "bugs": [
+            { "why": "لازم تنادي await qc.cancelQueries({ queryKey: ['me'] }) عشان أي Refetch جاري مايكتبش فوق التحديث المتفائل." },
+            { "why": "مسح الكاش بـ null خطأ؛ لازم ترجّع النسخة الاحتياطية ctx.prev عشان تعمل Rollback سليم." }
+          ]
+        }
+      ]
+    }
+  ],
+  "recall": [
+    {
+      "q": "إيه الفرق بين Client State و Server State؟",
+      "a": "Client State محلية ومتزامنة في المتصفح (زي Modal أو Theme)، أما Server State محفوظة عن بعد وغير متزامنة ومحتاجة كاش وتطهير ومزامنة."
+    },
+    {
+      "q": "إزاي AbortController بيحل مشكلة Race Condition في useEffect؟",
+      "a": "بيلغي طلب الشبكة القديم جوا دالة الـ cleanup بمجرد ما تتغير الاعتماديات، فمايرجعش الرد المتأخر ويكتب فوق النتيجة الأحدث."
+    },
+    {
+      "q": "إيه الفرق بين staleTime و gcTime في TanStack Query v5؟",
+      "a": "staleTime هي المدة اللي البيانات بتفضل فيها طازجة وتتقري من الكاش بدون Background Refetch، أما gcTime هي مدة بقاء الكاش غير النشط في الذاكرة قبل مسحه."
+    },
+    {
+      "q": "إمتى نعرض Skeleton بـ isPending وإمتى نستخدم isFetching؟",
+      "a": "isPending بتكون true لما مفيش أي بيانات في الكاش لسه (أول تحميل)، أما isFetching بتكون true في أي طلب شبكة شامل التحديث الخفي في الخلفية."
+    },
+    {
+      "q": "ليه بننظم Query Keys كمصفوفات متدرجة زي ['users', userId, 'orders']؟",
+      "a": "عشان نقدر نعمل Selective Cache Invalidation بدقة: نطهّر كل ['users'] أو مستخدم واحد بس أو طلباته فقط."
+    },
+    {
+      "q": "إزاي بنحدّث الكاش تلقائياً بعد نجاح useMutation؟",
+      "a": "عن طريق استدعاء queryClient.invalidateQueries({ queryKey: [...] }) جوا onSuccess."
+    },
+    {
+      "q": "إيه خطوات الـ Optimistic Update السليم؟",
+      "a": "cancelQueries، ثم حفظ Snapshot بـ getQueryData، ثم تحديث فوري بـ setQueryData، ثم Rollback في onError، ثم invalidateQueries في onSettled."
+    }
+  ]
+}

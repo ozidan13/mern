@@ -1,0 +1,908 @@
+{
+  "id": "foundations-js-functions",
+  "title": "دوال جافاسكريبت، الـ Hoisting وسر الـ this",
+  "subtitle": "Declarations و Expressions و Arrow Functions والتحكم في السياق بـ call و apply و bind",
+  "accent": "#15808D",
+  "theme": "js",
+  "lang": "js",
+  "summary": [
+    "الـ Function Declaration بتترفع بالكامل مع جسمها في مرحلة الـ Creation Phase، عكس let و const اللي بتتحجز في الـ TDZ.",
+    "في الدوال العادية، قيمة this ديناميكية وبتتحدد لحظة الاستدعاء (Call-Site) حسب الكائن اللي قبل النقطة.",
+    "الـ Arrow Functions ماعندهاش this ولا prototype خاص بيها — بترث this معجمياً ومينفعش تبقى Method في Object أو Constructor مع new.",
+    "call و apply بينفذوا الدالة فوراً بسياق محدد، أما bind فبترجع دالة جديدة مربوطة للاستدعاء لاحقاً أو للـ Currying.",
+    "استخدم ...args (Rest Parameters) لتجميع المعاملات في مصفوفة حقيقية، وحافظ على الدوال النقية (Pure Functions) بدون Side Effects."
+  ],
+  "levels": [
+    {
+      "id": "lvl-1",
+      "num": 1,
+      "title": "الـ Hoisting ومنطقة TDZ القاتلة",
+      "en": "Creation Phase, Hoisting & Temporal Dead Zone",
+      "docs": [
+        {
+          "tab": "مرحلة الرفع (Hoisting)",
+          "heading": "إيه اللي بيحصل قبل ما أول سطر يشتغل؟",
+          "body": [
+            "قبل ما محرك <bdi>V8</bdi> ينفذ أول سطر في الكود، بيعمل مسح سريع اسمه <bdi>Creation Phase</bdi> بيحجز فيه أماكن في الذاكرة للمتغيرات والدوال.",
+            "الـ <bdi>Function Declaration</bdi> بتترفع بجسمها كامل للذاكرة فتقدر تناديها قبل سطر تعريفها، أما الـ <bdi>Function Expression</bdi> اللي محطوطة في <bdi>const</bdi> فبتعامل معاملة المتغير العادي."
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "فكّر فيها زي مسرحية 🎭",
+            "text": "قبل رفع الستارة، المخرج بيحفظ أسماء الممثلين. الـ Function Declaration جاهزة بلبسها ودورها من قبل العرض، إنما const مش جاهزة غير لما ييجي سطرها."
+          },
+          "filename": "hoisting.js",
+          "code": "// ✅ شغالة لأن الـ Declaration اترفعت بالكامل\nconsole.log([[0|add(2, 3)]]);\n\n[[1|function add(a, b)]] {\n  return a + b;\n}\n\n// ❌ var بتترفع بـ undefined فبتضرب TypeError\n// console.log(sub(5, 2));\n[[2|var sub = function(a, b)]] { return a - b; };",
+          "spots": [
+            {
+              "title": "add(2, 3) قبل التعريف",
+              "say": "اشتغلت وطبعت 5 بدون مشاكل لأن add متعرفة كـ Function Declaration."
+            },
+            {
+              "title": "function add(a, b)",
+              "say": "إعلان دالة صريح؛ المحرك بيحفظ الكود بتاعها كله في الذاكرة أثناء الـ Creation Phase."
+            },
+            {
+              "title": "var sub = function...",
+              "say": "المتغير sub اترفع بقيمة undefined، فلو ناديته قبل السطر ده هيديك TypeError: sub is not a function."
+            }
+          ],
+          "console": [
+            "5"
+          ]
+        },
+        {
+          "tab": "المنطقة الميتة (TDZ)",
+          "heading": "ليه const arrowFn بتضرب ReferenceError؟",
+          "body": [
+            "الـ <bdi>Temporal Dead Zone (TDZ)</bdi> هي الفترة الزمنية من بداية النطاق (<bdi>Scope Entry</bdi>) لحد سطر تعريف المتغير بـ <bdi>let</bdi> أو <bdi>const</bdi>.",
+            "المتغير محجوز في الذاكرة فعلاً، بس ممنوع تلمسه قبل سطره! عشان كده استدعاء <bdi>const fn = () => {}</bdi> قبل تعريفها بيرمي <bdi>ReferenceError</bdi>."
+          ],
+          "table": {
+            "headers": [
+              "طريقة التعريف",
+              "تترفع إزاي؟",
+              "الاستدعاء قبل التعريف"
+            ],
+            "rows": [
+              [
+                "<code>function f() {}</code>",
+                "كاملة بالجسم",
+                "تشتغل بنجاح ✅"
+              ],
+              [
+                "<code>var f = () => {}</code>",
+                "الاسم فقط = <code>undefined</code>",
+                "<code>TypeError</code> ❌"
+              ],
+              [
+                "<code>const f = () => {}</code>",
+                "محجوزة في الـ TDZ",
+                "<code>ReferenceError</code> ❌"
+              ]
+            ]
+          },
+          "warning": "الـ TDZ معمولة لصالحك عشان تكشف أخطاء ترتيب الكود بدري بدل ما تتفاجأ بقيم undefined غامضة.",
+          "filename": "tdz-trap.js",
+          "code": "// محاولة الوصول هنا جوا الـ TDZ\n// greet(); -> ReferenceError!\n\n[[0|const greet = () =>]] {\n  return \"أهلاً يا هندسة!\";\n};\n\nconsole.log([[1|greet()]]);",
+          "spots": [
+            {
+              "title": "const greet = () =>",
+              "say": "هنا بس بتنتهي الـ TDZ وتتهيأ الدالة وتبقى جاهزة للاستدعاء."
+            },
+            {
+              "title": "greet() بعد التعريف",
+              "say": "كده الاستدعاء آمن 100% وهيطلع النتيجة سليمة."
+            }
+          ],
+          "console": [
+            "أهلاً يا هندسة!"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "fn-1-1",
+          "type": "explore",
+          "prompt": "اضغط على الأجزاء المظللة عشان تقارن بين Function Declaration و Arrow Function مع Hoisting.",
+          "coach": "ركّز في الفرق بين اللي يشتغل قبل تعريفه واللي محبوس في الـ TDZ.",
+          "hint": "اضغط على كل الكلمات اللي تحتها خط في الكود.",
+          "code": "console.log([[0|double(4)]]);\n\n[[1|function double(x)]] {\n  return x * 2;\n}\n\n[[2|const triple = x => x * 3;]]\nconsole.log(triple(4));",
+          "spots": [
+            {
+              "title": "double(4)",
+              "say": "شغالة قبل سطر التعريف لأن double هي Function Declaration اترفعت بالكامل."
+            },
+            {
+              "title": "function double(x)",
+              "say": "تتخزن بالكامل في الذاكرة وقت الـ Creation Phase."
+            },
+            {
+              "title": "const triple = ...",
+              "say": "Function Expression مع const؛ لو نادينا triple(4) فوق السطر ده هيضرب ReferenceError بسبب الـ TDZ."
+            }
+          ]
+        },
+        {
+          "id": "fn-1-2",
+          "type": "order",
+          "prompt": "رتّب خطوات محرك جافاسكريبت لما يدخل نطاق (Scope) فيه Function Declaration و const Arrow Function.",
+          "coach": "ابدأ من مرحلة الـ Creation Phase قبل تنفيذ أول سطر.",
+          "hint": "المحرك بيحجز الدوال والمتغيرات الأول، وبعدين يبدأ التنفيذ سطر بسطر.",
+          "items": [
+            "المحرك يبدأ Creation Phase ويرفع Function Declarations بجسمها الكامل",
+            "يحجز متغيرات let و const في الـ Temporal Dead Zone بدون قيمة",
+            "يبدأ Execution Phase وينفذ الكود سطر بسطر من فوق لتحت",
+            "عند الوصول لسطر const fn = () => {} يخرجها من الـ TDZ وتبقى جاهزة"
+          ],
+          "why": "مظبوط! عشان كده الـ Function Declaration شغالة من أول سطر، بينما const بتستنى سطر التهيئة."
+        },
+        {
+          "id": "fn-1-3",
+          "type": "bughunt",
+          "prompt": "في الكود ده سطر واحد هيرمي ReferenceError بسبب الـ TDZ. اصطاده!",
+          "coach": "شوف مين اللي بيتندى قبل سطر تعريفه وهو متعرف بـ const.",
+          "hint": "قارن بين calcTax (Declaration) و applyFee (const Expression).",
+          "code": "[[ok|console.log(calcTax(100));]]\n[[0|console.log(applyFee(100));]]\n\n[[ok|function calcTax(x) { return x * 0.14; }]]\nconst applyFee = (x) => x + 10;",
+          "bugs": [
+            {
+              "why": "بالظبط! applyFee متعرفة بـ const فاستدعاءها قبل سطر تعريفها بيضرب ReferenceError لأنها لسه جوا الـ TDZ."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "lvl-2",
+      "num": 2,
+      "title": "الربط الديناميكي لكلمة this",
+      "en": "Dynamic this & Call-Site Rules",
+      "docs": [
+        {
+          "tab": "يعني إيه Dynamic this؟",
+          "heading": "this بتتشكل لحظة الاستدعاء مش الكتابة!",
+          "body": [
+            "أكتر حاجة بتلخبط المبتدئين في جافاسكريبت هي كلمة <bdi>this</bdi>. القاعدة الذهبية في الدوال العادية: متبصش فين الدالة اتكتبت، بص <bdi>إزاي اتنادت</bdi> (<bdi>Call-Site</bdi>)!",
+            "لما تنادي <bdi>user.getName()</bdi>، الكائن اللي قبل النقطة (<bdi>user</bdi>) هو اللي بيبقى قيمة <bdi>this</bdi> جوا الدالة."
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "فكّر فيها زي كلمة «أنا» 🗣️",
+            "text": "كلمة «أنا» مالهاش معنى ثابت على الورق — معناها بيتحدد حسب مين اللي بيتكلم دلوقتي (اللي قبل النقطة)!"
+          },
+          "filename": "dynamic-this.js",
+          "code": "function introduce() {\n  console.log(\"Hi, I am \" + [[0|this.name]]);\n}\n\nconst dev1 = { name: \"Omar\", introduce };\nconst dev2 = { name: \"Salma\", introduce };\n\n[[1|dev1.introduce()]];\n[[2|dev2.introduce()]];",
+          "spots": [
+            {
+              "title": "this.name",
+              "say": "نفس الدالة بالظبط، لكن this.name هتتغير حسب مين اللي نداها."
+            },
+            {
+              "title": "dev1.introduce()",
+              "say": "اللي قبل النقطة هو dev1، فـ this هنا بتشير لـ dev1."
+            },
+            {
+              "title": "dev2.introduce()",
+              "say": "اللي قبل النقطة هو dev2، فـ this هنا بتشير لـ dev2."
+            }
+          ],
+          "console": [
+            "Hi, I am Omar",
+            "Hi, I am Salma"
+          ]
+        },
+        {
+          "tab": "فخ ضياع الـ this",
+          "heading": "ليه this بتضيع جوا setTimeout والـ Callbacks؟",
+          "body": [
+            "لما تمرر دالة عادية كـ <bdi>Callback</bdi> لـ <bdi>setTimeout</bdi> أو تفصل ميثود في متغير مستقل (<bdi>const fn = user.sayHi</bdi>)، الدالة بتتنادى من غير كائن قبل النقطة!",
+            "في اللحظة دي، الـ <bdi>this</bdi> بتفقد سياق الكائن وتبقى <bdi>undefined</bdi> في الـ <bdi>Strict Mode</bdi> (أو <bdi>window</bdi> في الوضع العادي)، ويضربلك الإيرور الشهير <bdi>Cannot read properties of undefined</bdi>."
+          ],
+          "warning": "أي Callback مكتوب بـ function() عادية بيفقد this بتاعة الكائن الخارجي بمجرد ما يتنادى لوحده.",
+          "filename": "lost-this.js",
+          "code": "const engineer = {\n  name: \"Omar\",\n  printRegular() {\n    console.log(\"Outer:\", [[0|this.name]]);\n    setTimeout([[1|function()]] {\n      console.log(\"Inner:\", this ? this.name : \"Lost!\");\n    }, 100);\n  }\n};\nengineer.printRegular();",
+          "spots": [
+            {
+              "title": "this.name (برّا)",
+              "say": "هنا engineer قبل النقطة، فبتطبع Omar عادي."
+            },
+            {
+              "title": "function() جوا setTimeout",
+              "say": "دالة عادية اتنادت من المتصفح بدون كائن قبل النقطة، ففقدت سياق engineer!"
+            }
+          ],
+          "console": [
+            "Outer: Omar",
+            "Inner: undefined (or Lost!)"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "fn-2-1",
+          "type": "choice",
+          "prompt": "إيه اللي هيطبع من الكود ده في وضع Strict Mode؟",
+          "coach": "بص على سطر الاستدعاء: هل فيه كائن قبل النقطة لما نادينا detached()؟",
+          "hint": "لما تفصل ميثود في متغير وتناديها لوحدها، this بتبقى undefined في Strict Mode.",
+          "code": "\"use strict\";\nconst user = {\n  name: \"Zidan\",\n  getName() { return this.name; }\n};\nconst detached = user.getName;\nconsole.log(detached());",
+          "options": [
+            {
+              "t": "TypeError (لأن this بقت undefined)",
+              "why": "عاش! detached اتنادت لوحدها بدون كائن قبل النقطة، فـ this بقت undefined وضربت TypeError."
+            },
+            {
+              "t": "\"Zidan\"",
+              "why": "لأ، الدالة العادية مش بتفتكر الكائن اللي اتعرفت جواه — بتبص على لحظة الاستدعاء بس."
+            },
+            {
+              "t": "\"undefined\"",
+              "why": "قريب، لكن في Strict Mode، this نفسها undefined، فمحاولة قراءة undefined.name بترمي TypeError."
+            },
+            {
+              "t": "ReferenceError",
+              "why": "المتغير detached متعرف صح، المشكلة في قيمة this مش في اسم المتغير."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "fn-2-2",
+          "type": "slot",
+          "prompt": "كمّل الدالة عشان تطبع اسم الكائن اللي بيناديها باستخدام الربط الديناميكي لـ this.",
+          "coach": "استخدم الكلمة اللي بتشير لصاحب الاستدعاء وناديها من الكائن player.",
+          "hint": "الخاصية بتتقرأ بـ this.name والاستدعاء بيكون player.show().",
+          "code": "const player = {\n  name: \"Kareem\",\n  show() {\n    console.log([[0]].name);\n  }\n};\n[[1]].[[2]]();",
+          "tokens": [
+            "this",
+            "player",
+            "show",
+            "self",
+            "window"
+          ],
+          "answer": [
+            "this",
+            "player",
+            "show"
+          ],
+          "why": "برافو! لما تنادي player.show()، الكائن player قبل النقطة فـ this جوا show بتشير لـ player."
+        },
+        {
+          "id": "fn-2-3",
+          "type": "match",
+          "prompt": "وصّل كل شكل استدعاء بقيمة this اللي هيحصل عليها في دالة عادية (Strict Mode).",
+          "coach": "طبّق قاعدة الـ Call-Site على كل حالة.",
+          "hint": "الكائن اللي قبل النقطة هو this، ولو مفيش كائن بتبقى undefined.",
+          "pairs": [
+            [
+              "car.start()",
+              "this تشير للكائن car"
+            ],
+            [
+              "const fn = car.start; fn()",
+              "this تصبح undefined (فقدت السياق)"
+            ],
+            [
+              "new User(\"Ali\")",
+              "this تشير للكائن الجديد اللي بيتبني"
+            ],
+            [
+              "setTimeout(function() {}, 10)",
+              "this تفقد سياق الكائن المحيط"
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "id": "lvl-3",
+      "num": 3,
+      "title": "الدوال السهمية والربط المعجمي — Lexical this",
+      "en": "Arrow Functions, Lexical this & Pitfalls",
+      "docs": [
+        {
+          "tab": "سحر الـ Lexical this",
+          "heading": "إزاي Arrow Function بتحل أزمة setTimeout؟",
+          "body": [
+            "الدالة السهمية (<bdi>Arrow Function</bdi>) مختلفة جذرياً: هي <bdi>ماعندهاش this خاصة بيها</bdi> ولا <bdi>arguments</bdi>! بدل ما تخترع <bdi>this</bdi> جديدة عند الاستدعاء، بترث <bdi>this</bdi> تلقائياً من النطاق المحيط اللي اتكتبت جواه (<bdi>Lexical Scope</bdi>).",
+            "عشان كده لما تحط <bdi>() => {}</bdi> جوا <bdi>setTimeout</bdi> داخل ميثود، بتحتفظ بـ <bdi>this</bdi> بتاعة الكائن بأمان تام!"
+          ],
+          "tip": "الـ Arrow Function مثالية للـ Callbacks جوا setTimeout و Array.map() و addEventListener لما تحتاج this من الكلاس أو الميثود المحيطة.",
+          "filename": "lexical-this.js",
+          "code": "const engineer = {\n  name: \"Omar\",\n  printArrow() {\n    setTimeout([[0|() =>]] {\n      console.log(\"Arrow:\", [[1|this.name]]);\n    }, 200);\n  }\n};\nengineer.printArrow();",
+          "spots": [
+            {
+              "title": "() =>",
+              "say": "الدالة السهمية مش بتعمل this جديدة، فبتبص فوقها وتورث this بتاعة printArrow."
+            },
+            {
+              "title": "this.name",
+              "say": "تطبع \"Omar\" بنجاح لأنها ورثت سياق engineer معجمياً."
+            }
+          ],
+          "console": [
+            "Arrow: Omar"
+          ]
+        },
+        {
+          "tab": "إمتى تتجنب Arrow Function؟",
+          "heading": "فخ الـ Object Method وفخ الـ new Constructor",
+          "body": [
+            "قوة الـ <bdi>Arrow Function</bdi> بتقلب ضدك في حالتين مشهورين جداً! أول حالة: لو استخدمتها كـ <bdi>Method</bdi> مباشرة جوا <bdi>Object Literal</bdi>، لأن الـ Object مش بيعمل Scope فـ <bdi>this</bdi> هترجع للـ <bdi>Global/Window</bdi>.",
+            "تاني حالة: الـ Arrow Function ماعندهاش <bdi>prototype</bdi> ولا دالة بناء داخلية <bdi>[[Construct]]</bdi>، فلو جربت <bdi>new (() => {})</bdi> هيرمي فوراً <bdi>TypeError: is not a constructor</bdi>."
+          ],
+          "cards": [
+            {
+              "title": "Object Method",
+              "code": "sayHi() { ... }",
+              "desc": "استخدم Method Shorthand العادي مش سهم."
+            },
+            {
+              "title": "No new",
+              "code": "new ArrowFn()",
+              "desc": "بيضرب TypeError لأن مفيش prototype."
+            },
+            {
+              "title": "Implicit Return",
+              "code": "const add = (a,b) => a+b;",
+              "desc": "لو سطر واحد بدون {} بيرجع الناتج تلقائي."
+            }
+          ],
+          "filename": "arrow-pitfall.js",
+          "code": "const profile = {\n  username: \"Zidan\",\n  // ❌ فخ: this هنا مش profile!\n  badHi: [[0|() =>]] console.log(this.username),\n  // ✅ صح: Method Shorthand عادي\n  [[1|sayHi()]] {\n    console.log(\"Hi, \" + this.username);\n  }\n};\nprofile.sayHi();",
+          "spots": [
+            {
+              "title": "badHi: () =>",
+              "say": "الـ Object Literal مش Scope، فـ this هنا بتروح للـ Window وتطبع undefined!"
+            },
+            {
+              "title": "sayHi()",
+              "say": "صيغة Method Shorthand العادية بتدي this ديناميكية تشير لـ profile صح."
+            }
+          ],
+          "console": [
+            "Hi, Zidan"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "fn-3-1",
+          "type": "buckets",
+          "layout": "columns",
+          "prompt": "فرّز كل حالة: أنسب ليها Arrow Function ولا Regular Function / Method؟",
+          "coach": "افتكر: السهمية للـ Callbacks اللي عايزة تورث this، والعادية للـ Methods والـ Constructors.",
+          "hint": "أي حاجة محتاجة dynamic this أو new لازم Regular Function.",
+          "buckets": [
+            {
+              "id": "arrow",
+              "label": "Arrow Function (=>)"
+            },
+            {
+              "id": "regular",
+              "label": "Regular Function / Method"
+            }
+          ],
+          "items": [
+            {
+              "t": "Callback جوا setTimeout محتاج this.name من الميثود",
+              "b": "arrow",
+              "why": "الدالة السهمية بترث this معجمياً فتحافظ على سياق الكائن."
+            },
+            {
+              "t": "Method مباشر جوا Object Literal بيقرأ this.username",
+              "b": "regular",
+              "why": "الـ Method العادي بيربط this بالكائن نفسه، عكس السهمية اللي بتطلع للـ Global."
+            },
+            {
+              "t": "Constructor Function هنناديها بـ new User()",
+              "b": "regular",
+              "why": "الدالة السهمية ماعندهاش prototype ولا [[Construct]] فبتضرب TypeError مع new."
+            },
+            {
+              "t": "دالة تحويل قصيرة جوا arr.map(x => x * 2)",
+              "b": "arrow",
+              "why": "الـ Implicit Return في السهمية بيخلي دوال المصفوفات نظيفة وقصيرة."
+            },
+            {
+              "t": "دالة محتاجة تتنادى قبل سطر تعريفها (Hoisting)",
+              "b": "regular",
+              "why": "الـ Function Declaration بس هي اللي بتترفع بالكامل مع جسمها."
+            }
+          ]
+        },
+        {
+          "id": "fn-3-2",
+          "type": "bughunt",
+          "prompt": "في الكود ده غلطتين مشهورين في استخدام الـ Arrow Function. اصطادهم!",
+          "coach": "بص على الـ Method جوا الـ Object وبص على محاولة الـ new.",
+          "hint": "هل ينفع Arrow كـ Object Method بيقرأ this؟ وهل ينفع new مع Arrow؟",
+          "code": "const profile = {\n  username: \"Zidan\",\n  [[0|sayHi: () => console.log(this.username)]]\n};\n[[ok|const add = (a, b) => a + b;]]\nconst User = (n) => { this.n = n; };\n[[1|const u = new User(\"Ali\");]]",
+          "bugs": [
+            {
+              "why": "استخدام Arrow Function كـ Method جوا Object بيخلي this تشير للـ Global مش لـ profile!"
+            },
+            {
+              "why": "مينفعش تنادي Arrow Function بـ new لأن ماعندهاش [[Construct]] ولا prototype — هترمي TypeError."
+            }
+          ]
+        },
+        {
+          "id": "fn-3-3",
+          "type": "patch",
+          "lang": "js",
+          "prompt": "صلّح كائن profile عشان sayHi تبقى Method عادي و setTimeout جواها يستخدم Arrow Function تحفظ this.",
+          "coach": "استخدم sayHi() العادية برّا، و () => جوا setTimeout.",
+          "hint": "غيّر sayHi: () => لـ sayHi()، وغيّر function() لـ () =>.",
+          "start": "const profile = {\n  username: \"Zidan\",\n  sayHi: () => {\n    setTimeout(function() {\n      console.log(this.username);\n    }, 100);\n  }\n};",
+          "chips": [
+            "sayHi() {",
+            "setTimeout(() => {"
+          ],
+          "checks": [
+            {
+              "label": "استخدام Method Shorthand العادي لـ sayHi",
+              "regex": "sayHi\\s*\\(\\s*\\)\\s*\\{",
+              "fail": "حوّل sayHi: () => { لـ Method عادي sayHi() {"
+            },
+            {
+              "label": "استخدام Arrow Function جوا setTimeout",
+              "regex": "setTimeout\\s*\\(\\s*\\(\\s*\\)\\s*=>",
+              "fail": "استخدم () => جوا setTimeout عشان تورث this بتاعة profile."
+            },
+            {
+              "label": "إزالة function() من setTimeout",
+              "notRegex": "setTimeout\\s*\\(\\s*function",
+              "fail": "شيل function() من جوا setTimeout وحط () => بدلها."
+            }
+          ],
+          "solution": "const profile = {\n  username: \"Zidan\",\n  sayHi() {\n    setTimeout(() => {\n      console.log(this.username);\n    }, 100);\n  }\n};",
+          "why": "ممتاز! sayHi() العادية مسكت this = profile، والـ Arrow Function جوا setTimeout ورثتها صح!"
+        }
+      ]
+    },
+    {
+      "id": "lvl-4",
+      "num": 4,
+      "title": "التحكم الصريح في السياق — call, apply, bind",
+      "en": "Explicit Context Binding: call, apply & bind",
+      "docs": [
+        {
+          "tab": "call ضد apply",
+          "heading": "نفّذ الدالة فوراً بالسياق اللي تختاره أنت!",
+          "body": [
+            "ساعات بتحتاج تشغّل دالة على كائن معين من غير ما تحطها جواه كـ Method. هنا بييجي دور <bdi>call()</bdi> و <bdi>apply()</bdi> — الاتنين بينفذوا الدالة <bdi>فوراً</bdi> مع تحديد قيمة <bdi>this</bdi>.",
+            "الفرق الوحيد بينهم في طريقة تمرير المعاملات: <bdi>call</bdi> بياخدهم مفصولين بفاصلة (<bdi>C = Comma</bdi>)، و <bdi>apply</bdi> بياخدهم في مصفوفة (<bdi>A = Array</bdi>)."
+          ],
+          "table": {
+            "headers": [
+              "الميثود",
+              "توقيت التنفيذ",
+              "شكل المعاملات"
+            ],
+            "rows": [
+              [
+                "<code>fn.call(ctx, a, b)</code>",
+                "فوري ⚡",
+                "مفصولة بفاصلة (Comma)"
+              ],
+              [
+                "<code>fn.apply(ctx, [a, b])</code>",
+                "فوري ⚡",
+                "جوا مصفوفة (Array)"
+              ],
+              [
+                "<code>fn.bind(ctx, a)</code>",
+                "مؤجل (يرجع دالة جديدة) 🔖",
+                "مفصولة بفاصلة"
+              ]
+            ]
+          },
+          "filename": "call-apply.js",
+          "code": "function greet(city, role) {\n  console.log(`${this.name} (${role}) - ${city}`);\n}\nconst dev = { name: \"Omar\" };\n\ngreet.[[0|call]](dev, \"Cairo\", \"Backend\");\ngreet.[[1|apply]](dev, [\"Alex\", \"Fullstack\"]);",
+          "spots": [
+            {
+              "title": "call(dev, ...)",
+              "say": "شغّل greet فوراً وخلى this = dev، ومرر المعاملات مفصولة بفاصلة."
+            },
+            {
+              "title": "apply(dev, [...])",
+              "say": "شغّل greet فوراً وخلى this = dev، لكن مرر المعاملات جوا مصفوفة."
+            }
+          ],
+          "console": [
+            "Omar (Backend) - Cairo",
+            "Omar (Fullstack) - Alex"
+          ]
+        },
+        {
+          "tab": "سحر bind والـ Currying",
+          "heading": "ثبّت السياق أو المعاملات للاستدعاء المستقبلي",
+          "body": [
+            "على عكس <bdi>call</bdi> و <bdi>apply</bdi>، دالة <bdi>bind()</bdi> مش بتشغّل الدالة دلوقتي! دي بترجعلك <bdi>دالة جديدة تماماً</bdi> مربوطة للأبد بالسياق اللي حددته، تناديها وقت ما تحب.",
+            "وكمان تقدر تستخدمها لتثبيت أول معامل جزئياً (<bdi>Partial Application / Currying</bdi>) زي ما بنعمل <bdi>add.bind(null, 5)</bdi>."
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "فكّر فيها زي الريموت المتبرمج 📱",
+            "text": "call و apply زي ما تدوس على الزرار دلوقتي؛ أما bind فكأنك بتبرمج زرار جديد جاهز تدوس عليه أي وقت بعدين!"
+          },
+          "filename": "bind-currying.js",
+          "code": "function regularAdd(a, b) {\n  return a + b;\n}\n\n// تثبيت أول معامل بـ 5 (Partial Application)\nconst addFive = regularAdd.[[0|bind(null, 5)]];\n\nconsole.log([[1|addFive(10)]]);\nconsole.log(addFive(20));",
+          "spots": [
+            {
+              "title": "bind(null, 5)",
+              "say": "أنشأ دالة جديدة دايماً بتبعت a = 5، ولسه ماتنفذتش غير لما نناديها."
+            },
+            {
+              "title": "addFive(10)",
+              "say": "بتنفذ regularAdd(5, 10) وترجع 15 — نقدر نستخدمها مئات المرات!"
+            }
+          ],
+          "console": [
+            "15",
+            "25"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "fn-4-1",
+          "type": "explore",
+          "prompt": "افحص الفرق العملي بين call و apply و bind في الكود ده.",
+          "coach": "لاحظ مين بيتنفذ فوراً ومين بيرجع دالة جديدة.",
+          "hint": "اضغط على التلات ميثودز المظللة في الكود.",
+          "code": "function tag(prefix) {\n  return `${prefix}: ${this.title}`;\n}\nconst post = { title: \"JS Deep Dive\" };\n\nconsole.log(tag.[[0|call]](post, \"NEW\"));\nconsole.log(tag.[[1|apply]](post, [\"HOT\"]));\nconst boundTag = tag.[[2|bind]](post, \"PIN\");\nconsole.log(boundTag());",
+          "spots": [
+            {
+              "title": "call(post, \"NEW\")",
+              "say": "تنفيذ فوري بمعاملات مفصولة، this = post."
+            },
+            {
+              "title": "apply(post, [\"HOT\"])",
+              "say": "تنفيذ فوري بمعاملات داخل Array، this = post."
+            },
+            {
+              "title": "bind(post, \"PIN\")",
+              "say": "رجّعت دالة جديدة boundTag مربوطة بـ post و \"PIN\" عشان نناديها في السطر اللي بعده."
+            }
+          ]
+        },
+        {
+          "id": "fn-4-2",
+          "type": "slot",
+          "prompt": "كمّل الكود عشان يربط الدالة بـ user للاستدعاء لاحقاً، وينفذها فوراً بمصفوفة معاملات.",
+          "coach": "افتكر: A = Array، و bind بترجع دالة جديدة.",
+          "hint": "استخدم apply للمصفوفة، و bind للدالة المؤجلة.",
+          "code": "const user = { name: \"Mona\" };\nfunction say(hi, end) { return `${hi} ${this.name}${end}`; }\n\n// تنفيذ فوري بمصفوفة\nsay.[[0]](user, [\"Hello\", \"!\"]);\n\n// دالة مربوطة لوقت لاحق\nconst greetMona = say.[[1]]([[2]], \"Hi\");",
+          "tokens": [
+            "apply",
+            "bind",
+            "user",
+            "call",
+            "this"
+          ],
+          "answer": [
+            "apply",
+            "bind",
+            "user"
+          ],
+          "why": "عاش! apply للمصفوفة والتنفيذ الفوري، و bind(user, ...) عشان ترجع دالة جديدة مربوطة بـ user."
+        },
+        {
+          "id": "fn-4-3",
+          "type": "patch",
+          "lang": "js",
+          "prompt": "أنشئ دالة boundLog مربوطة بـ team باستخدام bind()، وبعدها استدعي boundLog() عشان تطبع اسم الفريق صح.",
+          "coach": "bind بتاخد الكائن team وترجع دالة جديدة.",
+          "hint": "استخدم team.log.bind(team) وبعدين نادي boundLog().",
+          "start": "const team = {\n  name: \"CodeHub\",\n  log() { console.log(this.name); }\n};\nconst boundLog = team.log;\nboundLog();",
+          "chips": [
+            ".bind(team);",
+            "boundLog();"
+          ],
+          "checks": [
+            {
+              "label": "ربط السياق باستخدام .bind(team)",
+              "regex": "team\\.log\\.bind\\(\\s*team\\s*\\)",
+              "fail": "اربط الدالة بالكائن: const boundLog = team.log.bind(team);"
+            },
+            {
+              "label": "استدعاء الدالة المربوطة boundLog()",
+              "regex": "boundLog\\s*\\(\\s*\\)",
+              "fail": "نادي boundLog() في آخر سطر عشان تتنفذ."
+            }
+          ],
+          "solution": "const team = {\n  name: \"CodeHub\",\n  log() { console.log(this.name); }\n};\nconst boundLog = team.log.bind(team);\nboundLog();",
+          "why": "شغل عالي! كده حتى لو فصلنا الميثود عن الكائن، bind ثبتت this = team للأبد."
+        }
+      ]
+    },
+    {
+      "id": "lvl-5",
+      "num": 5,
+      "title": "Rest Parameters، المعاملات الافتراضية والدوال النقية",
+      "en": "Default Params, Rest Parameters & Pure Functions",
+      "docs": [
+        {
+          "tab": "Default & Rest Parameters",
+          "heading": "وداعاً لكائن arguments القديم!",
+          "body": [
+            "في جافاسكريبت الحديثة، تقدر تحط <bdi>Default Parameters</bdi> زي <bdi>(a, b = 0)</bdi> عشان لو المتصل ما بعتش <bdi>b</bdi> (أو بعت <bdi>undefined</bdi>) تاخد القيمة الافتراضية فوراً.",
+            "ولما تحتاج عدد غير محدود من المعاملات، استخدم <bdi>Rest Parameters (...args)</bdi>: دي بتجمعهم في <bdi>مصفوفة حقيقية (Array)</bdi> تقدر تشغّل عليها <bdi>map</bdi> و <bdi>filter</bdi> و <bdi>reduce</bdi>، عكس كائن <bdi>arguments</bdi> القديم اللي ماكانش مصفوفة ولا بيشتغل في الـ Arrow Functions."
+          ],
+          "cards": [
+            {
+              "title": "Default Param",
+              "code": "function add(a, b = 0)",
+              "desc": "يتفعل لو القيمة undefined فقط."
+            },
+            {
+              "title": "Rest (...args)",
+              "code": "const sum = (...nums) => ...",
+              "desc": "يرجع Array حقيقية وبيشتغل في السهمية."
+            },
+            {
+              "title": "arguments القديم",
+              "code": "Array-like Object",
+              "desc": "مش مصفوفة حقيقية ومش موجود في Arrow."
+            }
+          ],
+          "filename": "rest-default.js",
+          "code": "const calcTotal = (tax = 0.14, [[0|...prices]]) => {\n  const sub = [[1|prices.reduce]]((s, p) => s + p, 0);\n  return sub * (1 + tax);\n};\n\nconsole.log(calcTotal(undefined, 100, 200));",
+          "spots": [
+            {
+              "title": "...prices",
+              "say": "بيجمع باقي المعاملات (100, 200) في Array حقيقية [100, 200] — ولازم يكون آخر معامل."
+            },
+            {
+              "title": "prices.reduce(...)",
+              "say": "لأن prices مصفوفة حقيقية، كل ميثودز الـ Array شغالة عليها مباشرة!"
+            }
+          ],
+          "console": [
+            "342"
+          ]
+        },
+        {
+          "tab": "الدوال النقية (Pure Functions)",
+          "heading": "نفس المدخلات = نفس المخرجات + صفر Side Effects",
+          "body": [
+            "الدالة النقية (<bdi>Pure Function</bdi>) ليها شرطين بساط بس بيفرقوا السما من الأرض في جودة الكود: أولاً، لو اديتها نفس المدخلات ترجعلك دايماً نفس النتيجة (<bdi>Deterministic</bdi>).",
+            "ثانياً، ماتعملش أي آثار جانبية (<bdi>No Side Effects</bdi>) زي تعديل متغير خارجي أو تعديل المصفوفة اللي اتبعتتلها في مكانها."
+          ],
+          "callout": {
+            "kind": "tip",
+            "title": "ليه الشركات بتعشق Pure Functions؟ ✨",
+            "text": "سهلة جداً في الـ Unit Testing، مفيش مفاجآت في الـ React State، وتقدر تعملها Cache (Memoization) بأمان تام."
+          },
+          "filename": "pure-vs-impure.js",
+          "code": "// ❌ Impure: بتعدّل متغير خارجي\nlet total = 0;\nfunction addImpure(x) { total += x; return total; }\n\n// ✅ Pure: بتعتمد على مدخلاتها فقط\nconst [[0|addPure]] = (current, x) => [[1|current + x]];\n\nconsole.log(addPure(10, 5));",
+          "spots": [
+            {
+              "title": "addPure",
+              "say": "مالمستش أي متغير برّاها، وكل مرة تناديها بـ (10, 5) هترجع 15 بالمللي."
+            },
+            {
+              "title": "current + x",
+              "say": "بترجع قيمة جديدة من غير ما تغيّر أي حالة خارجية (Zero Side Effects)."
+            }
+          ],
+          "console": [
+            "15"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "fn-5-1",
+          "type": "match",
+          "prompt": "وصّل كل مصطلح من أساسيات الدوال الحديثة بالوصف الدقيق ليه.",
+          "coach": "ركّز على الفروق بين Rest و Default و Pure Function.",
+          "hint": "الـ Pure Function مالهاش Side Effects، والـ Rest بيعمل Array حقيقية.",
+          "pairs": [
+            [
+              "...args (Rest)",
+              "يجمع باقي المعاملات في Array حقيقية"
+            ],
+            [
+              "b = 10 (Default)",
+              "قيمة احتياطية لو المعامل اتبعت undefined"
+            ],
+            [
+              "Pure Function",
+              "نفس المدخلات دايماً نفس النتيجة بدون Side Effects"
+            ],
+            [
+              "arguments",
+              "كائن شبه مصفوفة قديم مش موجود في Arrow Functions"
+            ]
+          ]
+        },
+        {
+          "id": "fn-5-2",
+          "type": "order",
+          "prompt": "رتّب خطوات تحويل دالة Impure بتعدّل مصفوفة خارجية لدالة Pure نظيفة.",
+          "coach": "ابدأ بالمدخلات، وبعدين المعالجة بدون Mutation، وبعدين الـ return.",
+          "hint": "مرر المصفوفة كمعامل، واعمل نسخة جديدة بدل التعديل المباشر.",
+          "items": [
+            "تمرير المصفوفة والعنصر الجديد كمعاملات للدالة بدل قراءة متغير عالمي",
+            "إنشاء نسخة جديدة بالـ Spread Operator [...items, newItem]",
+            "عدم استدعاء items.push() عشان مانعدّلش المصفوفة الأصلية",
+            "إرجاع المصفوفة الجديدة بـ return بشكل حتمي ونقي"
+          ],
+          "why": "ممتاز! كده الدالة بقت Pure 100%: نفس المدخلات دايماً نفس المخرجات ومن غير ما تبوّظ الأصل."
+        },
+        {
+          "id": "fn-5-3",
+          "type": "choice",
+          "prompt": "إيه الناتج من استدعاء الدالة دي؟",
+          "coach": "افتكر إمتى الـ Default Parameter بيتفعل (مع undefined بس مش null!).",
+          "hint": "هل null بيفعّل القيمة الافتراضية ولا undefined بس؟",
+          "code": "const greet = (name = \"Guest\") => `Hi ${name}`;\nconsole.log(greet(undefined), \"|\", greet(null));",
+          "options": [
+            {
+              "t": "Hi Guest | Hi null",
+              "why": "برافو! القيمة الافتراضية بتتفعل مع undefined بس، أما null فبيعتبر قيمة مبعوتة فعلياً."
+            },
+            {
+              "t": "Hi Guest | Hi Guest",
+              "why": "خد بالك! null مش بيفعّل الـ Default Parameter في جافاسكريبت، undefined بس اللي بيفعّله."
+            },
+            {
+              "t": "Hi undefined | Hi null",
+              "why": "لأ، لما تبعت undefined صراحةً، جافاسكريبت بتستخدم القيمة الافتراضية \"Guest\"."
+            },
+            {
+              "t": "TypeError",
+              "why": "مفيش أي إيرور هنا، الـ Template Literal هيحول null للنص \"null\" عادي."
+            }
+          ],
+          "answer": 0
+        }
+      ]
+    },
+    {
+      "id": "lvl-6",
+      "num": 6,
+      "title": "اختبار البوس — Functions & Lexical this",
+      "en": "Final Boss Challenge",
+      "boss": true,
+      "stages": [
+        {
+          "id": "fn-b-1",
+          "type": "choice",
+          "prompt": "إزاي بتتصرف كلمة this جوا الـ Arrow Function مقارنة بالدالة العادية؟",
+          "coach": "افتكر الفرق بين Dynamic و Lexical.",
+          "hint": "الدالة السهمية ماعندهاش this خاصة بيها.",
+          "options": [
+            {
+              "t": "بترث this معجمياً (Lexically) من النطاق المحيط ومينفعش تعيد ربطها",
+              "why": "صح 100%! الدوال السهمية بترث this من المكان اللي اتكتبت فيه."
+            },
+            {
+              "t": "بتتربط ديناميكياً بالكائن اللي بينادي الدالة",
+              "why": "ده سلوك الدوال العادية (Regular Functions)، مش السهمية."
+            },
+            {
+              "t": "بتبقى دايماً undefined في كل البيئات",
+              "why": "لأ، لو اتكتبت جوا ميثود عادية بتورث this بتاعة الميثود وتشتغل عادي."
+            },
+            {
+              "t": "بتشير دايماً لـ window في Strict Mode",
+              "why": "لأ، في Strict Mode الـ global this في الدوال العادية مش window، وكمان السهمية بترث من النطاق المحيط."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "fn-b-2",
+          "type": "choice",
+          "prompt": "إيه اللي بيحصل لما تنادي Function Declaration قبل سطر تعريفها في الكود؟",
+          "coach": "افتكر مرحلة الـ Creation Phase.",
+          "hint": "هل بتترفع بالكامل ولا بتتحبس في الـ TDZ؟",
+          "options": [
+            {
+              "t": "بتشتغل بنجاح لأن الـ Function Declarations بتترفع بالكامل مع جسمها",
+              "why": "برافو! محرك جافاسكريبت بيرفع جسم الـ Declaration كله للذاكرة قبل التنفيذ."
+            },
+            {
+              "t": "بترمي ReferenceError بسبب الـ TDZ",
+              "why": "الـ TDZ خاصة بـ let و const (زي const fn = () => {})، مش الـ Function Declaration."
+            },
+            {
+              "t": "بترمي TypeError لأنها undefined",
+              "why": "ده بيحصل مع var fn = function() {}، مش مع Function Declaration."
+            },
+            {
+              "t": "الكود بيفشل في الـ Compile",
+              "why": "لأ، ده سلوك قياسي وسليم تماماً في جافاسكريبت."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "fn-b-3",
+          "type": "choice",
+          "prompt": "إيه الفرق الجوهري بين Function.prototype.call() و Function.prototype.bind()؟",
+          "coach": "ركّز في توقيت التنفيذ.",
+          "hint": "واحدة بتشغّل الدالة دلوقتي والتانية بترجع دالة جديدة.",
+          "options": [
+            {
+              "t": "call() بتنفذ الدالة فوراً بالسياق المحدد؛ bind() بترجع دالة جديدة مربوطة للتنفيذ لاحقاً",
+              "why": "عاش! call/apply تنفيذ فوري، أما bind فبتصنع دالة جديدة بسياق ثابت."
+            },
+            {
+              "t": "call() بتاخد مصفوفة معاملات؛ bind() بتاخد معاملات مفصولة",
+              "why": "اللي بتاخد مصفوفة معاملات هي apply() مش call()."
+            },
+            {
+              "t": "bind() بتنفذ فوراً؛ call() بترجع Promise",
+              "why": "لأ خالص! الاتنين Synchronous ومالهمش علاقة بالـ Promises."
+            },
+            {
+              "t": "مفيش أي فرق بينهم",
+              "why": "لأ، الفرق حاسم بين التنفيذ الفوري وإنشاء دالة جديدة."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "fn-b-4",
+          "type": "choice",
+          "prompt": "إيه اللي بتنتجه صيغة الـ Rest Parameters (...args) جوا الدالة؟",
+          "coach": "سؤال البوس الأخير!",
+          "hint": "هل هي مصفوفة حقيقية ولا Array-like object؟",
+          "options": [
+            {
+              "t": "مصفوفة JavaScript حقيقية (Array) فيها كل المعاملات المتبقية وتدعم map و filter",
+              "why": "بطل! ...args بيديك Array حقيقية عكس كائن arguments القديم."
+            },
+            {
+              "t": "كائن شبه مصفوفة (Array-like) ناقصه ميثودز المصفوفات",
+              "why": "ده وصف كائن arguments القديم، إنما ...args مصفوفة حقيقية."
+            },
+            {
+              "t": "نص String مفصول بفواصل",
+              "why": "لأ، ...args مش بيحول المعاملات لنص."
+            },
+            {
+              "t": "Set من المعاملات بدون تكرار",
+              "why": "لأ، بيديك Array عادية بتحفظ الترتيب والتكرار."
+            }
+          ],
+          "answer": 0
+        }
+      ]
+    }
+  ],
+  "recall": [
+    {
+      "q": "إيه الفرق بين Hoisting في Function Declaration و const Arrow Function؟",
+      "a": "الـ Declaration بتترفع بالكامل فتتنادى قبل سطرها، أما const فمحبوسة في الـ TDZ وبترمي ReferenceError قبل سطر التهيئة."
+    },
+    {
+      "q": "إزاي بتتحدد قيمة this في الدالة العادية؟",
+      "a": "ديناميكياً عند لحظة الاستدعاء (Call-Site) حسب الكائن الموجود قبل النقطة، ولو اتنادت لوحدها بتبقى undefined في Strict Mode."
+    },
+    {
+      "q": "ليه مينفعش نستخدم Arrow Function كـ Method جوا Object Literal؟",
+      "a": "لأنها ماعندهاش this خاصة بيها، والـ Object مش بيعمل Scope فـ this بتروح للـ Global/Window."
+    },
+    {
+      "q": "ليه new (() => {}) بترمي TypeError؟",
+      "a": "لأن الدوال السهمية ماعندهاش خاصية prototype ولا دالة بناء داخلية [[Construct]]."
+    },
+    {
+      "q": "إيه الفرق السريع بين call و apply و bind؟",
+      "a": "call تنفيذ فوري بمعاملات مفصولة، apply تنفيذ فوري بمصفوفة، و bind بترجع دالة جديدة مربوطة للتنفيذ لاحقاً."
+    },
+    {
+      "q": "إيه ميزة Rest Parameters (...args) على arguments؟",
+      "a": "...args بتنتج Array حقيقية تدعم map و filter و reduce وبتشتغل جوا الـ Arrow Functions كمان."
+    },
+    {
+      "q": "إيه شرطين الدالة النقية (Pure Function)؟",
+      "a": "نفس المدخلات دايماً ترجع نفس الناتج (Deterministic)، وبدون أي آثار جانبية (Zero Side Effects)."
+    }
+  ]
+}

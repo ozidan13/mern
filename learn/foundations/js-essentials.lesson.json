@@ -1,0 +1,840 @@
+{
+  "id": "foundations-js-essentials",
+  "title": "كواليس محرك V8: الـ Execution Context والـ Closures",
+  "subtitle": "إزاي V8 بيشغّل الكود في الذاكرة؟ أسرار الـ Call Stack والـ Hoisting والـ Lexical Scope",
+  "accent": "#15808D",
+  "theme": "js",
+  "lang": "js",
+  "summary": [
+    "فهمنا مرحلتين تشغيل أي كود جافاسكربت في V8: مرحلة حجز الذاكرة (Creation Phase) ثم التنفيذ (Execution Phase).",
+    "فرّقنا بين الـ Hoisting مع var (قيمة مبدئية undefined) ومنطقة الـ TDZ مع let و const (ReferenceError).",
+    "تتبعنا الـ Call Stack بنظام LIFO (O(1) Push/Pop) وعرفنا إمتى بيحصل Stack Overflow.",
+    "بنينا Private State حقيقي بالـ Closures زي createCounter و createWallet وفهمنا علاقتها بـ useState في React.",
+    "كشفنا فخ الـ var جوا الـ for loop مع setTimeout وعرفنا إزاي نحمي الذاكرة من الـ Memory Leaks."
+  ],
+  "levels": [
+    {
+      "id": "lvl-1",
+      "num": 1,
+      "title": "سياق التنفيذ والـ Hoisting",
+      "en": "Execution Context, Creation Phase & TDZ",
+      "docs": [
+        {
+          "tab": "مرحلتين V8 في الذاكرة",
+          "heading": "إزاي محرك V8 بيقرأ الكود قبل ما ينفّذه؟",
+          "body": [
+            "قبل ما أي سطر جافاسكربت يتنفّذ، محرك <bdi>V8</bdi> بيعمل بيئة افتراضية اسمها <bdi>Execution Context</bdi> بيمرّ فيها بمرحلتين ورا بعض.",
+            "في المرحلة الأولى (<bdi>Creation / Hoisting Phase</bdi>) بيعدي على الملف يحجز مكان للدوال كاملة في الذاكرة، ويحجز لمتغيرات <code>var</code> قيمة مبدئية <code>undefined</code>، أما <code>let</code> و <code>const</code> بيحطّهم في <bdi>Temporal Dead Zone (TDZ)</bdi>.",
+            "في المرحلة التانية (<bdi>Execution Phase</bdi>) بيبدأ ينفّذ الكود سطر بسطر ويحط القيم الحقيقية ويشغّل الدوال."
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "تشبيه رئيس الطهاة في المطبخ 👨‍🍳",
+            "text": "تخيّل محرك V8 زي شيف محترف: قبل ما يولّع النار، بيمسك المنيو ويجهّز الأطباق والمكونات على الرخامة (Creation Phase). بعد كده بس بيبدأ يطبخ الأوردرات واحد ورا التاني (Execution Phase)."
+          },
+          "filename": "phases.js",
+          "code": "[[0|console.log(greet());]]\n[[1|console.log(chef);]]\n\n[[2|function greet() { return 'أهلاً بالمطبخ'; }]]\n[[3|var chef = 'كابتن كود';]]",
+          "spots": [
+            {
+              "title": "استدعاء دالة قبل تعريفها",
+              "say": "شغّال ١٠٠٪! لأن الدوال المعلنة بـ function بتتحجز كاملة بكودها في مرحلة الـ Creation Phase."
+            },
+            {
+              "title": "قراءة var قبل التخصيص",
+              "say": "بتطبع undefined مش Error! لأن V8 حجز اسم chef في الذاكرة بقيمة مبدئية undefined."
+            },
+            {
+              "title": "Function Declaration",
+              "say": "بتترفع كاملة للذاكرة (Full Hoisting) قبل تنفيذ أول سطر."
+            },
+            {
+              "title": "var Assignment",
+              "say": "القيمة 'كابتن كود' بتتحط فعلياً في مرحلة الـ Execution Phase لما المحرك يوصل للسطر ده."
+            }
+          ],
+          "console": [
+            "أهلاً بالمطبخ",
+            "undefined"
+          ]
+        },
+        {
+          "tab": "فخ الـ TDZ ومقارنة المتغيرات",
+          "heading": "ليه <code>let</code> و <code>const</code> بيرموا ReferenceError؟",
+          "body": [
+            "ناس كتير فاكرة إن <code>let</code> و <code>const</code> مش بيحصلهم <bdi>Hoisting</bdi>، وده مش دقيق! هم بيتحجزوا في الذاكرة فعلاً، بس بيتحطّوا في المنطقة الزمنية الميتة (<bdi>TDZ</bdi>) لحد ما التنفيذ يوصل لسطر التعريف.",
+            "لو حاولت تقرأ متغير <code>let</code> أو <code>const</code> وهو لسه في الـ <bdi>TDZ</bdi>، المحرك بيرفض فوراً ويرمي <code>ReferenceError</code> بدل ما يدّيك <code>undefined</code> ويسيبك تدوّر على Bug خفي!"
+          ],
+          "warning": "الاعتماد على الـ Hoisting مع var بيخلّي الكود صعب التتبّع. دايماً عرّف متغيراتك بـ const أو let في أول الـ Scope.",
+          "table": {
+            "headers": [
+              "النوع",
+              "في الـ Creation Phase",
+              "الوصول قبل التعريف",
+              "إعادة التخصيص"
+            ],
+            "rows": [
+              [
+                "<code>var</code>",
+                "<code>undefined</code>",
+                "يطبع <code>undefined</code>",
+                "مسموح"
+              ],
+              [
+                "<code>let</code>",
+                "<bdi>TDZ</bdi> (غير مهيّأ)",
+                "<code>ReferenceError</code>",
+                "مسموح"
+              ],
+              [
+                "<code>const</code>",
+                "<bdi>TDZ</bdi> (غير مهيّأ)",
+                "<code>ReferenceError</code>",
+                "ممنوع"
+              ],
+              [
+                "<code>function</code>",
+                "جسم الدالة بالكامل",
+                "تشتغل طبيعي",
+                "—"
+              ]
+            ]
+          },
+          "filename": "tdz-trap.js",
+          "code": "console.log(a); // undefined\nvar a = 10;\n\nconsole.log(b); // ReferenceError!\nlet b = 20;",
+          "console": [
+            "undefined",
+            "ReferenceError: Cannot access 'b' before initialization"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s1-1",
+          "type": "explore",
+          "prompt": "افحص السطور المتعلّمة عشان تشوف إيه اللي بيحصل في مرحلة حجز الذاكرة في V8:",
+          "coach": "دوس على كل جزء متعلّم في الكود عشان تعرف الـ V8 اتصرّف معاه إزاي.",
+          "hint": "اضغط على الـ 3 أجزاء اللي تحتها خط في الكود.",
+          "code": "[[0|console.log(score);]]\n[[1|var score = 95;]]\n[[2|const maxScore = 100;]]",
+          "spots": [
+            {
+              "title": "قراءة score قبل التعريف",
+              "say": "بتطبع undefined لأن var score اترفع في الـ Creation Phase بقيمة undefined."
+            },
+            {
+              "title": "تخصيص var score",
+              "say": "هنا بس في مرحلة التنفيذ بتتحوّل قيمة score من undefined لـ 95."
+            },
+            {
+              "title": "تعريف const maxScore",
+              "say": "قبل السطر ده كان maxScore محبوس في الـ TDZ، وبعده بقى ثابت بقيمة 100."
+            }
+          ]
+        },
+        {
+          "id": "s1-2",
+          "type": "choice",
+          "prompt": "توقّع النتيجة قبل ما تشغّل الكود ده في الـ Console:",
+          "coach": "ركّز في الفرق بين var و let قبل سطر التعريف!",
+          "hint": "var بتتجهّز بـ undefined، بس let بتكون في الـ TDZ.",
+          "code": "console.log(a);\nvar a = 10;\nconsole.log(b);\nlet b = 20;",
+          "options": [
+            {
+              "t": "يطبع 10 وبعدين 20",
+              "why": "القيم 10 و 20 لسه ماتخصصتش وقت الـ console.log لأننا في مرحلة التنفيذ لسه موصلناش لسطور التخصيص."
+            },
+            {
+              "t": "يطبع undefined وبعدين يرمي ReferenceError على b",
+              "why": "مظبوط! var a بتترفع بقيمة undefined، لكن let b محبوسة في الـ TDZ فبترمي ReferenceError فوراً."
+            },
+            {
+              "t": "يطبع undefined مرتين",
+              "why": "ده كان هيحصل لو b كانت var هي كمان، لكن let مش بتاخد undefined في الـ Creation Phase."
+            }
+          ],
+          "answer": 1
+        },
+        {
+          "id": "s1-3",
+          "type": "buckets",
+          "layout": "columns",
+          "prompt": "صنّف كل عملية بتحصل في أنهي مرحلة من مراحل الـ Execution Context:",
+          "coach": "اسحب أو اختار كل بطاقة وحطّها في مرحلتها الصح.",
+          "hint": "الحجز والرفع في Creation Phase، والحساب والتنفيذ في Execution Phase.",
+          "buckets": [
+            {
+              "id": "create",
+              "label": "Creation Phase (الحجز)"
+            },
+            {
+              "id": "exec",
+              "label": "Execution Phase (التنفيذ)"
+            }
+          ],
+          "items": [
+            {
+              "t": "حجز متغيرات var بقيمة undefined",
+              "b": "create",
+              "why": "V8 بيحجز كل متغيرات var بـ undefined قبل ما ينفّذ أول سطر."
+            },
+            {
+              "t": "وضع let و const في الـ TDZ",
+              "b": "create",
+              "why": "الـ TDZ بتتجهّز في مرحلة الإنشاء لحماية المتغير من القراءة المبكرة."
+            },
+            {
+              "t": "تخزين جسم الدوال function كاملة في الذاكرة",
+              "b": "create",
+              "why": "الدوال المعلنة بـ function بتتحجز كاملة في مرحلة الإنشاء."
+            },
+            {
+              "t": "حساب قيمة 4 * 2 وتخصيصها لمتغير",
+              "b": "exec",
+              "why": "الحسابات وتخصيص القيم الفعلية بيتمّوا سطر بسطر في مرحلة التنفيذ."
+            },
+            {
+              "t": "دفع دالة جديدة لقمة الـ Call Stack عند استدعائها",
+              "b": "exec",
+              "why": "استدعاء الدوال وإنشاء Function Execution Context بيحصل وقت التنفيذ."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "lvl-2",
+      "num": 2,
+      "title": "مكدس الاستدعاءات الـ Call Stack",
+      "en": "Call Stack LIFO & Stack Overflow",
+      "docs": [
+        {
+          "tab": "إزاي الـ Call Stack بيشتغل؟",
+          "heading": "نظام LIFO في مكدس الاستدعاءات",
+          "body": [
+            "لما البرنامج يبدأ، محرك <bdi>V8</bdi> بيحط أول إطار في قاع المكدس وهو <bdi>Global Execution Context</bdi>. كل ما تنادي دالة جديدة، بيعملها إطار جديد ويزقّه على القمة (<code>Push</code>).",
+            "المكدس شغّال بمبدأ <bdi>LIFO (Last-In, First-Out)</bdi>: آخر دالة دخلت هي أول دالة بتخلص وتخرج (<code>Pop</code>)، وبسرعة فورية <code>O(1)</code> في لغة الآلة!"
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "رصّة الأطباق في المطبخ 🍽️",
+            "text": "تخيّل أطباق مرصوصة فوق بعض: آخر طبق بتحطّه على الوش (Push) هو أول طبق بتشيله وتشتغل بيه (Pop). مستحيل تسحب الطبق اللي تحت قبل ما تشيل اللي فوقه!"
+          },
+          "filename": "call-stack.js",
+          "code": "function multiply(a, b) {\n  [[0|return a * b;]]\n}\n\nfunction calculate() {\n  [[1|const result = multiply(4, 2);]]\n  console.log('النتيجة:', result);\n}\n\n[[2|calculate();]]",
+          "spots": [
+            {
+              "title": "قمة الـ Stack (Pop)",
+              "say": "multiply بتحسب 8 وبترجع النتيجة، فبتتعملها Pop فوراً من قمة الـ Call Stack."
+            },
+            {
+              "title": "Push لإطار جديد",
+              "say": "جوا calculate بننادي multiply فبتترص فوقها في الـ Stack وتستنّاها تخلص."
+            },
+            {
+              "title": "بداية الاستدعاء من Global",
+              "say": "الـ Global Context في القاع، ولما ننادي calculate() بيتحط فوقه كإطار تاني."
+            }
+          ],
+          "console": [
+            "النتيجة: 8"
+          ]
+        },
+        {
+          "tab": "كارثة الـ Stack Overflow",
+          "heading": "إمتى الـ Call Stack بينفجر؟",
+          "body": [
+            "حجم الـ <bdi>Call Stack</bdi> محدود في الذاكرة. لو كتبت دالة استدعاء ذاتي (<bdi>Recursion</bdi>) بتنادي نفسها للأبد من غير شرط توقّف (<bdi>Base Case</bdi>)، الإطارات هتفضل تترص فوق بعض لحد ما السعة تخلص!",
+            "ساعتها المحرك بيوقف التنفيذ ويرمي <code>RangeError: Maximum call stack size exceeded</code>، وده اللي اسمه <bdi>Stack Overflow</bdi>."
+          ],
+          "cards": [
+            {
+              "title": "كفاءة الـ Call Stack",
+              "code": "O(1) Push / Pop",
+              "desc": "إضافة وحذف إطارات الدوال سريعة جداً ومباشرة في الذاكرة."
+            },
+            {
+              "title": "حماية الـ Recursion",
+              "code": "if (n <= 0) return;",
+              "desc": "شرط التوقّف (Base Case) إجباري عشان الدالة تعمل Pop ومتملاش المكدس."
+            }
+          ],
+          "filename": "overflow.js",
+          "code": "function countdown(n) {\n  if (n <= 0) return; // Base Case يحمي الـ Stack\n  console.log(n);\n  countdown(n - 1);\n}\ncountdown(3);",
+          "console": [
+            "3",
+            "2",
+            "1"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s2-1",
+          "type": "order",
+          "prompt": "رتّب خطوات حركة الـ Call Stack من أول تشغيل الملف لحد نهايته:",
+          "coach": "افتكر قاعدة LIFO: Global في القاع، والدالة بتعمل Push ثم Pop.",
+          "hint": "نبدأ بالـ Global Context، نعمل Push لـ multiply، نحسب ونعمل Pop، ونقفل البرنامج.",
+          "items": [
+            "إنشاء الـ Global Execution Context في قاع الـ Call Stack",
+            "استدعاء multiply(4, 2) ودفع إطارها لقمة الـ Stack (Push)",
+            "حساب النتيجة 8 وحذف إطار multiply من قمة الـ Stack (Pop)",
+            "الرجوع للـ Global Context وإنهاء تشغيل البرنامج بنجاح"
+          ],
+          "why": "ده بالظبط تسلسل الـ LIFO: القاع Global، فوقه الدالة وقت الاستدعاء، بتخلص وتعمل Pop، ثم يرجع التحكم للـ Global."
+        },
+        {
+          "id": "s2-2",
+          "type": "bughunt",
+          "prompt": "اقنص السطر اللي هيسبب Stack Overflow في دالة العدّ التنازلي دي:",
+          "coach": "دور على الاستدعاء اللي مبيقرّبش من شرط التوقّف!",
+          "hint": "بص على القيمة اللي بتتبعت لـ countdown جوا نفسها.",
+          "code": "[[ok|function countdown(n) {]]\n[[ok|  if (n <= 0) return;]]\n[[ok|  console.log(n);]]\n[[0|  countdown(n + 1);]]\n}",
+          "bugs": [
+            {
+              "why": "برافو! n + 1 بتكبر الرقم للأبد ومش هتوصل أبداً لـ n <= 0، فالـ Stack هيتملي ويرمي Stack Overflow! المفروض n - 1."
+            }
+          ]
+        },
+        {
+          "id": "s2-3",
+          "type": "slot",
+          "prompt": "كمّل شرط التوقّف (Base Case) عشان نحمي الـ Call Stack من الانهيار:",
+          "coach": "اسحب القطع الصح لمكانها عشان الدالة تقف عند الصفر.",
+          "hint": "لو n وصلت لـ 0 أو أقل بنعمل return، وفي الاستدعاء ننقص 1.",
+          "code": "function countdown(n) {\n  if (n <= 0) [[0]];\n  console.log(n);\n  countdown([[1]]);\n}",
+          "tokens": [
+            "return",
+            "n - 1",
+            "n + 1",
+            "break"
+          ],
+          "answer": [
+            "return",
+            "n - 1"
+          ],
+          "why": "ممتاز! return بتخرج من الإطار وتعمله Pop عند الصفر، و n - 1 بتضمن إننا بنقرّب من شرط التوقّف."
+        }
+      ]
+    },
+    {
+      "id": "lvl-3",
+      "num": 3,
+      "title": "النطاق المعجمي والـ Scope Chain",
+      "en": "Lexical Scope & Block vs Function Scope",
+      "docs": [
+        {
+          "tab": "يعني إيه Lexical Scope؟",
+          "heading": "البحث من جوا لبرّا في Scope Chain",
+          "body": [
+            "كلمة <bdi>Lexical Scope</bdi> معناها إن مكان كتابة الدالة في الكود هو اللي بيحدد إيه المتغيرات اللي تقدر تشوفها — مش مكان استدعائها!",
+            "لما دالة داخلية تدور على متغير، المحرك بيدوّر في نطاقها المحلي الأول، لو مالقاهوش يطلع خطوة لنطاق الدالة الأب، وهكذا لحد الـ <bdi>Global Scope</bdi>. السلسلة دي اسمها <bdi>Scope Chain</bdi>."
+          ],
+          "tip": "السهم في الـ Scope Chain اتجاهه واحد بس: الدالة الداخلية تشوف متغيرات الأب، لكن الأب مستحيل يشوف المتغيرات الداخلية للابنة!",
+          "filename": "scope-chain.js",
+          "code": "[[0|const appName = 'CodeHub';]]\n\nfunction outer() {\n  [[1|const role = 'Mentor';]]\n  function inner() {\n    [[2|console.log(appName, role);]]\n  }\n  inner();\n}\nouter();",
+          "spots": [
+            {
+              "title": "Global Scope",
+              "say": "appName متاح لكل الدوال في الملف لأنه متعرّف في النطاق العام."
+            },
+            {
+              "title": "Outer Function Scope",
+              "say": "role متشاف جوا outer وجوا inner كمان، لكن مش متشاف برّا outer."
+            },
+            {
+              "title": "Scope Chain Lookup",
+              "say": "inner ملقتش appName ولا role جواها، فطلعت سلمتين لفوق في الـ Scope Chain وجابتهم."
+            }
+          ],
+          "console": [
+            "CodeHub Mentor"
+          ]
+        },
+        {
+          "tab": "Block Scope vs Function Scope",
+          "heading": "الفرق العملي بين <code>var</code> و <code>let</code> جوا الأقواس <code>{ }</code>",
+          "body": [
+            "متغيرات <code>let</code> و <code>const</code> بتحترم الـ <bdi>Block Scope</bdi> — يعني أي قوسين <code>{ }</code> زي <code>if</code> أو <code>for</code> بيعملوا لها حدود مقفولة وماتتسرّبش برّاها.",
+            "أما <code>var</code> فبتتجاهل الـ <code>{ }</code> تماماً ومبتحترمش غير الـ <bdi>Function Scope</bdi>، وده سبب مشاكل تسريب المتغيرات الشهيرة في الكود القديم."
+          ],
+          "warning": "استخدام var جوا if أو for بيسرّب المتغير للخارج وممكن يكتب فوق متغير تاني بنفس الاسم من غير ما تحس.",
+          "filename": "block-scope.js",
+          "code": "if (true) {\n  var leaked = 'هربت برّا الـ if';\n  let safe = 'محمية جوا الـ block';\n}\nconsole.log(leaked); // شغّال (تسريب!)\n// console.log(safe); // ReferenceError",
+          "console": [
+            "هربت برّا الـ if"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s3-1",
+          "type": "explore",
+          "prompt": "استكشف إزاي محرك V8 بيمشي في الـ Scope Chain عشان يجيب قيمة كل متغير:",
+          "coach": "دوس على الأجزاء المتعلّمة عشان تشوف كل متغير ساكن في أنهي نطاق.",
+          "hint": "اضغط على الـ 3 نقاط في الكود.",
+          "code": "[[0|const level = 1;]]\nfunction play() {\n  [[1|let points = 50;]]\n  if (points > 10) {\n    [[2|const bonus = 20;]]\n  }\n}",
+          "spots": [
+            {
+              "title": "Global Scope",
+              "say": "level في النطاق العام، فأي دالة تقدر تقرأه."
+            },
+            {
+              "title": "Function Scope",
+              "say": "points محصور جوا دالة play() بس وميتشافش برّاها."
+            },
+            {
+              "title": "Block Scope",
+              "say": "bonus محبوس جوا أقواس الـ if بس عشان متعرّف بـ const."
+            }
+          ]
+        },
+        {
+          "id": "s3-2",
+          "type": "match",
+          "prompt": "وصّل كل مصطلح من مفاهيم الـ Scope بالوصف الصح بتاعه:",
+          "coach": "اختار المصطلح من اليمين ووصّله بمعناه من الشمال.",
+          "hint": "اربط Lexical بمكان الكتابة، و Block بأقواس { }، و TDZ بـ let/const.",
+          "pairs": [
+            [
+              "Lexical Scope",
+              "تحديد النطاق حسب مكان كتابة الدالة في الكود"
+            ],
+            [
+              "Block Scope",
+              "حصر let و const داخل أقواس { } مثل if و for"
+            ],
+            [
+              "Function Scope",
+              "النطاق الوحيد اللي بتحترمه var داخل الدوال"
+            ],
+            [
+              "Scope Chain",
+              "سلسلة البحث عن المتغير من الداخل للخارج"
+            ]
+          ]
+        },
+        {
+          "id": "s3-3",
+          "type": "choice",
+          "prompt": "إيه اللي هيحصل لما نشغّل الكود ده في الجافاسكربت؟",
+          "coach": "خلي بالك من الفرق بين var و let جوا أقواس الـ if.",
+          "hint": "let محبوسة جوا الـ Block ومستحيل تتشاف برّاها.",
+          "code": "if (true) {\n  let secret = '42';\n}\nconsole.log(secret);",
+          "options": [
+            {
+              "t": "يطبع '42' بشكل طبيعي",
+              "why": "ده كان هيحصل لو استخدمنا var، لكن let محبوسة جوا أقواس الـ if (Block Scope)."
+            },
+            {
+              "t": "يطبع undefined",
+              "why": "المحرك مش بيرجع undefined لما المتغير مش موجود في النطاق أصلاً؛ ده بيرمي ReferenceError."
+            },
+            {
+              "t": "يرمي ReferenceError لأن secret غير مرئية برّا الـ Block",
+              "why": "بالظبط! let بتلتزم بالـ Block Scope فبمجرد ما قوس الـ if يتقفل، secret مبقاش ليها وجود برّا."
+            }
+          ],
+          "answer": 2
+        }
+      ]
+    },
+    {
+      "id": "lvl-4",
+      "num": 4,
+      "title": "حقيبة الظهر السحرية: الـ Closures",
+      "en": "Closures, Encapsulation & Private State",
+      "docs": [
+        {
+          "tab": "سر الـ Closure والـ Counter",
+          "heading": "إزاي الدالة بتفتكر متغيرات الأب بعد ما يموت؟",
+          "body": [
+            "الـ <bdi>Closure</bdi> بيحصل تلقائياً لما دالة داخلية تستخدم متغيرات من الدالة الأب، والدالة الأب ترجّع الدالة الداخلية دي وتخلص تنفيذها وتخرج من الـ <bdi>Call Stack</bdi>.",
+            "بدل ما المتغيرات تتحذف، محرك <bdi>V8</bdi> بيحتفظ بيها حيّة في الـ <bdi>Heap Memory</bdi> جوا رابط سري مع الدالة الابنة. كده قدرنا نعمل <bdi>Private State</bdi> محمي محدش يقدر يبوّظه من برّا!"
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "حقيبة الظهر السحرية 🎒 (Magic Backpack)",
+            "text": "تخيّل كل دالة داخلية بتتولد بتاخد معاها شنطة ضهر سحرية فيها متغيرات الدالة الأب. حتى لو الأب خلص ومشي من المطبخ، الابنة لسه معاها الشنطة وتقدر تقرأ وتعدّل المتغيرات في أي وقت!"
+          },
+          "filename": "counter-closure.js",
+          "code": "function createCounter() {\n  [[0|let count = 0;]] // Private state\n  return {\n    [[1|increment: () => ++count,]]\n    getCount: () => count\n  };\n}\nconst c1 = createCounter();\nconsole.log(c1.increment());\nconsole.log(c1.increment());\n[[2|console.log(c1.count);]]",
+          "spots": [
+            {
+              "title": "متغير محمي في الـ Heap",
+              "say": "count متحبس جوا createCounter ومستحيل أي كود خارجي يغيّره مباشرة."
+            },
+            {
+              "title": "دالة الـ Closure",
+              "say": "increment لسه ماسكة مرجع حي لـ count في شنطة ضهرها، فكل نداء بيزوّده ويحفظه."
+            },
+            {
+              "title": "حماية تامة (Encapsulation)",
+              "say": "c1.count بترجع undefined لأن count مش property على الكائن — هي متغير خاص جوا الـ Closure!"
+            }
+          ],
+          "console": [
+            "1",
+            "2",
+            "undefined"
+          ]
+        },
+        {
+          "tab": "تشريح createWallet الاحترافية",
+          "heading": "بناء محفظة مالية محمية بالـ Closure",
+          "body": [
+            "في التطبيقات الحقيقية، مش بنسيب رصيد المستخدم في متغير عام (<bdi>Global Variable</bdi>) أي جزء في الكود يقدر يعدّله بالغلط.",
+            "بـ <code>createWallet(initialBalance)</code> بنخبي <code>balance</code> جوا النطاق المحلي ونصدّر فقط دوال التحكم المصرّح بيها زي <code>deposit</code> و <code>getBalance</code>."
+          ],
+          "tip": "لو عملت wallet1 و wallet2 باستدعاء createWallet مرتين، كل محفظة بتاخد شنطة ضهر (Closure) مستقلة تماماً برصيدها الخاص!",
+          "filename": "wallet.js",
+          "code": "function createWallet(initialBalance) {\n  [[0|let balance = initialBalance;]]\n  return {\n    [[1|deposit: (amt) => { balance += amt; return balance; },]]\n    [[2|getBalance: () => balance]]\n  };\n}\nconst w = createWallet(100);\nconsole.log(w.deposit(50));\nconsole.log(w.getBalance());",
+          "spots": [
+            {
+              "title": "الرصيد المحمي",
+              "say": "balance متغير محلي محبوس؛ الطريقة الوحيدة لتعديله هي دالة deposit."
+            },
+            {
+              "title": "تعديل آمن عبر Closure",
+              "say": "الـ Arrow Function بتعدل balance اللي في الـ Heap وترجع الرصيد الجديد."
+            },
+            {
+              "title": "قراءة فقط (Read-only)",
+              "say": "getBalance بترجع قيمة الرصيد الحالية بدون ما تدي أي صلاحية لتغييره."
+            }
+          ],
+          "console": [
+            "150",
+            "150"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s4-1",
+          "type": "slot",
+          "prompt": "ابني دالة createWallet عشان تخفي الرصيد وتسمح بالإيداع والاستعلام بس:",
+          "coach": "اسحب القطع المناسبة عشان تربط المتغير الخاص balance بالدوال المعادة.",
+          "hint": "نبدأ بتعريف let balance، ثم نزيده بـ += amt، ثم نرجّعه في getBalance.",
+          "code": "function createWallet(init) {\n  [[0]] balance = init;\n  return {\n    deposit: (amt) => (balance [[1]] amt),\n    getBalance: () => [[2]]\n  };\n}",
+          "tokens": [
+            "let",
+            "+=",
+            "balance",
+            "const",
+            "this.balance"
+          ],
+          "answer": [
+            "let",
+            "+=",
+            "balance"
+          ],
+          "why": "الله ينور! let بتسمح بتحديث الرصيد المحمي، و += بتضيف الإيداع، و getBalance بترجع balance من شنطة الـ Closure."
+        },
+        {
+          "id": "s4-2",
+          "type": "patch",
+          "lang": "js",
+          "prompt": "عدّل دالة createCounter عشان تحفظ count كمتغير خاص وتخلي increment تزوّده وترجّعه:",
+          "coach": "عرّف count جوا الدالة بـ let وخلي increment ترجّع ++count.",
+          "hint": "اكتب let count = 0; جوا createCounter وخلي increment: () => ++count.",
+          "start": "function createCounter() {\n  // عرّف المتغير الخاص هنا\n  return {\n    increment: () => 0\n  };\n}",
+          "chips": [
+            "let count = 0;",
+            "++count",
+            "getCount: () => count"
+          ],
+          "checks": [
+            {
+              "label": "تعريف متغير خاص let count = 0 داخل الدالة",
+              "regex": "let\\s+count\\s*=\\s*0",
+              "fail": "لسه محتاج تعرّف let count = 0; جوا createCounter عشان يبقى Private State."
+            },
+            {
+              "label": "زيادة وإرجاع count داخل increment",
+              "regex": "increment\\s*:\\s*\\(\\)\\s*=>\\s*(\\{\\s*return\\s*\\+\\+count|(\\+\\+count|count\\s*\\+=\\s*1))",
+              "fail": "خلّي دالة increment تزوّد count وترجّع القيمة الجديدة (زي ++count)."
+            }
+          ],
+          "solution": "function createCounter() {\n  let count = 0;\n  return {\n    increment: () => ++count,\n    getCount: () => count\n  };\n}",
+          "why": "ممتاز! كده count بقى محمي جوا الـ Closure، وكل نداء لـ increment بيزوّده من غير ما حد يقدر يلمسه من برّا."
+        },
+        {
+          "id": "s4-3",
+          "type": "choice",
+          "prompt": "إيه اللي هيطبع في آخر سطر في الكود ده؟",
+          "coach": "افتكر: هل count خاصية على الكائن ولا متغير محبوس في الـ Closure؟",
+          "hint": "احنا رجّعنا كائن فيه increment بس، مش count.",
+          "code": "function createCounter() {\n  let count = 0;\n  return { increment: () => ++count };\n}\nconst c = createCounter();\nc.increment();\nconsole.log(c.count);",
+          "options": [
+            {
+              "t": "1",
+              "why": "القيمة 1 محفوظة جوا الـ Closure فعلاً، بس مش كخاصية مباشرة اسمها c.count على الكائن!"
+            },
+            {
+              "t": "0",
+              "why": "حتى قبل الزيادة، count مش موجودة كـ property على الكائن c."
+            },
+            {
+              "t": "undefined",
+              "why": "صح ١٠٠٪! count محمية تماماً جوا الـ Closure ومش property على الكائن c، وده هو الـ Encapsulation الحقيقي."
+            }
+          ],
+          "answer": 2
+        }
+      ]
+    },
+    {
+      "id": "lvl-5",
+      "num": 5,
+      "title": "أخطاء شائعة والـ Closures في الإنتاج",
+      "en": "Loop Closure Trap, Memory Leaks & React useState",
+      "docs": [
+        {
+          "tab": "فخ الـ var جوا الـ Loop",
+          "heading": "ليه <code>for (var i = 0; ...)</code> بتطبع <code>3</code> تلات مرات؟",
+          "body": [
+            "أشهر فخ في مقابلات الجافاسكربت: لما تستخدم <code>var i</code> في حلقة <code>for</code> مع <code>setTimeout</code>، كل دوال الـ Callback بتتشارك في <strong>نفس المتغير الواحد</strong> لأن <code>var</code> مالهاش <bdi>Block Scope</bdi>.",
+            "وعلى ما الـ <code>setTimeout</code> تشتغل، بتكون الحلقة خلصت ووصلت لـ <code>i = 3</code>، فبتطبع <code>3, 3, 3</code>! الحل السحري هو <code>let i</code> اللي بتعمل <bdi>Block Scope</bdi> مستقل لكل لفة في الـ Loop."
+          ],
+          "warning": "استخدام var في أي Loop فيها Callbacks غير متزامنة أو Event Listeners بيخلّي كل الدوال تقرأ آخر قيمة بس!",
+          "filename": "loop-trap.js",
+          "code": "// ❌ فخ var: يطبع 3 ثم 3 ثم 3\n[[0|for (var i = 0; i < 3; i++) {]]\n  setTimeout(() => console.log('var:', i), 50);\n}\n\n// ✅ حل let: يطبع 0 ثم 1 ثم 2\n[[1|for (let j = 0; j < 3; j++) {]]\n  setTimeout(() => console.log('let:', j), 50);\n}",
+          "spots": [
+            {
+              "title": "متغير واحد مشترك (var)",
+              "say": "الـ 3 دوال بتشاور على نفس الـ i في الذاكرة، ولما يشتغلوا بتكون قيمتها وصلت لـ 3."
+            },
+            {
+              "title": "نسخة مستقلة لكل لفة (let)",
+              "say": "let بتخلق Block Scope جديد في كل لفة، فكل Closure بيحتفظ بقيمته الصح (0 و 1 و 2)."
+            }
+          ],
+          "console": [
+            "var: 3",
+            "var: 3",
+            "var: 3",
+            "let: 0",
+            "let: 1",
+            "let: 2"
+          ]
+        },
+        {
+          "tab": "Memory Leaks و React useState",
+          "heading": "إدارة الذاكرة وازاي React بيستخدم الـ Closures",
+          "body": [
+            "الـ <bdi>Closures</bdi> بتمنع الـ <bdi>Garbage Collector</bdi> من مسح المتغيرات طالما في مرجع ليها حيّ في الـ <bdi>Heap Memory</bdi>. لو سبت <bdi>Event Listeners</bdi> أو مراجع كبيرة من غير تنظيف، بيحصل تسريب ذاكرة (<bdi>Memory Leak</bdi>).",
+            "وفي المقابلات التقنية دايماً بيسألوا: إزاي <code>useState</code> في <bdi>React</bdi> بيفتكر القيمة بين كل <bdi>Render</bdi> والتاني؟ الإجابة: <bdi>React</bdi> بيعتمد على الـ <bdi>Closures</bdi> لحفظ مصفوفة الحالات في الـ <bdi>Fiber Node</bdi> المرتبط بالمكوّن، فبيرجعلك نفس القيمة المحدّثة في كل رسم جديد!"
+          ],
+          "cards": [
+            {
+              "title": "Heap Retention",
+              "code": "removeEventListener",
+              "desc": "فكّ مراجع الـ Closures اللي مبقاش ليها لازمة عشان الـ Garbage Collector ينضّف الذاكرة."
+            },
+            {
+              "title": "React useState",
+              "code": "const [v, setV] = useState(0)",
+              "desc": "الـ Closure بيسمح لـ setV يحدّث الحالة المحفوظة في الـ Fiber Node للمكوّن."
+            }
+          ],
+          "filename": "mini-usestate.js",
+          "code": "function createState(initial) {\n  let state = initial; // محفوظة في الـ Closure\n  const get = () => state;\n  const set = (next) => { state = next; };\n  return [get, set];\n}\nconst [count, setCount] = createState(0);\nsetCount(5);\nconsole.log(count());",
+          "console": [
+            "5"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s5-1",
+          "type": "bughunt",
+          "prompt": "اقنص السطر اللي مسبب طباعة الرقم 3 ثلاث مرات بدل 0 و 1 و 2:",
+          "coach": "دور على الكلمة المفتاحية اللي خلت كل اللفات تتشارك نفس المتغير.",
+          "hint": "المشكلة في تعريف العداد i في أول سطر.",
+          "code": "[[0|for (var i = 0; i < 3; i++) {]]\n[[ok|  setTimeout(() => {]]\n[[ok|    console.log(i);]]\n[[ok|  }, 100);]]\n}",
+          "bugs": [
+            {
+              "why": "عاش! var i خلت التلات لفات يشاركوا متغير واحد بيوصل لـ 3. تغييرها لـ let i بيحل الفخ فوراً."
+            }
+          ]
+        },
+        {
+          "id": "s5-2",
+          "type": "buckets",
+          "layout": "columns",
+          "prompt": "صنّف كل ممارسة: هل هي آمنة للذاكرة والنطاق ولا بتعمل Bug / Memory Leak؟",
+          "coach": "فكّر في تأثير الـ Garbage Collector والـ Block Scope على كل حالة.",
+          "hint": "let وتنظيف الـ Listeners آمنين؛ var في Loops والمراجع المنسية خطر.",
+          "buckets": [
+            {
+              "id": "safe",
+              "label": "ممارسة آمنة ✅"
+            },
+            {
+              "id": "risk",
+              "label": "خطر / Bug ⚠️"
+            }
+          ],
+          "items": [
+            {
+              "t": "استخدام let داخل for loop مع setTimeout",
+              "b": "safe",
+              "why": "let بتخلق Block Scope مستقل لكل لفة في الـ Loop."
+            },
+            {
+              "t": "إزالة Event Listener عند حذف العنصر من الصفحة",
+              "b": "safe",
+              "why": "تنظيف الـ Listener بيسمح للـ Garbage Collector يفرّغ الـ Closure من الـ Heap."
+            },
+            {
+              "t": "ترك Closure ماسك مصفوفة ضخمة في Listener منسي",
+              "b": "risk",
+              "why": "ده بيمنع الـ Garbage Collector من مسح المصفوفة ويسبب Memory Leak."
+            },
+            {
+              "t": "استخدام var في Loop بتسجّل Callbacks غير متزامنة",
+              "b": "risk",
+              "why": "كل الـ Callbacks هتقرا آخر قيمة للمتغير المشترك بس (Loop Closure Trap)."
+            }
+          ]
+        },
+        {
+          "id": "s5-3",
+          "type": "patch",
+          "lang": "js",
+          "prompt": "صلّح الـ Loop دي عشان تطبع 0 ثم 1 ثم 2 بدل ما تطبع 3 ثلاث مرات:",
+          "coach": "تعديل كلمة واحدة بس في تعريف العداد هيحل المشكلة!",
+          "hint": "بدّل var بـ let عشان كل لفة تاخد Block Scope خاص بيها.",
+          "start": "for (var i = 0; i < 3; i++) {\n  setTimeout(() => console.log(i), 100);\n}",
+          "chips": [
+            "let i = 0;",
+            "console.log(i)"
+          ],
+          "checks": [
+            {
+              "label": "استبدال var بـ let في حلقة التكرار",
+              "regex": "for\\s*\\(\\s*let\\s+i\\s*=\\s*0",
+              "fail": "لسه مستخدم var! بدّل var i بـ let i عشان كل لفة يكون ليها نطاق مستقل."
+            },
+            {
+              "label": "عدم وجود var في الكود",
+              "notRegex": "\\bvar\\b",
+              "fail": "شيل كلمة var خالص من الـ Loop عشان متعملش Loop Closure Trap."
+            }
+          ],
+          "solution": "for (let i = 0; i < 3; i++) {\n  setTimeout(() => console.log(i), 100);\n}",
+          "why": "تسلم إيدك! بـ let i كل لفة بتحتفظ بنسختها الخاصة في الـ Closure وتطبع 0 ثم 1 ثم 2."
+        }
+      ]
+    },
+    {
+      "id": "lvl-6",
+      "num": 6,
+      "title": "تحدي كواليس V8 الكبير",
+      "en": "Final Boss: V8 Execution & Closures",
+      "boss": true,
+      "stages": [
+        {
+          "id": "boss-1",
+          "type": "choice",
+          "prompt": "إيه اللي بيحصل لما دالة Recursive في جافاسكربت تنادي نفسها للأبد من غير شرط توقّف (Base Case)؟",
+          "coach": "سؤال الـ Mastery Checkpoint! فكّر في سعة الـ Call Stack.",
+          "hint": "كل استدعاء بيضيف إطار جديد في الـ Call Stack وسعته محدودة.",
+          "options": [
+            {
+              "t": "محرك V8 بينقل الدالة لـ Background Worker Thread تلقائياً",
+              "why": "جافاسكربت مش بتنقل الدوال لـ Workers تلقائياً عند الاستدعاء المتكرر."
+            },
+            {
+              "t": "الـ Call Stack بيتملي ويرمي RangeError: Maximum call stack size exceeded",
+              "why": "بالظبط! كل نداء بيضيف إطار جديد لحد ما السعة تنفد ويحصل Stack Overflow."
+            },
+            {
+              "t": "المتصفح بيوقف التكرار في صمت بعد 100 لفة من غير Error",
+              "why": "المحرك مش بيتجاهل الخطأ في صمت، لازم يرمي RangeError عشان ينبّهك."
+            }
+          ],
+          "answer": 1
+        },
+        {
+          "id": "boss-2",
+          "type": "choice",
+          "prompt": "في مقابلة React، لو اتسألت إزاي هوك useState بيحفظ قيمته بين كل Render والتاني، إيه أدق إجابة هندسية؟",
+          "coach": "اربط بين الـ Closures وبين الـ Fiber Node في React.",
+          "hint": "المكوّن بيتعاد تشغيله كدالة، فالحالة محتاجة تفضل محفوظة في مرجع حي.",
+          "options": [
+            {
+              "t": "بيحفظ القيم في متغيرات Global على window",
+              "why": "تخزين الحالة على window كان هيعمل تضارب بين كل المكونات!"
+            },
+            {
+              "t": "بيعتمد على الـ Closures لحفظ مصفوفة الحالات في الـ Fiber Node للمكوّن",
+              "why": "إجابة سينيور! الـ Closures بتخلي دوال الـ Hook تسترجع وتحدّث قيمتها المحفوظة في الـ Fiber Node في كل Render."
+            },
+            {
+              "t": "بيكتب القيم في localStorage بعد كل تعديل",
+              "why": "localStorage بطيء ومخصّص للتخزين الدائم، مش لحالة الذاكرة اللحظية بتاعة useState."
+            }
+          ],
+          "answer": 1
+        },
+        {
+          "id": "boss-3",
+          "type": "order",
+          "prompt": "رتّب دورة حياة متغير let جوا دالة من أول ما V8 يدخل عليها:",
+          "coach": "ابدأ بالـ Creation Phase وكمّل لحد ما الدالة تخلص.",
+          "hint": "الحجز في الـ TDZ أولاً، ثم التنفيذ والتخصيص، ثم الاحتفاظ أو التنظيف.",
+          "items": [
+            "حجز اسم المتغير داخل المنطقة الزمنية الميتة (TDZ) في الـ Creation Phase",
+            "وصول التنفيذ لسطر let وتخصيص القيمة الفعلية له",
+            "استخدام المتغير داخل دالة داخلية لتكوين Closure في الـ Heap",
+            "خروج الدالة الأب من الـ Call Stack مع بقاء المتغير حياً للدالة الابنة"
+          ],
+          "why": "ممتاز! كده ربطت كل أجزاء الدرس ببعض: Creation Phase + TDZ + Execution + Closure Heap Retention."
+        },
+        {
+          "id": "boss-4",
+          "type": "bughunt",
+          "prompt": "آخر تحدي! اقنص السطر اللي هيرمي ReferenceError بسبب الـ TDZ:",
+          "coach": "فرّق كويس بين var و const قبل سطر تعريفهم!",
+          "hint": "مين المتغير اللي اتقرأ قبل ما يتعرّف بـ const أو let؟",
+          "code": "[[ok|console.log(version);]]\n[[ok|var version = 'ES2026';]]\n[[0|console.log(engine);]]\n[[ok|const engine = 'V8';]]",
+          "bugs": [
+            {
+              "why": "قناص محترف! engine متعرّفة بـ const فقبل سطرها بتكون في الـ TDZ، وقراءتها بترمي ReferenceError فوراً."
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "recall": [
+    {
+      "q": "إيه المرحلتين اللي بيمر بيهم أي Execution Context في محرك V8؟",
+      "a": "١) Creation Phase (حجز الدوال كاملة، var بـ undefined، و let/const في الـ TDZ). ٢) Execution Phase (تنفيذ الكود سطر بسطر وحساب القيم)."
+    },
+    {
+      "q": "يعني إيه Temporal Dead Zone (TDZ)؟",
+      "a": "الفترة من بداية الـ Scope لحد سطر تعريف let أو const؛ لو حاولت تقرأ المتغير خلالها بيرمي ReferenceError."
+    },
+    {
+      "q": "إزاي بيشتغل الـ Call Stack وكفاءته إيه؟",
+      "a": "شغّال بنظام LIFO (آخر دالة دخلت بـ Push هي أول دالة تخرج بـ Pop) وكفاءة عملياته O(1) فورية."
+    },
+    {
+      "q": "إمتى بيحصل خطأ Maximum call stack size exceeded؟",
+      "a": "لما دالة Recursive تنادي نفسها للأبد بدون Base Case فتتملي سعة الـ Call Stack (Stack Overflow)."
+    },
+    {
+      "q": "يعني إيه Closure بتشبيه حقيبة الظهر السحرية؟",
+      "a": "الدالة الداخلية بتحتفظ بمرجع حي في الـ Heap لمتغيرات الدالة الأب حتى بعد ما الأب يخلص ويخرج من الـ Call Stack."
+    },
+    {
+      "q": "ليه for (var i = 0; i < 3; i++) مع setTimeout بتطبع 3 ثلاث مرات؟",
+      "a": "لأن var بتشارك متغير واحد لكل اللفات؛ والحل هو استخدام let عشان كل لفة تاخد Block Scope مستقل."
+    },
+    {
+      "q": "إزاي الـ Closures ممكن تسبب Memory Leak؟",
+      "a": "لأنها بتمنع الـ Garbage Collector من مسح المتغيرات في الـ Heap طالما في مرجع أو Listener منسي لسه ماسكها."
+    }
+  ]
+}

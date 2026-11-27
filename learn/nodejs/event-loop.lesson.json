@@ -1,0 +1,753 @@
+{
+  "id": "nodejs-event-loop",
+  "title": "المراحل الست لـ Node.js Event Loop والـ Microtasks",
+  "subtitle": "المستوى 2 — الجولة الكاملة في محطات الـ Event Loop الست، وفروق التوقيت بين process.nextTick و setImmediate",
+  "accent": "#15808D",
+  "theme": "js",
+  "lang": "js",
+  "summary": [
+    "حلقة Event Loop في libuv بتدور في 6 محطات ثابتة: Timers -> Pending I/O -> Idle/Prepare -> Poll -> Check -> Close Callbacks.",
+    "دالة process.nextTick مش جزء من الـ 6 محطات؛ دي ممر VIP بيتفرّغ فوراً بين كل محطة والتانية وحتى قبل Promise Microtasks.",
+    "جوا أي I/O Callback (زي fs.readFile)، دالة setImmediate() دايماً بتتنفذ قبل setTimeout(0) لأن Check Phase بتيجي مباشرة بعد Poll Phase.",
+    "استدعاء process.nextTick بشكل تكراري لا نهائي بيسبب Event Loop Starvation ويجمد السيرفر؛ للتكرار الآمن استخدم setImmediate().",
+    "في الإنتاج بنراقب تأخر الـ Event Loop عبر perf_hooks.monitorEventLoopDelay() ونبعت تنبيه لـ Prometheus أو Datadog لو التأخير عدّى 50ms."
+  ],
+  "levels": [
+    {
+      "id": "lvl-1",
+      "num": 1,
+      "title": "قطار المترو الدائري — المحطات الست",
+      "en": "The 6-Phase libuv Event Loop",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "تشبيه قطار المترو الدائري",
+          "heading": "المحطات الست اللي بتدور في كل لفة (Tick)",
+          "body": [
+            "حلقة <bdi>Event Loop</bdi> في مكتبة <bdi>libuv</bdi> مش طابور واحد عشوائي — دي منظومة دقيقة من <strong>6 محطات</strong> بتلف ورا بعض بترتيب صارم ومبتقفش طول ما فيه شغل شغال.",
+            "أهم 3 محطات بتتعامل معاهم يومياً كمطور هما: محطة المؤقتات (<bdi>Timers</bdi>)، محطة الفحص والانتظار (<bdi>Poll</bdi>)، ومحطة التنفيذ الفوري (<bdi>Check</bdi>)."
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "تشبيه قطار المترو الدائري",
+            "text": "تخيل <bdi>Event Loop</bdi> زي قطار مترو دائري بيعدي على 6 محطات بالترتيب: 1) <bdi>Timers</bdi> للتايمرز، 2) <bdi>Pending I/O</bdi> لأخطاء الشبكة المعلقة، 3) <bdi>Idle/Prepare</bdi> صيانة داخلية لـ <bdi>libuv</bdi>، 4) <bdi>Poll</bdi> لاستقبال <bdi>HTTP</bdi> والملفات، 5) <bdi>Check</bdi> لدوال <bdi>setImmediate()</bdi>، و 6) <bdi>Close Callbacks</bdi> لتنظيف الـ <bdi>Sockets</bdi> المغلقة."
+          },
+          "table": {
+            "headers": ["المحطة", "الدور الأساسي"],
+            "rows": [
+              ["1. <bdi>Timers</bdi>", "تشغيل <bdi>setTimeout</bdi> و <bdi>setInterval</bdi> اللي وقتهم جه"],
+              ["2. <bdi>Pending I/O</bdi>", "معالجة أخطاء الشبكة والـ <bdi>Sockets</bdi> المؤجلة"],
+              ["3. <bdi>Idle, Prepare</bdi>", "تحضير وصيانة داخلية لمكتبة <bdi>libuv</bdi>"],
+              ["4. <bdi>Poll</bdi>", "المحطة الأهم: استقبال <bdi>HTTP</bdi> ونتائج قراءة الملفات"],
+              ["5. <bdi>Check</bdi>", "مخصصة حصرياً لتشغيل دوال <bdi>setImmediate()</bdi>"],
+              ["6. <bdi>Close Callbacks</bdi>", "تنظيف الموارد المغلقة زي <bdi>socket.on('close')</bdi>"]
+            ]
+          },
+          "filename": "phases-overview.mjs",
+          "code": "import net from 'node:net';\n\n[[0|setTimeout(() => console.log('Timers Phase'), 10)]];\n[[1|setImmediate(() => console.log('Check Phase'))]];\n\nconst sock = new net.Socket();\nsock.on([[2|'close']], () => console.log('Close Phase'));\nsock.destroy();",
+          "spots": [
+            {
+              "title": "محطة Timers (رقم 1)",
+              "say": "بتتفحص شجرة Min-Heap للمؤقتات وتشغّل أي setTimeout أو setInterval انتهى وقته."
+            },
+            {
+              "title": "محطة Check (رقم 5)",
+              "say": "مخصصة حصرياً لتشغيل دوال setImmediate() فور انتهاء مرحلة الـ Poll."
+            },
+            {
+              "title": "محطة Close Callbacks (رقم 6)",
+              "say": "بتنفذ callbacks الإغلاق زي socket.on('close') في آخر اللفة."
+            }
+          ],
+          "console": [
+            "Close Phase",
+            "Check Phase",
+            "Timers Phase"
+          ]
+        },
+        {
+          "tab": "قلب الحلقة: Poll Phase",
+          "heading": "إيه اللي بيحصل جوا محطة Poll؟",
+          "body": [
+            "محطة <bdi>Poll Phase</bdi> هي القلب النابض لسيرفر <bdi>Node.js</bdi>. لما ميكونش فيه مؤقتات جاهزة ولا <bdi>setImmediate</bdi>، السيرفر بيقف يستنى في محطة <bdi>Poll</bdi> لحد ما توصل حزم شبكة (<bdi>HTTP</bdi>) أو يخلص ملف من القرص.",
+            "بمجرد ما طابور الـ <bdi>Poll</bdi> يفضى: لو فيه دوال <bdi>setImmediate()</bdi> متسجلة، الحلقة بتسيب الـ <bdi>Poll</bdi> وتنط فوراً لمحطة <bdi>Check Phase</bdi>."
+          ],
+          "cards": [
+            {
+              "title": "Timers Min-Heap",
+              "code": "Phase 1",
+              "desc": "بنية بيانات سريعة بترتّب أقرب تايمر هيخلص عشان متلفش على كل المؤقتات."
+            },
+            {
+              "title": "Poll Phase",
+              "code": "Phase 4",
+              "desc": "بتحسب مدة الانتظار للـ <bdi>I/O</bdi> وتعالج الطلبات الجديدة فور وصولها."
+            }
+          ],
+          "filename": "poll-check.mjs",
+          "code": "import fs from 'node:fs';\n\nfs.readFile('./note.txt', () => {\n  console.log('1. Inside Poll Phase (I/O done)');\n  setImmediate(() => {\n    console.log('2. Immediately next: Check Phase');\n  });\n});",
+          "console": [
+            "1. Inside Poll Phase (I/O done)",
+            "2. Immediately next: Check Phase"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "e1-s1",
+          "type": "order",
+          "prompt": "رتّب محطات قطار الـ Event Loop الست في Node.js بالترتيب الصارم للفة الواحدة.",
+          "coach": "افتكر القطار بيبدأ بالتايمرز، ويعدي على Poll في النص، وبعدها Check، ويختم بالـ Close.",
+          "hint": "الترتيب: Timers ثم Pending I/O ثم Idle/Prepare ثم Poll ثم Check ثم Close.",
+          "items": [
+            "Timers Phase (setTimeout / setInterval)",
+            "Pending I/O Callbacks",
+            "Idle, Prepare (صيانة داخلية لـ libuv)",
+            "Poll Phase (طلبات HTTP وقراءة الملفات)",
+            "Check Phase (setImmediate)",
+            "Close Callbacks (socket.on('close'))"
+          ],
+          "why": "عاش! ده الترتيب الدائري الصارم اللي مكتبة libuv بتمشي عليه في كل لفة."
+        },
+        {
+          "id": "e1-s2",
+          "type": "match",
+          "prompt": "وصّل كل محطة في الـ Event Loop بالوظيفة المخصصة ليها.",
+          "coach": "ركّز في الفرق بين Poll و Check و Timers.",
+          "hint": "Check مخصصة لـ setImmediate، و Close لتنظيف الـ Sockets المغلقة.",
+          "pairs": [
+            ["Timers Phase", "تشغيل دوال setTimeout و setInterval اللي وقتها انتهى"],
+            ["Poll Phase", "استقبال حزم الشبكة الجديدة ونتائج قراءة الملفات"],
+            ["Check Phase", "تشغيل دوال setImmediate() فور انتهاء الـ Poll"],
+            ["Close Callbacks", "تنظيف الموارد المغلقة مثل socket.on('close')"]
+          ]
+        },
+        {
+          "id": "e1-s3",
+          "type": "explore",
+          "prompt": "افحص الكود ده واضغط على الأجزاء المتعلمة عشان تعرف كل دالة هتشتغل في أنهي محطة.",
+          "coach": "دوس على التلات علامات عشان تربط الكود بالمحطة بتاعته.",
+          "hint": "كل علامة متلونة بتمثل محطة مختلفة من محطات الـ Event Loop.",
+          "code": "[[0|setTimeout(() => console.log('A'), 50)]];\n[[1|setImmediate(() => console.log('B'))]];\nserver.on([[2|'close']], () => console.log('C'));",
+          "spots": [
+            {
+              "title": "محطة Timers",
+              "say": "المؤقت بيتخزن في شجرة Min-Heap ويتنفذ في محطة Timers أول ما الـ 50ms تعدي."
+            },
+            {
+              "title": "محطة Check",
+              "say": "setImmediate() محجوزلها المحطة رقم 5 (Check Phase) بعد Poll مباشرة."
+            },
+            {
+              "title": "محطة Close Callbacks",
+              "say": "حدث الإغلاق close بيتنفذ في المحطة الأخيرة رقم 6 لتنظيف الموارد."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "lvl-2",
+      "num": 2,
+      "title": "ممر الطوارئ VIP: nextTick والـ Microtasks",
+      "en": "process.nextTick & Promise Microtask Queue",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "ممر VIP قبل كل محطة",
+          "heading": "ليه process.nextTick بتسبق الكل؟",
+          "body": [
+            "ناس كتير بتتخدع بالأسماء وتفتكر إن <bdi>setImmediate</bdi> بتتنفذ قبل <bdi>process.nextTick</bdi>، لكن الحقيقة العكس تماماً! <bdi>process.nextTick</bdi> مش جزء من الـ 6 محطات بتوع <bdi>libuv</bdi> أصلاً.",
+            "أول ما الكود المتزامن الحالي يخلص — وبين كل محطة والتانية في الـ <bdi>Event Loop</bdi> — نود بتفرّغ طابور الـ <bdi>Microtasks</bdi> بالكامل. والأولوية القصوى بتكون لطابور <bdi>nextTickQueue</bdi> أولاً، وبعده مباشرة طابور <bdi>Promise Microtasks</bdi>."
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "ممر الطوارئ VIP في محطة المترو",
+            "text": "لو الـ 6 محطات هما قطار المترو، فـ <bdi>process.nextTick()</bdi> هي ممر طوارئ <bdi>VIP</bdi> بيعدي قبل ما القطار يتحرك للمحطة الجاية — وحتى قبل ركاب الدرجة الأولى (<bdi>Promise.then</bdi>)!"
+          },
+          "filename": "vip-order.mjs",
+          "code": "console.log('1. Sync start');\n\n[[0|setTimeout(() => console.log('5. Timer'), 0)]];\n[[1|Promise.resolve().then(() => console.log('4. Promise'))]];\n[[2|process.nextTick(() => console.log('3. nextTick VIP'))]];\n\nconsole.log('2. Sync end');",
+          "spots": [
+            {
+              "title": "محطة Timers (الآخر)",
+              "say": "setTimeout بيستنى الكود المتزامن وكل الـ Microtasks يخلصوا الأول."
+            },
+            {
+              "title": "طابور Promise Microtasks",
+              "say": "بيشتغل بعد الكود المتزامن وبعد تفريغ طابور process.nextTick بالكامل."
+            },
+            {
+              "title": "طابور nextTickQueue",
+              "say": "أعلى أولوية بعد الكود المتزامن مباشرة، بيسبق حتى الـ Promises!"
+            }
+          ],
+          "console": [
+            "1. Sync start",
+            "2. Sync end",
+            "3. nextTick VIP",
+            "4. Promise",
+            "5. Timer"
+          ]
+        },
+        {
+          "tab": "سلم الأولويات الكامل",
+          "heading": "مين يطبع الأول في أي كود Node.js؟",
+          "body": [
+            "عشان عمرك ما تتلخبط في أي سؤال إنترفيو عن ترتيب الطباعة في <bdi>Node.js</bdi>، احفظ السلم الرباعي ده بالترتيب: 1) الكود المتزامن (<bdi>Call Stack</bdi>)، 2) طابور <bdi>process.nextTick</bdi>، 3) طابور <bdi>Promise.then / queueMicrotask</bdi>، 4) محطات <bdi>Event Loop</bdi> (<bdi>Timers / Poll / Check</bdi>).",
+            "خلي بالك: لو جوا <bdi>Promise.then</bdi> عملت <bdi>process.nextTick</bdi> جديدة، هتتنفذ قبل ما نروح لمحطات الـ <bdi>Event Loop</bdi>!"
+          ],
+          "table": {
+            "headers": ["الترتيب", "النوع", "مكان التنفيذ"],
+            "rows": [
+              ["الأول", "كود متزامن عادي", "<bdi>V8 Call Stack</bdi>"],
+              ["التاني", "<bdi>process.nextTick()</bdi>", "<bdi>nextTickQueue</bdi> (أعلى VIP)"],
+              ["التالت", "<bdi>Promise.then()</bdi>", "<bdi>Promise Microtask Queue</bdi>"],
+              ["الرابع", "<bdi>setTimeout / setImmediate</bdi>", "محطات <bdi>libuv Event Loop</bdi>"]
+            ]
+          },
+          "filename": "microtask-sim.mjs",
+          "code": "console.log('1. Synchronous Main Thread');\n\nPromise.resolve().then(() => {\n  console.log('3. Promise Microtask VIP');\n});\n\nsetTimeout(() => {\n  console.log('4. Timer Queue: setTimeout(0)');\n}, 0);\n\nconsole.log('2. End of sync script');",
+          "console": [
+            "1. Synchronous Main Thread",
+            "2. End of sync script",
+            "3. Promise Microtask VIP",
+            "4. Timer Queue: setTimeout(0)"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "e2-s1",
+          "type": "order",
+          "prompt": "رتّب السطور اللي هتطبع في الكونسول من الأول للأخير حسب أولويات Node.js.",
+          "coach": "افتكر السلم الرباعي: Sync -> nextTick -> Promise -> Event Loop Phase.",
+          "hint": "الكود المتزامن الأول، وبعده nextTick، وبعده Promise، وآخر حاجة التايمر.",
+          "items": [
+            "Sync: End of main script",
+            "VIP 1: process.nextTick callback",
+            "VIP 2: Promise.resolve().then callback",
+            "Loop: setTimeout(fn, 0) callback"
+          ],
+          "why": "بالظبط! Sync يخلص الأول، ثم nextTickQueue، ثم Promise Microtasks، وبعدين ندخل محطات الـ Event Loop."
+        },
+        {
+          "id": "e2-s2",
+          "type": "buckets",
+          "layout": "columns",
+          "prompt": "وزّع كل دالة: هل هي في طابور VIP (بين المحطات) ولا في واحدة من محطات الـ Event Loop الست؟",
+          "coach": "فكّر: إيه اللي بيتنفذ بين المحطات وإيه اللي جوا محطة من الـ 6؟",
+          "hint": "process.nextTick و Promise.then هما طوابير VIP (Microtasks).",
+          "buckets": [
+            { "id": "vip", "label": "طابور VIP (Microtasks)" },
+            { "id": "loop", "label": "محطات Event Loop الست" }
+          ],
+          "items": [
+            {
+              "t": "process.nextTick(fn)",
+              "b": "vip",
+              "why": "nextTickQueue بيتفرّغ فوراً بين كل محطة والتانية ومش جزء من الـ 6 محطات."
+            },
+            {
+              "t": "Promise.resolve().then(fn)",
+              "b": "vip",
+              "why": "الـ Promises بتدخل طابور الـ Microtasks اللي بيتفرّغ قبل الانتقال للمحطة الجاية."
+            },
+            {
+              "t": "setImmediate(fn)",
+              "b": "loop",
+              "why": "رغم اسمها، setImmediate بتشتغل في المحطة رقم 5 (Check Phase)."
+            },
+            {
+              "t": "setTimeout(fn, 10)",
+              "b": "loop",
+              "why": "المؤقتات بتشتغل في المحطة رقم 1 (Timers Phase)."
+            }
+          ]
+        },
+        {
+          "id": "e2-s3",
+          "type": "choice",
+          "prompt": "لو سجلت Promise.resolve().then(A) وبعدها في السطر اللي تحتها process.nextTick(B)، مين هتطبع الأول؟",
+          "coach": "مش مهم مين اتكتب الأول في السطرين دول — المهم أنهي طابور ليه أولوية أعلى!",
+          "hint": "Node.js بتفرّغ nextTickQueue بالكامل قبل ما تبدأ في Promise Microtasks.",
+          "options": [
+            {
+              "t": "A لأن Promise اتكتبت في السطر اللي قبلها",
+              "why": "فخ! هما في طابورين مختلفين، و Node.js دايماً تفرّغ nextTickQueue قبل طابور الـ Promises."
+            },
+            {
+              "t": "B لأن طابور process.nextTick بيتفرّغ بالكامل قبل طابور الـ Promises",
+              "why": "صح 100%! طابور nextTickQueue أعلى أولوية من Promise Microtasks في Node.js."
+            },
+            {
+              "t": "الترتيب عشوائي حسب سرعة المعالج",
+              "why": "لأ خالص، الأولوية بين nextTick و Promise حتمية وثابتة 100%."
+            }
+          ],
+          "answer": 1
+        }
+      ]
+    },
+    {
+      "id": "lvl-3",
+      "num": 3,
+      "title": "المعركة الكبرى: setImmediate ضد setTimeout(0)",
+      "en": "setImmediate() vs setTimeout(0) Inside I/O",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "جوا دالة I/O: مين بيكسب دايماً؟",
+          "heading": "ليه setImmediate دايماً بتسبق جوا fs.readFile؟",
+          "body": [
+            "سؤال إنترفيو كلاسيكي جداً: لو حطينا <bdi>setTimeout(fn, 0)</bdi> و <bdi>setImmediate(fn)</bdi> جوا callback بتاع <bdi>fs.readFile()</bdi>، مين هيطبع الأول؟",
+            "الإجابة الحتمية: <strong><bdi>setImmediate()</bdi> دايماً بتطبع الأول!</strong> السبب معماري بحت: دالة <bdi>fs.readFile</bdi> بتخلص في محطة <bdi>Poll Phase</bdi> (رقم 4)، والمحطة اللي بعدها مباشرة في دوران القطار هي <bdi>Check Phase</bdi> (رقم 5) بتاعة <bdi>setImmediate</bdi>، أما <bdi>setTimeout</bdi> فمحتاجة القطار يلف لفة كاملة ويرجع لـ <bdi>Timers</bdi>!"
+          ],
+          "callout": {
+            "kind": "tip",
+            "title": "احفظها برقم المحطة!",
+            "text": "أنت واقف في محطة 4 (<bdi>Poll</bdi>). المحطة اللي جاية فوراً هي محطة 5 (<bdi>Check -> setImmediate</bdi>). عشان توصل لمحطة 1 (<bdi>Timers -> setTimeout</bdi>) لازم تلف اللفة كلها!"
+          },
+          "filename": "io-race.mjs",
+          "code": "import fs from 'node:fs';\n\nfs.readFile('./config.json', () => {\n  [[0|setTimeout(() => console.log('2. setTimeout(0)'), 0)]];\n  [[1|setImmediate(() => console.log('1. setImmediate'))]];\n});",
+          "spots": [
+            {
+              "title": "محطة 1: Timers",
+              "say": "مضطرة تستنى القطار يكمل دورته ويرجع لمحطة Timers في اللفة الجاية."
+            },
+            {
+              "title": "محطة 5: Check",
+              "say": "بتيجي مباشرة بعد محطة Poll (4)، فبتطبع الأول دايماً بنسبة 100%!"
+            }
+          ],
+          "console": [
+            "1. setImmediate",
+            "2. setTimeout(0)"
+          ]
+        },
+        {
+          "tab": "فخ setTimeout(0) = 1ms",
+          "heading": "ليه setTimeout(fn, 0) مش معناها صفر ملي ثانية؟",
+          "body": [
+            "كتير بيفتكروا إن <bdi>setTimeout(fn, 0)</bdi> هتتنفذ في 0 ملي ثانية بالظبط. الحقيقة إن محرك <bdi>libuv</bdi> بيفرض حد أدنى <bdi>1ms</bdi> لأي <bdi>setTimeout</bdi> بسبب قيود دقة ساعات أنظمة التشغيل (<bdi>OS Clock Resolution</bdi>).",
+            "عشان كده لو شغّلت <bdi>setTimeout(0)</bdi> و <bdi>setImmediate()</bdi> في الملف الرئيسي (بره أي <bdi>I/O</bdi>)، الترتيب بينهم غير مضمون وبيتوقف على هل تحضير العملية أخد أكتر ولا أقل من 1 ملي ثانية!"
+          ],
+          "warning": "متعتمدش أبداً على <bdi>setTimeout(fn, 0)</bdi> لو عايز تنفيذ فوري بعد الـ <bdi>Poll Phase</bdi> — استخدم <bdi>setImmediate(fn)</bdi> لأنها أوضح وأسرع ومضمونة.",
+          "filename": "timer-clamp.mjs",
+          "code": "// ❌ Clamped internally to 1ms by libuv\nsetTimeout(() => console.log('Timer (min 1ms)'), 0);\n\n// ✅ Runs immediately in Check Phase after Poll\nsetImmediate(() => console.log('Immediate (Check Phase)'));",
+          "console": [
+            "Outside I/O: order depends on process startup (>=1ms vs <1ms)",
+            "Inside I/O: setImmediate ALWAYS runs before setTimeout(0)"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "e3-s1",
+          "type": "choice",
+          "prompt": "لو كتبنا setTimeout(fn1, 0) وبعدها setImmediate(fn2) جوا دالة fs.readFile()، مين هيطبع الأول؟",
+          "coach": "اسأل نفسك: احنا واقفين في أنهي محطة دلوقتي، وإيه المحطة اللي بعدها فوراً؟",
+          "hint": "fs.readFile بتخلص في Poll Phase، واللي بعدها مباشرة هي Check Phase.",
+          "options": [
+            {
+              "t": "fn1 (setTimeout) لأنها مكتوبة الأول والتأخير بتاعها 0ms",
+              "why": "لأ، setTimeout(0) بتتحول لـ 1ms وبتستنى لحد ما الحلقة تلف وترجع لـ Timers Phase."
+            },
+            {
+              "t": "fn2 (setImmediate) دايماً لأن Check Phase بتيجي مباشرة بعد Poll Phase",
+              "why": "برافو! جوا I/O callback احنا في Poll Phase، فـ Check Phase بتيجي بعدها فوراً بدون انتظار."
+            },
+            {
+              "t": "الترتيب عشوائي حتى جوا fs.readFile",
+              "why": "العشوائية بتحصل بره الـ I/O بس! جوا I/O callback النتيجة مضمونة 100% لصالح setImmediate."
+            }
+          ],
+          "answer": 1
+        },
+        {
+          "id": "e3-s2",
+          "type": "explore",
+          "prompt": "اكشف تفاصيل توقيت الكود ده بالضغط على الأجزاء المتعلمة.",
+          "coach": "بص على الفارق بين الـ Poll Phase والـ Check Phase والحد الأدنى 1ms.",
+          "hint": "دوس على التلات علامات عشان تفهم ليه setImmediate بتكسب.",
+          "code": "fs.readFile('./data.json', () => {\n  [[0|console.log('In Poll Phase')]];\n  [[1|setTimeout(() => console.log('Next tick Timers'), 0)]];\n  [[2|setImmediate(() => console.log('Same tick Check'))]];\n});",
+          "spots": [
+            {
+              "title": "نقطة البداية: Poll Phase",
+              "say": "الـ callback بتاع قراءة الملف بيتنفذ في محطة Poll (رقم 4)."
+            },
+            {
+              "title": "setTimeout(0) -> 1ms",
+              "say": "بيتحول داخلياً إلى 1ms ويستنى اللفة الجاية لما القطار يرجع لمحطة Timers."
+            },
+            {
+              "title": "setImmediate -> Check Phase",
+              "say": "بتتنفذ فوراً في المحطة التالية (رقم 5) في نفس اللفة قبل أي Timer."
+            }
+          ]
+        },
+        {
+          "id": "e3-s3",
+          "type": "slot",
+          "prompt": "كمّل الكود عشان نضمن إن الدالة تشتغل مباشرة بعد Poll Phase بدون فخ الـ 1ms.",
+          "coach": "اختار الدالة المخصصة لـ Check Phase والحدث الصح.",
+          "hint": "استخدم fs.readFile و setImmediate.",
+          "code": "import fs from 'node:fs';\n\nfs.[[0]]('./app.log', () => {\n  [[1]](() => {\n    console.log('Runs right after [[2]] Phase');\n  });\n});",
+          "tokens": ["readFile", "setImmediate", "Poll", "setTimeout", "readFileSync"],
+          "answer": ["readFile", "setImmediate", "Poll"],
+          "why": "جوا fs.readFile (محطة Poll)، دالة setImmediate بتضمنلك التنفيذ المباشر في Check Phase."
+        }
+      ]
+    },
+    {
+      "id": "lvl-4",
+      "num": 4,
+      "title": "التأجيل الآمن وخطر تجويع الـ Event Loop",
+      "en": "Safe Event Deferral & Event Loop Starvation",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "نمط التأجيل النظيف (emitEventSafely)",
+          "heading": "إمتى فعلاً نستخدم process.nextTick؟",
+          "body": [
+            "استخدام عبقري وعملي لـ <bdi>process.nextTick</bdi>: تخيل دالة بترجع <bdi>EventEmitter</bdi> وبتطلق حدث <bdi>'ready'</bdi>. لو أطلقت الحدث بشكل متزامن قبل ما الدالة ترجع، المستدعي مش هيكون لحق يربط <bdi>.on('ready', ...)</bdi> فالحدث هيضيع!",
+            "الحل النظيف إنك تحط <bdi>emitter.emit('ready', data)</bdi> جوا <bdi>process.nextTick</bdi>، فتأجّل الإطلاق لجزء من الميكروثانية بعد انتهاء الدالة الحالية عشان المستدعي يلحق يربط الـ <bdi>Listener</bdi> من غير ما الحدث يضيع."
+          ],
+          "filename": "safe-emit.mjs",
+          "code": "function emitEventSafely(emitter, data) {\n  // Defer so caller has time to attach .on('ready')\n  [[0|process.nextTick]](() => {\n    [[1|emitter.emit('ready', data)]];\n  });\n}\n\nemitEventSafely(bus, { ok: true });\nbus.on('ready', (d) => console.log('Caught!', d));",
+          "spots": [
+            {
+              "title": "تأجيل لممر VIP",
+              "say": "بيأخر الإطلاق لحد ما السطر اللي بعد الدالة (bus.on) يشتغل الأول، وقبل أي I/O."
+            },
+            {
+              "title": "إطلاق الحدث بأمان",
+              "say": "ساعتها الـ listener بيكون اتربط خلاص، فـ Caught! هتطبع ومفيش حدث هيضيع."
+            }
+          ],
+          "console": [
+            "Caught! { ok: true }"
+          ]
+        },
+        {
+          "tab": "خطر التجويع (Starvation)",
+          "heading": "إزاي Recursive nextTick بيجمد السيرفر؟",
+          "body": [
+            "لأن <bdi>Node.js</bdi> بتصمم إنها تفرّغ طابور <bdi>nextTickQueue</bdi> <strong>بالكامل</strong> قبل ما تتحرك للمحطة الجاية، لو عملت دالة بتنادي نفسها بـ <bdi>process.nextTick</bdi> بشكل تكراري لا نهائي، الطابور عمره ما هيفضى!",
+            "النتيجة كارثية واسمها <strong><bdi>Event Loop Starvation</bdi></strong>: القطار بيتحبس مكانه، ومش بيوصل أبداً لمحطة <bdi>Poll Phase</bdi>، فالسيرفر يتجمد وميستقبلش أي طلبات <bdi>HTTP</bdi> ولا تايمرز. الحل للتكرار هو <bdi>setImmediate()</bdi> لأنها بتسمح لباقي المحطات والـ <bdi>I/O</bdi> يشتغلوا بين كل لفة والتانية."
+          ],
+          "warning": "أبداً متعملش تكرار (<bdi>Recursion</bdi>) باستخدام <bdi>process.nextTick</bdi>! استخدم <bdi>setImmediate</bdi> عشان تدي فرصة لـ <bdi>Poll Phase</bdi> تستقبل طلبات المستخدمين.",
+          "filename": "starvation-fix.mjs",
+          "code": "// ❌ Starvation: I/O and Timers will NEVER run!\nfunction badLoop() {\n  process.nextTick(badLoop);\n}\n\n// ✅ Safe: yields to Poll Phase each tick\nfunction goodLoop() {\n  setImmediate(goodLoop);\n}",
+          "console": [
+            "badLoop  -> Server frozen (Poll Phase starved!)",
+            "goodLoop -> HTTP requests served smoothly every tick"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "e4-s1",
+          "type": "bughunt",
+          "prompt": "اصطاد الفخين في الكود ده: واحد هيسبب Event Loop Starvation والتاني هيضيع الحدث قبل ما الـ Listener يتربط!",
+          "coach": "دور على التكرار اللي جوا nextTick وعلى إطلاق الحدث المتزامن.",
+          "hint": "Recursive process.nextTick بتجوّع الحلقة، و emit المتزامن قبل .on() بيضيع الحدث.",
+          "code": "function startWorker(bus) {\n  [[0|bus.emit('started')]];\n  function poll() {\n    [[1|process.nextTick(poll)]];\n  }\n  [[ok|return bus;]]\n}",
+          "bugs": [
+            {
+              "why": "إطلاق bus.emit('started') بشكل متزامن قبل ما الدالة ترجع هيخلي الحدث يضيع قبل ما المستدعي يكتب .on('started')! لازم يتأجل بـ process.nextTick."
+            },
+            {
+              "why": "استدعاء process.nextTick(poll) بشكل تكراري هيسبب Event Loop Starvation ويجمد الـ I/O! استبدلها بـ setImmediate(poll)."
+            }
+          ]
+        },
+        {
+          "id": "e4-s2",
+          "type": "slot",
+          "prompt": "كمّل دالة emitEventSafely عشان تأجل إطلاق حدث 'ready' لحد ما المستدعي يربط الـ Listener.",
+          "coach": "اختار دالة التأجيل في ممر VIP ودالة إطلاق الحدث.",
+          "hint": "بنستخدم process.nextTick مع emitter.emit.",
+          "code": "function emitEventSafely(emitter, data) {\n  [[0]](() => {\n    emitter.[[1]]('[[2]]', data);\n  });\n}",
+          "tokens": ["process.nextTick", "emit", "ready", "setInterval", "on"],
+          "answer": ["process.nextTick", "emit", "ready"],
+          "why": "كده الحدث 'ready' هيشتغل بعد انتهاء الدالة الحالية مباشرة، فيضمن إن المستدعي لحق يربط .on('ready')."
+        },
+        {
+          "id": "e4-s3",
+          "type": "patch",
+          "lang": "js",
+          "prompt": "الدالة دي بتعمل تكرار بيسبب Event Loop Starvation وتجميد للـ HTTP! اصلحها بحيث تسيب فرصة لـ Poll Phase كل لفة.",
+          "coach": "استبدل الدالة اللي بتحبس طابور الـ Microtasks بالدالة اللي بتشتغل في Check Phase.",
+          "hint": "غيّر process.nextTick إلى setImmediate.",
+          "start": "function processBatch(items) {\n  if (items.length === 0) return;\n  items.pop();\n  process.nextTick(() => processBatch(items));\n}",
+          "chips": ["setImmediate(() => processBatch(items));"],
+          "checks": [
+            {
+              "label": "إزالة process.nextTick التكرارية",
+              "notRegex": "process\\.nextTick",
+              "fail": "لسه فيه process.nextTick جوا التكرار! دي اللي بتعمل Starvation."
+            },
+            {
+              "label": "استخدام setImmediate الآمنة",
+              "regex": "setImmediate\\s*\\(",
+              "fail": "استخدم setImmediate عشان كل لفة تدي فرصة لطلبات الشبكة في Poll Phase."
+            }
+          ],
+          "solution": "function processBatch(items) {\n  if (items.length === 0) return;\n  items.pop();\n  setImmediate(() => processBatch(items));\n}",
+          "why": "عاش! باستخدام setImmediate كل خطوة بتسيب الـ Event Loop تمر على Poll Phase وتخدم المستخدمين بدون تجميد."
+        }
+      ]
+    },
+    {
+      "id": "lvl-5",
+      "num": 5,
+      "title": "مراقبة الـ Event Loop Lag في الإنتاج",
+      "en": "Monitoring Event Loop Delay with perf_hooks",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "سؤال الإنترفيو: كشف الـ Lag",
+          "heading": "إزاي تكتشف Event Loop Lag في سيرفر إنتاجي؟",
+          "body": [
+            "سؤال مقابلات تقيل جداً: إزاي تعرف إن سيرفر <bdi>Node.js</bdi> شغال في الإنتاج بدأ يهنج بسبب كود متزامن تقيل قبل ما العملاء يشتكوا؟",
+            "نود بتوفر حزمة مدمجة اسمها <bdi>node:perf_hooks</bdi> فيها دالة <bdi>monitorEventLoopDelay()</bdi>. بنفعّلها بـ <bdi>h.enable()</bdi> ونقيس متوسط التأخير (<bdi>h.mean</bdi> بالنانوثانية نحوله لملي ثانية). لو التأخير عدّى <strong><bdi>50ms</bdi></strong>، ده جرس إنذار إن فيه كود متزامن بيعطل الخادم وبنبعت تنبيه فوراً لـ <bdi>Prometheus</bdi> أو <bdi>Datadog</bdi>."
+          ],
+          "callout": {
+            "kind": "tip",
+            "title": "معيار الـ 50ms في الإنتاج",
+            "text": "سيرفر <bdi>Node.js</bdi> الصحي بيكون الـ <bdi>Event Loop Delay</bdi> فيه أقل من <bdi>10ms–20ms</bdi>. أول ما يعدّي <bdi>50ms</bdi> تعرف فوراً إن فيه <bdi>Sync Block</bdi> أو <bdi>CPU-Bound</bdi> محتاج تحقيق!"
+          },
+          "filename": "lag-monitor.mjs",
+          "code": "import { [[0|monitorEventLoopDelay]] } from 'node:perf_hooks';\n\nconst h = monitorEventLoopDelay({ resolution: 20 });\n[[1|h.enable()]];\n\nsetInterval(() => {\n  const lagMs = [[2|h.mean / 1e6]];\n  if (lagMs > 50) console.warn('High Event Loop Lag:', lagMs);\n  h.reset();\n}, 5000);",
+          "spots": [
+            {
+              "title": "أداة القياس الرسمية",
+              "say": "مدمجة في node:perf_hooks وبتقيس بدقة قد إيه الـ Event Loop اتأخرت عن ميعادها الطبيعي."
+            },
+            {
+              "title": "تفعيل المراقبة",
+              "say": "لازم تنادي h.enable() عشان يبدأ يجمع العينات في الـ Histogram."
+            },
+            {
+              "title": "التحويل من نانوثانية لملي ثانية",
+              "say": "h.mean بترجع بالنانوثانية، فبنقسم على 1e6 عشان نحولها لملي ثانية ونقارنها بـ 50ms."
+            }
+          ],
+          "console": [
+            "Event Loop Delay: 3.2ms (Healthy)",
+            "High Event Loop Lag: 84.5ms -> Alert sent to Datadog!"
+          ]
+        },
+        {
+          "tab": "خطة إنقاذ السيرفر البطيء",
+          "heading": "تعمل إيه لما الـ Alert يرن عند 50ms؟",
+          "body": [
+            "لما <bdi>Prometheus</bdi> أو <bdi>Datadog</bdi> يبلغك إن <bdi>Event Loop Lag > 50ms</bdi>، بتفتش في 3 مشتبهين أساسيين: 1) دوال <bdi>*Sync</bdi> جوا مسارات السيرفر، 2) <bdi>JSON.parse / stringify</bdi> لملفات ضخمة أو <bdi>Regex</bdi> معقدة (<bdi>ReDoS</bdi>)، 3) تكرار لا نهائي في <bdi>process.nextTick</bdi>.",
+            "وقتها بتستخدم <bdi>CPU Profiler</bdi> وتنقل الشغل التقيل لـ <bdi>Worker Threads</bdi> أو تقسمه بـ <bdi>setImmediate</bdi>."
+          ],
+          "cards": [
+            {
+              "title": "Prometheus / Datadog",
+              "code": "Alert > 50ms",
+              "desc": "أنظمة المراقبة اللي بنبعتلها قراءة <bdi>monitorEventLoopDelay</bdi> كل عدة ثواني."
+            },
+            {
+              "title": "h.reset()",
+              "code": "Fresh Window",
+              "desc": "تصفير الـ <bdi>Histogram</bdi> كل فترة عشان القراءات القديمة متخبيش المشاكل الجديدة."
+            }
+          ],
+          "filename": "health-check.mjs",
+          "code": "export function getLoopHealth(histogram) {\n  const p99Ms = Number((histogram.percentile(99) / 1e6).toFixed(1));\n  return {\n    p99Ms,\n    status: p99Ms > 50 ? 'degraded' : 'healthy'\n  };\n}",
+          "console": [
+            "{ p99Ms: 12.4, status: 'healthy' }"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "e5-s1",
+          "type": "explore",
+          "prompt": "استكشف كود مراقبة الـ Event Loop Lag في الإنتاج بالضغط على الأجزاء المتعلمة.",
+          "coach": "افهم كل سطر في أداة perf_hooks لأنها بتتسأل في مقابلات الـ Senior.",
+          "hint": "اضغط على الأجزاء المتعلمة التلاتة في الكود.",
+          "code": "import { [[0|monitorEventLoopDelay]] } from 'node:perf_hooks';\nconst h = monitorEventLoopDelay({ resolution: 20 });\n[[1|h.enable()]];\nconst lagMs = [[2|h.mean / 1e6]];",
+          "spots": [
+            {
+              "title": "حزمة node:perf_hooks",
+              "say": "الحزمة المدمجة لقياس أداء Node.js بدون أي مكتبات خارجية."
+            },
+            {
+              "title": "تشغيل العداد",
+              "say": "بدون h.enable() الـ Histogram هيفضل فاضي ومش هيسجل أي تأخير."
+            },
+            {
+              "title": "التحويل لملي ثانية",
+              "say": "القيمة بالنانوثانية، بنقسمها على مليون (1e6) عشان نقارنها بحد الـ 50ms."
+            }
+          ]
+        },
+        {
+          "id": "e5-s2",
+          "type": "patch",
+          "lang": "js",
+          "prompt": "كمّل كود مراقبة الـ Event Loop: استورد monitorEventLoopDelay من node:perf_hooks، فعّلها بـ h.enable()، واحسب التأخير لو عدّى 50ms.",
+          "coach": "استخدم الشيبس السريعة أو اكتب السطور الناقصة بنفسك.",
+          "hint": "محتاجين node:perf_hooks و h.enable() وفحص lagMs > 50.",
+          "start": "import { monitorEventLoopDelay } from '';\n\nconst h = monitorEventLoopDelay({ resolution: 20 });\n// enable histogram here\n\nconst lagMs = h.mean / 1e6;\nif (/* check > 50 */) {\n  console.warn('Alert!');\n}",
+          "chips": ["'node:perf_hooks'", "h.enable();", "lagMs > 50"],
+          "checks": [
+            {
+              "label": "استيراد node:perf_hooks",
+              "regex": "node:perf_hooks",
+              "fail": "استورد monitorEventLoopDelay من الحزمة الرسمية 'node:perf_hooks'."
+            },
+            {
+              "label": "تفعيل المراقبة بـ h.enable()",
+              "regex": "h\\.enable\\s*\\(\\s*\\)",
+              "fail": "لازم تنادي h.enable() عشان يبدأ قياس التأخير."
+            },
+            {
+              "label": "فحص عتبة 50ms",
+              "regex": "lagMs\\s*>\\s*50",
+              "fail": "افحص هل lagMs > 50 عشان تطلع تنبيه عند التأخر الخطير."
+            }
+          ],
+          "solution": "import { monitorEventLoopDelay } from 'node:perf_hooks';\n\nconst h = monitorEventLoopDelay({ resolution: 20 });\nh.enable();\n\nconst lagMs = h.mean / 1e6;\nif (lagMs > 50) {\n  console.warn('Alert!');\n}",
+          "why": "ممتاز! كده بقى عندك رادار حقيقي يكشف أي Event Loop Lag في الإنتاج قبل ما السيرفر يقع."
+        },
+        {
+          "id": "e5-s3",
+          "type": "match",
+          "prompt": "وصّل كل مصطلح من مصطلحات الـ Event Loop بمعناه الهندسي الدقيق.",
+          "coach": "مراجعة سريعة على أهم 4 مصطلحات في الدرس قبل امتحان الوحش!",
+          "hint": "Min-Heap للتايمرز، و Starvation لتجويع الحلقة بـ nextTick.",
+          "pairs": [
+            ["Event Loop Starvation", "تجويع الحلقة ومنعها من الوصول للـ I/O بسبب Recursive nextTick"],
+            ["monitorEventLoopDelay", "دالة في perf_hooks لقياس تأخر الـ Event Loop في الإنتاج"],
+            ["Min-Heap", "بنية البيانات اللي بتدير مؤقتات Timers Phase بكفاءة"],
+            ["OS Clock Resolution", "السبب اللي بيخلي libuv تحوّل setTimeout(0) إلى 1ms كحد أدنى"]
+          ]
+        }
+      ]
+    },
+    {
+      "id": "lvl-6",
+      "num": 6,
+      "title": "امتحان الوحش: حلقة الـ Event Loop",
+      "en": "Boss Fight: 6-Phase Event Loop & Microtasks",
+      "boss": true,
+      "stages": [
+        {
+          "id": "boss-1",
+          "type": "choice",
+          "prompt": "داخل I/O Callback نشط (مثل fs.readFile)، أي دالة مضمون إنها تتنفذ الأول بين setImmediate و setTimeout(0)؟",
+          "coach": "ده سؤال الإتقان الأساسي — افتكر موقع Poll Phase و Check Phase!",
+          "hint": "Check Phase بتيجي مباشرة بعد Poll Phase.",
+          "options": [
+            {
+              "t": "setTimeout(0) دايماً بتتنفذ الأول",
+              "why": "لأ، setTimeout بتستنى لفة كاملة لحد ما الحلقة ترجع لمحطة Timers."
+            },
+            {
+              "t": "setImmediate() دايماً بتتنفذ الأول لأن Check Phase بتتبع Poll Phase مباشرة",
+              "why": "صح 100%! داخل I/O Callback احنا في Poll Phase، والمحطة التالية فوراً هي Check Phase."
+            },
+            {
+              "t": "نظام التشغيل بيختار الترتيب بشكل عشوائي",
+              "why": "لأ، جوا I/O Callback الترتيب حتمي 100% لصالح setImmediate."
+            }
+          ],
+          "answer": 1
+        },
+        {
+          "id": "boss-2",
+          "type": "choice",
+          "prompt": "أي طابور بيتم تفريغه أولاً بمجرد انتهاء الكود المتزامن الحالي؟",
+          "coach": "قارن بين ممر الـ VIP وطابور الـ Promises ومحطات الـ Event Loop.",
+          "hint": "طابور nextTickQueue أعلى أولوية حتى من الـ Promises.",
+          "options": [
+            {
+              "t": "طابور process.nextTick (nextTickQueue)",
+              "why": "عاش! Node.js بتفرّغ nextTickQueue بالكامل قبل Promise Microtasks وقبل أي محطة في الـ Event Loop."
+            },
+            {
+              "t": "طابور Promise.then Microtasks",
+              "why": "الـ Promises بتيجي تاني حاجة مباشرة بعد ما nextTickQueue يفضى بالكامل."
+            },
+            {
+              "t": "محطة Check Phase (setImmediate)",
+              "why": "Check Phase هي المحطة الخامسة جوا الـ Event Loop وبتيجي بعد كل الـ Microtasks."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "boss-3",
+          "type": "bughunt",
+          "prompt": "سيرفر الإنتاج فجأة بطل يستقبل أي طلبات HTTP رغم إن الكود مفيهوش readFileSync. اصطاد السطر اللي بيعمل Starvation!",
+          "coach": "بص على الدالة اللي بتعيد جدولة نفسها بلا توقف.",
+          "hint": "التكرار بـ process.nextTick بيمنع الحلقة توصل لمحطة Poll.",
+          "code": "[[ok|function keepScanning() {]]\n  checkQueue();\n  [[0|process.nextTick(keepScanning)]];\n[[ok|}]]",
+          "bugs": [
+            {
+              "why": "استدعاء process.nextTick بشكل تكراري لا نهائي بيحبس الـ Event Loop ويسبب Starvation! استبدلها بـ setImmediate(keepScanning)."
+            }
+          ]
+        },
+        {
+          "id": "boss-4",
+          "type": "choice",
+          "prompt": "إيه الأداة المدمجة في Node.js اللي بتكشف Event Loop Lag في الإنتاج وتنبهك لو التأخير عدّى 50ms؟",
+          "coach": "افتكر الحزمة الرسمية لقياس الأداء في Node.js.",
+          "hint": "موجودة جوا حزمة node:perf_hooks.",
+          "options": [
+            {
+              "t": "perf_hooks.monitorEventLoopDelay()",
+              "why": "برافو! دي الأداة الرسمية المدمجة لمراقبة تأخر الـ Event Loop وربطها بـ Prometheus أو Datadog."
+            },
+            {
+              "t": "fs.watchEventLoop()",
+              "why": "مفيش دالة بالاسم ده في حزمة fs."
+            },
+            {
+              "t": "setTimeout(check, 0)",
+              "why": "ده مش أداة مراقبة إنتاجية دقيقة؛ الأداة الرسمية هي monitorEventLoopDelay من perf_hooks."
+            }
+          ],
+          "answer": 0
+        }
+      ]
+    }
+  ],
+  "recall": [
+    {
+      "q": "ما هي المحطات الست لحلقة Event Loop في libuv بالترتيب؟",
+      "a": "1. Timers، 2. Pending I/O، 3. Idle/Prepare، 4. Poll، 5. Check، 6. Close Callbacks."
+    },
+    {
+      "q": "إيه وظيفة محطة Poll Phase؟",
+      "a": "هي المحطة الرئيسية اللي بتنتظر وتستقبل حزم الشبكة (HTTP/Sockets) ونتائج عمليات الـ I/O وتعالجها فور وصولها."
+    },
+    {
+      "q": "ليه setImmediate() دايماً بتتنفذ قبل setTimeout(0) جوا fs.readFile()؟",
+      "a": "لأن fs.readFile بتخلص في Poll Phase، والمحطة التالية مباشرة هي Check Phase المخصصة لـ setImmediate، بينما Timers بتحتاج لفة كاملة."
+    },
+    {
+      "q": "مين بيسبق: process.nextTick ولا Promise.resolve().then؟",
+      "a": "process.nextTick بتسبق دايماً، لأن Node.js بتفرّغ nextTickQueue بالكامل قبل طابور Promise Microtasks."
+    },
+    {
+      "q": "إيه هو خطر Event Loop Starvation وإزاي نتجنبه؟",
+      "a": "بيحصل لما ننادي process.nextTick بشكل تكراري لا نهائي، فيمنع الحلقة من الوصول لـ Poll Phase. نتجنبه باستخدام setImmediate للتكرار."
+    },
+    {
+      "q": "ليه setTimeout(fn, 0) مش معناها صفر ملي ثانية بالظبط؟",
+      "a": "لأن libuv بتفرض حد أدنى 1ms بسبب قيود دقة ساعات أنظمة التشغيل (OS Clock Resolution)."
+    },
+    {
+      "q": "إزاي نكتشف Event Loop Lag في سيرفر إنتاجي شغال؟",
+      "a": "باستخدام perf_hooks.monitorEventLoopDelay() وإرسال تنبيه لـ Prometheus أو Datadog لو التأخير عدّى 50ms."
+    }
+  ]
+}

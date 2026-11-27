@@ -1,0 +1,594 @@
+{
+  "id": "nodejs-event-emitter",
+  "title": "الـ EventEmitter والأحداث المخصصة وحماية الذاكرة في Node.js 24",
+  "subtitle": "المعمارية الموجهة بالأحداث (Event-Driven Architecture)، كشف Memory Leaks، و AbortSignal بالعامية المصرية",
+  "accent": "#15808D",
+  "theme": "js",
+  "lang": "js",
+  "summary": [
+    "فهمت إزاي كل قلب Node.js (زي HTTP و Streams و Sockets) مبني على Observer Pattern عبر EventEmitter.",
+    "بنيت فئات مخصصة ترث من EventEmitter لإطلاق أحداث الدومين (Custom Domain Events) وفصل المسؤوليات.",
+    "عرفت إن emitter.emit() بتنفّذ كل المستمعين بشكل تزامني وبنفس ترتيب تسجيلهم على نفس الـ Tick.",
+    "اتعلّمت تحمي السيرفر من انهيار حدث error غير المراقب ومن تسريب الذاكرة (MaxListenersExceededWarning).",
+    "طبّقت events.once() مع async/await و AbortSignal للتنظيف التلقائي، وعرفت إزاي توزع الأحداث عبر Redis Pub/Sub."
+  ],
+  "levels": [
+    {
+      "id": "lvl-1",
+      "num": 1,
+      "title": "أساسيات EventEmitter ونمط الملاحظ",
+      "en": "Observer Pattern, on() & Synchronous emit()",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "يعني إيه EventEmitter؟",
+          "heading": "العمود الفقري لكل حاجة في Node.js",
+          "body": [
+            "في <bdi>Node.js</bdi>، أغلب الوحدات الأساسية مبنية على نمط الملاحظ (<bdi>Observer Pattern</bdi>) عبر كلاس <bdi>EventEmitter</bdi> من وحدة <code>node:events</code>: سيرفر الـ <bdi>HTTP</bdi> بيطلق حدث <code>'request'</code>، والـ <bdi>Stream</bdi> بيطلق <code>'data'</code> و <code>'end'</code>.",
+            "الفكرة ببساطة: في طرف بيسجّل اهتمامه بحدث معين عن طريق <code>emitter.on(event, fn)</code>، وطرف تاني بيعلن إن الحدث حصل عن طريق <code>emitter.emit(event, payload)</code>."
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "فكّر فيها زي جرس القناة على يوتيوب 🔔",
+            "text": "لما تضغط <code>on('newVideo', fn)</code> أنت كده اشتركت وفعّلت الجرس. أول ما صاحب القناة يعمل <code>emit('newVideo', data)</code>، كل المشتركين بيوصلهم الإشعار فوراً!"
+          },
+          "filename": "basic-emitter.js",
+          "code": "[[0|import { EventEmitter } from \"node:events\";]]\n\nconst bus = new EventEmitter();\n\n[[1|bus.on(\"order:paid\", (order) => {]]\n  console.log(\"Email sent for:\", order.id);\n});\n\n[[2|bus.emit(\"order:paid\", { id: \"ORD-101\", total: 450 });]]",
+          "spots": [
+            { "title": "وحدة node:events الأصلية", "say": "بنستورد EventEmitter ببادئة node: عشان نضمن الوحدة المدمجة في Node.js." },
+            { "title": "تسجيل مستمع بـ on()", "say": "بيربط دالة Callback باسم الحدث 'order:paid' عشان تتنفذ كل ما الحدث يشتغل." },
+            { "title": "إطلاق الحدث بـ emit()", "say": "بيبعت البيانات لكل المستمعين المسجلين للحدث ده فوراً." }
+          ],
+          "console": [
+            "Email sent for: ORD-101"
+          ]
+        },
+        {
+          "tab": "تزامن التنفيذ (Sync Order)",
+          "heading": "هل emit() شغّالة Async ولا Sync؟",
+          "body": [
+            "مفاجأة بتوقّع مطورين كتير في الإنترفيو: دالة <code>emitter.emit()</code> بتنفّذ كل دوال المستمعين <strong>بشكل تزامني (<bdi>Synchronously</bdi>)</strong> وبنفس ترتيب تسجيلهم بالظبط على نفس الـ <bdi>Event Loop Tick</bdi>!",
+            "ده معناه إن السطر اللي بعد <code>emit()</code> مش هيتنفّذ غير بعد ما كل المستمعين يخلصوا شغلهم، وكمان بيضمنلك ترتيب تنفيذ ثابت من غير سباق (<bdi>Race Condition</bdi>)."
+          ],
+          "tip": "لو محتاج مستمع يشتغل بعد انتهاء الـ Call Stack الحالي، لف الكود بتاعه جوا <code>setImmediate()</code> أو <code>queueMicrotask()</code>.",
+          "filename": "sync-order.js",
+          "code": "import { EventEmitter } from \"node:events\";\nconst ev = new EventEmitter();\n\n[[0|ev.on(\"ping\", () => console.log(\"1. First listener\"));]]\n[[1|ev.on(\"ping\", () => console.log(\"2. Second listener\"));]]\n\nconsole.log(\"A. Before emit\");\nev.emit(\"ping\");\n[[2|console.log(\"B. After emit\");]]",
+          "spots": [
+            { "title": "المستمع الأول", "say": "اتسجل الأول فهيتنفّذ الأول مباشرة جوا emit()." },
+            { "title": "المستمع الثاني", "say": "هيتنفّذ تاني واحد بعد الأول مباشرة وبشكل تزامني." },
+            { "title": "بعد انتهاء كل المستمعين", "say": "السطر ده مش هيتطبع غير بعد ما المستمع الأول والثاني يخلصوا تماماً!" }
+          ],
+          "console": [
+            "A. Before emit",
+            "1. First listener",
+            "2. Second listener",
+            "B. After emit"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "ee-1-1",
+          "type": "explore",
+          "prompt": "افحص كود EventEmitter ده واضغط على الـ 3 أجزاء المظللة عشان تفهم دورة حياة الحدث من الاستيراد للإطلاق.",
+          "coach": "ركّز على الفرق بين التسجيل بـ on والإطلاق بـ emit!",
+          "hint": "اضغط على التلت أجزاء اللي تحتهم خط في الكود.",
+          "code": "[[0|import { EventEmitter } from \"node:events\";]]\nconst notifier = new EventEmitter();\n\n[[1|notifier.on(\"login\", (u) => console.log(\"Hi\", u));]]\n[[2|notifier.emit(\"login\", \"Omar\");]]",
+          "spots": [
+            { "title": "استيراد EventEmitter", "say": "بنستورده من node:events عشان ننشئ ناقل أحداث أو نرث منه في كلاساتنا." },
+            { "title": "الاشتراك في الحدث بـ on()", "say": "الدالة دي هتشتغل كل مرة يتبعت فيها حدث 'login'." },
+            { "title": "إطلاق الحدث بـ emit()", "say": "بيشغّل كل المستمعين المسجلين لـ 'login' ويبعتلهم القيمة 'Omar'." }
+          ]
+        },
+        {
+          "id": "ee-1-2",
+          "type": "order",
+          "prompt": "رتّب سطور الـ Console Output اللي هتظهر بالظبط لما نشغّل كود EventEmitter فيه مستمعين لحدث 'step'.",
+          "coach": "افتكر: emit() بتنفّذ المستمعين تزامنياً بنفس ترتيب تسجيلهم!",
+          "hint": "قبل emit، بعدين المستمع الأول، بعدين الثاني، وفي الآخر بعد emit.",
+          "items": [
+            "Start checkout",
+            "Listener 1: Charge card",
+            "Listener 2: Send receipt",
+            "Checkout finished"
+          ],
+          "why": "عاش! لأن emit() تزامنية، فكل المستمعين بيخلصوا بالترتيب قبل ما الكود يكمل للسطر اللي بعدها."
+        },
+        {
+          "id": "ee-1-3",
+          "type": "choice",
+          "prompt": "إزاي بتتنفذ دوال المستمعين لما تنادي emitter.emit('order:created') في Node.js؟",
+          "coach": "ما تتلخبطش بين EventEmitter وبين الـ Worker Threads أو الـ Microtasks!",
+          "hint": "فكّر في الكود اللي شفناه في التاب التاني من الشرح.",
+          "options": [
+            { "t": "بشكل تزامني (Synchronously) بنفس ترتيب تسجيلها على نفس الـ Event Loop Tick", "why": "صح 100%! EventEmitter بينادي المستمعين واحد ورا التاني تزامنياً بالترتيب." },
+            { "t": "بشكل لاتزامني في Worker Threads منفصلة", "why": "لأ، EventEmitter شغّال على الخيط الرئيسي (Main Thread) ومش بيفتح Worker Threads." },
+            { "t": "بترتيب عشوائي عبر setTimeout", "why": "الترتيب حتمي ومضمون بنفس ترتيب التسجيل، ومفيش setTimeout داخلي." },
+            { "t": "في الـ Microtask Queue فقط بعد انتهاء الدالة", "why": "التنفيذ فوري وتزامني جوا emit() مش مؤجل في Microtasks." }
+          ],
+          "answer": 0
+        }
+      ]
+    },
+    {
+      "id": "lvl-2",
+      "num": 2,
+      "title": "الأحداث المخصصة و once() و off()",
+      "en": "Custom Domain Events, once() & Removing Listeners",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "كلاسات مخصصة (extends)",
+          "heading": "ابني خدمات معزولة بـ Custom Domain Events",
+          "body": [
+            "بدل ما تخلي خدمة الطلبات (<code>OrderService</code>) تنادي الإيميل والمخزون والتحليلات بنفسها وتعمل <bdi>Tight Coupling</bdi>، خليها ترث من <bdi>EventEmitter</bdi> وتطلق حدث <code>'order:paid'</code> بس!",
+            "أي خدمة تانية مهتمة بالحدث تشترك فيه من بره. كده تقدر تضيف ميزات جديدة (زي إشعارات SMS أو نقاط ولاء) من غير ما تلمس سطر واحد جوا كود الدفع."
+          ],
+          "filename": "order-service.js",
+          "code": "import { EventEmitter } from \"node:events\";\n\n[[0|class OrderService extends EventEmitter {]]\n  checkout(orderId, amount) {\n    [[1|this.emit(\"order:paid\", { orderId, amount });]]\n  }\n}\n\nconst orders = new OrderService();\norders.on(\"order:paid\", (o) => console.log(\"Email:\", o.orderId));\norders.on(\"order:paid\", (o) => console.log(\"Stock:\", o.amount));\norders.checkout(\"ORD-991\", 450);",
+          "spots": [
+            { "title": "الوراثة من EventEmitter", "say": "بتدي كلاس OrderService كل قدرات on و once و off و emit مباشرة." },
+            { "title": "إطلاق Domain Event", "say": "الكلاس بيعلن إن الطلب اتدفع ومش فارق معاه مين بيسمع أو بيعمل إيه." }
+          ],
+          "console": [
+            "Email: ORD-991",
+            "Stock: 450"
+          ]
+        },
+        {
+          "tab": "مرة واحدة بـ once() والحذف بـ off()",
+          "heading": "إمتى تستخدم once() وإمتى off()؟",
+          "body": [
+            "لو عندك حدث هيحصل مرة واحدة بس (زي <code>'db:connected'</code> أو <code>'server:ready'</code>)، استخدم <code>emitter.once()</code>! بتنفّذ الدالة مرة واحدة وبعدها بتحذف نفسها تلقائياً من الذاكرة.",
+            "أما لو سجّلت مستمع بـ <code>on()</code> وعايز تلغيه لاحقاً، بتستخدم <code>emitter.off(event, fn)</code> (أو <code>removeListener</code>) — بس بشرط تمرّر <strong>نفس مرجع الدالة بالظبط</strong> مش دالة سهمية مجهولة جديدة!"
+          ],
+          "warning": "لو كتبت <code>bus.off('ping', () => {})</code> مش هيمسح حاجة أبداً لأن الدالة السهمية الجديدة لها مرجع مختلف في الذاكرة عن الدالة الأصلية!",
+          "filename": "once-off.js",
+          "code": "import { EventEmitter } from \"node:events\";\nconst bus = new EventEmitter();\n\n[[0|bus.once(\"ready\", () => console.log(\"Booted once!\"));]]\nbus.emit(\"ready\");\nbus.emit(\"ready\"); // مش هتشتغل تاني\n\n[[1|const onTick = (n) => console.log(\"Tick:\", n);]]\nbus.on(\"tick\", onTick);\nbus.emit(\"tick\", 1);\n[[2|bus.off(\"tick\", onTick);]]\nbus.emit(\"tick\", 2); // اتلغت خلاص",
+          "spots": [
+            { "title": "الاستماع لمرة واحدة", "say": "once() بتلغي اشتراكها تلقائياً بمجرد أول إطلاق للحدث." },
+            { "title": "حفظ مرجع الدالة في متغير", "say": "لازم تخزّن الدالة في متغير عشان تقدر تمرّر نفس المرجع لـ off()." },
+            { "title": "إلغاء الاشتراك بـ off()", "say": "بتمسح المستمع من المصفوفة وتمنع استهلاك الذاكرة الفاضي." }
+          ],
+          "console": [
+            "Booted once!",
+            "Tick: 1"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "ee-2-1",
+          "type": "slot",
+          "prompt": "كمّل كلاس UserNotifier عشان يرث من EventEmitter ويطلق حدث user:registered ويسجّل مستمع لمرة واحدة بس.",
+          "coach": "افتكر كلمة الوراثة في JS ودالة الإطلاق ودالة المرة الواحدة!",
+          "hint": "نستخدم extends للوراثة، emit للإطلاق، و once للاستماع مرة واحدة.",
+          "code": "class UserNotifier [[0]] EventEmitter {\n  register(user) {\n    this.[[1]](\"user:registered\", user);\n  }\n}\nconst n = new UserNotifier();\nn.[[2]](\"user:registered\", (u) => console.log(u));",
+          "tokens": ["extends", "emit", "once", "implements", "trigger"],
+          "answer": ["extends", "emit", "once"],
+          "why": "الله ينور! كده بنيت Domain Emitter نظيف وسمعت للحدث مرة واحدة بس."
+        },
+        {
+          "id": "ee-2-2",
+          "type": "bughunt",
+          "prompt": "المطور حاول يلغي مستمع الحدث بعد أول استخدام بس الكود فيه غلطتين — اصطادهم!",
+          "coach": "بص على مرجع الدالة في off() وعلى استخدام on بدل once!",
+          "hint": "الدالة المجهولة في off() مش هي نفس الدالة اللي في on()!",
+          "code": "[[ok|const bus = new EventEmitter();]]\nbus.on(\"msg\", (m) => console.log(m));\n[[0|bus.off(\"msg\", (m) => console.log(m));]]\n[[1|bus.emit(\"msg\");]] // لسه شغال وما اتلغاش!",
+          "bugs": [
+            { "why": "مرّرت Arrow Function جديدة بمرجع مختلف في الذاكرة — لازم تخزّن الدالة في متغير (const fn = ...) وتمرره لـ on و off." },
+            { "why": "وكمان نسيت تبعت بيانات الرسالة (payload) هنا فـ m هتطلع undefined!" }
+          ]
+        },
+        {
+          "id": "ee-2-3",
+          "type": "match",
+          "prompt": "وصّل كل ميثود في EventEmitter بالوظيفة الدقيقة بتاعتها.",
+          "coach": "فرّق بين الاشتراك المستمر والمرة الواحدة والحذف والإطلاق!",
+          "hint": "off() هي الاسم المختصر الحديث لـ removeListener().",
+          "pairs": [
+            ["emitter.on(ev, fn)", "تسجيل مستمع يتنفّذ في كل مرة يشتغل فيها الحدث"],
+            ["emitter.once(ev, fn)", "تسجيل مستمع يتنفّذ مرة واحدة ويمسح نفسه تلقائياً"],
+            ["emitter.off(ev, fn)", "حذف مستمع محدد باستخدام نفس مرجع الدالة"],
+            ["emitter.emit(ev, data)", "إطلاق الحدث وتنفيذ كل المستمعين تزامنياً بالبيانات"]
+          ],
+          "why": "ممتاز! الميثودز الأربعة دول هما كل اللي محتاجه للتحكم الكامل في دورة حياة المستمعين."
+        }
+      ]
+    },
+    {
+      "id": "lvl-3",
+      "num": 3,
+      "title": "حماية الذاكرة و MaxListenersExceededWarning",
+      "en": "Memory Leak Detection & Listener Cleanup",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "لغز الـ 10 مستمعين",
+          "heading": "ليه بيطلع تحذير MaxListenersExceededWarning؟",
+          "body": [
+            "واحدة من أشهر رسائل الخطر في إنتاج <bdi>Node.js</bdi> هي: <code>MaxListenersExceededWarning: Possible EventEmitter memory leak detected. 11 listeners added</code>.",
+            "الحد الافتراضي هو <strong>10 مستمعين لكل حدث</strong>. ده مش حد تقني للذاكرة، لكنه <strong>صمام أمان مدمج</strong> بينبهك إنك غالباً نسيت تحذف المستمعين بعد انتهاء الطلب، وبالتالي الـ <bdi>Garbage Collector</bdi> مش قادر يفضّي الرام!"
+          ],
+          "callout": {
+            "kind": "warn",
+            "title": "أوعى تكتم التحذير وخلاص! 🚨",
+            "text": "لو شوفت التحذير ده في السيرفر، ما تجريش تزوّد <code>setMaxListeners(1000)</code> قبل ما تراجع الكود — غالباً فيه <strong><bdi>Memory Leak</bdi> حقيقي</strong> بيراكم Callbacks مع كل HTTP Request!"
+          },
+          "filename": "leak-example.js",
+          "code": "// ❌ فخ تسريب الذاكرة في مسار HTTP\napp.get(\"/events\", (req, res) => {\n  [[0|eventBus.on(\"update\", (data) => {]]\n    res.write(data);\n  });\n  // العميل قفل المتصفح.. بس المستمع لسه عايش للأبد!\n});",
+          "spots": [
+            { "title": "تسريب مع كل طلب!", "say": "لو 5000 مستخدم فتحوا المسار ده وقفلوا الصفحة، هيفضل 5000 Callback و 5000 كائن res محبوسين في الرام!" }
+          ],
+          "console": [
+            "(node:4120) MaxListenersExceededWarning: Possible EventEmitter memory leak detected.",
+            "11 update listeners added to [EventEmitter]."
+          ]
+        },
+        {
+          "tab": "التنظيف الفوري عند الإغلاق",
+          "heading": "إزاي تنظّف المستمعين وتمنع التسريب؟",
+          "body": [
+            "الحل الهندسي النظيف في أي مسار <bdi>HTTP</bdi> أو <bdi>SSE</bdi> أو <bdi>WebSocket</bdi> إنك تحفظ دالة المستمع في متغير، وتسمع لحدث <code>req.on('close', ...)</code> عشان تنادي <code>eventBus.off('update', handler)</code> أول ما العميل يقفل الاتصال.",
+            "بكده بمجرد ما العميل يمشي، المرجع بيتشال من الـ <bdi>EventEmitter</bdi> والـ <bdi>Garbage Collector</bdi> يحرّر الذاكرة فوراً، وتقدر تراقب العدد بـ <code>eventBus.listenerCount('update')</code>."
+          ],
+          "tip": "استخدم <code>emitter.listenerCount('event')</code> في الـ Health Check أو الـ Tests عشان تتأكد إن العدد بيرجع لصفر بعد إغلاق الاتصالات.",
+          "filename": "clean-route.js",
+          "code": "// ✅ الحل الهندسي الآمن للذاكرة\napp.get(\"/events\", (req, res) => {\n  [[0|const handler = (data) => res.write(data);]]\n  eventBus.on(\"update\", handler);\n\n  [[1|req.on(\"close\", () => {]]\n    [[2|eventBus.off(\"update\", handler);]]\n  });\n});",
+          "spots": [
+            { "title": "مرجع مسمّى للدالة", "say": "حفظنا الـ Callback في handler عشان نقدر نلغيها بالاسم لاحقاً." },
+            { "title": "مراقبة إغلاق الاتصال", "say": "حدث close على req بيشتغل تلقائياً أول ما العميل يقفل التاب أو النت يفصل." },
+            { "title": "تحرير فوري للذاكرة", "say": "eventBus.off بيشيل handler فوراً فمفيش أي Memory Leak." }
+          ],
+          "console": [
+            "Client connected -> listeners: 1",
+            "Client disconnected -> listeners: 0"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "ee-3-1",
+          "type": "explore",
+          "prompt": "افحص مسار الـ SSE النظيف ده واضغط على الـ 3 نقاط المظللة عشان تشوف إزاي بنمنع تسريب الذاكرة.",
+          "coach": "لاحظ الربط بين handler و req.on('close') و eventBus.off!",
+          "hint": "اضغط على التلت أجزاء المظللة في الكود.",
+          "code": "app.get(\"/stream\", (req, res) => {\n  [[0|const onData = (d) => res.write(d);]]\n  bus.on(\"news\", onData);\n  [[1|req.on(\"close\", () => {]]\n    [[2|bus.off(\"news\", onData);]]\n  });\n});",
+          "spots": [
+            { "title": "تخزين مرجع الدالة", "say": "ضروري جداً نخزن الـ Callback في متغير onData عشان off() تعرف تمسحه." },
+            { "title": "حدث إغلاق الطلب", "say": "req.on('close') بيتنادى أول ما اتصال العميل ينتهي أو يتقطع." },
+            { "title": "تنظيف الـ EventEmitter", "say": "bus.off('news', onData) بيحرر المرجع ويخلي الـ GC ينضف الرام." }
+          ]
+        },
+        {
+          "id": "ee-3-2",
+          "type": "patch",
+          "lang": "js",
+          "prompt": "المسار ده فيه Memory Leak خطير! احفظ الـ Callback في متغير handler وامسحه بـ eventBus.off جوا req.on('close').",
+          "coach": "استخدم الأزرار السريعة تحت المحرر عشان تبني التنظيف صح!",
+          "hint": "عرّف const handler، مررها لـ on، وامسحها جوا req.on('close', () => eventBus.off('update', handler)).",
+          "start": "app.get(\"/events\", (req, res) => {\n  eventBus.on(\"update\", (data) => res.write(data));\n});",
+          "chips": [
+            "const handler = (data) => res.write(data);",
+            "eventBus.on(\"update\", handler);",
+            "req.on(\"close\", () => eventBus.off(\"update\", handler));"
+          ],
+          "checks": [
+            {
+              "label": "تخزين المستمع في متغير handler",
+              "regex": "const\\s+handler\\s*=",
+              "fail": "احفظ دالة المستمع في متغير اسمه handler."
+            },
+            {
+              "label": "تسجيل المستمع بالمرجع handler",
+              "regex": "eventBus\\.on\\s*\\(\\s*['\"]update['\"]\\s*,\\s*handler\\s*\\)",
+              "fail": "سجّل المستمع باستخدام eventBus.on(\"update\", handler)."
+            },
+            {
+              "label": "حذف المستمع عند إغلاق الاتصال بـ req.on('close')",
+              "regex": "req\\.on\\s*\\(\\s*['\"]close['\"][\\s\\S]*eventBus\\.off\\s*\\(\\s*['\"]update['\"]\\s*,\\s*handler\\s*\\)",
+              "fail": "لازم تستدعي eventBus.off(\"update\", handler) داخل req.on(\"close\", ...)."
+            }
+          ],
+          "solution": "app.get(\"/events\", (req, res) => {\n  const handler = (data) => res.write(data);\n  eventBus.on(\"update\", handler);\n  req.on(\"close\", () => eventBus.off(\"update\", handler));\n});",
+          "why": "عاش! كده السيرفر بتاعك محصّن ضد تسريب الذاكرة حتى مع عشرات آلاف الاتصالات."
+        },
+        {
+          "id": "ee-3-3",
+          "type": "buckets",
+          "layout": "columns",
+          "prompt": "صنّف كل سلوك في الـ EventEmitter: هل بيسبب Memory Leak ولا بيحمي الذاكرة؟",
+          "coach": "ركّز على مصير مراجع الدوال في الرام بعد انتهاء الحدث أو الطلب!",
+          "hint": "once() و off() عند الإغلاق بيحموا الذاكرة، أما on() المتكرر بدون حذف فبيسربها.",
+          "buckets": [
+            { "id": "safe", "label": "آمن على الذاكرة ✅" },
+            { "id": "leak", "label": "يسبب Memory Leak 🚨" }
+          ],
+          "items": [
+            { "t": "إضافة bus.on() داخل كل HTTP request بدون حذف", "b": "leak", "why": "كل طلب بيسيب Callback ومرجع res محبوسين في الرام للأبد." },
+            { "t": "حذف المستمع بـ bus.off() داخل req.on('close')", "b": "safe", "why": "بمجرد قفل الاتصال بيتشال المرجع والـ GC بيحرّر الذاكرة." },
+            { "t": "استخدام emitter.once() للأحداث أحادية الوقوع", "b": "safe", "why": "once() بتمسح نفسها تلقائياً بعد أول تنفيذ." },
+            { "t": "استدعاء bus.off('ev', () => {}) بدالة مجهولة جديدة", "b": "leak", "why": "المرجع مختلف فالمستمع الأصلي مش هيتمسح ويفضل مسرّب للذاكرة." }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "lvl-4",
+      "num": 4,
+      "title": "حدث error القاتل و events.once()",
+      "en": "Fatal 'error' Event & Async events.once()",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "حدث error القاتل",
+          "heading": "ليه حدث 'error' مختلف عن أي حدث تاني؟",
+          "body": [
+            "في <bdi>EventEmitter</bdi>، لو أطلقت أي حدث عادي زي <code>emit('hello')</code> ومفيش حد بيسمعه، مش بيحصل أي حاجة. لكن حدث <strong><code>'error'</code></strong> له معاملة خاصة جداً!",
+            "لو أطلقت <code>emitter.emit('error', new Error('DB Down'))</code> ومفيش ولا مستمع واحد مسجل لـ <code>'error'</code>، <bdi>Node.js</bdi> بيعتبره استثناء غير معالج (<bdi>Unhandled Exception</bdi>)، يطبع الـ <bdi>Stack Trace</bdi> ويوقع عملية السيرفر كلها فوراً (<code>process.exit(1)</code>)!"
+          ],
+          "callout": {
+            "kind": "warn",
+            "title": "قاعدة ذهبية في الإنتاج 🛡️",
+            "text": "أي <bdi>EventEmitter</bdi> أو <bdi>Stream</bdi> أو <bdi>Socket</bdi> بتنشئه لازم تسجّل عليه <code>emitter.on('error', fn)</code> عشان خطأ واحد عابر ما يوقعش السيرفر على كل المستخدمين."
+          },
+          "filename": "error-guard.js",
+          "code": "import { EventEmitter } from \"node:events\";\nconst worker = new EventEmitter();\n\n// ✅ دايماً سجّل مستمع لأحداث الخطأ\n[[0|worker.on(\"error\", (err) => {]]\n  console.error(\"Caught safely:\", err.message);\n});\n\n[[1|worker.emit(\"error\", new Error(\"Payment timeout\"));]]\nconsole.log(\"Server is still alive!\");",
+          "spots": [
+            { "title": "درع الحماية من الانهيار", "say": "وجود مستمع واحد على الأقل لـ 'error' يمنع Node.js من إنهاء العملية." },
+            { "title": "إطلاق حدث الخطأ بأمان", "say": "بدل ما يوقع السيرفر، الخطأ هيتبعت للمستمع ويتسجل في الـ Logs والعملية تكمل." }
+          ],
+          "console": [
+            "Caught safely: Payment timeout",
+            "Server is still alive!"
+          ]
+        },
+        {
+          "tab": "انتظار الأحداث بـ events.once()",
+          "heading": "ادمج EventEmitter مع async/await بنظافة!",
+          "body": [
+            "في <bdi>Node.js 24</bdi> مش مضطر تكتب Callbacks متداخلة عشان تستنى حدث معين (زي ما السيرفر يبدأ يسمع على بورت). دالة <code>once(emitter, eventName)</code> المستوردة من <code>node:events</code> بترجّع <bdi>Promise</bdi>!",
+            "كمان الميزة الجبارة فيها إنها لو الـ <bdi>emitter</bdi> أطلق حدث <code>'error'</code> قبل ما الحدث المطلوب يحصل، الـ <bdi>Promise</bdi> بيعمل <code>reject</code> تلقائياً وتقدر تمسكه بـ <code>try/catch</code>!"
+          ],
+          "tip": "لاحظ الفرق: <code>emitter.once('ev', fn)</code> دي ميثود بتاخد Callback، إنما <code>await once(emitter, 'ev')</code> دي دالة مستقلة من <code>node:events</code> بترجّع Promise!",
+          "filename": "async-once.js",
+          "code": "[[0|import { EventEmitter, once } from \"node:events\";]]\n\nconst server = new EventEmitter();\nsetTimeout(() => server.emit(\"ready\", 3000), 100);\n\n// انتظار الحدث بـ async/await\nconst [port] = [[1|await once(server, \"ready\")]];\nconsole.log(\"Listening on port:\", port);",
+          "spots": [
+            { "title": "استيراد دالة once المستقلة", "say": "دالة مساعدة مدمجة في node:events لتحويل أي حدث إلى Promise." },
+            { "title": "نتيجة مصفوفة القيم", "say": "await once() بترجّع مصفوفة فيها المعاملات اللي اتبعتت في emit، فبنفكها بـ [port]." }
+          ],
+          "console": [
+            "Listening on port: 3000"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "ee-4-1",
+          "type": "bughunt",
+          "prompt": "الكود ده هيوقع السيرفر ويفشل في انتظار الحدث بـ async/await — اصطاد الغلطتين!",
+          "coach": "بص على حدث error وعلى طريقة استدعاء once مع await!",
+          "hint": "مفيش مستمع لـ error، و emitter.on ما بترجّعش Promise!",
+          "code": "[[ok|import { EventEmitter, once } from \"node:events\";]]\nconst db = new EventEmitter();\n[[0|db.emit(\"error\", new Error(\"Lost conn\"));]]\nconst res = [[1|await db.on(\"ready\")]];",
+          "bugs": [
+            { "why": "أطلقت حدث 'error' بدون أي مستمع مسجل بـ db.on('error', ...) — ده هيوقع العملية كلها بـ Unhandled Exception!" },
+            { "why": "db.on() ما بترجّعش Promise! الصح عشان تنتظر بـ await هو: await once(db, 'ready')." }
+          ]
+        },
+        {
+          "id": "ee-4-2",
+          "type": "choice",
+          "prompt": "إيه اللي بيحصل لو استخدمت await once(worker, 'done') وحصل إن worker أطلق حدث 'error' قبل ما 'done' يحصل؟",
+          "coach": "افتكر الميزة الذكية لدالة events.once() مع أخطاء الـ Emitter!",
+          "hint": "events.once() بتراقب حدث 'error' تلقائياً عشان ما تسيبش الـ Promise معلق للأبد.",
+          "options": [
+            { "t": "الـ Promise بيعمل reject بالخطأ وتقدر تمسكه بـ try/catch", "why": "بالظبط! events.once() بتربط حدث 'error' تلقائياً بـ reject عشان الكود ما يتعلّقش." },
+            { "t": "الـ Promise بيفضل معلق (Pending) للأبد", "why": "لأ، events.once() مصممة خصيصاً عشان تمنع التعليق عند حدوث error." },
+            { "t": "الـ Promise بيعمل resolve بقيمة null", "why": "لأ، الخطأ مش نجاح — بيرفض الـ Promise بالـ Error نفسه." },
+            { "t": "بيتجاهل الخطأ ويكمل انتظار 'done'", "why": "ما بيتجاهلوش، بيعمل reject فوراً عشان تتعامل مع المشكلة." }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "ee-4-3",
+          "type": "slot",
+          "prompt": "كمّل الكود عشان تسجّل مستمع حماية لحدث error وكمان تنتظر حدث ready بشكل لاتزامني بـ once().",
+          "coach": "ركّز على اسم حدث الخطأ ودالة الانتظار اللاتزامنية!",
+          "hint": "الاستيراد once من node:events، الحماية لـ \"error\"، والانتظار بـ await once.",
+          "code": "import { EventEmitter, [[0]] } from \"node:events\";\nconst srv = new EventEmitter();\nsrv.on([[1]], (e) => console.error(e.message));\nconst [port] = [[2]] once(srv, \"ready\");",
+          "tokens": ["once", "\"error\"", "await", "on", "\"crash\""],
+          "answer": ["once", "\"error\"", "await"],
+          "why": "عاش! كده جمعت بين حماية السيرفر من انهيار الـ error والانتظار النظيف بـ async/await."
+        }
+      ]
+    },
+    {
+      "id": "lvl-5",
+      "num": 5,
+      "title": "AbortSignal والمعمارية الموزعة (Redis Pub/Sub)",
+      "en": "AbortSignal Cleanup & Distributed Microservices",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "التنظيف التلقائي بـ AbortSignal",
+          "heading": "الغي اشتراكاتك أوتوماتيك في Node.js 24!",
+          "body": [
+            "في <bdi>Node.js 24</bdi>، تقدر تستخدم <code>AbortController</code> و <code>signal</code> عشان تلغي أي مستمع (أو انتظار <code>events.once()</code>) تلقائياً بمجرد انتهاء مهلة (<bdi>Timeout</bdi>) أو إلغاء عملية!",
+            "لو مرّرت <code>{ signal: ac.signal }</code> لـ <code>events.once(bus, 'paid', { signal })</code> أو <code>events.on()</code>، أول ما تنادي <code>ac.abort()</code> المستمع بيتمسح فوراً من الذاكرة من غير ما تكتب <code>off()</code> بإيدك."
+          ],
+          "tip": "تقدر كمان تستخدم <code>AbortSignal.timeout(5000)</code> الجاهزة في <bdi>Node.js 24</bdi> عشان تلغي انتظار أي حدث تلقائياً لو عدّى 5 ثواني!",
+          "filename": "abort-signal.js",
+          "code": "import { EventEmitter, once } from \"node:events\";\nconst bus = new EventEmitter();\n[[0|const ac = new AbortController();]]\n\nsetTimeout(() => ac.abort(), 3000);\n\ntry {\n  [[1|await once(bus, \"payment:done\", { signal: ac.signal });]]\n} catch (err) {\n  [[2|console.log(\"Aborted cleanly:\", err.name);]]\n}",
+          "spots": [
+            { "title": "متحكم الإلغاء AbortController", "say": "بيديك signal تقدر تبعته لأي عملية أو حدث عشان تلغيهم بضغطة واحدة." },
+            { "title": "ربط الانتظار بالـ signal", "say": "أول ما ac.abort() تتنادى، المستمع بيتمسح من bus تلقائياً." },
+            { "title": "التقاط AbortError بأمان", "say": "الـ Promise بيعمل reject بخطأ AbortError وتقدر تعالجه بهدوء." }
+          ],
+          "console": [
+            "Waiting for payment:done...",
+            "Aborted cleanly: AbortError"
+          ]
+        },
+        {
+          "tab": "توزيع الأحداث بـ Redis Pub/Sub",
+          "heading": "إيه حدود EventEmitter في الـ Microservices؟",
+          "body": [
+            "سؤال إنترفيو للمهندسين الكبار: الـ <bdi>EventEmitter</bdi> العادي بيشتغل <strong>جوا عملية <bdi>Node.js</bdi> واحدة على سيرفر واحد بس</strong>! لو عندك 10 كونتيرات <bdi>Docker</bdi> شغّالين ورا <bdi>Load Balancer</bdi>، الحدث اللي بيحصل على السيرفر 1 باقي السيرفرات مش هتحس بيه.",
+            "الحل المعماري هو ربط الـ <bdi>EventEmitters</bdi> بمحرك رسائل مركزي زي <strong><bdi>Redis Pub/Sub</bdi></strong> أو <bdi>RabbitMQ</bdi>: السيرفر 1 يبعت <code>PUBLISH channel payload</code>، وكل السيرفرات المشتركة بـ <code>SUBSCRIBE</code> تستقبل الرسالة وتطلق <bdi>EventEmitter</bdi> محلي عندها!"
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "زي جهاز اللاسلكي بين فروع الشركة 📻",
+            "text": "الـ <bdi>EventEmitter</bdi> زي ما تتكلم بصوت عالي جوا أوضة واحدة (سيرفر واحد). عشان تكلم باقي الفروع (باقي السيرفرات)، بتحتاج تردد لاسلكي مركزي وهو <bdi>Redis Pub/Sub</bdi>!"
+          },
+          "filename": "distributed-bus.js",
+          "code": "// جسر ربط Redis Pub/Sub مع EventEmitter محلي\n[[0|redisSub.subscribe(\"orders\", (rawMsg) => {]]\n  const payload = JSON.parse(rawMsg);\n  [[1|localBus.emit(\"order:paid\", payload);]]\n});\n\n// عند وقوع حدث محلي نوزّعه لكل السيرفرات\nexport function publishOrder(order) {\n  [[2|redisPub.publish(\"orders\", JSON.stringify(order));]]\n}",
+          "spots": [
+            { "title": "الاشتراك في قناة Redis", "say": "كل سيرفر بيسمع لقناة 'orders' عشان يستقبل أحداث باقي السيرفرات." },
+            { "title": "إطلاق محلي بعد الاستقبال", "say": "أول ما الرسالة توصل، بنشغّل EventEmitter المحلي عشان باقي الكود يشتغل بنفس الطريقة." },
+            { "title": "نشر الحدث لكل الكونتيرات", "say": "PUBLISH بتوصل الرسالة لكل السيرفرات المشتركة في أجزاء من الميلي ثانية." }
+          ],
+          "console": [
+            "[Server-1] PUBLISH orders -> ORD-500",
+            "[Server-2] Received & emitted locally: order:paid"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "ee-5-1",
+          "type": "patch",
+          "lang": "js",
+          "prompt": "أضف حماية المهلة الزمنية لانتظار الحدث: أنشئ AbortController ومرّر { signal: ac.signal } لدالة once().",
+          "coach": "بص على التمرير التالت لدالة once(bus, 'ready', ...)!",
+          "hint": "أنشئ const ac = new AbortController() ومرّر { signal: ac.signal }.",
+          "start": "import { EventEmitter, once } from \"node:events\";\nconst bus = new EventEmitter();\n\nawait once(bus, \"ready\");",
+          "chips": [
+            "const ac = new AbortController();",
+            "{ signal: ac.signal }"
+          ],
+          "checks": [
+            {
+              "label": "إنشاء AbortController",
+              "regex": "new\\s+AbortController\\s*\\(\\s*\\)",
+              "fail": "لازم تنشئ متغير باستخدام new AbortController()."
+            },
+            {
+              "label": "تمرير { signal: ... } لدالة once()",
+              "regex": "once\\s*\\(\\s*bus\\s*,\\s*['\"]ready['\"]\\s*,\\s*\\{\\s*signal\\s*:",
+              "fail": "مرّر الكائن { signal: ac.signal } كمعامل ثالث لدالة once()."
+            }
+          ],
+          "solution": "import { EventEmitter, once } from \"node:events\";\nconst bus = new EventEmitter();\nconst ac = new AbortController();\n\nawait once(bus, \"ready\", { signal: ac.signal });",
+          "why": "برافو! كده لو لغيت العملية بـ ac.abort()، المستمع هيتمسح من الذاكرة تلقائياً."
+        },
+        {
+          "id": "ee-5-2",
+          "type": "match",
+          "prompt": "وصّل كل أداة في Node.js 24 والأنظمة الموزّعة بدورها الصح.",
+          "coach": "فرّق بين النطاق المحلي (سيرفر واحد) والنطاق الموزّع (عدة سيرفرات)!",
+          "hint": "EventEmitter محلي، و Redis Pub/Sub يربط السيرفرات ببعضها.",
+          "pairs": [
+            ["EventEmitter المحلي", "توزيع الأحداث داخل عملية Node.js واحدة فقط"],
+            ["Redis Pub/Sub", "نشر واستقبال الأحداث بين عدة سيرفرات وكونتيرات Docker"],
+            ["AbortSignal", "إلغاء انتظار الحدث وحذف المستمع تلقائياً من الذاكرة"],
+            ["listenerCount()", "قياس عدد المستمعين الحاليين لاكتشاف أي تسريب مبكراً"]
+          ],
+          "why": "ممتاز! دي الرؤية المعمارية الكاملة اللي بتفرق بين مطور مبتدئ ومهندس باك إند محترف."
+        },
+        {
+          "id": "ee-5-3",
+          "type": "buckets",
+          "layout": "columns",
+          "prompt": "اختار الأداة الأنسب لكل سيناريو: EventEmitter محلي فقط ولا يحتاج Redis Pub/Sub؟",
+          "coach": "اسأل نفسك: هل كل اللي بيسمعوا موجودين في نفس السيرفر ولا موزّعين على أكتر من سيرفر؟",
+          "hint": "السيرفر الواحد يكفيه EventEmitter، أما تعدد الكونتيرات والـ WebSockets الموزعة فتحتاج Redis Pub/Sub.",
+          "buckets": [
+            { "id": "local", "label": "EventEmitter محلي" },
+            { "id": "redis", "label": "Redis Pub/Sub موزّع" }
+          ],
+          "items": [
+            { "t": "إشعار خدمة الإيميل والمخزون داخل نفس تطبيق Node الواحد", "b": "local", "why": "كل الخدمات جوا نفس الـ Process فـ EventEmitter أسرع وأبسط." },
+            { "t": "مزامنة رسائل شات فوري بين 8 كونتيرات Docker", "b": "redis", "why": "المستخدمين متصلين بسيرفرات مختلفة، فلازم وسيط مركزي زي Redis Pub/Sub." },
+            { "t": "قراءة أجزاء ملف كبير عبر fs.createReadStream محلياً", "b": "local", "why": "الـ Streams مبنية على EventEmitter محلي داخل نفس العملية." },
+            { "t": "تحديث كاش الأسعار في 10 خوادم إنتاج فور تغيير السعر", "b": "redis", "why": "تحديث الكاش عبر عدة خوادم يحتاج Broadcast عبر Redis Pub/Sub." }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "lvl-6",
+      "num": 6,
+      "title": "اختبار الـ Boss: EventEmitter",
+      "en": "Boss Exam: Event-Driven Architecture in Node.js 24",
+      "boss": true,
+      "stages": [
+        {
+          "id": "ee-b-1",
+          "type": "choice",
+          "prompt": "إيه اللي بيحصل افتراضياً لو EventEmitter أطلق حدث \"error\" ومفيش أي مستمع مسجل له؟",
+          "coach": "افتكر القاعدة الذهبية لحماية السيرفر في المستوى الرابع!",
+          "hint": "Node.js بيتعامل معاه كاستثناء قاتل.",
+          "options": [
+            { "t": "Node.js بيرمي Unhandled Exception ويطبع Stack Trace ويوقع عملية السيرفر فوراً", "why": "صح 100%! حدث error غير المراقب بينهي العملية، عشان كده لازم دايماً نسجّل emitter.on('error', ...)." },
+            { "t": "بيتجاهل الخطأ في صمت ويكمّل شغل", "why": "ده بيحصل مع أي حدث تاني إلا حدث 'error'!" },
+            { "t": "بيعيد المحاولة 3 مرات تلقائياً", "why": "مفيش إعادة محاولة تلقائية في EventEmitter." },
+            { "t": "بيكتب الخطأ في ملف Log من غير ما يوقع السيرفر", "why": "لو مفيش مستمع لـ 'error' العملية بتقع فوراً." }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "ee-b-2",
+          "type": "choice",
+          "prompt": "إزاي بتتنفذ دوال المستمعين عند استدعاء emitter.emit(\"event\") في Node.js؟",
+          "coach": "افتكر تجربة الترتيب في المستوى الأول!",
+          "hint": "نفس الـ Tick ونفس الترتيب.",
+          "options": [
+            { "t": "تزامنياً (Synchronously) بنفس ترتيب تسجيلها على نفس الـ Event Loop Tick", "why": "برافو! EventEmitter بينفّذ كل المستمعين تزامنياً بالترتيب اللي اتسجلوا بيه." },
+            { "t": "لاتزامنياً في Worker Threads منفصلة", "why": "لا يستخدم Worker Threads أبداً." },
+            { "t": "بترتيب عشوائي عبر setTimeout", "why": "الترتيب ثابت وتزامني تماماً." },
+            { "t": "في الـ Microtasks فقط", "why": "التنفيذ فوري جوا emit() مش في Microtasks." }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "ee-b-3",
+          "type": "choice",
+          "prompt": "لإيه بيشير تحذير MaxListenersExceededWarning في خادم Node.js؟",
+          "coach": "افتكر صمام الأمان المدمج وحد الـ 10 مستمعين!",
+          "hint": "تراكم المستمعين في الذاكرة.",
+          "options": [
+            { "t": "تم إضافة أكتر من الحد الأقصى (الافتراضي 10) من المستمعين لحدث واحد، وده علامة محتملة على Memory Leak", "why": "ممتاز! ده إنذار مبكر إنك نسيت تحذف المستمعين بعد انتهاء الطلبات." },
+            { "t": "السيرفر استقبل اتصالات HTTP أكتر من طاقته", "why": "ملوش علاقة بعدد اتصالات الـ HTTP مباشرة، ده خاص بمستمعي الـ EventEmitter." },
+            { "t": "حرارة المعالج ارتفعت", "why": "لا علاقة له بحرارة الهاردوير." },
+            { "t": "الـ Database Pool خلصت", "why": "ده تحذير خاص بـ node:events مش قاعدة البيانات." }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "ee-b-4",
+          "type": "choice",
+          "prompt": "إزاي تنتظر وقوع حدث معين بنظافة باستخدام async/await في Node.js 24؟",
+          "coach": "فرّق بين ميثود الكائن وبين الدالة المستوردة من node:events!",
+          "hint": "الدالة اسمها once من وحدة events.",
+          "options": [
+            { "t": "await events.once(emitter, \"eventName\")", "why": "عاش! دالة events.once بترجّع Promise بيكتمل أول ما الحدث يشتغل وبيرفض لو حصل error." },
+            { "t": "await emitter.on(\"eventName\")", "why": "emitter.on بترجّع كائن الـ emitter نفسه مش Promise." },
+            { "t": "emitter.toPromise()", "why": "مفيش ميثود اسمها toPromise() في EventEmitter." },
+            { "t": "await emitter.emit(\"eventName\")", "why": "emit() بترجّع boolean (true/false) مش Promise." }
+          ],
+          "answer": 0
+        }
+      ]
+    }
+  ],
+  "recall": [
+    { "q": "إيه النمط المعماري اللي مبني عليه EventEmitter في Node.js؟", "a": "نمط الملاحظ (Observer Pattern) اللي بيسمح بفصل المسؤوليات بين مطلق الحدث والمستمعين." },
+    { "q": "هل emitter.emit() بتنفّذ المستمعين تزامنياً ولا لاتزامنياً؟", "a": "تزامنياً (Synchronously) بنفس ترتيب تسجيل المستمعين على نفس الـ Event Loop Tick." },
+    { "q": "إيه الفرق بين on() و once()؟", "a": "on() بتشتغل مع كل إطلاق للحدث، أما once() بتتنفذ مرة واحدة بس وتحذف نفسها تلقائياً من الذاكرة." },
+    { "q": "ليه حدث 'error' خطير جداً في EventEmitter؟", "a": "لأنه لو أُطلق بدون وجود مستمع واحد على الأقل، Node.js بيرمي Unhandled Exception ويوقع السيرفر فوراً." },
+    { "q": "إيه معنى MaxListenersExceededWarning؟", "a": "تم تسجيل أكتر من 10 مستمعين (الحد الافتراضي) على نفس الحدث — غالباً بسبب نسيان حذف المستمعين (Memory Leak)." },
+    { "q": "إزاي ننتظر حدث باستخدام async/await في Node.js 24؟", "a": "باستخدام دالة once المستقلة: const [val] = await once(emitter, 'eventName', { signal })." },
+    { "q": "إزاي نوزّع الأحداث بين 10 كونتيرات Docker بدل سيرفر واحد؟", "a": "نربط الـ EventEmitters المحلية بمحرك رسائل مركزي زي Redis Pub/Sub (PUBLISH / SUBSCRIBE)." }
+  ]
+}
