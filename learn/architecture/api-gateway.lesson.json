@@ -1,0 +1,582 @@
+{
+  "id": "architecture-api-gateway",
+  "title": "معمارية بوابات الـ API (API Gateways & BFF)",
+  "subtitle": "البروكسي العكسي، TLS Termination، المصادقة المركزية، Rate Limiting، دمج الطلبات، BFF و Kong/KrakenD",
+  "accent": "#15808D",
+  "lang": "js",
+  "theme": "js",
+  "summary": [
+    "تفرّق بدقة بين Load Balancer (L4/L7) و Reverse Proxy (Nginx) و API Gateway كنقطة دخول موحدة تعزل خدماتك الداخلية.",
+    "تطبّق الـ Cross-Cutting Concerns على الحافة: TLS Termination، التحقق من JWT، حقن x-user-id مع منع ثغرة Header Spoofing.",
+    "تصمّم Distributed Rate Limiting على Redis باستخدام Token Bucket أو Sliding Window وترد بـ 429 Too Many Requests و Retry-After.",
+    "تقلّل زمن استجابة الموبايل عبر Request Aggregation مع Promise.allSettled، وتفصّل واجهات مخصصة بنمط Backend for Frontend (BFF).",
+    "تتجنب مصيدة الـ Smart Gateway و الـ SPOF، وتختار الأداة الصح بين Kong و KrakenD و Envoy و AWS API Gateway."
+  ],
+  "levels": [
+    {
+      "id": "lvl-1",
+      "num": 1,
+      "title": "البوابة الموحدة: Gateway vs LB vs Proxy",
+      "en": "API Gateway vs Load Balancer vs Reverse Proxy (Nginx)",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "ليه محتاجين API Gateway؟",
+          "heading": "وداعاً لفوضى الاتصال المباشر بالمايكروسيرفس",
+          "body": [
+            "تخيّل عندك نظام فيه 15 خدمة مايكروسيرفس (مستخدمين، طلبات، مدفوعات، تقييمات، شحن...)، وخليت تطبيق الموبايل يكلم كل خدمة مباشرة! هتحصل 3 كوارث فورية: 1) عشان تعرض صفحة واحدة، الموبايل هيبعت 8 طلبات HTTP منفصلة، وده بيحرق البطارية والباقة على شبكات 4G، 2) كل خدمة هتضطر تكرر كود التحقق من <bdi><code>JWT</code></bdi> والـ <bdi><code>CORS</code></bdi> والـ <bdi><code>Rate Limiting</code></bdi>، 3) كشف عناوين الـ IP الداخلية للخدمات على الإنترنت يوسّع مساحة الهجوم الأمني.",
+            "الحل المعماري هو <strong>بوابة الـ API (<bdi><code>API Gateway</code></bdi>)</strong>: نقطة دخول مركزية واحدة (<bdi><code>Single Entrypoint</code></bdi>) على <bdi><code>api.codehub.dev</code></bdi>. العميل بيكلم البوابة بس، وهي اللي بتفحص الهوية وتطبق الحماية وتوجّه الطلب داخلياً للخدمة الصح عبر شبكة خاصة معزولة (<bdi><code>Private VPC</code></bdi>)."
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "فكّر فيها زي الاستقبال والأمن في برج شركات 🏢",
+            "text": "الزائر مبيدخلش يدور في الـ 15 دور بنفسه! بيعدّي على مكتب الأمن والاستقبال (<bdi><code>API Gateway</code></bdi>)، يفحص بطاقته (<bdi><code>JWT</code></bdi>)، يتأكد إنه مش مزعج (<bdi><code>Rate Limit</code></bdi>)، ويوجهه للدور والمكتب الصحيح (<bdi><code>Routing</code></bdi>)."
+          },
+          "filename": "gateway-routes.js",
+          "code": "// توجيه موحّد: العميل يعرف دومين واحد بس (api.codehub.dev)\nconst routeTable = {\n  \"/api/users\":    [[0|\"http://users-svc.internal:4001\"]],\n  \"/api/orders\":   \"http://orders-svc.internal:4002\",\n  \"/api/payments\": \"http://payments-svc.internal:4003\"\n};\n\nexport function resolveUpstream(reqPath) {\n  const prefix = Object.keys(routeTable)\n    .find((p) => reqPath.[[1|startsWith]](p));\n  return prefix ? [[2|routeTable[prefix]]] : null;\n}",
+          "spots": [
+            { "title": "عناوين داخلية معزولة", "say": "الخدمات بتعيش جوا شبكة داخلية (internal) ومش مكشوفة أبداً على الإنترنت العام." },
+            { "title": "توجيه حسب المسار (L7 Routing)", "say": "البوابة بتقرأ الـ URL path وتقرر أي مايكروسيرفس يستلم الطلب." },
+            { "title": "عزل كامل عن العميل", "say": "تقدر تغير IP أو Port أو تقسّم الخدمة داخلياً من غير ما تغير سطر واحد في تطبيق الموبايل!" }
+          ]
+        },
+        {
+          "tab": "Load Balancer vs Reverse Proxy vs Gateway",
+          "heading": "إيه الفرق الحقيقي بينهم؟ (سؤال إنترفيو شهير)",
+          "body": [
+            "ناس كتير بتخلط بين التلات مصطلحات دول لأن أدوات زي <bdi><code>Nginx</code></bdi> تقدر تلعب أكتر من دور! لكن معمارياً كل طبقة ليها وظيفة محددة:",
+            "1) <strong><bdi><code>Load Balancer</code></bdi></strong>: وظيفته الأساسية توزيع الضغط (<bdi><code>Round-Robin / Least Connections</code></bdi>) وفحص صحة السيرفرات (<bdi><code>Health Checks</code></bdi>) بين نسخ متطابقة من نفس الخدمة؛ ممكن يشتغل على <bdi><code>Layer 4 (TCP)</code></bdi> بسرعة خارقة أو <bdi><code>Layer 7 (HTTP)</code></bdi>. 2) <strong><bdi><code>Reverse Proxy</code></bdi></strong> (زي Nginx): يقف قدام السيرفر يخفي هويته، يعمل <bdi><code>TLS Termination</code></bdi>، ضغط <bdi><code>Gzip/Brotli</code></bdi>، و Caching للملفات الثابتة.",
+            "3) <strong><bdi><code>API Gateway</code></bdi></strong>: هو Reverse Proxy «فاهم مستوى التطبيق والـ API» (<bdi><code>L7 Application-Aware</code></bdi>)، بيضيف فوقهم: مصادقة <bdi><code>JWT / API Keys</code></bdi>، <bdi><code>Rate Limiting</code></bdi> لكل مستخدم أو باقة، <bdi><code>Request Aggregation</code></bdi>، تحويل البروتوكولات (<bdi><code>REST → gRPC</code></bdi>)، وتحليلات الـ API."
+          ],
+          "table": {
+            "headers": ["الأداة / الطبقة", "المستوى (OSI)", "الوظيفة الأساسية", "أمثلة"],
+            "rows": [
+              ["Load Balancer", "L4 (TCP) / L7", "توزيع الحمل + Health Checks على نسخ متطابقة", "AWS NLB / ALB, HAProxy"],
+              ["Reverse Proxy", "L7 (HTTP)", "إخفاء السيرفرات، TLS، ضغط، Caching", "Nginx, Caddy"],
+              ["API Gateway", "L7 (API-Aware)", "Routing، JWT Auth، Rate Limit، Aggregation، BFF", "Kong, KrakenD, Envoy"]
+            ]
+          }
+        }
+      ],
+      "stages": [
+        {
+          "id": "s1-1",
+          "type": "explore",
+          "prompt": "افحص إعدادات بوابة الـ API دي واكشف الـ 3 أدوار اللي بتلعبها قبل ما الطلب يوصل للخدمة الداخلية:",
+          "coach": "دوس على الأجزاء المنورة عشان تشوف الترتيب المنطقي للطبقات على حافة النظام.",
+          "code": "app.use([[0|verifyJwtMiddleware]]);\napp.use([[1|distributedRateLimiter]]);\napp.use(\"/api/orders\", [[2|createProxyMiddleware]]({\n  target: \"http://orders-svc.internal:4002\",\n  changeOrigin: true\n}));",
+          "spots": [
+            { "title": "المصادقة المركزية", "say": "فحص الـ JWT مرة واحدة على البوابة بدل تكراره في 15 خدمة داخلية." },
+            { "title": "تحديد معدل الطلبات", "say": "حماية الخدمات الداخلية من الإغراق والـ DDoS قبل ما الطلب يعدّي أصلاً." },
+            { "title": "البروكسي العكسي والتوجيه", "say": "تمرير الطلب بعد تنظيفه وتوثيقه لعنوان الخدمة الداخلي المعزول." }
+          ]
+        },
+        {
+          "id": "s1-2",
+          "type": "buckets",
+          "layout": "columns",
+          "prompt": "صنّف كل وظيفة للطبقة الأنسب ليها: Load Balancer (L4) ولا API Gateway (L7)?",
+          "coach": "اسأل نفسك: هل الوظيفة محتاجة تقرأ الـ HTTP Headers والـ JWT والـ URL ولا مجرد توزيع TCP؟",
+          "buckets": [
+            { "id": "lb", "label": "Load Balancer (L4)" },
+            { "id": "gw", "label": "API Gateway (L7)" }
+          ],
+          "items": [
+            { "t": "توزيع اتصالات TCP على 4 نسخ متطابقة من الـ Gateway بـ Round-Robin", "b": "lb", "why": "توزيع الـ TCP الخام بين نسخ متطابقة هو شغل الـ L4 Load Balancer." },
+            { "t": "التحقق من توقيع JWT وحقن x-user-id قبل التوجيه لخدمة الطلبات", "b": "gw", "why": "قراءة الـ Authorization Header وفك الـ JWT وظيفة L7 API Gateway." },
+            { "t": "دمج ردود 3 خدمات داخلية في JSON واحد لتطبيق الموبايل", "b": "gw", "why": "الـ Request Aggregation على مستوى HTTP/JSON وظيفة أصيلة للـ API Gateway." },
+            { "t": "إخراج سيرفر متعطل من الخدمة تلقائياً عبر TCP Health Check", "b": "lb", "why": "مراقبة صحة العقد وإخراج الساقط منها دور أساسي للـ Load Balancer." }
+          ]
+        },
+        {
+          "id": "s1-3",
+          "type": "choice",
+          "prompt": "ليه كشف عناوين الـ 15 مايكروسيرفس مباشرة لتطبيق الموبايل يعتبر تصميم سيئ؟",
+          "coach": "فكّر في الشبكة والبطارية والأمان وتكرار الكود بين الفرق.",
+          "options": [
+            {
+              "t": "بيزود طلبات الشبكة على الموبايل، ويكرر كود الأمان والـ CORS في 15 خدمة، ويربط الموبايل ببنية السيرفرات الداخلية",
+              "why": "ملخص مثالي! الـ API Gateway بتحل الـ 3 مشاكل دول بنقطة دخول واحدة محصنة."
+            },
+            {
+              "t": "لأن تطبيقات iOS و Android متقدرش تبعت طلبات لأكتر من دومين واحد",
+              "why": "الموبايل يقدر يكلم أكتر من دومين عادي، لكن المشكلة في الأداء والأمان والـ Coupling."
+            },
+            {
+              "t": "لأن المايكروسيرفس مبتدعمش بروتوكول HTTPS",
+              "why": "أي خدمة تقدر تشغّل HTTPS، لكن إنهاء التشفير مركزياً في البوابة أوفر وأنظف."
+            },
+            {
+              "t": "لأن قواعد البيانات بترفض استقبال طلبات من الموبايل",
+              "why": "المايكروسيرفس هي اللي بتكلم الداتابيز مش الموبايل مباشرة؛ المشكلة في تعدد نقاط الدخول وتكرار السياسات."
+            }
+          ],
+          "answer": 0
+        }
+      ]
+    },
+    {
+      "id": "lvl-2",
+      "num": 2,
+      "title": "الأمان على الحافة ومنع Header Spoofing",
+      "en": "TLS Termination, JWT Verification & Trusted Header Injection",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "TLS Termination و JWT المركزي",
+          "heading": "تفريغ التشفير وتوحيد المصادقة في 0.5ms",
+          "body": [
+            "أول وظيفة بتعملها البوابة هي <strong>إنهاء التشفير (<bdi><code>TLS / SSL Termination</code></bdi>)</strong>: البوابة بتستقبل اتصالات <bdi><code>HTTPS</code></bdi> المشفرة من الإنترنت، وتفك التشفير على الحافة باستخدام شهادات مركزية، وتمرر الطلب داخلياً للخدمات (سواء HTTP داخل شبكة VPC معزولة أو mTLS في الأنظمة البنكية). ده بيوفر استهلاك CPU تقيل جداً على السيرفرات الداخلية وبيخلي تجديد الشهادات يحصل في مكان واحد!",
+            "تاني وظيفة هي <strong>المصادقة المركزية (<bdi><code>JWT Offloading</code></bdi>)</strong>: البوابة بتفحص توقيع الـ <bdi><code>JWT</code></bdi> (باستخدام المفتاح العام <bdi><code>JWKS / Public Key</code></bdi> المخزّن في الكاش من غير ما تضرب الداتابيز!). لو الرمز سليم، بتحقن هوية المستخدم في رؤوس داخلية زي <bdi><code>x-user-id</code></bdi> و <bdi><code>x-user-roles</code></bdi> عشان الخدمات الداخلية تقرأهم فوراً من غير إعادة تحقق."
+          ],
+          "filename": "gateway-auth.js",
+          "code": "export function gatewayAuth(req, res, next) {\n  // 1. خطوة أمنية حرجة: امسح أي رؤوس داخلية جاية من العميل!\n  [[0|delete req.headers[\"x-user-id\"]]];\n  delete req.headers[\"x-user-roles\"];\n\n  const token = req.headers.authorization?.split(\" \")[1];\n  if (!token) return res.status(401).json({ error: \"Unauthorized\" });\n\n  try {\n    const payload = [[1|jwt.verify]](token, PUBLIC_KEY, { algorithms: [\"RS256\"] });\n    // 2. حقن الهوية الموثقة للخدمات الداخلية\n    req.headers[[2|\"x-user-id\"]] = payload.sub;\n    req.headers[\"x-user-roles\"] = payload.roles.join(\",\");\n    next();\n  } catch {\n    return res.status(401).json({ error: \"Invalid token\" });\n  }\n}",
+          "spots": [
+            { "title": "تطهير الرؤوس ضد الـ Spoofing", "say": "لو مخترق بعت x-user-id: admin من برة، لازم نمسحه فوراً على حافة البوابة قبل ما نعمل أي حاجة!" },
+            { "title": "تحديد الخوارزمية RS256", "say": "تثبيت algorithms: ['RS256'] بيمنع هجمات alg: none و Algorithm Confusion." },
+            { "title": "حقن الهوية الموثقة", "say": "الخدمات الداخلية بتثق في x-user-id لأنها عارفة إنها جت من البوابة بعد التطهير والتحقق." }
+          ]
+        },
+        {
+          "tab": "CORS وتحويل الطلبات والردود",
+          "heading": "سياسات CORS و Request/Response Transformation",
+          "body": [
+            "ثغرة أمنية خطيرة جداً في الـ API Gateways اسمها <strong><bdi><code>Header Spoofing</code></bdi></strong>: تخيل عندك مسار عام (Public Route) زي <bdi><code>GET /api/products</code></bdi> مبيعدّيش على فحص الـ JWT، لكن الخدمة الداخلية بتقرأ <bdi><code>req.headers['x-user-id']</code></bdi> لو موجود عشان تعرض خصم الـ Admin! لو البوابة ممسحتش <bdi><code>x-user-id</code></bdi> من كل طلب داخل للنظام في أول Middleware، أي مهاجم يقدر يبعته في Postman ويدخل كأنه Admin!",
+            "كمان البوابة بتوحد سياسات <strong><bdi><code>CORS</code></bdi></strong> (السماح بـ Origins محددة بدل <bdi><code>*</code></bdi> مع Credentials)، وتعمل <strong><bdi><code>Request/Response Transformation</code></bdi></strong>: زي حذف رؤوس حساسة بتكشف نوع السيرفر (<bdi><code>X-Powered-By</code></bdi>)، وإضافة <bdi><code>X-Request-Id / Trace-Id</code></bdi> لتتبع الطلب عبر كل المايكروسيرفس في الـ Logs."
+          ],
+          "warning": "أوعى تعتمد على <bdi><code>x-user-id</code></bdi> في الخدمات الداخلية إلا لو متأكد من حاجتين: 1) البوابة بتمسح أي <bdi><code>x-user-*</code></bdi> جاي من العميل على كل المسارات، 2) الخدمات الداخلية مقفولة في شبكة خاصة ومحدش يقدر يوصلها من برة البوابة!"
+        }
+      ],
+      "stages": [
+        {
+          "id": "s2-1",
+          "type": "bughunt",
+          "prompt": "في كود الـ API Gateway Auth Middleware ده ثغرتين أمنيتين خطيرتين؛ اصطادهم قبل ما يطلع الإنتاج:",
+          "coach": "بص على مسار الـ Public Routes وحماية الـ Header Spoofing، وبص على خوارزمية التحقق من JWT.",
+          "code": "export function authEdge(req, res, next) {\n  // 1. نسيان تطهير الرؤوس الداخلية قبل تمرير المسارات العامة!\n  if (req.path.startsWith(\"/public\")) return [[0|next()]];\n  const token = req.headers.authorization?.split(\" \")[1];\n  // 2. استخدام jwt.decode بدل jwt.verify بدون التحقق من التوقيع!\n  const user = [[1|jwt.decode(token)]];\n  req.headers[\"x-user-id\"] = [[ok|user.sub]];\n  return [[ok|next()]];\n}",
+          "bugs": [
+            { "why": "ثغرة Header Spoofing! أي مهاجم يبعت x-user-id على مسار /public هيعدي للخدمة الداخلية من غير ما البوابة تمسحه الأول." },
+            { "why": "كارثة أمنية! jwt.decode بيفك الـ Base64 بس من غير ما يتحقق من التوقيع؛ أي حد يقدر يزور توكن Admin! لازم jwt.verify مع PUBLIC_KEY." }
+          ]
+        },
+        {
+          "id": "s2-2",
+          "type": "order",
+          "prompt": "رتّب تسلسل معالجة طلب HTTPS داخل الـ API Gateway من لحظة وصوله للحافة لحد دخوله للخدمة الداخلية:",
+          "coach": "ابدأ من فك التشفير وتطهير الرؤوس، وبعدها الفحص والحقن، وفي الآخر التوجيه.",
+          "items": [
+            "إنهاء تشفير HTTPS (TLS Termination) على حافة البوابة",
+            "مسح أي رؤوس داخلية مشبوهة (x-user-id, x-user-roles) وحقن X-Request-Id",
+            "التحقق من صحة وتوقيع JWT باستخدام المفتاح العام (RS256)",
+            "حقن x-user-id و x-user-roles الموثقة وفحص الـ Rate Limit",
+            "توجيه الطلب عبر البروكسي العكسي للخدمة الداخلية داخل الـ Private VPC"
+          ],
+          "why": "الترتيب ده بيقفل ثغرة الـ Header Spoofing، بيوقف المهاجمين قبل ما يستهلكوا موارد الخدمات الداخلية، وبيوحد التتبع."
+        },
+        {
+          "id": "s2-3",
+          "type": "patch",
+          "prompt": "أصلح الـ Gateway Middleware عشان يمسح رأس x-user-id الجاي من العميل الأول، ويتحقق من الـ JWT بـ jwt.verify مع PUBLIC_KEY:",
+          "coach": "استخدم delete req.headers['x-user-id'] واستبدل jwt.decode بـ jwt.verify.",
+          "start": "export function verifyEdge(req, res, next) {\n  // امسح x-user-id هنا\n  const token = req.headers.authorization?.split(\" \")[1];\n  const data = jwt.decode(token);\n  req.headers[\"x-user-id\"] = data.sub;\n  next();\n}",
+          "chips": ["delete req.headers[\"x-user-id\"];", "jwt.verify(token, PUBLIC_KEY)"],
+          "checks": [
+            { "regex": "delete\\s+req\\.headers\\[['\"]x-user-id['\"]\\]", "fail": "لازم تمسح req.headers['x-user-id'] في أول الدالة لمنع الـ Header Spoofing." },
+            { "regex": "jwt\\.verify\\(\\s*token\\s*,\\s*PUBLIC_KEY", "fail": "استبدل jwt.decode بـ jwt.verify(token, PUBLIC_KEY) للتحقق من التوقيع." },
+            { "notRegex": "jwt\\.decode\\(", "fail": "امسح jwt.decode لأنها مبتتحققش من توقيع الـ JWT." }
+          ],
+          "solution": "export function verifyEdge(req, res, next) {\n  delete req.headers[\"x-user-id\"];\n  const token = req.headers.authorization?.split(\" \")[1];\n  const data = jwt.verify(token, PUBLIC_KEY);\n  req.headers[\"x-user-id\"] = data.sub;\n  next();\n}"
+        }
+      ]
+    },
+    {
+      "id": "lvl-3",
+      "num": 3,
+      "title": "تحديد معدل الطلبات الموزّع (Rate Limiting)",
+      "en": "Distributed Rate Limiting: Token Bucket, Sliding Window & Redis",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "خوارزميات الـ Rate Limiting",
+          "heading": "Fixed Window vs Sliding Window vs Token Bucket",
+          "body": [
+            "بدون <strong><bdi><code>Rate Limiting</code></bdi></strong> على بوابة الـ API، عميل واحد عامل <bdi><code>while(true)</code></bdi> بالغلط أو مهاجم DDoS يقدر يوقع كل الخدمات الداخلية في ثواني. أشهر 3 خوارزميات لازم تفهم فرقهم:",
+            "1) <strong><bdi><code>Fixed Window Counter</code></bdi></strong>: عداد لكل دقيقة (مثلاً 100 طلب/دقيقة). بسيط جداً بس فيه ثغرة <strong><bdi><code>Boundary Burst</code></bdi></strong>: لو مهاجم بعت 100 طلب في الثانية 59 و 100 طلب في الثانية 01 من الدقيقة الجديدة، كده عدّى 200 طلب في ثانيتين!",
+            "2) <strong><bdi><code>Sliding Window</code></bdi></strong>: بيحسب الطلبات في نافذة متحركة لآخر 60 ثانية بالظبط (أو بالوزن التقريبي <bdi><code>Sliding Window Counter</code></bdi>)، فبيقفل ثغرة الحدود تماماً. 3) <strong><bdi><code>Token Bucket</code></bdi></strong> (المفضل في Kong و AWS): لكل مستخدم «جردل» فيه عدد أقصى من التوكنز (يسمح بـ Bursts طبيعية قصيرة) وبيتملي بمعدل ثابت (مثلاً 10 توكنز/ثانية). كل طلب بيسحب توكن، ولو الجردل فضي بيرد فوراً بـ <bdi><code>429 Too Many Requests</code></bdi>."
+          ],
+          "table": {
+            "headers": ["الخوارزمية", "سماح بالـ Bursts", "استهلاك الذاكرة", "الملاحظة المعمارية"],
+            "rows": [
+              ["Fixed Window", "ثغرة 2x عند حافة الدقيقة", "قليل جداً (عداد واحد)", "بسيط لكنه غير دقيق عند الحدود"],
+              ["Sliding Window Counter", "مضبوط ودقيق", "قليل (عدادان)", "أفضل توازن بين الدقة والذاكرة"],
+              ["Token Bucket", "يسمح بـ Burst منظم", "قليل (توكنز + آخر وقت)", "الأشهر عالمياً في بوابات الـ API"]
+            ]
+          }
+        },
+        {
+          "tab": "Distributed Rate Limiting على Redis",
+          "heading": "ليه الـ In-Memory Map بتفشل وإزاي Redis بيحلها؟",
+          "body": [
+            "غلطة شائعة جداً: مطور يحط عداد الـ Rate Limit في <bdi><code>Map()</code></bdi> جوّا ذاكرة الـ Node.js! لو شغّلت 5 نسخ من الـ API Gateway ورا Load Balancer، كل نسخة هيبقى عندها عداد منفصل، فالحد بتاع 100 طلب هيتضرب في 5 ويبقى 500 طلب!",
+            "عشان كده في الإنتاج بنستخدم <strong><bdi><code>Distributed Rate Limiting</code></bdi></strong> مركزي على <strong><bdi><code>Redis</code></bdi></strong> باستخدام <strong><bdi><code>Lua Script</code></bdi> ذري</strong> (عشان نمنع Race Conditions بين قراءة العداد وتحديثه). ولما الطلب يترفض، بنرجّع كود <strong><bdi><code>429 Too Many Requests</code></bdi></strong> مع رؤوس قياسية زي <bdi><code>Retry-After</code></bdi> و <bdi><code>X-RateLimit-Remaining</code></bdi> عشان العميل يعرف يستنى قد إيه.",
+            "ومعلومة سينيور: حدد دايماً سياسة <strong><bdi><code>Fail-Open vs Fail-Closed</code></bdi></strong> لو سيرفر Redis وقع؛ في معظم المواقع التجارية بنختار <bdi><code>Fail-Open</code></bdi> (نعدّي الطلبات ونبعت Alert بدل ما نوقف الموقع كله)، أما في مسارات تسجيل الدخول الحساسة فبنختار <bdi><code>Fail-Closed</code></bdi>."
+          ],
+          "filename": "redis-rate-limit.js",
+          "code": "export async function rateLimit(req, res, next) {\n  const id = req.headers[\"x-user-id\"] || req.ip;\n  const key = `rl:${id}:${Math.floor(Date.now() / 60000)}`;\n  const limit = 100;\n\n  const count = await [[0|redis.incr]](key);\n  if (count === 1) await [[1|redis.expire]](key, 60);\n\n  res.setHeader(\"X-RateLimit-Remaining\", Math.max(0, limit - count));\n  if (count > limit) {\n    res.setHeader(\"Retry-After\", \"60\");\n    return res.[[2|status(429)]].json({ error: \"Too Many Requests\" });\n  }\n  next();\n}",
+          "spots": [
+            { "title": "عداد مركزي ذري في Redis", "say": "أمر INCR ذري ومشترك بين كل نسخ الـ API Gateway، فمهما زادت النسخ الحد بيفضل 100 بالظبط." },
+            { "title": "انتهاء صلاحية المفتاح", "say": "بنضبط TTL بـ 60 ثانية أول مرة المفتاح يتعمل عشان ذاكرة Redis تتنظف تلقائياً." },
+            { "title": "كود 429 القياسي", "say": "كود HTTP الرسمي لتجاوز الحد المسموح، ومعاه رأس Retry-After لتوجيه العميل." }
+          ],
+          "console": [
+            "GET /api/orders (req #100) -> 200 OK | X-RateLimit-Remaining: 0",
+            "GET /api/orders (req #101) -> 429 Too Many Requests | Retry-After: 60"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s3-1",
+          "type": "choice",
+          "prompt": "شغّلت 4 نسخ من الـ API Gateway ورا Load Balancer، والـ Rate Limiter كان متخزن في new Map() جوّا كود Node.js بحد 60 طلب/دقيقة. إيه المشكلة اللي هتحصل؟",
+          "coach": "فكّر: هل كل نسخة من الـ 4 بتشوف ذاكرة النسخ التانية؟",
+          "options": [
+            {
+              "t": "كل نسخة هتحسب 60 طلب لوحدها، فيقدر المستخدم يبعت لحد 240 طلب/دقيقة بدل 60؛ والحل نخزن العداد في Redis مركزي",
+              "why": "بالظبط! الـ In-Memory Map محلية لكل Process، فلازم Distributed Store سريع زي Redis مشترك بين كل نسخ البوابة."
+            },
+            {
+              "t": "الـ Map هتتشارك تلقائياً بين الـ 4 سيرفرات عبر TCP",
+              "why": "ذاكرة الـ RAM في Node.js معزولة تماماً لكل Process ومبتتشاركش عبر الشبكة."
+            },
+            {
+              "t": "المستخدم هيتحظر بعد 15 طلب بس",
+              "why": "بالعكس، الحد بيتضاعف بعدد النسخ مش بيتقسم!"
+            },
+            {
+              "t": "الـ Load Balancer هيعمل Crash بسبب استخدام Map",
+              "why": "الـ Load Balancer مش هيتأثر، المشكلة هي ضعف دقة الـ Rate Limiting وتضاعف الحد المسموح."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "s3-2",
+          "type": "slot",
+          "prompt": "كمّل كود الـ Distributed Rate Limiter على Redis عشان يزود العداد ذرياً ويرد بالكود القياسي عند التجاوز:",
+          "coach": "افتكر أمر الزيادة الذرية في Redis، وأمر الـ TTL، وكود HTTP لتجاوز المعدل.",
+          "code": "const count = await redis.[[0]](key);\nif (count === 1) await redis.[[1]](key, 60);\nif (count > 100) {\n  res.setHeader(\"Retry-After\", \"60\");\n  return res.status([[2]]).json({ error: \"Rate limit\" });\n}",
+          "tokens": ["incr", "expire", "429", "403", "push"],
+          "answer": ["incr", "expire", "429"],
+          "hint": "نستخدم redis.incr و redis.expire ونرجّع كود 429.",
+          "why": "redis.incr يضمن عداد ذري عبر كل نسخ البوابة، و expire ينظف الذاكرة، و 429 هو الكود القياسي لـ Too Many Requests."
+        },
+        {
+          "id": "s3-3",
+          "type": "patch",
+          "prompt": "عدّل استجابة تجاوز الـ Rate Limit عشان تضيف رأس Retry-After بقيمة 30 ثانية وترجع كود الحالة 429:",
+          "coach": "استخدم res.setHeader('Retry-After', '30') وغير الكود لـ 429.",
+          "start": "if (count > maxRequests) {\n  // أضف رأس Retry-After وغير الكود لـ 429\n  return res.status(500).json({ error: \"Too Many Requests\" });\n}",
+          "chips": ["res.setHeader(\"Retry-After\", \"30\");", "res.status(429)"],
+          "checks": [
+            { "regex": "setHeader\\(\\s*['\"]Retry-After['\"]\\s*,\\s*['\"]?30['\"]?\\s*\\)", "fail": "لازم تضيف res.setHeader('Retry-After', '30') عشان العميل يعرف يستنى قد إيه." },
+            { "regex": "res\\.status\\(\\s*429\\s*\\)", "fail": "لازم ترجع كود الحالة 429 مش 500." }
+          ],
+          "solution": "if (count > maxRequests) {\n  res.setHeader(\"Retry-After\", \"30\");\n  return res.status(429).json({ error: \"Too Many Requests\" });\n}"
+        }
+      ]
+    },
+    {
+      "id": "lvl-4",
+      "num": 4,
+      "title": "دمج الطلبات ونمط Backend for Frontend (BFF)",
+      "en": "Request Aggregation & Backend for Frontend (BFF) Pattern",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "دمج الطلبات (Request Aggregation)",
+          "heading": "رد واحد بدل 5 مكالمات + صمود ضد الفشل الجزئي",
+          "body": [
+            "في شاشة الصفحة الرئيسية لتطبيق موبايل، العميل محتاج بيانات البروفايل، آخر الطلبات، وعدد الإشعارات. بدل ما الموبايل يعمل 3 مكالمات منفصلة على شبكة 4G بطيئة (كل مكالمة بتدفع تكلفة Latency)، الـ Gateway بيعمل <strong>دمج للطلبات (<bdi><code>Request Aggregation</code></bdi>)</strong>: يستقبل طلب واحد <bdi><code>GET /mobile/home</code></bdi>، يكلّم الـ 3 خدمات داخل الشبكة الداخلية السريعة بالتوازي، ويرجع JSON واحد خفيف!",
+            "لكن انتبه لمصيدة سينيور مهمة جداً: لو استخدمت <bdi><code>Promise.all()</code></bdi> بس، وخدمة الإشعارات (غير الحرجة) وقعت، <bdi><code>Promise.all()</code></bdi> هترمِي Error وتوقّع الشاشة الرئيسية كلها! الحل الاحترافي هو <strong><bdi><code>Promise.allSettled()</code></bdi> مع <bdi><code>Graceful Degradation</code></bdi></strong>: لو الإشعارات وقعت، نرجّع بيانات المستخدم والطلبات عادي ونحط <bdi><code>unread: null</code></bdi>!"
+          ],
+          "filename": "aggregator.js",
+          "code": "app.get(\"/mobile/home\", async (req, res) => {\n  const uid = req.headers[\"x-user-id\"];\n  const [user, orders, notifs] = await [[0|Promise.allSettled]]([ \n    fetchJson(`http://users-svc/u/${uid}`),\n    fetchJson(`http://orders-svc/u/${uid}/recent`),\n    fetchJson(`http://notifs-svc/u/${uid}/count`)\n  ]);\n\n  if (user.status === \"rejected\") {\n    return res.status(503).json({ error: \"Profile unavailable\" });\n  }\n  return res.json({\n    name: [[1|user.value.name]],\n    orders: orders.status === \"fulfilled\" ? orders.value : [],\n    unread: [[2|notifs.status === \"fulfilled\" ? notifs.value.count : null]]\n  });\n});",
+          "spots": [
+            { "title": "التوازي بدون فشل جماعي", "say": "Promise.allSettled بتنفذ الـ 3 طلبات بالتوازي، ولو خدمة واحدة وقعت مبتوقعش باقي الردود." },
+            { "title": "تقليص الحقول (Payload Trimming)", "say": "بنرجّع للموبايل الحقول اللي الشاشة محتاجاها بس مش 50 حقل تقيل!" },
+            { "title": "تدهور آمن Graceful Degradation", "say": "لو خدمة الإشعارات واقعة، الشاشة بتفتح عادي للمستخدم بـ unread: null بدل شاشة خطأ." }
+          ],
+          "console": [
+            "[Gateway] Aggregated 3 services in 28ms (notifs-svc degraded -> null)",
+            "GET /mobile/home -> 200 OK (Payload: 1.2 KB)"
+          ]
+        },
+        {
+          "tab": "نمط Backend for Frontend (BFF)",
+          "heading": "بوابة مفصّلة لكل واجهة (Mobile BFF vs Web BFF)",
+          "body": [
+            "لما الشركة تكبر ويبقى عندها تطبيق iOS/Android وموقع Web Dashboard وشاشات Smart TV، وجود <strong>بوابة واحدة عملاقة مشتركة</strong> بيتحول لعنق زجاجة (<bdi><code>Team Bottleneck</code></bdi>): فريق الموبايل عايز رد صغير ومضغوط، وفريق الويب عايز جداول ضخمة وتقارير، وكل فريق بيعطل التاني عند كل Deploy!",
+            "الحل اللي ابتكرته SoundCloud و Netflix هو نمط <strong><bdi><code>Backend for Frontend (BFF)</code></bdi></strong>: بدل بوابة واحدة عامة لكل العملاء، بنعمل بوابة خفيفة مخصصة لكل تجربة مستخدم: <strong><bdi><code>Mobile BFF</code></bdi></strong> يملكه فريق الموبايل ويرجع بيانات مختصرة تناسب الشاشة الصغيرة وشبكات الموبايل، و <strong><bdi><code>Web BFF</code></bdi></strong> يملكه فريق الويب ويرجع بيانات تفصيلية، و <strong><bdi><code>Public API Gateway</code></bdi></strong> لشركاء الأعمال.",
+            "أكبر ميزة في الـ BFF هي <strong>استقلالية الفرق (<bdi><code>Team Autonomy</code></bdi>)</strong>: فريق الموبايل يقدر يضيف حقل أو يدمج Endpoint جديد في الـ Mobile BFF وينشره فوراً من غير ما يستنى فريق الويب أو يكسره!"
+          ],
+          "cards": [
+            { "title": "Mobile BFF", "code": "/mobile/v1/*", "desc": "ردود مضغوطة، دمج طلبات مكثف لتقليل استهلاك البطارية و 4G." },
+            { "title": "Web BFF", "code": "/web/v1/*", "desc": "بيانات غنية للـ Dashboards، إدارة Session Cookies بأمان." },
+            { "title": "Partner API", "code": "/partner/v1/*", "desc": "مصادقة API Keys/OAuth2، حصص Rate Limit تجارية صارمة." }
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s4-1",
+          "type": "explore",
+          "prompt": "افحص كود الـ Mobile BFF ده واكشف الـ 3 تقنيات اللي بتخليه سريع وصامد ضد الأعطال الجزئية:",
+          "coach": "دوس على الأجزاء المنورة عشان تشوف التوازي، الصمود، وتقليص حجم البيانات.",
+          "code": "const [profile, promos] = await [[0|Promise.allSettled]]([ \n  getProfile(uid),\n  getPromos(uid)\n]);\nres.json({\n  avatar: [[1|profile.value.avatarUrl]],\n  promos: [[2|promos.status === \"fulfilled\" ? promos.value : []]]\n});",
+          "spots": [
+            { "title": "استدعاء متوازي صامد", "say": "Promise.allSettled بتجمع النتائج في نفس الوقت ومبتوقعش الصفحة لو خدمة العروض وقعت." },
+            { "title": "تفصيل الرد للموبايل", "say": "الـ Mobile BFF بياخد avatarUrl بس بدل ما يبعت كائن المستخدم الضخم كله." },
+            { "title": "بديل آمن للخدمة غير الحرجة", "say": "لو خدمة العروض واقعة، بنرجع مصفوفة فاضية [] والشاشة تفتح بسلام." }
+          ]
+        },
+        {
+          "id": "s4-2",
+          "type": "bughunt",
+          "prompt": "كود الـ Request Aggregator ده فيه غلطتين هيبطّأوا الموبايل ويوقعوا الصفحة كلها لو خدمة التقييمات وقعت؛ اصطادهم:",
+          "coach": "شوف هل الطلبات شغالة بالتوازي ولا ورا بعض (Sequential)؟ وشوف إيه هيحصل لو reviews وقعت.",
+          "code": "app.get(\"/mobile/product/:id\", async (req, res) => {\n  // 1. استدعاء متسلسل واحد ورا التاني بدل التوازي!\n  const prod = await getProduct(req.params.id);\n  const reviews = [[0|await getReviews(req.params.id)]];\n  // 2. استخدام Promise.all بدون معالجة لو التوصيات وقعت!\n  const [stock, reco] = await [[1|Promise.all]]([getStock(id), getReco(id)]);\n  return [[ok|res.json({ prod, reviews, stock, reco })]];\n});",
+          "bugs": [
+            { "why": "استدعاء getReviews بعد ما getProduct يخلص بيضاعف الـ Latency (Sequential Waterfall)! لازم يتبعتوا بالتوازي في نفس الوقت." },
+            { "why": "Promise.all هتوقع صفحة المنتج بالكامل لو خدمة التوصيات غير الحرجة (getReco) وقعت! لازم Promise.allSettled مع Fallback." }
+          ]
+        },
+        {
+          "id": "s4-3",
+          "type": "buckets",
+          "layout": "columns",
+          "prompt": "صنّف كل متطلب للـ BFF المناسب ليه: Mobile BFF ولا Web Dashboard BFF؟",
+          "coach": "فكّر في طبيعة شاشة الموبايل وشبكات 4G مقارنة بشاشة الكمبيوتر والـ Admin Dashboards.",
+          "buckets": [
+            { "id": "mob", "label": "Mobile BFF" },
+            { "id": "web", "label": "Web Dashboard BFF" }
+          ],
+          "items": [
+            { "t": "تقليص الـ JSON وحذف 40 حقل غير مستخدم لتوفير باقة 4G والبطارية", "b": "mob", "why": "تقليص الـ Payload وتقليل الـ Round-Trips هو السبب الرئيسي لوجود Mobile BFF." },
+            { "t": "إرجاع جداول تحليلية كاملة بـ 50 عمود وتصدير CSV للشاشات الكبيرة", "b": "web", "why": "الشاشات المكتبية والـ Dashboards تحتاج بيانات غنية ومفصلة في الـ Web BFF." },
+            { "t": "دمج 5 خدمات في مكالمة واحدة للشاشة الرئيسية + صور مصغرة WebP", "b": "mob", "why": "تطبيقات الموبايل بتعاني من ارتفاع Latency الشبكة فبتستفيد جداً من الدمج والصور المصغرة." },
+            { "t": "إدارة HttpOnly Session Cookies وحماية CSRF لمتصفحات الديسكتوب", "b": "web", "why": "الـ Web BFF مثالي لعزل التوكنز في HttpOnly Cookies وحماية المتصفح من XSS/CSRF." }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "lvl-5",
+      "num": 5,
+      "title": "مصيدة الـ Smart Gateway و Kong vs KrakenD",
+      "en": "Avoiding Smart Gateway / SPOF & Kong vs KrakenD vs Envoy",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "مصيدة الـ Smart Gateway والـ SPOF",
+          "heading": "خلي البوابة «مواسير ذكية بس مش عقل البيزنس»!",
+          "body": [
+            "أخطر Anti-Pattern في عالم الـ API Gateways اسمه <strong><bdi><code>Smart Gateway (Overambitious Gateway)</code></bdi></strong>: إن المطورين يبدأوا يكتبوا <strong>منطق أعمال (<bdi><code>Domain Business Logic</code></bdi>)</strong> زي حساب الضرائب أو قواعد الخصومات أو استعلامات DB مباشرة جوّا البوابة! النتيجة؟ البوابة بتتحول لمونوليث جديد ضخم ومعقد، وأي تعديل بيزنس بيضطرك تنشر البوابة وتخاطر بتعطيل الموقع كله!",
+            "تاني خطر هو <strong>نقطة الفشل الواحدة (<bdi><code>Single Point of Failure - SPOF</code></bdi>)</strong>: لو البوابة نسخة واحدة بس ووقعت، الـ 20 مايكروسيرفس اللي وراها كلهم هيبقوا مش شايفين النور! الحل الإلزامي في الإنتاج: 1) خلي البوابة <strong><bdi><code>Stateless</code></bdi></strong> تماماً (كل الحالة زي الـ Rate Limit في Redis)، 2) شغّل عدة نسخ منها في أكتر من <bdi><code>Availability Zone</code></bdi> ورا <bdi><code>L4 Load Balancer</code></bdi> مع Auto-Scaling، 3) طبّق <strong><bdi><code>Circuit Breakers</code></bdi></strong> و Timeouts جواها عشان خدمة واقعة متسحبش موارد البوابة."
+          ],
+          "callout": {
+            "kind": "warn",
+            "title": "قاعدة Smart Endpoints, Dumb Pipes 🚦",
+            "text": "البوابة مسؤولة عن الـ <strong>Cross-Cutting Concerns</strong> فقط (Routing, TLS, Auth, Rate Limit, Logging, Aggregation). أما قواعد الأعمال والبيانات، فمكانها الوحيد هو الـ <strong>Microservices</strong> اللي وراها!"
+          }
+        },
+        {
+          "tab": "Kong vs KrakenD vs Envoy vs AWS",
+          "heading": "إمتى تختار كل بوابة في عالم الإنتاج؟",
+          "body": [
+            "لما تصمّم نظام حقيقي أو تتسأل في إنترفيو «تستخدم أي API Gateway؟»، متقولش «هكتب واحدة بـ Express من الصفر» لو عندك متطلبات قياسية! اختار من الكبار بناءً على الاحتياج:",
+            "1) <strong><bdi><code>Kong Gateway</code></bdi></strong>: مبني فوق Nginx/OpenResty، بيتميز بأضخم منظومة <strong>Plugins</strong> جاهزة (JWT, OAuth2, Rate Limit, Prometheus) ويدعم وضع <bdi><code>DB-less</code></bdi> (ملف YAML) أو Postgres. 2) <strong><bdi><code>KrakenD</code></bdi></strong>: مكتوب بلغة <strong>Go</strong> و <strong>Stateless</strong> تماماً؛ بطل خارق في <strong><bdi><code>Request Aggregation</code></bdi></strong> ودمج وتصفية الـ JSON بسرعة فائقة جداً بدون داتابيز.",
+            "3) <strong><bdi><code>Envoy Proxy</code></bdi></strong>: مكتوب بـ <strong>C++</strong>، فائق الأداء، المعيار الذهبي في <strong><bdi><code>Kubernetes / Service Mesh (Istio)</code></bdi></strong> ودعم أصيل لـ <bdi><code>gRPC</code></bdi> و HTTP/3. 4) <strong><bdi><code>AWS API Gateway</code></bdi></strong>: خدمة مُدارة بالكامل (<bdi><code>Serverless / Managed</code></bdi>) ممتازة لو شغلك على AWS Lambda وعايز صفر صيانة سيرفرات."
+          ],
+          "table": {
+            "headers": ["البوابة", "اللغة / الأساس", "أقوى ميزة", "الاستخدام المثالي"],
+            "rows": [
+              ["Kong", "Nginx / Lua / Go", "منظومة Plugins ضخمة + DB-less", "شركات تحتاج Auth/RateLimit جاهز سريع"],
+              ["KrakenD", "Go (Stateless)", "أسرع Request Aggregation وتصفية JSON", "معمارية BFF ودمج ردود المايكروسيرفس"],
+              ["Envoy", "C++", "أداء خارق + gRPC + Service Mesh", "كلاسترات Kubernetes ضخمة و Istio"],
+              ["AWS API GW", "Managed Cloud", "صفر إدارة سيرفرات + دمج Lambda", "مشاريع Serverless على AWS"]
+            ]
+          }
+        }
+      ],
+      "stages": [
+        {
+          "id": "s5-1",
+          "type": "match",
+          "prompt": "وصّل كل أداة API Gateway بأقوى ميزة معمارية بتميزها:",
+          "coach": "افتكر مين مبني بـ Go للـ Aggregation، ومين عنده Plugins، ومين بطل Kubernetes و gRPC.",
+          "pairs": [
+            ["Kong Gateway", "مبني على Nginx/OpenResty مع أضخم مكتبة Plugins جاهزة"],
+            ["KrakenD", "مكتوب بـ Go و Stateless وبطل في Request Aggregation وتصفية JSON"],
+            ["Envoy Proxy", "مكتوب بـ C++ ومعيار الـ Service Mesh و gRPC في Kubernetes"],
+            ["AWS API Gateway", "خدمة Serverless مُدارة بالكامل تتكامل مباشرة مع AWS Lambda"]
+          ]
+        },
+        {
+          "id": "s5-2",
+          "type": "slot",
+          "prompt": "كمّل إعدادات الـ High Availability لبوابة API Gateway عشان تمنع الـ SPOF وتفصل الحالة عنها:",
+          "coach": "البوابة لازم تكون Stateless ورا Load Balancer مع Circuit Breaker لحماية الـ Upstream.",
+          "code": "const gatewayArchitecture = {\n  stateMode: [[0]], // كل العدادات في Redis\n  frontEntry: [[1]], // يوزع على 3 نسخ في 3 AZs\n  resilience: [[2]]  // يعزل أي خدمة داخلية متعطلة\n};",
+          "tokens": ["\"stateless\"", "\"L4-Load-Balancer\"", "\"Circuit-Breaker\"", "\"single-node-ram\"", "\"business-logic\""],
+          "answer": ["\"stateless\"", "\"L4-Load-Balancer\"", "\"Circuit-Breaker\""],
+          "hint": "البوابة Stateless ورا L4-Load-Balancer ومحمية بـ Circuit-Breaker.",
+          "why": "تشغيل نسخ متعددة Stateless ورا L4 Load Balancer يلغي الـ SPOF، والـ Circuit Breaker يمنع تعطل خدمة داخلية من إغراق البوابة."
+        },
+        {
+          "id": "s5-3",
+          "type": "order",
+          "prompt": "رتّب طبقات تدفق الطلب في معمارية High-Availability API Gateway من الإنترنت لحد الخدمة الداخلية:",
+          "coach": "ابدأ من الـ DNS/CDN و L4 Load Balancer ثم نسخ البوابة ثم الـ Redis والخدمات الداخلية.",
+          "items": [
+            "وصول طلب العميل إلى L4 Load Balancer يوزّع الحمل على عدة Availability Zones",
+            "استلام الطلب في إحدى نسخ الـ Stateless API Gateway وإنهاء تشفير TLS",
+            "التحقق من JWT وتحديث عداد الـ Rate Limit في Redis المركزي",
+            "التوجيه عبر Circuit Breaker إلى خدمة المايكروسيرفس داخل الشبكة الخاصة",
+            "تصفية الرد أو دمجه في البوابة وإرجاعه مضغوطاً للعميل"
+          ],
+          "why": "الترتيب الطبقي ده بيحقق High Availability بدون SPOF، وأمان كامل على الحافة، وصمود ضد الأعطال."
+        }
+      ]
+    },
+    {
+      "id": "lvl-6",
+      "num": 6,
+      "title": "اختبار الزعيم: مهندس حافة النظام (Edge Architect)",
+      "en": "Boss Exam: Production API Gateway Architecture",
+      "boss": true,
+      "stages": [
+        {
+          "id": "b6-1",
+          "type": "choice",
+          "prompt": "فريقك قرر يضيف كود حساب الضرائب وقواعد خصم الكوبونات والربط المباشر بقاعدة بيانات الطلبات جوّا الـ API Gateway عشان «يوفروا مكالمة شبكة». إيه رأيك المعماري؟",
+          "coach": "افتكر مصيدة الـ Smart Gateway وقاعدة Smart Endpoints, Dumb Pipes.",
+          "options": [
+            {
+              "t": "قرار خاطئ (Smart Gateway Anti-Pattern): البوابة للـ Cross-Cutting Concerns فقط، والبيزنس لوجيك مكانه المايكروسيرفس عشان منعملش مونوليث جديد على الحافة",
+              "why": "رد مهندس معماري متمكن! حشو البيزنس لوجيك في البوابة بيخلق Single Point of Bottleneck ويكسر استقلالية الفرق."
+            },
+            {
+              "t": "قرار ممتاز لأن البوابة أسرع من المايكروسيرفس في حساب الضرائب",
+              "why": "توفير 2ms شبكة لا يساوي أبداً تحويل البوابة لمونوليث معقد يربط كل الفرق ببعض ويهدد استقرار نقطة الدخول!"
+            },
+            {
+              "t": "قرار سليم بشرط نستخدم KrakenD بدل Kong",
+              "why": "مهما كانت الأداة، كتابة Domain Business Logic والاتصال المباشر بالداتابيز من البوابة Anti-Pattern."
+            },
+            {
+              "t": "قرار سليم لو شغلنا البوابة على نسخة واحدة قوية بـ 64GB RAM",
+              "why": "نسخة واحدة تعمل SPOF، وزيادة الرام متحلش مشكلة الـ Architectural Coupling."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "b6-2",
+          "type": "bughunt",
+          "prompt": "في كود الـ BFF Gateway ده غلطتين خطيرتين (ثغرة أمنية + مشكلة صمود)؛ اصطادهم:",
+          "coach": "بص على حماية الـ x-user-id من الـ Spoofing، وبص على تجميع 3 خدمات بـ Promise.all.",
+          "code": "app.get(\"/mobile/feed\", async (req, res) => {\n  // 1. أخذ x-user-id مباشرة من العميل بدون تحقق JWT أو تطهير!\n  const uid = [[0|req.headers[\"x-user-id\"]]];\n  // 2. استخدام Promise.all بحيث لو الإعلانات وقعت، الـ Feed كله يقع!\n  const [posts, ads] = await [[1|Promise.all]]([getPosts(uid), getAds(uid)]);\n  return [[ok|res.json({ posts, ads })]];\n});",
+          "bugs": [
+            { "why": "ثغرة Header Spoofing خطيرة! أي مستخدم يبعت x-user-id لعميل تاني هيقرأ الـ Feed بتاعه! لازم البوابة تمسح الرأس ده وتتحقق من الـ JWT الأول." },
+            { "why": "استخدام Promise.all هيوقع الـ Feed بالكامل لو خدمة الإعلانات غير الحرجة وقعت! لازم Promise.allSettled مع Fallback فاضي للإعلانات." }
+          ]
+        },
+        {
+          "id": "b6-3",
+          "type": "match",
+          "prompt": "وصّل كل مشكلة إنتاجية في الـ API Gateway بالحل المعماري الدقيق بتاعها:",
+          "coach": "تجميع شامل لأهم 4 تحديات على حافة الأنظمة الموزعة.",
+          "pairs": [
+            ["ثغرة Boundary Burst في Fixed Window", "الانتقال لـ Sliding Window Counter أو Token Bucket"],
+            ["بطء الموبايل وكثرة طلبات 4G", "تطبيق Request Aggregation + Mobile BFF"],
+            ["تضاعف حد الـ Rate Limit مع تعدد النسخ", "استخدام Distributed Rate Limiting مركزي على Redis"],
+            ["احتمال سقوط البوابة كـ SPOF", "تشغيل نسخ Stateless متعددة عبر Multi-AZ ورا L4 LB"]
+          ]
+        },
+        {
+          "id": "b6-4",
+          "type": "patch",
+          "prompt": "أصلح دالة الـ Mobile Aggregator عشان تستخدم Promise.allSettled وترجّع مصفوفة فاضية [] لو خدمة الإشعارات فشلت:",
+          "coach": "استبدل Promise.all بـ Promise.allSettled وافحص status === 'fulfilled'.",
+          "start": "async function loadMobileHome(uid) {\n  const [user, notifs] = await Promise.all([\n    getUser(uid),\n    getNotifs(uid)\n  ]);\n  return { user, notifs };\n}",
+          "chips": ["Promise.allSettled", "notifs.status === \"fulfilled\" ? notifs.value : []"],
+          "checks": [
+            { "regex": "Promise\\.allSettled\\(", "fail": "لازم تستخدم Promise.allSettled عشان فشل خدمة واحدة ميوقعش الباقي." },
+            { "regex": "notifs\\.status\\s*===\\s*['\"]fulfilled['\"]", "fail": "افحص notifs.status === 'fulfilled' وارجع مصفوفة فاضية [] كـ Fallback." }
+          ],
+          "solution": "async function loadMobileHome(uid) {\n  const [user, notifs] = await Promise.allSettled([\n    getUser(uid),\n    getNotifs(uid)\n  ]);\n  return {\n    user: user.status === \"fulfilled\" ? user.value : null,\n    notifs: notifs.status === \"fulfilled\" ? notifs.value : []\n  };\n}"
+        },
+        {
+          "id": "b6-5",
+          "type": "choice",
+          "prompt": "عندك تطبيق تجارة إلكترونية فيه Web و iOS و Android، وتحتاج بوابة Stateless فائقة السرعة متخصصة في دمج ردود 6 خدمات مايكروسيرفس وتقليص حجم الـ JSON للموبايل بدون الحاجة لداتابيز خاصة بالبوابة. إيه أنسب أداة؟",
+          "coach": "قارن بين Kong و KrakenD و HAProxy و Nginx من جدول المقارنة.",
+          "options": [
+            {
+              "t": "KrakenD: مكتوب بـ Go، Stateless بالكامل، ومصمم خصيصاً للـ Request Aggregation وتصفية الـ JSON بأعلى أداء",
+              "why": "اختيار سينيور 100%! KrakenD بيتفوق تحديداً في دمج الـ APIs وتقليص الـ Payloads بدون داتابيز أو State."
+            },
+            {
+              "t": "L4 TCP Load Balancer زي AWS NLB عشان يدمج الـ JSON",
+              "why": "الـ L4 Load Balancer بيشتغل على مستوى TCP بس ومبيفهمش HTTP ولا JSON أصلاً!"
+            },
+            {
+              "t": "نخلي الموبايل يبعت الـ 6 طلبات مباشرة لكل خدمة عشان نوفر تكلفة البوابة",
+              "why": "ده بيدمر تجربة الموبايل والبطارية ويكشف الخدمات الداخلية للإنترنت."
+            },
+            {
+              "t": "نحط داتابيز PostgreSQL جوّا البوابة ونعمل SQL JOIN لكل الخدمات",
+              "why": "ده بيخرق قاعدة Database-per-Service وبيعمل Smart Gateway Anti-Pattern!"
+            }
+          ],
+          "answer": 0
+        }
+      ]
+    }
+  ],
+  "recall": [
+    {
+      "q": "إيه الفرق الأساسي بين L4 Load Balancer و Reverse Proxy و API Gateway؟",
+      "a": "L4 LB يوزع اتصالات TCP على نسخ متطابقة؛ Reverse Proxy يخفي السيرفرات ويعمل TLS/Cache؛ API Gateway فاهم مستوى التطبيق (L7) ويدير JWT و Rate Limit و Routing و Aggregation."
+    },
+    {
+      "q": "إيه هي ثغرة الـ Header Spoofing في الـ API Gateway وإزاي بنمنعها؟",
+      "a": "إن مهاجم يبعت رأس داخلي زي x-user-id من برة فيحاول يخدع الخدمات الداخلية. بنمنعها بمسح كل الرؤوس الداخلية (delete req.headers['x-user-id']) على الحافة قبل أي فحص أو توجيه."
+    },
+    {
+      "q": "إيه ميزة TLS Termination على حافة الـ API Gateway؟",
+      "a": "فك تشفير HTTPS مرة واحدة في البوابة وتفريغ حمل الـ CPU عن الخدمات الداخلية، مع توحيد إدارة وتجديد شهادات SSL في مكان واحد."
+    },
+    {
+      "q": "إيه مشكلة Fixed Window في الـ Rate Limiting وإزاي Token Bucket أو Sliding Window بيحلوها؟",
+      "a": "Fixed Window فيه ثغرة Boundary Burst تسمح بضعف الحد عند حافة الدقيقة؛ Sliding Window يحسب النافذة المتحركة بدقة، و Token Bucket يسمح بـ Bursts منظمة بمعدل تعبئة ثابت."
+    },
+    {
+      "q": "ليه لازم نخزن عدادات الـ Rate Limiting في Redis مش في ذاكرة Node.js؟",
+      "a": "لأن مع وجود عدة نسخ Stateless من الـ API Gateway، كل نسخة هتحسب الحد لوحدها في الـ RAM؛ Redis المركزي يضمن حد موحد ودقيق عبر كل النسخ."
+    },
+    {
+      "q": "ليه بنستخدم Promise.allSettled بدل Promise.all في الـ Request Aggregation؟",
+      "a": "عشان لو خدمة غير حرجة (زي الإشعارات أو الإعلانات) وقعت، باقي الشاشة تفتح بسلام (Graceful Degradation) بدل ما الصفحة كلها تضرب Error."
+    },
+    {
+      "q": "إيه هو نمط Backend for Frontend (BFF) وإمتى بنحتاجه؟",
+      "a": "بناء بوابة مخصصة لكل واجهة (Mobile BFF و Web BFF) لتفصيل حجم البيانات وتقليل الطلبات ومنح كل فريق استقلالية في النشر بدون عنق زجاجة."
+    },
+    {
+      "q": "إيه هي مصيدة الـ Smart Gateway وإزاي نتجنب الـ SPOF في البوابة؟",
+      "a": "الـ Smart Gateway هو حشو منطق الأعمال جوّا البوابة فتحولها لمونوليث جديد. ونتجنب الـ SPOF بتشغيل نسخ Stateless متعددة في Multi-AZ ورا L4 Load Balancer مع Circuit Breakers."
+    }
+  ]
+}

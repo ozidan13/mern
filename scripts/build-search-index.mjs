@@ -43,10 +43,10 @@ function processHtmlFile(filePath, relUrl) {
 
   const titleMatch = content.match(/<title>(.*?)<\/title>/i);
   const h1Match = content.match(/<h1[^>]*>(.*?)<\/h1>/i);
-  const title = extractMeta(content, 'title') || (h1Match ? stripTags(h1Match[1]) : '') || (titleMatch ? stripTags(titleMatch[1]).split('·')[0].trim() : path.basename(filePath, '.html'));
+  const rawTitle = extractMeta(content, 'title') || (h1Match ? stripTags(h1Match[1]) : '') || (titleMatch ? stripTags(titleMatch[1]).split('·')[0].trim() : path.basename(filePath, '.html'));
+  const title = rawTitle.replace(/&amp;/g, '&');
 
   const track = extractMeta(content, 'track') || (relUrl.startsWith('learn/') ? relUrl.split('/')[1] : '');
-  const lesson = extractMeta(content, 'lesson') || path.basename(filePath, '.html');
   const level = extractMeta(content, 'level') || '1';
 
   // Determine kind
@@ -54,6 +54,59 @@ function processHtmlFile(filePath, relUrl) {
   if (relUrl.startsWith('reference/')) kind = 'reference';
   else if (relUrl.startsWith('projects/')) kind = 'project';
   else if (relUrl.startsWith('exercises/')) kind = 'exercise';
+
+  // Lesson-game Mode A JSON extraction when present
+  const lgMatch = content.match(/<script\s+id=["']lesson-data["']\s+type=["']application\/json["']\s*>([\s\S]*?)<\/script>/i);
+  if (lgMatch) {
+    try {
+      const data = JSON.parse(lgMatch[1].replace(/<\\\//g, '</'));
+      const headings = [];
+      const proseParts = [data.title, data.subtitle, ...(data.summary || [])];
+      const codeChunks = [];
+
+      for (const lv of (data.levels || [])) {
+        if (lv.title) headings.push(lv.title);
+        if (lv.en) headings.push(lv.en);
+        for (const d of (lv.docs || [])) {
+          if (d.tab) headings.push(d.tab);
+          if (d.heading) headings.push(d.heading);
+          if (Array.isArray(d.body)) proseParts.push(...d.body.map(stripTags));
+          if (d.callout?.text) proseParts.push(stripTags(d.callout.text));
+          if (d.tip) proseParts.push(stripTags(d.tip));
+          if (d.warning) proseParts.push(stripTags(d.warning));
+          if (d.code) codeChunks.push(d.code);
+        }
+        for (const st of (lv.stages || [])) {
+          if (st.prompt) proseParts.push(st.prompt);
+          if (st.code) codeChunks.push(st.code);
+        }
+      }
+      for (const r of (data.recall || [])) {
+        if (r.q) proseParts.push(r.q);
+        if (r.a) proseParts.push(r.a);
+      }
+
+      const bodyText = proseParts.filter(Boolean).join(' ').replace(/\s+/g, ' ').trim().slice(0, 1800);
+      const rawCode = codeChunks.join(' ').replace(/\[\[(?:[^|\]]+\|)?([^\]]*)\]\]/g, '$1');
+      const codeKeywords = Array.from(new Set(
+        rawCode.split(/[\s(){}[\],;:'"`<>]+/).filter(w => w.length > 2 && /^[a-zA-Z_$@][a-zA-Z0-9_.$-]*$/.test(w))
+      )).slice(0, 35).join(' ');
+
+      return {
+        t: title,
+        url: relUrl,
+        track,
+        kind,
+        level,
+        h: headings.join(' · '),
+        body: bodyText,
+        code: codeKeywords,
+        norm: normalizeArabic(`${title} ${headings.join(' ')} ${bodyText}`)
+      };
+    } catch {
+      // Fallback to DOM scraping below if JSON parse fails
+    }
+  }
 
   // Extract headings
   const headings = [];

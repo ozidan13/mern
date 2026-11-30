@@ -1,0 +1,753 @@
+{
+  "id": "architecture-layered-architecture",
+  "title": "المعمارية متعددة الطبقات (N-Tier): Controllers, Services, Repositories & DTOs",
+  "subtitle": "ازاي تقتل الـ Fat Controllers وتبني باك إند Node.js نظيف، قابل للاختبار، ومعزول الطبقات",
+  "accent": "#15808D",
+  "lang": "js",
+  "theme": "js",
+  "summary": [
+    "فصل المسؤوليات (Separation of Concerns) عبر 4 طبقات واضحة: Controller و Service و Repository و DTO.",
+    "حماية طبقة الـ Service من أي ارتباط بـ Express (req/res) عشان تقدر تعيد استخدام منطق الأعمال في Workers أو WebSockets.",
+    "استخدام Repository Pattern لعزل استعلامات Prisma/Mongoose/SQL وتسهيل تبديل قاعدة البيانات أو عمل Mock في الاختبارات.",
+    "تطبيق Request/Response DTOs لمنع ثغرة Mass Assignment ومنع تسريب الحقول الحساسة زي passwordHash.",
+    "تطبيق Constructor Dependency Injection و Composition Root مع اختيار تنظيم المجلدات الصح (By-Layer vs Feature-Sliced)."
+  ],
+  "levels": [
+    {
+      "id": "lvl-1",
+      "num": 1,
+      "title": "وداعاً للـ Fat Controllers: فصل المسؤوليات (SoC)",
+      "en": "Separation of Concerns & Why Fat Controllers Fail",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "ليه الـ Fat Controller بيفشل؟",
+          "heading": "فخ الـ 300 سطر جوا Route Handler واحد",
+          "body": [
+            "في المشاريع اللي بتبدأ بسرعة بدون معمارية، بتلاقي المطور كاتب كل حاجة جوا دالة واحدة في Express: يقرأ <bdi><code>req.body</code></bdi>، يتحقق من السن، يستعلم من <bdi><code>prisma</code></bdi> أو <bdi><code>mongoose</code></bdi>، يحسب الضرائب، يبعت إيميل، ويرجع <bdi><code>res.json(user)</code></bdi>! الكود ده بنسميه <bdi><code>Fat Controller</code></bdi> أو <bdi><code>Spaghetti Code</code></bdi>.",
+            "المشكلة الأولى هي <strong>استحالة الاختبار السريع</strong>: لو عايز تعمل <bdi><code>Unit Test</code></bdi> لمعادلة حساب الضرائب أو الخصم، هتضطر تشغل سيرفر Express كامل وتبعت HTTP Request وهمي وتوصل بقاعدة بيانات حقيقية!",
+            "المشكلة التانية هي <strong>الحبس جوا بروتوكول HTTP</strong>: لو الإدارة طلبت بكرة تشغّل نفس عملية التسجيل من <bdi><code>CLI Script</code></bdi> أو <bdi><code>Message Queue Worker</code></bdi> أو <bdi><code>WebSocket</code></bdi>، مش هتقدر تستدعي الدالة لأنها متوقعة كائنات <bdi><code>req</code></bdi> و <bdi><code>res</code></bdi> بتاعة Express!"
+          ],
+          "callout": {
+            "kind": "warn",
+            "title": "علامة الخطر (Architectural Smell)",
+            "text": "أول ما تلاقي <bdi><code>prisma.user.create</code></bdi> وحسابات مالية و <bdi><code>res.status(201)</code></bdi> في نفس الملف، اعرف إن الكود ده هيوجعك في الصيانة بعد شهرين."
+          },
+          "filename": "fat-controller.js",
+          "code": "// Anti-Pattern: Fat Controller (Everything mixed together)\napp.post('/users', async (req, res) => {\n  [[0|if (req.body.age < 18) return res.status(400).send('Too young');]]\n  [[1|const user = await prisma.user.create({ data: req.body });]]\n  await sendWelcomeEmail(user.email);\n  [[2|res.status(201).json(user);]]\n});",
+          "spots": [
+            {
+              "title": "Business Rule محبوسة في HTTP",
+              "say": "قاعدة السن >= 18 مكانها طبقة الـ Service مش الـ Controller؛ كده مقدرش أعيد استخدامها برا Express."
+            },
+            {
+              "title": "DB + Mass Assignment مباشرة",
+              "say": "استدعاء Prisma مباشرة في الـ Route وتمرير req.body الخام بيفتح ثغرة Mass Assignment ويربط الـ Route بالـ ORM."
+            },
+            {
+              "title": "تسريب كيان الداتابيز الخام",
+              "say": "إرجاع user مباشرة ممكن يسرب passwordHash أو حقول داخلية للعميل لأن مفيش Response DTO."
+            }
+          ]
+        },
+        {
+          "tab": "الطبقات الأربع وتدفق الاعتماد",
+          "heading": "خريطة N-Tier Architecture: تدفق صارم من فوق لتحت",
+          "body": [
+            "الحل القياسي في شركات الباك إند هو <bdi><code>N-Tier Layered Architecture</code></bdi>: بنقسم النظام لـ 4 طبقات لكل واحدة مسؤولية واحدة فقط (<bdi><code>Single Responsibility Principle</code></bdi>)، والاعتماد بيمشي في اتجاه واحد بس من فوق لتحت: <bdi><code>Controller -&gt; Service -&gt; Repository -&gt; Database</code></bdi>.",
+            "الـ <bdi><code>Controller</code></bdi> بيكلم <bdi><code>Service</code></bdi> بس (عمره ما يكلم الـ Repository أو الـ DB مباشرة). والـ <bdi><code>Service</code></bdi> بتكلم <bdi><code>Repository</code></bdi> بس (عمرها ما تعرف حاجة عن Express). والـ <bdi><code>Repository</code></bdi> بتكلم الداتابيز بس (عمرها ما تحط قواعد بيزنس زي الخصومات أو السياسات).",
+            "وبين كل طبقة والتانية بننقل <bdi><code>DTOs (Data Transfer Objects)</code></bdi>: عقود بيانات واضحة ونضيفة تمنع تسريب تفاصيل الـ HTTP للداخل أو تفاصيل قاعدة البيانات للخارج."
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "فكّر فيها زي مطعم منظم 🍽️",
+            "text": "الويتر (<bdi><code>Controller</code></bdi>) بياخد الطلب من الزبون ويقدمله الطبق، الشيف (<bdi><code>Service</code></bdi>) بيطبخ حسب الوصفة وقواعد المطبخ، وأمين المخزن (<bdi><code>Repository</code></bdi>) بيجيب المكونات من التلاجة (<bdi><code>DB</code></bdi>). الويتر عمره ما يخش يقلب في التلاجة بنفسه!"
+          },
+          "table": {
+            "headers": ["الطبقة", "المسؤولية الحصرية", "ممنوع عليها تعمل إيه؟"],
+            "rows": [
+              ["<code>Controller</code>", "قراءة HTTP، فحص DTO، اختيار Status Code", "ممنوع تكتب Queries أو قواعد بيزنس"],
+              ["<code>Service</code>", "منطق الأعمال، الحسابات، تنسيق العمليات", "ممنوع تستقبل req أو res أو تكتب SQL"],
+              ["<code>Repository</code>", "التحدث مع Prisma/Mongoose/SQL فقط", "ممنوع تحط قواعد بيزنس أو Status Codes"],
+              ["<code>DTO</code>", "تحديد شكل المدخلات والمخرجات وتنظيفها", "ممنوع تحتوي على I/O أو نداءات شبكة"]
+            ]
+          },
+          "filename": "layered-flow.js",
+          "code": "// Strict Top-Down Layered Call Flow\n// 1. Controller: HTTP -> DTO -> Service -> HTTP Response\n[[0|const dto = toCreateUserDTO(req.body);]]\n[[1|const user = await userService.register(dto);]]\n[[2|return res.status(201).json({ data: toUserResponseDTO(user) });]]",
+          "spots": [
+            {
+              "title": "Request DTO Gate",
+              "say": "أول بوابة بتنضف req.body وتتأكد إن الحقول المسموحة بس هي اللي بتعدي للـ Service."
+            },
+            {
+              "title": "Pure Service Call",
+              "say": "الـ Service بتستقبل كائن JS نقي وتنفذ كل قواعد الأعمال بدون أي اعتماد على Express."
+            },
+            {
+              "title": "Response DTO Filter",
+              "say": "بنفلتر النتيجة قبل ما نرجعها للعميل عشان نحمي الحقول السرية ونثبت عقد الـ API."
+            }
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s1-1",
+          "type": "order",
+          "prompt": "رتّب خطوات تدفق الطلب من فوق لتحت في معمارية N-Tier سليمة لعملية تسجيل مستخدم جديد:",
+          "coach": "ابدأ من بوابة الـ HTTP وانزل طبقة طبقة لحد قاعدة البيانات ثم ارجع بالرد.",
+          "items": [
+            "الـ Controller يستقبل طلب HTTP ويحول req.body إلى Request DTO نقي",
+            "الـ Service تتحقق من قواعد الأعمال (السن >= 18 وعدم تكرار الإيميل)",
+            "الـ Repository ينفذ عملية الإدخال الفعلية في PostgreSQL أو MongoDB",
+            "الـ Controller يحول النتيجة إلى Response DTO ويرد بكود 201 Created"
+          ],
+          "why": "التدفق أحادي الاتجاه بيضمن إن كل طبقة تحترم حدودها: Controller للـ HTTP، Service للبيزنس، و Repository للتخزين."
+        },
+        {
+          "id": "s1-2",
+          "type": "buckets",
+          "layout": "columns",
+          "prompt": "صنّف كل مهمة برمجية في الطبقة الصح بتاعتها جوا N-Tier Architecture:",
+          "coach": "اسأل نفسك: هل دي HTTP، ولا منطق بيزنس، ولا استعلام داتابيز، ولا عقد بيانات؟",
+          "buckets": [
+            { "id": "ctrl", "label": "Controller" },
+            { "id": "svc", "label": "Service" },
+            { "id": "repo", "label": "Repository" },
+            { "id": "dto", "label": "DTO" }
+          ],
+          "items": [
+            { "t": "إرجاع res.status(201).json(...) بعد نجاح العملية", "b": "ctrl", "why": "اختيار كود حالة الـ HTTP وتنسيق الرد مسؤولية الـ Controller." },
+            { "t": "حساب ضريبة 14% وتطبيق كود الخصم على السلة", "b": "svc", "why": "الحسابات والقواعد المالية مكانها الحصري في طبقة الـ Service." },
+            { "t": "تنفيذ SELECT * FROM users WHERE email = $1", "b": "repo", "why": "استعلامات قاعدة البيانات معزولة بالكامل داخل الـ Repository." },
+            { "t": "حذف حقل passwordHash قبل إرسال بيانات المستخدم", "b": "dto", "why": "تحديد شكل المخرجات وتنظيف الحقول الحساسة وظيفة الـ Response DTO." },
+            { "t": "رفض تسجيل أي مستخدم سنه أقل من 18 سنة", "b": "svc", "why": "دي قاعدة أعمال (Business Policy) لازم تعيش في الـ Service." },
+            { "t": "استخراج req.params.id و req.headers.authorization", "b": "ctrl", "why": "قراءة تفاصيل طلب الـ HTTP اختصاص الـ Controller فقط." }
+          ]
+        },
+        {
+          "id": "s1-3",
+          "type": "choice",
+          "prompt": "ليه تمرير كائني req و res بتوع Express جوا دالة في طبقة الـ Service بيعتبر خطأ معماري فادح؟",
+          "coach": "فكّر: إيه اللي هيحصل لو احتجت تشغّل نفس الـ Service من Queue Worker أو Unit Test؟",
+          "options": [
+            {
+              "t": "لأنه يربط منطق الأعمال ببروتوكول Express، فيمنع إعادة استخدامه في Workers/CLI ويصعّب الـ Unit Testing",
+              "why": "صح 100%! الـ Service لازم تاخد وترجع كائنات JS نقية (DTOs) عشان تشتغل من أي قناة وتتعملها Unit Tests في مللي ثانية."
+            },
+            {
+              "t": "لأن Node.js بيمنع تمرير الكائنات بين الكلاسات",
+              "why": "Node.js مش بيمنع ده تقنياً، لكنه خطأ معماري بيدمر فصل المسؤوليات."
+            },
+            {
+              "t": "لأن كائن req بيكون مشفر ومش بيتقري برا الـ Controller",
+              "why": "كائن req مش مشفر؛ المشكلة هي الـ Tight Coupling مش التشفير."
+            },
+            {
+              "t": "لأنه بيزود حجم قاعدة البيانات",
+              "why": "ملوش أي علاقة بحجم قاعدة البيانات، المشكلة في الاقتران المعماري وقابلية الاختبار."
+            }
+          ],
+          "answer": 0
+        }
+      ]
+    },
+    {
+      "id": "lvl-2",
+      "num": 2,
+      "title": "طبقة الـ Controller وطبقة الـ Service بعمق",
+      "en": "Controller (HTTP Transport) vs Service (Pure Business Logic)",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "Controller Layer",
+          "heading": "الـ Controller النحيف (Thin Controller): مترجم HTTP فقط",
+          "body": [
+            "الـ <bdi><code>Controller</code></bdi> الشاطر دايماً قصير وممل! شغلته الوحيدة يترجم من لغة <bdi><code>HTTP</code></bdi> للغة الـ <bdi><code>Service</code></bdi> والعكس. بيستلم <bdi><code>req.body / req.params / req.query</code></bdi>، يبعتهم للـ DTO validator، ينادي دالة واحدة في الـ Service، ويحول النتيجة لرد HTTP مناسب (<bdi><code>200</code></bdi>, <bdi><code>201</code></bdi>, <bdi><code>204</code></bdi>).",
+            "وكمان الـ Controller (أو الـ Error Middleware) هو اللي بيترجم أخطاء البيزنس (<bdi><code>Domain Errors</code></bdi>) لأكواد HTTP: مثلاً <bdi><code>ConflictError</code></bdi> يتحول لـ <bdi><code>409</code></bdi>، و <bdi><code>NotFoundError</code></bdi> يتحول لـ <bdi><code>404</code></bdi>، و <bdi><code>PolicyViolationError</code></bdi> يتحول لـ <bdi><code>400</code></bdi> أو <bdi><code>422</code></bdi>.",
+            "لاحظ إن الـ Service نفسها بترمي Error بيزنس نقي (<bdi><code>ConflictError</code></bdi>) ومش بتعرف يعني إيه <bdi><code>409</code></bdi> أصلاً — لأن الـ Status Codes دي لغة HTTP مش لغة بيزنس!"
+          ],
+          "callout": {
+            "kind": "tip",
+            "title": "قاعدة الـ 15 سطر",
+            "text": "لو دالة الـ Controller عدّت 15–20 سطر وبدأت تظهر فيها جمل <bdi><code>if/else</code></bdi> للبيزنس أو حلقات <bdi><code>for</code></bdi>، اعرف إنك سرّبت Business Logic جوا الـ Controller وانقله فوراً للـ Service."
+          },
+          "filename": "user.controller.js",
+          "code": "export class UserController {\n  constructor(userService) {\n    this.userService = userService;\n  }\n\n  async register(req, res, next) {\n    try {\n      [[0|const dto = parseRegisterDTO(req.body);]]\n      [[1|const user = await this.userService.register(dto);]]\n      [[2|return res.status(201).json({ data: toUserResponseDTO(user) });]]\n    } catch (err) {\n      next(err);\n    }\n  }\n}",
+          "spots": [
+            {
+              "title": "تحويل وتنظيف المدخلات",
+              "say": "الـ Controller بيتأكد من شكل الـ Input عبر DTO قبل ما يسلمه للـ Service."
+            },
+            {
+              "title": "التفويض لطبقة الخدمات",
+              "say": "مفيش أي قواعد بيزنس هنا؛ الـ Controller بيفوّض الشغل لـ userService.register."
+            },
+            {
+              "title": "رد HTTP نظيف بكود 201",
+              "say": "الـ Controller بيحدد كود الحالة 201 Created ويغلف النتيجة في Response DTO."
+            }
+          ]
+        },
+        {
+          "tab": "Service Layer",
+          "heading": "الـ Service Layer: عقل النظام الخالي من Express",
+          "body": [
+            "طبقة الـ <bdi><code>Service</code></bdi> هي القلب النابض للبيزنس. هنا بتعيش كل القواعد اللي بتكسب الشركة فلوس أو تحميها: التحقق من السن، منع تكرار الإيميل، حساب الضرائب والخصومات، التحقق من الرصيد، وتنسيق أكتر من عملية سوا (Orchestration).",
+            "الميزة الجبارة إنك تقدر تشغّل <bdi><code>userService.register({ email, age })</code></bdi> من Express، أو من GraphQL Resolver، أو من RabbitMQ Consumer، أو من سكريبت Seed، أو من Jest Unit Test — بنفس الكود بالظبط بدون تغيير حرف واحد!",
+            "ولو عندك عملية بتنسّق بين أكتر من Repository (زي <bdi><code>OrderService</code></bdi> اللي بيكلم <bdi><code>orderRepo</code></bdi> و <bdi><code>inventoryRepo</code></bdi> و <bdi><code>paymentGateway</code></bdi>)، فالـ Service هي المايسترو اللي بيديرهم بالترتيب الصح."
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "تشبيه المايسترو 🎼",
+            "text": "الـ <bdi><code>Service</code></bdi> زي المايسترو: مش بيعزف على الكمانجا (الداتابيز) ولا بيبيع التذاكر على الباب (HTTP)، لكنه بينسق الكل عشان المقطوعة تطلع مظبوطة."
+          },
+          "filename": "user.service.js",
+          "code": "export class UserService {\n  constructor(userRepo, hasher) {\n    this.userRepo = userRepo;\n    this.hasher = hasher;\n  }\n\n  async register(dto) {\n    [[0|if (dto.age < 18) throw new PolicyError('Age must be >= 18');]]\n    [[1|const exists = await this.userRepo.findByEmail(dto.email);]]\n    if (exists) throw new ConflictError('Email already registered');\n\n    const passwordHash = await this.hasher.hash(dto.password);\n    [[2|return this.userRepo.create({ email: dto.email, age: dto.age, passwordHash });]]\n  }\n}",
+          "spots": [
+            {
+              "title": "قاعدة بيزنس نقية",
+              "say": "الـ Service بترمي PolicyError نقي، مش res.status(400)؛ لأنها متعرفش حاجة عن HTTP."
+            },
+            {
+              "title": "التحقق عبر الـ Repository",
+              "say": "بتسأل الـ userRepo بطريقة مجردة findByEmail بدون ما تعرف هل ده SQL ولا MongoDB."
+            },
+            {
+              "title": "التنسيق والحفظ",
+              "say": "تشفّر الباسورد عبر hasher محقون وتحفظ البيانات النظيفة عبر userRepo.create."
+            }
+          ],
+          "console": [
+            "UserService.register({ email: 'ali@dev.io', age: 25 }) -> Created usr_171204",
+            "UserService.register({ email: 'kid@dev.io', age: 15 }) -> PolicyError: Age must be >= 18"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s2-1",
+          "type": "explore",
+          "prompt": "افحص حدود الـ Controller والـ Service في الكود ده واكتشف ليه كل سطر في مكانه الصح:",
+          "coach": "اضغط على التلات علامات عشان تشوف الفاصل الواضح بين HTTP والبيزنس.",
+          "code": "class OrderController {\n  async create(req, res, next) {\n    [[0|const dto = parseOrderDTO(req.body);]]\n    const order = await this.orderService.placeOrder(dto);\n    [[1|return res.status(201).json({ id: order.id, total: order.total });]]\n  }\n}\nclass OrderService {\n  async placeOrder(dto) {\n    [[2|const total = calcTaxAndDiscount(dto.items);]]\n    return this.orderRepo.save({ ...dto, total });\n  }\n}",
+          "spots": [
+            { "title": "مدخل HTTP في الـ Controller", "say": "الـ Controller بس هو اللي بيلمس req.body ويحوله لـ DTO." },
+            { "title": "مخرج HTTP في الـ Controller", "say": "تحديد 201 Created وشكل الـ JSON بيحصل في الـ Controller فقط." },
+            { "title": "حسابات البيزنس في الـ Service", "say": "معادلات الضرايب والخصم بتعيش في الـ Service معزولة تماماً عن Express." }
+          ]
+        },
+        {
+          "id": "s2-2",
+          "type": "bughunt",
+          "prompt": "الـ Service دي كسرت قواعد المعمارية في سطرين واضحين! اصطاد الغلطتين:",
+          "coach": "دور على أي حاجة تخص Express أو استعلام داتابيز خام جوا الـ Service.",
+          "code": "class BillingService {\n  constructor(invoiceRepo) { this.invoiceRepo = invoiceRepo; }\n  async pay(dto, res) {\n    [[ok|if (dto.amount <= 0) throw new Error('Invalid amount');]]\n    [[0|if (dto.amount > 10000) return res.status(403).json({ err: 'Limit' });]]\n    [[1|const row = await prisma.invoice.update({ where: { id: dto.id }, data: { paid: true } });]]\n    [[ok|return row;]]\n  }\n}",
+          "bugs": [
+            { "why": "استخدام res.status(403) جوا الـ Service بيكسر عزل البروتوكول؛ الصح ترمي Domain Error والـ Controller يحوله لـ 403." },
+            { "why": "استدعاء prisma مباشرة جوا الـ Service بيتخطى this.invoiceRepo ويكسر طبقة الـ Repository." }
+          ]
+        },
+        {
+          "id": "s2-3",
+          "type": "slot",
+          "prompt": "كمّل كلاس OrderService عشان يعتمد على الـ Repository المحقون ويرمي Domain Error بدل ربطه بـ Express:",
+          "coach": "احقن الـ repo في الـ constructor، ارمي Error نقي، واحفظ عبر الـ repo.",
+          "code": "class OrderService {\n  constructor([[0]]) { this.orderRepo = orderRepo; }\n  async place(dto) {\n    if (dto.items.length === 0) [[1]] new Error('Empty cart');\n    const total = calcTotal(dto.items);\n    return this.[[2]].save({ items: dto.items, total });\n  }\n}",
+          "tokens": ["orderRepo", "throw", "orderRepo", "res.status", "prisma"],
+          "answer": ["orderRepo", "throw", "orderRepo"],
+          "hint": "بنحقن orderRepo في الـ constructor وبنرمي Error بـ throw.",
+          "why": "حقن orderRepo ورمي Domain Error بيخلي OrderService نقية 100% ومستقلة عن Express وعن أي ORM."
+        }
+      ]
+    },
+    {
+      "id": "lvl-3",
+      "num": 3,
+      "title": "طبقة الـ Repository: عزل الداتابيز والـ ORM",
+      "en": "Repository Pattern & Decoupling Persistence",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "Repository Pattern",
+          "heading": "إزاي تعزل Prisma و Mongoose و SQL عن باقي الكود؟",
+          "body": [
+            "طبقة الـ <bdi><code>Repository</code></bdi> بتشتغل كوسيط مترجم بين الـ <bdi><code>Service</code></bdi> وقاعدة البيانات. بدل ما الـ Service تكتب <bdi><code>prisma.user.findUnique({ where: { email } })</code></bdi> أو <bdi><code>UserModel.findOne({ email }).lean()</code></bdi>، الـ Service بتنادي ببساطة <bdi><code>userRepo.findByEmail(email)</code></bdi>.",
+            "المكسب الأول هو <strong>مرونة التغيير</strong>: لو الشركة قررت تهاجر من MongoDB إلى PostgreSQL أو من TypeORM إلى Prisma أو Raw SQL، التعديل كله هيبقى جوا مجلد الـ Repositories بس؛ ولا سطر واحد في الـ Services أو الـ Controllers هيتلمس!",
+            "المكسب التاني هو <strong>الاختبار الصاروخي</strong>: في الـ Unit Tests، بتعمل <bdi><code>InMemoryUserRepository</code></bdi> بيستخدم <bdi><code>Map</code></bdi> في الرام وتديه للـ Service؛ فتشغّل 200 اختبار في 50 مللي ثانية من غير Docker ولا Postgres!"
+          ],
+          "callout": {
+            "kind": "tip",
+            "title": "سمّي دوال الـ Repository بلغة النطاق",
+            "text": "اكتب <bdi><code>findActiveByEmail(email)</code></bdi> و <bdi><code>markAsPaid(orderId)</code></bdi> بدل ما تكشف أسماء جداول أو تفاصيل SQL جوا أسماء الدوال."
+          },
+          "filename": "user.repository.js",
+          "code": "export class PrismaUserRepository {\n  constructor(prisma) { this.prisma = prisma; }\n\n  [[0|async findByEmail(email) {]]\n    return this.prisma.user.findUnique({ where: { email } });\n  }\n\n  [[1|async create(data) {]]\n    return this.prisma.user.create({ data });\n  }\n}\n\n// Drop-in replacement for ultra-fast Unit Tests!\n[[2|export class InMemoryUserRepository {]]\n  constructor() { this.rows = new Map(); }\n  async findByEmail(email) { return [...this.rows.values()].find(u => u.email === email) || null; }\n  async create(data) { const u = { id: 'u1', ...data }; this.rows.set(u.id, u); return u; }\n}",
+          "spots": [
+            {
+              "title": "عزل تفاصيل Prisma",
+              "say": "الـ Service مش محتاجة تعرف يعني إيه findUnique أو where؛ هي بس بتنادي findByEmail."
+            },
+            {
+              "title": "عقد ثابت للإدخال",
+              "say": "سواء تحتها Prisma أو pg Pool أو Mongoose، الدالة create بتاخد نفس الشكل وترجع كائن نقي."
+            },
+            {
+              "title": "نسخة في الذاكرة للاختبارات",
+              "say": "بنفس أسماء الدوال بالظبط، نقدر نختبر الـ Service بالكامل بدون قاعدة بيانات حقيقية."
+            }
+          ]
+        },
+        {
+          "tab": "منع تسريب الـ ORM",
+          "heading": "احذر من ORM Leakage (تسريب كائنات وأخطاء الـ ORM)",
+          "body": [
+            "غلطة شائعة حتى عند اللي بيستخدموا Repository Pattern هي <bdi><code>ORM Leakage</code></bdi>: مثلاً في Mongoose ترجع <bdi><code>Mongoose Document</code></bdi> تقيل فيه دوال <bdi><code>.save()</code></bdi> و <bdi><code>._doc</code></bdi> بدل ما تستخدم <bdi><code>.lean()</code></bdi> وترجع Plain Object، فتلاقي الـ Service بتعتمد على دوال Mongoose!",
+            "وكمان لو حصل خطأ تكرار المفتاح في Prisma (كود <bdi><code>P2002</code></bdi>) أو Postgres (كود <bdi><code>23505</code></bdi>)، لو سبت الخطأ يطلع خام للـ Service، هتلاقي الـ Service بتعمل <bdi><code>if (err.code === 'P2002')</code></bdi> — كده الـ Service بقت مربوطة بـ Prisma تاني!",
+            "الصح إن الـ Repository يصطاد أكواد أخطاء الداتابيز ويحولها لأخطاء نطاق موحدة زي <bdi><code>DuplicateKeyError</code></bdi> قبل ما تطلع للـ Service."
+          ],
+          "callout": {
+            "kind": "warn",
+            "title": "اختبار بسيط لكشف التسريب",
+            "text": "اعمل بحث (<bdi><code>grep</code></bdi>) عن كلمات <bdi><code>prisma</code></bdi> أو <bdi><code>mongoose</code></bdi> أو <bdi><code>P2002</code></bdi> جوا مجلد <bdi><code>services/</code></bdi>. لو لقيت نتيجة واحدة، يبقى عندك ORM Leakage!"
+          },
+          "filename": "repo-abstraction.js",
+          "code": "export class PgUserRepository {\n  constructor(pool) { this.pool = pool; }\n\n  async create({ email, age, passwordHash }) {\n    try {\n      const sql = 'INSERT INTO users(email, age, password_hash) VALUES($1,$2,$3) RETURNING *';\n      const vals = [email, age, passwordHash];\n      [[0|const { rows } = await this.pool.query(sql, vals);]]\n      const row = rows[0];\n      [[1|return { id: row.id, email: row.email, age: row.age };]]\n    } catch (err) {\n      [[2|if (err.code === '23505') throw new DuplicateKeyError('email');]]\n      throw err;\n    }\n  }\n}",
+          "spots": [
+            {
+              "title": "SQL محصور داخل الـ Repository",
+              "say": "الـ SQL وأسماء الأعمدة زي password_hash محبوسين هنا ومحدش براهم بيشوفهم."
+            },
+            {
+              "title": "Mapping لـ Plain JS Object",
+              "say": "بنحوّل snake_case بتاعة الداتابيز لـ camelCase نضيفة قبل ما ترجع للـ Service."
+            },
+            {
+              "title": "ترجمة أخطاء قاعدة البيانات",
+              "say": "بنحول كود Postgres 23505 إلى DuplicateKeyError عشان الـ Service متعرفش نوع الداتابيز."
+            }
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s3-1",
+          "type": "match",
+          "prompt": "وصّل كل كسر في طبقة الـ Repository بالنتيجة اللي بتحصل لما المشروع يكبر:",
+          "coach": "فكّر في اللي هيحصل وقت الهجرة لـ DB جديدة أو وقت كتابة الاختبارات.",
+          "pairs": [
+            ["فحص err.code === 'P2002' جوا Service", "تسريب تفاصيل Prisma للبيزنس (ORM Leakage)"],
+            ["استدعاء UserModel.findOne في 15 Service", "صعوبة الهجرة من MongoDB إلى PostgreSQL"],
+            ["إرجاع Mongoose Document بدون .lean()", "اعتماد الـ Service على دوال Mongoose الداخلية"],
+            ["كتابة منطق الخصومات جوا Repository", "اختلاط قواعد الأعمال باستعلامات التخزين"]
+          ]
+        },
+        {
+          "id": "s3-2",
+          "type": "choice",
+          "prompt": "فريقك قرر يبدّل MongoDB (Mongoose) بـ PostgreSQL (Prisma) في مشروع مطبّق N-Tier Architecture صح. أنهي طبقة بس اللي هتتغير كتابتها؟",
+          "coach": "افتكر مين الطبقة الوحيدة اللي مسموحلها تتكلم مع الـ ORM.",
+          "options": [
+            {
+              "t": "طبقة الـ Repository (وملف الـ Composition Root اللي بيوصلها)، بدون لمس الـ Services أو الـ Controllers",
+              "why": "مظبوط جداً! ده الهدف الأساسي من Repository Pattern: عزل تفاصيل التخزين بحيث تبديل المحرك ميلمسش منطق الأعمال."
+            },
+            {
+              "t": "الـ Controllers والـ DTOs فقط",
+              "why": "الـ Controllers والـ DTOs ميعرفوش أصلاً الداتا متخزنة فين!"
+            },
+            {
+              "t": "كل ملفات المشروع بما فيها الـ Services والـ Unit Tests",
+              "why": "ده بيحصل بس لو مفيش Repository Layer؛ مع الـ Repository، الـ Services واختباراتها مش بتتأثر."
+            },
+            {
+              "t": "ملف الـ Express Middleware فقط",
+              "why": "الـ Middleware مالوش علاقة بنوع قاعدة البيانات."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "s3-3",
+          "type": "patch",
+          "prompt": "الـ Service دي بتكلم prisma مباشرة! عدّلها عشان تحقن userRepo في الـ constructor وتستخدم this.userRepo.findByEmail(email):",
+          "coach": "شيل الاعتماد المباشر على prisma واعتمد على الـ Repository المحقون.",
+          "start": "export class AuthService {\n  async checkEmail(email) {\n    const user = await prisma.user.findUnique({ where: { email } });\n    return Boolean(user);\n  }\n}",
+          "chips": ["constructor(userRepo) { this.userRepo = userRepo; }", "await this.userRepo.findByEmail(email)"],
+          "checks": [
+            { "regex": "constructor\\s*\\(\\s*userRepo\\s*\\)", "fail": "ضيف constructor(userRepo) لحقن الـ Repository." },
+            { "regex": "this\\.userRepo\\.findByEmail\\s*\\(\\s*email\\s*\\)", "fail": "استبدل نداء prisma بـ this.userRepo.findByEmail(email)." },
+            { "notRegex": "prisma\\.", "fail": "شيل أي إشارة مباشرة لـ prisma من داخل AuthService." }
+          ],
+          "solution": "export class AuthService {\n  constructor(userRepo) {\n    this.userRepo = userRepo;\n  }\n  async checkEmail(email) {\n    const user = await this.userRepo.findByEmail(email);\n    return Boolean(user);\n  }\n}"
+        }
+      ]
+    },
+    {
+      "id": "lvl-4",
+      "num": 4,
+      "title": "عقود البيانات (DTOs): صد Mass Assignment ومنع تسريب PII",
+      "en": "Request & Response DTOs, Mass Assignment & PII Protection",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "Request DTOs & Security",
+          "heading": "إزاي Request DTO بيمنع ثغرة Mass Assignment؟",
+          "body": [
+            "تخيّل Endpoint تسجيل مستخدم بياخد <bdi><code>req.body</code></bdi> ويبعته زي ما هو للـ DB: <bdi><code>userRepo.create(req.body)</code></bdi>. ييجي مهاجم ذكي يبعت JSON فيه: <bdi><code>{ \"email\": \"x@y.com\", \"password\": \"123456\", \"role\": \"ADMIN\", \"isVerified\": true }</code></bdi>! لو مفيش <bdi><code>Request DTO</code></bdi>، المهاجم بقى Admin في ثانية! الثغرة دي اسمها <bdi><code>Mass Assignment</code></bdi> (من أخطر ثغرات OWASP API Security).",
+            "الـ <bdi><code>Request DTO</code></bdi> بيشتغل كـ <strong>Whitelist صارمة</strong> (باستخدام مكتبة زي <bdi><code>Zod</code></bdi> أو دالة تحويل صريحة): بتسمح بس بالحقول المتوقعة (<bdi><code>email</code></bdi>, <bdi><code>password</code></bdi>, <bdi><code>age</code></bdi>)، وتتحقق من أنواعها، وتطرد أي حقل زيادة زي <bdi><code>role</code></bdi> أو <bdi><code>balance</code></bdi>.",
+            "كمان الـ Request DTO بيعمل <bdi><code>Normalization</code></bdi> (زي تحويل الإيميل لـ <bdi><code>toLowerCase().trim()</code></bdi>) قبل ما يوصل للـ Service."
+          ],
+          "callout": {
+            "kind": "warn",
+            "title": "أوعى تستخدم Object Spread على req.body!",
+            "text": "كتابة <bdi><code>{ ...req.body, createdAt: new Date() }</code></bdi> بتعدّي كل الحقول الخبيثة اللي بعتها العميل! دايماً استخرج الحقول بالاسم واحد واحد أو استخدم <bdi><code>zod.object(...).parse(req.body)</code></bdi>."
+          },
+          "filename": "create-user.dto.js",
+          "code": "export function toCreateUserDTO(body) {\n  if (!body || typeof body.email !== 'string') {\n    throw new ValidationError('Valid email is required');\n  }\n  const age = Number(body.age);\n  if (!Number.isInteger(age) || age < 1) {\n    throw new ValidationError('Valid integer age is required');\n  }\n  // Explicit Whitelist: ignores role, isAdmin, balance, etc.\n  [[0|return Object.freeze({]]\n    [[1|email: body.email.trim().toLowerCase(),]]\n    [[2|password: String(body.password || ''),]]\n    age\n  });\n}",
+          "spots": [
+            {
+              "title": "Immutable Whitelisted DTO",
+              "say": "بناخد الحقول المسموحة بس ونجمّد الكائن بـ Object.freeze فأي حقول خبيثة زي role: 'ADMIN' بتتجاهل تماماً."
+            },
+            {
+              "title": "Normalization عند البوابة",
+              "say": "توحيد الإيميل لـ lowercase بدون مسافات بيمنع تسجيل نفس الإيميل مرتين بحروف مختلفة."
+            },
+            {
+              "title": "تأكيد الأنواع",
+              "say": "بنضمن إن الـ Service تستلم Types مضمونة ومش مفاجآت زي null أو object بدل string."
+            }
+          ]
+        },
+        {
+          "tab": "Response DTOs & PII",
+          "heading": "إزاي Response DTO بيمنع تسريب Password Hash وبيثبت الـ API؟",
+          "body": [
+            "نفس الخطر بيحصل في طريق الرجوع! لما الـ Repository يجيب صف من جدول <bdi><code>users</code></bdi>، الصف ده فيه <bdi><code>passwordHash</code></bdi> و <bdi><code>resetToken</code></bdi> و <bdi><code>internalNotes</code></bdi> و <bdi><code>nationalId</code></bdi>. لو الـ Controller عمل <bdi><code>res.json(user)</code></bdi> مباشرة، إنت كده فضحت بيانات المستخدم السرية (<bdi><code>PII Leak</code></bdi>)!",
+            "الـ <bdi><code>Response DTO</code></bdi> دالة صغيرة صريحة بتختار الحقول العامة بس اللي مسموح للفرونت إند يشوفها (<bdi><code>id</code></bdi>, <bdi><code>email</code></bdi>, <bdi><code>displayName</code></bdi>, <bdi><code>createdAt</code></bdi>).",
+            "وليه فايدة معمارية تانية عظيمة: <strong>استقرار عقد الـ API</strong>! لو غيّرت اسم عمود في قاعدة البيانات من <bdi><code>full_name</code></bdi> إلى <bdi><code>display_name</code></bdi>، بتعدل سطر واحد جوا الـ Response DTO وتفضل ترجّع <bdi><code>name</code></bdi> لتطبيق الموبايل القديم من غير ما تكسّره!"
+          ],
+          "callout": {
+            "kind": "tip",
+            "title": "Whitelist مش Blacklist!",
+            "text": "اكتب <bdi><code>{ id: u.id, email: u.email }</code></bdi> بدل <bdi><code>delete u.passwordHash</code></bdi>؛ لأنك لو ضفت عمود سري جديد بعد 6 شهور (زي <bdi><code>mfaSecret</code></bdi>)، الـ Blacklist هيسربه، لكن الـ Whitelist هيحميه أوتوماتيك!"
+          },
+          "filename": "user-response.dto.js",
+          "code": "export function toUserResponseDTO(user) {\n  // Whitelist only public fields — never leaks passwordHash or mfaSecret\n  [[0|return {]]\n    id: user.id,\n    email: user.email,\n    [[1|displayName: user.full_name ?? user.displayName,]]\n    [[2|createdAt: user.createdAt.toISOString()]]\n  };\n}",
+          "spots": [
+            {
+              "title": "Explicit Public Contract",
+              "say": "أي عمود جديد ينضاف للداتابيز (زي mfaSecret) مش هيخرج للعميل بالغلط أبداً."
+            },
+            {
+              "title": "عزل أسماء أعمدة الداتابيز",
+              "say": "حتى لو اسم العمود في SQL اتغير، عقد الـ JSON اللي الفرونت إند مستنيه بيفضل ثابت."
+            },
+            {
+              "title": "توحيد صيغة التاريخ",
+              "say": "بنضمن إن التواريخ دايماً ترجع بصيغة ISO-8601 موحدة لكل العملاء."
+            }
+          ],
+          "console": [
+            "DB Row: { id:'u1', email:'a@b.c', passwordHash:'$2b$10...', mfaSecret:'XYZ' }",
+            "Response DTO: { id:'u1', email:'a@b.c', displayName:'Ali', createdAt:'2026-...' }"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s4-1",
+          "type": "bughunt",
+          "prompt": "الـ Endpoint ده فيه ثغرتين أمنيتين خطيرتين بسبب غياب الـ DTOs (Mass Assignment + PII Leak). اصطادهم!",
+          "coach": "بص على اللي بيتبعت لـ create واللي بيرجع في res.status(201).json.",
+          "code": "app.post('/api/register', async (req, res, next) => {\n  try {\n    [[0|const created = await userService.register({ ...req.body });]]\n    [[ok|logger.info({ userId: created.id }, 'User registered');]]\n    [[1|return res.status(201).json(created);]]\n  } catch (err) { next(err); }\n});",
+          "bugs": [
+            { "why": "تمرير { ...req.body } مباشرة يفتح ثغرة Mass Assignment (المهاجم يقدر يبعت role: 'ADMIN'). لازم Request DTO بـ Whitelist." },
+            { "why": "إرجاع كائن created الخام من الداتابيز ممكن يسرب passwordHash أو حقول سرية؛ لازم تمرره على Response DTO." }
+          ]
+        },
+        {
+          "id": "s4-2",
+          "type": "explore",
+          "prompt": "افحص دالة Request DTO دي واكتشف إزاي بتحمي النظام قبل ما البيانات توصل للـ Service:",
+          "coach": "اضغط على التلات علامات في الكود عشان تشوف كل طبقة حماية.",
+          "code": "export function toUpdateProfileDTO(body) {\n  [[0|if (typeof body.name !== 'string') throw new ValidationError('name');]]\n  return {\n    [[1|name: body.name.trim(),]]\n    [[2|bio: typeof body.bio === 'string' ? body.bio.slice(0, 160) : '']]\n  };\n}",
+          "spots": [
+            { "title": "التحقق من النوع مبكراً", "say": "رفض المدخلات البايظة عند البوابة قبل ما تستهلك وقت الـ Service أو الـ DB." },
+            { "title": "تنظيف القيمة + Whitelist", "say": "بنرجع name و bio فقط، فلو المهاجم بعت isAdmin أو balance بيتجاهلوا." },
+            { "title": "سقف طول النص", "say": "تقييد bio بـ 160 حرف بيحمي الـ DB والواجهة من النصوص الضخمة." }
+          ]
+        },
+        {
+          "id": "s4-3",
+          "type": "patch",
+          "prompt": "اكتب دالة toUserResponseDTO(user) بـ Whitelist ترجّع بس id و email و role، ومن غير passwordHash أو mfaSecret:",
+          "coach": "رجّع كائن جديد فيه الـ 3 حقول المسموحة بس بدل ما ترجع user كله.",
+          "start": "export function toUserResponseDTO(user) {\n  return user;\n}",
+          "chips": ["return {", "id: user.id,", "email: user.email,", "role: user.role", "};"],
+          "checks": [
+            { "regex": "id\\s*:\\s*user\\.id", "fail": "رجّع id: user.id داخل الكائن الجديد." },
+            { "regex": "email\\s*:\\s*user\\.email", "fail": "رجّع email: user.email داخل الكائن الجديد." },
+            { "regex": "role\\s*:\\s*user\\.role", "fail": "رجّع role: user.role داخل الكائن الجديد." },
+            { "notRegex": "return\\s+user\\s*;", "fail": "مترجعش user مباشرة! لازم تبني كائن Whitelist جديد." }
+          ],
+          "solution": "export function toUserResponseDTO(user) {\n  return {\n    id: user.id,\n    email: user.email,\n    role: user.role\n  };\n}"
+        }
+      ]
+    },
+    {
+      "id": "lvl-5",
+      "num": 5,
+      "title": "حقن التبعيات (Constructor DI)، الاختبار، وتنظيم المجلدات",
+      "en": "Constructor DI, Unit Testing & Layered vs Feature-Sliced Folders",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "Constructor DI & Testing",
+          "heading": "Pure DI و Composition Root في Node.js بدون NestJS",
+          "body": [
+            "ناس كتير فاكرة إن <bdi><code>Dependency Injection (DI)</code></bdi> محتاجة فريمورك ضخم زي NestJS أو مكتبة Reflect Metadata! الحقيقة إن أبسط وأنظف شكل للـ DI في Node.js هو <bdi><code>Constructor Injection</code></bdi> مع ملف واحد اسمه <bdi><code>composition-root.js</code></bdi>.",
+            "الفكرة إن <bdi><code>UserService</code></bdi> عمرها ما تعمل <bdi><code>new PrismaUserRepository()</code></bdi> جواها! لأ، هي بتستلم <bdi><code>userRepo</code></bdi> كباراميتر في الـ <bdi><code>constructor(userRepo)</code></bdi>. وفي ملف <bdi><code>composition-root.js</code></bdi> (نقطة التجميع الوحيدة في التطبيق)، بنركّب القطع زي المكعبات: <bdi><code>repo -&gt; service -&gt; controller</code></bdi>.",
+            "المكسب الفوري: لما تيجي تكتب <bdi><code>Unit Test</code></bdi> للـ <bdi><code>UserService</code></bdi>، بتحقن <bdi><code>InMemoryUserRepository</code></bdi> وتختبر كل قواعد البيزنس في 1 مللي ثانية، بدون داتابيز وبدون HTTP وبدون أي Flaky Tests!"
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "فكّر فيها زي فيشة الكهرباء 🔌",
+            "text": "بدل ما تلحم التلاجة في سلوك الحيطة مباشرة (<code>new PrismaRepo()</code> جوا الـ Service)، بتركّب فيشة (<code>constructor(repo)</code>) فتقدر توصلها بالكهرباء الحقيقية في الإنتاج أو بمولد تجريبي (Mock) في الاختبار!"
+          },
+          "filename": "composition-root.js",
+          "code": "// composition-root.js — single wiring point for production\nimport { PrismaUserRepository } from './users/user.repository.js';\nimport { UserService } from './users/user.service.js';\nimport { UserController } from './users/user.controller.js';\n\nexport function buildAppContainer({ prisma, hasher }) {\n  [[0|const userRepo = new PrismaUserRepository(prisma);]]\n  [[1|const userService = new UserService(userRepo, hasher);]]\n  [[2|const userController = new UserController(userService);]]\n  return { userController, userService };\n}",
+          "spots": [
+            {
+              "title": "بناء طبقة البيانات",
+              "say": "هنا بس بنربط Prisma بالـ Repository؛ باقي التطبيق ميعرفش Prisma موجودة أصلاً."
+            },
+            {
+              "title": "حقن الـ Repo في الـ Service",
+              "say": "الـ Service بتستلم التبعيات جاهزة عبر الـ Constructor (Inversion of Control)."
+            },
+            {
+              "title": "حقن الـ Service في الـ Controller",
+              "say": "الـ Controller بيستلم الـ Service جاهزة، والتركيب كله في مكان واحد واضح."
+            }
+          ]
+        },
+        {
+          "tab": "Layered vs Feature-Sliced",
+          "heading": "إزاي ترتب مجلداتك؟ By-Layer ولا Feature-Sliced؟",
+          "body": [
+            "سؤال مهم جداً بيتكرر في كل مشروع Node.js: بعد ما فصلنا الطبقات الـ 4، نحط الملفات في مجلدات حسب نوع الطبقة (<bdi><code>controllers/</code></bdi>, <bdi><code>services/</code></bdi>, <bdi><code>repositories/</code></bdi>) ولا حسب الميزة (<bdi><code>modules/orders/</code></bdi>, <bdi><code>modules/users/</code></bdi>)؟",
+            "تنظيم <bdi><code>By-Layer (Technical Folders)</code></bdi> كويس للمشاريع الصغيرة (أقل من 8 ميزات). لكن لما المشروع يكبر لـ 40 ميزة، عشان تعدّل في ميزة الـ Orders هتضطر تفتح 5 مجلدات متباعدة وتدور وسط 40 ملف في كل مجلد!",
+            "عشان كده في الإنتاج بنفضل <bdi><code>Feature-Sliced / Modular Folders</code></bdi>: كل ميزة ليها مجلدها (مثلاً <bdi><code>src/modules/orders/</code></bdi>) وجواه نفس الـ 4 طبقات (<bdi><code>order.controller.js</code></bdi>, <bdi><code>order.service.js</code></bdi>, <bdi><code>order.repository.js</code></bdi>, <bdi><code>order.dto.js</code></bdi>). كده بتكسب فصل الطبقات وكمان بتلاقي كل ملفات الميزة جنب بعض!"
+          ],
+          "table": {
+            "headers": ["المعيار", "By-Layer (controllers/, services/)", "Feature-Sliced (modules/orders/...)"],
+            "rows": [
+              ["حجم المشروع الأنسب", "صغير / MVP سريع", "متوسط وكبير (فرق متعددة)"],
+              ["تعديل ميزة واحدة", "تتنقل بين 4–5 مجلدات بعيدة", "كل ملفات الميزة في مجلد واحد"],
+              ["تحويل ميزة لـ Microservice", "صعب (الملفات متبعترة)", "سهل جداً (انسخ المجلد بعقوده)"],
+              ["قواعد الطبقات الـ 4", "نفس القواعد بالظبط", "نفس القواعد بالظبط مع Co-location"]
+            ]
+          },
+          "filename": "unit-test.js",
+          "code": "// Isolated Unit Test — runs in ~1ms with zero DB/HTTP!\nimport assert from 'node:assert/strict';\nimport { UserService } from './user.service.js';\n\n[[0|const fakeRepo = { findByEmail: async () => null, create: async (u) => ({ id: '1', ...u }) };]]\n[[1|const fakeHasher = { hash: async (p) => `hashed:${p}` };]]\nconst service = new UserService(fakeRepo, fakeHasher);\n\n[[2|await assert.rejects(() => service.register({ email: 'a@b.c', age: 15, password: '123' }), /18/);]]\nconsole.log('PASS: Underage policy enforced in 0.8ms');",
+          "spots": [
+            {
+              "title": "Fake/Mock Repository",
+              "say": "كائن خفيف بيحاكي الـ Repository في الذاكرة بدون تشغيل PostgreSQL أو MongoDB."
+            },
+            {
+              "title": "Fake Hasher سريع",
+              "say": "بدل ما نضيع 200ms في bcrypt في كل اختبار، بنحقن Hasher فوري في الـ Unit Test."
+            },
+            {
+              "title": "اختبار قاعدة البيزنس مباشرة",
+              "say": "بنختبر منطق الأعمال الحقيقي بدون Express ولا HTTP وبيخلص في أقل من مللي ثانية!"
+            }
+          ],
+          "console": [
+            "PASS: Underage policy enforced in 0.8ms"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s5-1",
+          "type": "slot",
+          "prompt": "كمّل ملف الـ Composition Root لتركيب الطبقات التلاتة بحقن التبعيات (Constructor DI):",
+          "coach": "ابدأ من تحت لفوق: Repository <- Service <- Controller.",
+          "code": "const repo = new PrismaOrderRepository(prisma);\nconst service = new OrderService([[0]]);\nconst controller = new OrderController([[1]]);\nexport { [[2]] };",
+          "tokens": ["repo", "service", "controller", "prisma", "req"],
+          "answer": ["repo", "service", "controller"],
+          "hint": "الـ Service تاخد repo، والـ Controller ياخد service.",
+          "why": "في الـ Composition Root بنبني الطبقات من أسفل لأعلى ونحقن كل طبقة في اللي فوقها بدون ربط مباشر."
+        },
+        {
+          "id": "s5-2",
+          "type": "buckets",
+          "layout": "columns",
+          "prompt": "صنّف كل ميزة أو تحدّي: هل ده ينطبق على تنظيم By-Layer ولا Feature-Sliced؟",
+          "coach": "تخيّل مشروع فيه 35 ميزة و5 مطورين شغالين في نفس الوقت.",
+          "buckets": [
+            { "id": "layer", "label": "By-Layer (controllers/, services/)" },
+            { "id": "feature", "label": "Feature-Sliced (modules/orders/...)" }
+          ],
+          "items": [
+            { "t": "كل ملفات ميزة الفواتير (controller, service, repo, dto) في مجلد واحد", "b": "feature", "why": "ده جوهر Feature-Sliced: تجميع الملفات المترابطة وظيفياً سوا (High Cohesion)." },
+            { "t": "مجلد services/ فيه 40 ملف لميزات مختلفة مع بعض", "b": "layer", "why": "ده اللي بيحصل مع By-Layer لما المشروع يكبر." },
+            { "t": "سهل جداً تقتطع ميزة كاملة وتنقلها لـ Microservice مستقل لاحقاً", "b": "feature", "why": "لأن حدود الميزة واضحة وملمومة في مجلد واحد." },
+            { "t": "مناسب وبسيط لـ MVP صغير فيه 3–5 كيانات بس", "b": "layer", "why": "في المشاريع الصغيرة جداً، By-Layer بيكون بسيط وسريع التصفح." }
+          ]
+        },
+        {
+          "id": "s5-3",
+          "type": "choice",
+          "prompt": "عايز تكتب Unit Test لـ UserService.register عشان تتأكد إنها بترفض الإيميل المكرر. إيه أسرع وأنضف طريقة في N-Tier Architecture؟",
+          "coach": "استفد من إن UserService بتاخد userRepo في الـ constructor!",
+          "options": [
+            {
+              "t": "تحقن Fake Repository بيرجع مستخدم موجود من findByEmail وتختبر إن register بترمي ConflictError في ~1ms",
+              "why": "ممتاز! ده الجمال الحقيقي للـ Constructor DI: اختبار معزول 100% وسريع ومش بيحتاج DB ولا Express."
+            },
+            {
+              "t": "تشغل سيرفر Express وتبعت طلب POST بـ Supertest لقاعدة بيانات حقيقية",
+              "why": "ده Integration/E2E Test أبطأ بكتير؛ مش محتاجينه لاختبار قاعدة بيزنس بسيطة في الـ Service."
+            },
+            {
+              "t": "تنسخ كود UserService في ملف الاختبار وتشيل منه سطر الداتابيز",
+              "why": "نسخ الكود معناه إنك مش بتختبر الكود الحقيقي أصلاً!"
+            },
+            {
+              "t": "تختبرها يدوياً من Postman بعد كل تعديل",
+              "why": "الاختبار اليدوي بطيء ومش بيحميك من الـ Regressions في الـ CI/CD."
+            }
+          ],
+          "answer": 0
+        }
+      ]
+    },
+    {
+      "id": "lvl-6",
+      "num": 6,
+      "title": "امتحان البوس: إنقاذ Fat Controller لمعمارية N-Tier",
+      "en": "Boss Exam: Enterprise N-Tier Refactoring",
+      "boss": true,
+      "stages": [
+        {
+          "id": "b6-1",
+          "type": "bughunt",
+          "prompt": "راجع الكود ده في Pull Request واصطاد الـ 3 مخالفات معمارية/أمنية (Mass Assignment + HTTP في Service + تسريب PII):",
+          "coach": "افحص تمرير req.body، وفحص res جوا الـ Service، وشكل الرد النهائي.",
+          "code": "class AccountService {\n  async create(dto, res) {\n    [[0|if (dto.age < 18) return res.status(400).send('Underage');]]\n    [[ok|return this.accountRepo.create(dto);]]\n  }\n}\napp.post('/accounts', async (req, res) => {\n  [[1|const acc = await accountService.create(req.body, res);]]\n  [[2|res.status(201).json(acc);]]\n});",
+          "bugs": [
+            { "why": "الـ Service استخدمت res.status(400) مباشرة فربطت منطق الأعمال بـ Express؛ الصح ترمي Domain Error." },
+            { "why": "تمرير req.body الخام بدون Request DTO بيفتح ثغرة Mass Assignment (زي إرسال role: 'ADMIN')." },
+            { "why": "إرجاع acc الخام من الداتابيز بدون Response DTO بيسرّب الحقول الحساسة زي passwordHash." }
+          ]
+        },
+        {
+          "id": "b6-2",
+          "type": "order",
+          "prompt": "عندك Fat Controller قديم (400 سطر). رتّب خطوات تفكيكه لمعمارية N-Tier بدون ما تكسّر الإنتاج:",
+          "coach": "ابدأ بعزل عقود البيانات والداتابيز، ثم استخراج منطق البيزنس، ثم التجميع والاختبار.",
+          "items": [
+            "إنشاء Request/Response DTOs لتثبيت عقد الـ API ومنع Mass Assignment",
+            "نقل استعلامات الداتابيز إلى Repository Layer معزول",
+            "نقل قواعد الأعمال والحسابات إلى Service Layer نقية تستقبل الـ Repo بالـ Constructor",
+            "تقليص الـ Controller ليكون مترجم HTTP فقط وتجميع الكل في Composition Root",
+            "كتابة Unit Tests سريعة للـ Service باستخدام Fake/In-Memory Repository"
+          ],
+          "why": "التفكيك التدريجي بالترتيب ده بيحافظ على عقد الـ API ثابت ويفصل الداتابيز والبيزنس بأمان."
+        },
+        {
+          "id": "b6-3",
+          "type": "choice",
+          "prompt": "سؤال إنترفيو سينيور: إزاي تطبق Dependency Injection في مشروع Express/Node.js بدون استخدام NestJS؟",
+          "coach": "افتكر نمط Pure DI وملف التجميع المركزي.",
+          "options": [
+            {
+              "t": "كل كلاس (Service/Controller) يستقبل تبعياته عبر الـ Constructor، ونعمل ملف composition-root.js يبني الـ Repo ثم الـ Service ثم الـ Controller",
+              "why": "إجابة سينيور نموذجية! Pure DI عبر الـ Constructor و Composition Root بيديك 100% من مزايا العزل والاختبار بصفر تعقيد فريمورك."
+            },
+            {
+              "t": "نحط كل الـ Repositories في global.repos عشان أي ملف يوصلها",
+              "why": "المتغيرات الـ Global بتعمل اقتران خفي وبتبوظ عزل الاختبارات المتوازية."
+            },
+            {
+              "t": "مينفعش تطبق DI في Node.js من غير NestJS أو Inversify",
+              "why": "مش صحيح! الـ DI نمط تصميم بسيط بيتطبق بالـ Constructor العادي في أي لغة."
+            },
+            {
+              "t": "نعمل new PrismaClient() جوا كل دالة Service",
+              "why": "ده بيكسر الـ Connection Pool وكمان بيدمر الـ DI والاختبار."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "b6-4",
+          "type": "match",
+          "prompt": "وصّل كل مشكلة واقعية في الباك إند بالطبقة أو النمط اللي بيحلها من جذورها:",
+          "coach": "اربط كل ثغرة أو وجع صيانة بالحل المعماري المقابل ليه.",
+          "pairs": [
+            ["مستخدم بعت role: 'ADMIN' في body التسجيل", "Request DTO مع Explicit Whitelist"],
+            ["الـ API رجّع حقل passwordHash للفرونت إند", "Response DTO Mapper"],
+            ["عايزين نعيد استخدام منطق التسجيل في Queue Worker", "Service Layer نقية بدون req/res"],
+            ["اختبارات الـ Service بتاخد 40 ثانية عشان بتشغل DB", "Repository Pattern + Constructor DI مع Fake Repo"]
+          ]
+        },
+        {
+          "id": "b6-5",
+          "type": "patch",
+          "prompt": "أنهي الامتحان! أصلح RegisterService عشان: (1) تحقن userRepo في constructor، (2) ترفض age < 18 بـ throw Error، (3) ترجع { id, email } فقط بدون passwordHash:",
+          "coach": "استخدم الـ chips لتسريع الحل وتأكد إن مفيش prisma أو res.",
+          "start": "export class RegisterService {\n  async register(dto) {\n    const user = await prisma.user.create({ data: dto });\n    return user;\n  }\n}",
+          "chips": ["constructor(userRepo) { this.userRepo = userRepo; }", "if (dto.age < 18) throw new Error('Underage');", "const user = await this.userRepo.create(dto);", "return { id: user.id, email: user.email };"],
+          "checks": [
+            { "regex": "constructor\\s*\\(\\s*userRepo\\s*\\)", "fail": "لازم تحقن userRepo في الـ constructor." },
+            { "regex": "dto\\.age\\s*<\\s*18[\\s\\S]*throw", "fail": "لازم تطبق قاعدة السن >= 18 وترمي Error لو أقل." },
+            { "regex": "this\\.userRepo\\.create", "fail": "استخدم this.userRepo.create بدل prisma مباشرة." },
+            { "regex": "return\\s*\\{\\s*id\\s*:\\s*user\\.id\\s*,\\s*email\\s*:\\s*user\\.email\\s*\\}", "fail": "رجّع DTO آمن فيه { id: user.id, email: user.email } فقط." },
+            { "notRegex": "prisma\\.", "fail": "امسح prisma من داخل الـ Service." }
+          ],
+          "solution": "export class RegisterService {\n  constructor(userRepo) {\n    this.userRepo = userRepo;\n  }\n  async register(dto) {\n    if (dto.age < 18) throw new Error('Underage');\n    const user = await this.userRepo.create(dto);\n    return { id: user.id, email: user.email };\n  }\n}"
+        }
+      ]
+    }
+  ],
+  "recall": [
+    {
+      "q": "إيه هي الطبقات الأربع في N-Tier Layered Architecture وإيه اتجاه الاعتماد الصحيح؟",
+      "a": "الطبقات هي: Controller (HTTP فقط)، Service (منطق الأعمال النقي)، Repository (التحدث مع قاعدة البيانات)، و DTOs (عقود البيانات). الاعتماد بيمشي من فوق لتحت فقط: Controller -> Service -> Repository -> DB."
+    },
+    {
+      "q": "ليه الـ Fat Controller بيعتبر Anti-Pattern في المشاريع الحقيقية؟",
+      "a": "لأنه بيخلط الـ HTTP مع البيزنس مع استعلامات الداتابيز في ملف واحد، فبيخلي الـ Unit Testing مستحيل بدون سيرفر، وبيمنع إعادة استخدام منطق الأعمال في WebSockets أو Queue Workers أو CLI."
+    },
+    {
+      "q": "ليه طبقة الـ Service لازم ترمي Domain Errors مش res.status(400)؟",
+      "a": "لأن الـ Service مستقلة عن بروتوكول HTTP. هي بترمي أخطاء نطاق زي ConflictError أو PolicyError، والـ Controller أو الـ Error Middleware هو اللي بيترجمها لأكواد HTTP (409 / 400)."
+    },
+    {
+      "q": "يعني إيه ORM Leakage في طبقة الـ Repository وإزاي نمنعه؟",
+      "a": "معناه إن تفاصيل الـ ORM (زي Mongoose Documents أو أكواد أخطاء Prisma زي P2002) تتسرب لطبقة الـ Service. بنمنعه بإرجاع Plain JS Objects وترجمة أكواد أخطاء الـ DB لأخطاء نطاق موحدة داخل الـ Repository."
+    },
+    {
+      "q": "إزاي Request DTO بيحميك من ثغرة Mass Assignment؟",
+      "a": "الـ Request DTO بيعمل Explicit Whitelist للحقول المسموحة فقط (زي email و age) ويتجاهل أي حقول خبيثة يبعتها المهاجم زي role: 'ADMIN' أو balance."
+    },
+    {
+      "q": "ليه Response DTO بالـ Whitelist أحسن من حذف الحقول بـ delete (Blacklist)؟",
+      "a": "لأنك لو ضفت عمود سري جديد في الداتابيز مستقبلاً (زي mfaSecret)، الـ Whitelist بيحميه أوتوماتيك ومش بيخرجه، بينما الـ Blacklist هيسرّبه لو نسيت تضيفه لقائمة الحذف."
+    },
+    {
+      "q": "إزاي نطبق Dependency Injection في Node.js بدون NestJS؟",
+      "a": "باستخدام Constructor Injection (تمرير الـ repo للـ service والـ service للـ controller في الـ constructor) وتجميعهم في ملف واحد اسمه composition-root.js."
+    },
+    {
+      "q": "إمتى نختار Feature-Sliced Folders بدل By-Layer Folders؟",
+      "a": "لما المشروع يكبر عن ~8 ميزات أو يشتغل عليه أكتر من مطور؛ لأن Feature-Sliced (مثل modules/orders/) بيجمع ملفات الميزة الواحدة مع بعض مع الحفاظ على نفس الطبقات الأربع."
+    }
+  ]
+}

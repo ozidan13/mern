@@ -9,7 +9,7 @@
   window.FSA = window.FSA || {};
   window.FSA.curriculum = {
   "version": "1.0.0",
-  "generatedAt": "2026-09-01T10:27:23.581Z",
+  "generatedAt": "2026-11-30T10:48:10.663Z",
   "totalLessons": 106,
   "tracks": [
     {
@@ -25,11 +25,11 @@
             {
               "track": "foundations",
               "lesson": "how-web-works",
-              "title": "How the Web Works: HTTP/3 &amp;amp;amp; DNS Lifecycle",
+              "title": "How the Web Works: HTTP/3 &amp; DNS Lifecycle",
               "level": 1,
               "order": 1,
               "estMinutes": 25,
-              "teachesVersion": "HTTP/3 &amp;amp;amp; DNS",
+              "teachesVersion": "HTTP/3 &amp; DNS",
               "patternLabel": "Network Lifecycle",
               "prereqs": [],
               "url": "learn/foundations/how-web-works.html",
@@ -55,19 +55,19 @@
               "slug": "foundations/html-semantic",
               "prev": {
                 "slug": "foundations/how-web-works",
-                "title": "How the Web Works: HTTP/3 &amp;amp;amp; DNS Lifecycle",
+                "title": "How the Web Works: HTTP/3 &amp; DNS Lifecycle",
                 "url": "learn/foundations/how-web-works.html"
               },
               "next": {
                 "slug": "foundations/js-essentials",
-                "title": "JS Execution Context, Scope &amp;amp;amp; Closures",
+                "title": "JS Execution Context, Scope &amp; Closures",
                 "url": "learn/foundations/js-essentials.html"
               }
             },
             {
               "track": "foundations",
               "lesson": "js-essentials",
-              "title": "JS Execution Context, Scope &amp;amp;amp; Closures",
+              "title": "JS Execution Context, Scope &amp; Closures",
               "level": 1,
               "order": 2,
               "estMinutes": 30,
@@ -101,7 +101,7 @@
               "slug": "foundations/css-box-model",
               "prev": {
                 "slug": "foundations/js-essentials",
-                "title": "JS Execution Context, Scope &amp;amp;amp; Closures",
+                "title": "JS Execution Context, Scope &amp; Closures",
                 "url": "learn/foundations/js-essentials.html"
               },
               "next": {
@@ -336,7 +336,7 @@
               },
               "next": {
                 "slug": "foundations/async-js",
-                "title": "Asynchronous JS: Event Loop &amp;amp;amp; Promises",
+                "title": "Asynchronous JS: Event Loop &amp; Promises",
                 "url": "learn/foundations/async-js.html"
               }
             }
@@ -348,7 +348,7 @@
             {
               "track": "foundations",
               "lesson": "async-js",
-              "title": "Asynchronous JS: Event Loop &amp;amp;amp; Promises",
+              "title": "Asynchronous JS: Event Loop &amp; Promises",
               "level": 2,
               "order": 3,
               "estMinutes": 35,
@@ -364,14 +364,14 @@
               },
               "next": {
                 "slug": "foundations/fetch-api",
-                "title": "Fetch API, Streams &amp;amp;amp; AbortController",
+                "title": "Fetch API, Streams &amp; AbortController",
                 "url": "learn/foundations/fetch-api.html"
               }
             },
             {
               "track": "foundations",
               "lesson": "fetch-api",
-              "title": "Fetch API, Streams &amp;amp;amp; AbortController",
+              "title": "Fetch API, Streams &amp; AbortController",
               "level": 2,
               "order": 4,
               "estMinutes": 30,
@@ -382,7 +382,7 @@
               "slug": "foundations/fetch-api",
               "prev": {
                 "slug": "foundations/async-js",
-                "title": "Asynchronous JS: Event Loop &amp;amp;amp; Promises",
+                "title": "Asynchronous JS: Event Loop &amp; Promises",
                 "url": "learn/foundations/async-js.html"
               },
               "next": {
@@ -419,7 +419,7 @@
               "slug": "react/thinking-in-react",
               "prev": {
                 "slug": "foundations/fetch-api",
-                "title": "Fetch API, Streams &amp;amp;amp; AbortController",
+                "title": "Fetch API, Streams &amp; AbortController",
                 "url": "learn/foundations/fetch-api.html"
               },
               "next": {
@@ -447,14 +447,14 @@
               },
               "next": {
                 "slug": "react/use-state",
-                "title": "useState Hook: Fiber Linked Lists &amp;amp;amp; Immutability",
+                "title": "useState Hook: Fiber Linked Lists &amp; Immutability",
                 "url": "learn/react/use-state.html"
               }
             },
             {
               "track": "react",
               "lesson": "use-state",
-              "title": "useState Hook: Fiber Linked Lists &amp;amp;amp; Immutability",
+              "title": "useState Hook: Fiber Linked Lists &amp; Immutability",
               "level": 1,
               "order": 2,
               "estMinutes": 30,
@@ -488,7 +488,7 @@
               "slug": "react/event-handling",
               "prev": {
                 "slug": "react/use-state",
-                "title": "useState Hook: Fiber Linked Lists &amp;amp;amp; Immutability",
+                "title": "useState Hook: Fiber Linked Lists &amp; Immutability",
                 "url": "learn/react/use-state.html"
               },
               "next": {
@@ -539,7 +539,7 @@
               },
               "next": {
                 "slug": "react/use-effect",
-                "title": "useEffect Hook: Synchronization &amp;amp;amp; Cleanup",
+                "title": "useEffect Hook: Synchronization &amp; Cleanup",
                 "url": "learn/react/use-effect.html"
               }
             }
@@ -551,7 +551,7 @@
             {
               "track": "react",
               "lesson": "use-effect",
-              "title": "useEffect Hook: Synchronization &amp;amp;amp; Cleanup",
+              "title": "useEffect Hook: Synchronization &amp; Cleanup",
               "level": 2,
               "order": 3,
               "estMinutes": 35,
@@ -567,14 +567,14 @@
               },
               "next": {
                 "slug": "react/reconciliation",
-                "title": "Reconciliation: Virtual DOM &amp;amp;amp; Diffing Algorithm",
+                "title": "Reconciliation: Virtual DOM &amp; Diffing Algorithm",
                 "url": "learn/react/reconciliation.html"
               }
             },
             {
               "track": "react",
               "lesson": "reconciliation",
-              "title": "Reconciliation: Virtual DOM &amp;amp;amp; Diffing Algorithm",
+              "title": "Reconciliation: Virtual DOM &amp; Diffing Algorithm",
               "level": 2,
               "order": 4,
               "estMinutes": 30,
@@ -585,7 +585,7 @@
               "slug": "react/reconciliation",
               "prev": {
                 "slug": "react/use-effect",
-                "title": "useEffect Hook: Synchronization &amp;amp;amp; Cleanup",
+                "title": "useEffect Hook: Synchronization &amp; Cleanup",
                 "url": "learn/react/use-effect.html"
               },
               "next": {
@@ -608,7 +608,7 @@
               "slug": "react/component-patterns",
               "prev": {
                 "slug": "react/reconciliation",
-                "title": "Reconciliation: Virtual DOM &amp;amp;amp; Diffing Algorithm",
+                "title": "Reconciliation: Virtual DOM &amp; Diffing Algorithm",
                 "url": "learn/react/reconciliation.html"
               },
               "next": {
@@ -825,7 +825,7 @@
               },
               "next": {
                 "slug": "nodejs/what-node-is",
-                "title": "What Node.js Is: V8 &amp;amp;amp; libuv Architecture",
+                "title": "What Node.js Is: V8 &amp; libuv Architecture",
                 "url": "learn/nodejs/what-node-is.html"
               }
             }
@@ -846,7 +846,7 @@
             {
               "track": "nodejs",
               "lesson": "what-node-is",
-              "title": "What Node.js Is: V8 &amp;amp;amp; libuv Architecture",
+              "title": "What Node.js Is: V8 &amp; libuv Architecture",
               "level": 1,
               "order": 1,
               "estMinutes": 25,
@@ -880,7 +880,7 @@
               "slug": "nodejs/node-modules",
               "prev": {
                 "slug": "nodejs/what-node-is",
-                "title": "What Node.js Is: V8 &amp;amp;amp; libuv Architecture",
+                "title": "What Node.js Is: V8 &amp; libuv Architecture",
                 "url": "learn/nodejs/what-node-is.html"
               },
               "next": {
@@ -913,14 +913,14 @@
               },
               "next": {
                 "slug": "nodejs/event-emitter",
-                "title": "The EventEmitter Pattern, Custom Events &amp;amp;amp; Memory Leak Guards",
+                "title": "The EventEmitter Pattern, Custom Events &amp; Memory Leak Guards",
                 "url": "learn/nodejs/event-emitter.html"
               }
             },
             {
               "track": "nodejs",
               "lesson": "event-emitter",
-              "title": "The EventEmitter Pattern, Custom Events &amp;amp;amp; Memory Leak Guards",
+              "title": "The EventEmitter Pattern, Custom Events &amp; Memory Leak Guards",
               "level": 2,
               "order": 4,
               "estMinutes": 24,
@@ -936,14 +936,14 @@
               },
               "next": {
                 "slug": "nodejs/fs-path",
-                "title": "File System Operations: Promises API, Streams &amp;amp;amp; Path Normalization",
+                "title": "File System Operations: Promises API, Streams &amp; Path Normalization",
                 "url": "learn/nodejs/fs-path.html"
               }
             },
             {
               "track": "nodejs",
               "lesson": "fs-path",
-              "title": "File System Operations: Promises API, Streams &amp;amp;amp; Path Normalization",
+              "title": "File System Operations: Promises API, Streams &amp; Path Normalization",
               "level": 2,
               "order": 5,
               "estMinutes": 24,
@@ -954,19 +954,19 @@
               "slug": "nodejs/fs-path",
               "prev": {
                 "slug": "nodejs/event-emitter",
-                "title": "The EventEmitter Pattern, Custom Events &amp;amp;amp; Memory Leak Guards",
+                "title": "The EventEmitter Pattern, Custom Events &amp; Memory Leak Guards",
                 "url": "learn/nodejs/event-emitter.html"
               },
               "next": {
                 "slug": "nodejs/http-module",
-                "title": "Native HTTP/HTTPS Servers &amp;amp;amp; Raw Request Routing Without Frameworks",
+                "title": "Native HTTP/HTTPS Servers &amp; Raw Request Routing Without Frameworks",
                 "url": "learn/nodejs/http-module.html"
               }
             },
             {
               "track": "nodejs",
               "lesson": "http-module",
-              "title": "Native HTTP/HTTPS Servers &amp;amp;amp; Raw Request Routing Without Frameworks",
+              "title": "Native HTTP/HTTPS Servers &amp; Raw Request Routing Without Frameworks",
               "level": 2,
               "order": 7,
               "estMinutes": 26,
@@ -977,7 +977,7 @@
               "slug": "nodejs/http-module",
               "prev": {
                 "slug": "nodejs/fs-path",
-                "title": "File System Operations: Promises API, Streams &amp;amp;amp; Path Normalization",
+                "title": "File System Operations: Promises API, Streams &amp; Path Normalization",
                 "url": "learn/nodejs/fs-path.html"
               },
               "next": {
@@ -1000,7 +1000,7 @@
               "slug": "nodejs/process-env",
               "prev": {
                 "slug": "nodejs/http-module",
-                "title": "Native HTTP/HTTPS Servers &amp;amp;amp; Raw Request Routing Without Frameworks",
+                "title": "Native HTTP/HTTPS Servers &amp; Raw Request Routing Without Frameworks",
                 "url": "learn/nodejs/http-module.html"
               },
               "next": {
@@ -1028,14 +1028,14 @@
               },
               "next": {
                 "slug": "nodejs/error-handling-node",
-                "title": "Operational vs Programmer Errors, Uncaught Exceptions &amp;amp;amp; Process Safety",
+                "title": "Operational vs Programmer Errors, Uncaught Exceptions &amp; Process Safety",
                 "url": "learn/nodejs/error-handling-node.html"
               }
             },
             {
               "track": "nodejs",
               "lesson": "error-handling-node",
-              "title": "Operational vs Programmer Errors, Uncaught Exceptions &amp;amp;amp; Process Safety",
+              "title": "Operational vs Programmer Errors, Uncaught Exceptions &amp; Process Safety",
               "level": 2,
               "order": 9,
               "estMinutes": 24,
@@ -1051,7 +1051,7 @@
               },
               "next": {
                 "slug": "nodejs/streams-buffers",
-                "title": "Streams, Buffers &amp;amp;amp; Backpressure Management",
+                "title": "Streams, Buffers &amp; Backpressure Management",
                 "url": "learn/nodejs/streams-buffers.html"
               }
             }
@@ -1063,7 +1063,7 @@
             {
               "track": "nodejs",
               "lesson": "streams-buffers",
-              "title": "Streams, Buffers &amp;amp;amp; Backpressure Management",
+              "title": "Streams, Buffers &amp; Backpressure Management",
               "level": 3,
               "order": 3,
               "estMinutes": 35,
@@ -1074,19 +1074,19 @@
               "slug": "nodejs/streams-buffers",
               "prev": {
                 "slug": "nodejs/error-handling-node",
-                "title": "Operational vs Programmer Errors, Uncaught Exceptions &amp;amp;amp; Process Safety",
+                "title": "Operational vs Programmer Errors, Uncaught Exceptions &amp; Process Safety",
                 "url": "learn/nodejs/error-handling-node.html"
               },
               "next": {
                 "slug": "nodejs/npm-packages",
-                "title": "NPM Ecosystem, Semantic Versioning (SemVer), Package-Lock &amp;amp;amp; Security Audits",
+                "title": "NPM Ecosystem, Semantic Versioning (SemVer), Package-Lock &amp; Security Audits",
                 "url": "learn/nodejs/npm-packages.html"
               }
             },
             {
               "track": "nodejs",
               "lesson": "npm-packages",
-              "title": "NPM Ecosystem, Semantic Versioning (SemVer), Package-Lock &amp;amp;amp; Security Audits",
+              "title": "NPM Ecosystem, Semantic Versioning (SemVer), Package-Lock &amp; Security Audits",
               "level": 3,
               "order": 11,
               "estMinutes": 22,
@@ -1097,19 +1097,19 @@
               "slug": "nodejs/npm-packages",
               "prev": {
                 "slug": "nodejs/streams-buffers",
-                "title": "Streams, Buffers &amp;amp;amp; Backpressure Management",
+                "title": "Streams, Buffers &amp; Backpressure Management",
                 "url": "learn/nodejs/streams-buffers.html"
               },
               "next": {
                 "slug": "nodejs/testing-node",
-                "title": "Automated Testing with Jest: Unit Tests, Mocks, Spies &amp;amp;amp; Integration",
+                "title": "Automated Testing with Jest: Unit Tests, Mocks, Spies &amp; Integration",
                 "url": "learn/nodejs/testing-node.html"
               }
             },
             {
               "track": "nodejs",
               "lesson": "testing-node",
-              "title": "Automated Testing with Jest: Unit Tests, Mocks, Spies &amp;amp;amp; Integration",
+              "title": "Automated Testing with Jest: Unit Tests, Mocks, Spies &amp; Integration",
               "level": 3,
               "order": 12,
               "estMinutes": 26,
@@ -1120,58 +1120,58 @@
               "slug": "nodejs/testing-node",
               "prev": {
                 "slug": "nodejs/npm-packages",
-                "title": "NPM Ecosystem, Semantic Versioning (SemVer), Package-Lock &amp;amp;amp; Security Audits",
+                "title": "NPM Ecosystem, Semantic Versioning (SemVer), Package-Lock &amp; Security Audits",
                 "url": "learn/nodejs/npm-packages.html"
               },
               "next": {
                 "slug": "nodejs/debugging-node",
-                "title": "Node.js Debugging: Inspector Protocol, Chrome DevTools &amp;amp;amp; Memory Leak Profiling",
+                "title": "Node.js Debugging: Inspector Protocol, Chrome DevTools &amp; Memory Leak Profiling",
                 "url": "learn/nodejs/debugging-node.html"
               }
             },
             {
               "track": "nodejs",
               "lesson": "debugging-node",
-              "title": "Node.js Debugging: Inspector Protocol, Chrome DevTools &amp;amp;amp; Memory Leak Profiling",
+              "title": "Node.js Debugging: Inspector Protocol, Chrome DevTools &amp; Memory Leak Profiling",
               "level": 3,
               "order": 13,
               "estMinutes": 24,
               "teachesVersion": "Node.js 24",
-              "patternLabel": "Diagnostics &amp;amp;amp; Profiling",
+              "patternLabel": "Diagnostics &amp; Profiling",
               "prereqs": [],
               "url": "learn/nodejs/debugging-node.html",
               "slug": "nodejs/debugging-node",
               "prev": {
                 "slug": "nodejs/testing-node",
-                "title": "Automated Testing with Jest: Unit Tests, Mocks, Spies &amp;amp;amp; Integration",
+                "title": "Automated Testing with Jest: Unit Tests, Mocks, Spies &amp; Integration",
                 "url": "learn/nodejs/testing-node.html"
               },
               "next": {
                 "slug": "nodejs/security-node",
-                "title": "Node.js Security Best Practices: Helmet, Input Sanitization, Rate Limiting &amp;amp;amp; CSRF",
+                "title": "Node.js Security Best Practices: Helmet, Input Sanitization, Rate Limiting &amp; CSRF",
                 "url": "learn/nodejs/security-node.html"
               }
             },
             {
               "track": "nodejs",
               "lesson": "security-node",
-              "title": "Node.js Security Best Practices: Helmet, Input Sanitization, Rate Limiting &amp;amp;amp; CSRF",
+              "title": "Node.js Security Best Practices: Helmet, Input Sanitization, Rate Limiting &amp; CSRF",
               "level": 3,
               "order": 14,
               "estMinutes": 26,
               "teachesVersion": "Node.js 24 Production",
-              "patternLabel": "Security &amp;amp;amp; Hardening",
+              "patternLabel": "Security &amp; Hardening",
               "prereqs": [],
               "url": "learn/nodejs/security-node.html",
               "slug": "nodejs/security-node",
               "prev": {
                 "slug": "nodejs/debugging-node",
-                "title": "Node.js Debugging: Inspector Protocol, Chrome DevTools &amp;amp;amp; Memory Leak Profiling",
+                "title": "Node.js Debugging: Inspector Protocol, Chrome DevTools &amp; Memory Leak Profiling",
                 "url": "learn/nodejs/debugging-node.html"
               },
               "next": {
                 "slug": "express/hello-express",
-                "title": "Hello Express: Server Architecture &amp;amp;amp; Routing",
+                "title": "Hello Express: Server Architecture &amp; Routing",
                 "url": "learn/express/hello-express.html"
               }
             }
@@ -1192,7 +1192,7 @@
             {
               "track": "express",
               "lesson": "hello-express",
-              "title": "Hello Express: Server Architecture &amp;amp;amp; Routing",
+              "title": "Hello Express: Server Architecture &amp; Routing",
               "level": 1,
               "order": 1,
               "estMinutes": 25,
@@ -1203,7 +1203,7 @@
               "slug": "express/hello-express",
               "prev": {
                 "slug": "nodejs/security-node",
-                "title": "Node.js Security Best Practices: Helmet, Input Sanitization, Rate Limiting &amp;amp;amp; CSRF",
+                "title": "Node.js Security Best Practices: Helmet, Input Sanitization, Rate Limiting &amp; CSRF",
                 "url": "learn/nodejs/security-node.html"
               },
               "next": {
@@ -1226,19 +1226,19 @@
               "slug": "express/routing-params",
               "prev": {
                 "slug": "express/hello-express",
-                "title": "Hello Express: Server Architecture &amp;amp;amp; Routing",
+                "title": "Hello Express: Server Architecture &amp; Routing",
                 "url": "learn/express/hello-express.html"
               },
               "next": {
                 "slug": "express/request-response",
-                "title": "Request &amp;amp;amp; Response Lifecycle, Content Negotiation &amp;amp;amp; Custom Responses",
+                "title": "Request &amp; Response Lifecycle, Content Negotiation &amp; Custom Responses",
                 "url": "learn/express/request-response.html"
               }
             },
             {
               "track": "express",
               "lesson": "request-response",
-              "title": "Request &amp;amp;amp; Response Lifecycle, Content Negotiation &amp;amp;amp; Custom Responses",
+              "title": "Request &amp; Response Lifecycle, Content Negotiation &amp; Custom Responses",
               "level": 1,
               "order": 4,
               "estMinutes": 24,
@@ -1254,7 +1254,7 @@
               },
               "next": {
                 "slug": "express/middleware",
-                "title": "Middleware Conveyor Pipeline &amp;amp;amp; Error Guards",
+                "title": "Middleware Conveyor Pipeline &amp; Error Guards",
                 "url": "learn/express/middleware.html"
               }
             }
@@ -1266,7 +1266,7 @@
             {
               "track": "express",
               "lesson": "middleware",
-              "title": "Middleware Conveyor Pipeline &amp;amp;amp; Error Guards",
+              "title": "Middleware Conveyor Pipeline &amp; Error Guards",
               "level": 2,
               "order": 2,
               "estMinutes": 30,
@@ -1277,19 +1277,19 @@
               "slug": "express/middleware",
               "prev": {
                 "slug": "express/request-response",
-                "title": "Request &amp;amp;amp; Response Lifecycle, Content Negotiation &amp;amp;amp; Custom Responses",
+                "title": "Request &amp; Response Lifecycle, Content Negotiation &amp; Custom Responses",
                 "url": "learn/express/request-response.html"
               },
               "next": {
                 "slug": "express/error-handling-express",
-                "title": "Centralized Error Middleware, Express 5 Auto-Catch &amp;amp;amp; Custom AppErrors",
+                "title": "Centralized Error Middleware, Express 5 Auto-Catch &amp; Custom AppErrors",
                 "url": "learn/express/error-handling-express.html"
               }
             },
             {
               "track": "express",
               "lesson": "error-handling-express",
-              "title": "Centralized Error Middleware, Express 5 Auto-Catch &amp;amp;amp; Custom AppErrors",
+              "title": "Centralized Error Middleware, Express 5 Auto-Catch &amp; Custom AppErrors",
               "level": 2,
               "order": 5,
               "estMinutes": 26,
@@ -1300,19 +1300,19 @@
               "slug": "express/error-handling-express",
               "prev": {
                 "slug": "express/middleware",
-                "title": "Middleware Conveyor Pipeline &amp;amp;amp; Error Guards",
+                "title": "Middleware Conveyor Pipeline &amp; Error Guards",
                 "url": "learn/express/middleware.html"
               },
               "next": {
                 "slug": "express/validation-sanitization",
-                "title": "Schema Validation &amp;amp;amp; Sanitization with Zod in Express APIs",
+                "title": "Schema Validation &amp; Sanitization with Zod in Express APIs",
                 "url": "learn/express/validation-sanitization.html"
               }
             },
             {
               "track": "express",
               "lesson": "validation-sanitization",
-              "title": "Schema Validation &amp;amp;amp; Sanitization with Zod in Express APIs",
+              "title": "Schema Validation &amp; Sanitization with Zod in Express APIs",
               "level": 2,
               "order": 6,
               "estMinutes": 26,
@@ -1323,42 +1323,42 @@
               "slug": "express/validation-sanitization",
               "prev": {
                 "slug": "express/error-handling-express",
-                "title": "Centralized Error Middleware, Express 5 Auto-Catch &amp;amp;amp; Custom AppErrors",
+                "title": "Centralized Error Middleware, Express 5 Auto-Catch &amp; Custom AppErrors",
                 "url": "learn/express/error-handling-express.html"
               },
               "next": {
                 "slug": "express/authentication",
-                "title": "Authentication Architecture: JWTs, Password Hashing &amp;amp;amp; HttpOnly Cookies",
+                "title": "Authentication Architecture: JWTs, Password Hashing &amp; HttpOnly Cookies",
                 "url": "learn/express/authentication.html"
               }
             },
             {
               "track": "express",
               "lesson": "authentication",
-              "title": "Authentication Architecture: JWTs, Password Hashing &amp;amp;amp; HttpOnly Cookies",
+              "title": "Authentication Architecture: JWTs, Password Hashing &amp; HttpOnly Cookies",
               "level": 2,
               "order": 8,
               "estMinutes": 28,
               "teachesVersion": "Node.js 24 / Express 5",
-              "patternLabel": "Security &amp;amp;amp; Identity",
+              "patternLabel": "Security &amp; Identity",
               "prereqs": [],
               "url": "learn/express/authentication.html",
               "slug": "express/authentication",
               "prev": {
                 "slug": "express/validation-sanitization",
-                "title": "Schema Validation &amp;amp;amp; Sanitization with Zod in Express APIs",
+                "title": "Schema Validation &amp; Sanitization with Zod in Express APIs",
                 "url": "learn/express/validation-sanitization.html"
               },
               "next": {
                 "slug": "express/authorization-rbac",
-                "title": "Role-Based Access Control (RBAC), Permissions &amp;amp;amp; Auth Guards",
+                "title": "Role-Based Access Control (RBAC), Permissions &amp; Auth Guards",
                 "url": "learn/express/authorization-rbac.html"
               }
             },
             {
               "track": "express",
               "lesson": "authorization-rbac",
-              "title": "Role-Based Access Control (RBAC), Permissions &amp;amp;amp; Auth Guards",
+              "title": "Role-Based Access Control (RBAC), Permissions &amp; Auth Guards",
               "level": 2,
               "order": 9,
               "estMinutes": 24,
@@ -1369,19 +1369,19 @@
               "slug": "express/authorization-rbac",
               "prev": {
                 "slug": "express/authentication",
-                "title": "Authentication Architecture: JWTs, Password Hashing &amp;amp;amp; HttpOnly Cookies",
+                "title": "Authentication Architecture: JWTs, Password Hashing &amp; HttpOnly Cookies",
                 "url": "learn/express/authentication.html"
               },
               "next": {
                 "slug": "express/api-pagination",
-                "title": "API Pagination &amp;amp;amp; Query Optimization: Offset vs Cursor-Based Pagination",
+                "title": "API Pagination &amp; Query Optimization: Offset vs Cursor-Based Pagination",
                 "url": "learn/express/api-pagination.html"
               }
             },
             {
               "track": "express",
               "lesson": "api-pagination",
-              "title": "API Pagination &amp;amp;amp; Query Optimization: Offset vs Cursor-Based Pagination",
+              "title": "API Pagination &amp; Query Optimization: Offset vs Cursor-Based Pagination",
               "level": 2,
               "order": 11,
               "estMinutes": 26,
@@ -1392,7 +1392,7 @@
               "slug": "express/api-pagination",
               "prev": {
                 "slug": "express/authorization-rbac",
-                "title": "Role-Based Access Control (RBAC), Permissions &amp;amp;amp; Auth Guards",
+                "title": "Role-Based Access Control (RBAC), Permissions &amp; Auth Guards",
                 "url": "learn/express/authorization-rbac.html"
               },
               "next": {
@@ -1415,12 +1415,12 @@
               "slug": "express/file-uploads",
               "prev": {
                 "slug": "express/api-pagination",
-                "title": "API Pagination &amp;amp;amp; Query Optimization: Offset vs Cursor-Based Pagination",
+                "title": "API Pagination &amp; Query Optimization: Offset vs Cursor-Based Pagination",
                 "url": "learn/express/api-pagination.html"
               },
               "next": {
                 "slug": "express/rest-crud",
-                "title": "Production REST CRUD API &amp;amp;amp; Validation",
+                "title": "Production REST CRUD API &amp; Validation",
                 "url": "learn/express/rest-crud.html"
               }
             }
@@ -1432,7 +1432,7 @@
             {
               "track": "express",
               "lesson": "rest-crud",
-              "title": "Production REST CRUD API &amp;amp;amp; Validation",
+              "title": "Production REST CRUD API &amp; Validation",
               "level": 3,
               "order": 3,
               "estMinutes": 35,
@@ -1448,14 +1448,14 @@
               },
               "next": {
                 "slug": "express/rate-limiting-security",
-                "title": "API Rate Limiting, CORS Whitelisting &amp;amp;amp; Advanced Security Headers",
+                "title": "API Rate Limiting, CORS Whitelisting &amp; Advanced Security Headers",
                 "url": "learn/express/rate-limiting-security.html"
               }
             },
             {
               "track": "express",
               "lesson": "rate-limiting-security",
-              "title": "API Rate Limiting, CORS Whitelisting &amp;amp;amp; Advanced Security Headers",
+              "title": "API Rate Limiting, CORS Whitelisting &amp; Advanced Security Headers",
               "level": 3,
               "order": 12,
               "estMinutes": 24,
@@ -1466,30 +1466,30 @@
               "slug": "express/rate-limiting-security",
               "prev": {
                 "slug": "express/rest-crud",
-                "title": "Production REST CRUD API &amp;amp;amp; Validation",
+                "title": "Production REST CRUD API &amp; Validation",
                 "url": "learn/express/rest-crud.html"
               },
               "next": {
                 "slug": "express/deployment-production",
-                "title": "Express Production Readiness: PM2 Cluster, Reverse Proxy &amp;amp;amp; Graceful Shutdowns",
+                "title": "Express Production Readiness: PM2 Cluster, Reverse Proxy &amp; Graceful Shutdowns",
                 "url": "learn/express/deployment-production.html"
               }
             },
             {
               "track": "express",
               "lesson": "deployment-production",
-              "title": "Express Production Readiness: PM2 Cluster, Reverse Proxy &amp;amp;amp; Graceful Shutdowns",
+              "title": "Express Production Readiness: PM2 Cluster, Reverse Proxy &amp; Graceful Shutdowns",
               "level": 3,
               "order": 14,
               "estMinutes": 26,
               "teachesVersion": "Production Architecture",
-              "patternLabel": "DevOps &amp;amp;amp; Reliability",
+              "patternLabel": "DevOps &amp; Reliability",
               "prereqs": [],
               "url": "learn/express/deployment-production.html",
               "slug": "express/deployment-production",
               "prev": {
                 "slug": "express/rate-limiting-security",
-                "title": "API Rate Limiting, CORS Whitelisting &amp;amp;amp; Advanced Security Headers",
+                "title": "API Rate Limiting, CORS Whitelisting &amp; Advanced Security Headers",
                 "url": "learn/express/rate-limiting-security.html"
               },
               "next": {
@@ -1512,12 +1512,12 @@
               "slug": "express/api-documentation",
               "prev": {
                 "slug": "express/deployment-production",
-                "title": "Express Production Readiness: PM2 Cluster, Reverse Proxy &amp;amp;amp; Graceful Shutdowns",
+                "title": "Express Production Readiness: PM2 Cluster, Reverse Proxy &amp; Graceful Shutdowns",
                 "url": "learn/express/deployment-production.html"
               },
               "next": {
                 "slug": "mongodb/document-model",
-                "title": "MongoDB Document Model: BSON &amp;amp;amp; Embedding",
+                "title": "MongoDB Document Model: BSON &amp; Embedding",
                 "url": "learn/mongodb/document-model.html"
               }
             }
@@ -1538,7 +1538,7 @@
             {
               "track": "mongodb",
               "lesson": "document-model",
-              "title": "MongoDB Document Model: BSON &amp;amp;amp; Embedding",
+              "title": "MongoDB Document Model: BSON &amp; Embedding",
               "level": 1,
               "order": 1,
               "estMinutes": 30,
@@ -1572,7 +1572,7 @@
               "slug": "mongodb/crud-operations",
               "prev": {
                 "slug": "mongodb/document-model",
-                "title": "MongoDB Document Model: BSON &amp;amp;amp; Embedding",
+                "title": "MongoDB Document Model: BSON &amp; Embedding",
                 "url": "learn/mongodb/document-model.html"
               },
               "next": {
@@ -1600,7 +1600,7 @@
               },
               "next": {
                 "slug": "mongodb/indexes-performance",
-                "title": "MongoDB Index Strategies: Single, Compound, Multikey, TTL &amp;amp;amp; Explain Plans",
+                "title": "MongoDB Index Strategies: Single, Compound, Multikey, TTL &amp; Explain Plans",
                 "url": "learn/mongodb/indexes-performance.html"
               }
             }
@@ -1612,7 +1612,7 @@
             {
               "track": "mongodb",
               "lesson": "indexes-performance",
-              "title": "MongoDB Index Strategies: Single, Compound, Multikey, TTL &amp;amp;amp; Explain Plans",
+              "title": "MongoDB Index Strategies: Single, Compound, Multikey, TTL &amp; Explain Plans",
               "level": 2,
               "order": 4,
               "estMinutes": 26,
@@ -1646,12 +1646,12 @@
               "slug": "mongodb/aggregation-pipeline",
               "prev": {
                 "slug": "mongodb/indexes-performance",
-                "title": "MongoDB Index Strategies: Single, Compound, Multikey, TTL &amp;amp;amp; Explain Plans",
+                "title": "MongoDB Index Strategies: Single, Compound, Multikey, TTL &amp; Explain Plans",
                 "url": "learn/mongodb/indexes-performance.html"
               },
               "next": {
                 "slug": "mongodb/mongoose-odm",
-                "title": "Mongoose 8 ODM: Schemas, Models, Middleware Hooks, Virtuals &amp;amp;amp; Lean Queries",
+                "title": "Mongoose 8 ODM: Schemas, Models, Middleware Hooks, Virtuals &amp; Lean Queries",
                 "url": "learn/mongodb/mongoose-odm.html"
               }
             }
@@ -1663,7 +1663,7 @@
             {
               "track": "mongodb",
               "lesson": "mongoose-odm",
-              "title": "Mongoose 8 ODM: Schemas, Models, Middleware Hooks, Virtuals &amp;amp;amp; Lean Queries",
+              "title": "Mongoose 8 ODM: Schemas, Models, Middleware Hooks, Virtuals &amp; Lean Queries",
               "level": 3,
               "order": 7,
               "estMinutes": 26,
@@ -1697,7 +1697,7 @@
               "slug": "mongodb/schema-validation",
               "prev": {
                 "slug": "mongodb/mongoose-odm",
-                "title": "Mongoose 8 ODM: Schemas, Models, Middleware Hooks, Virtuals &amp;amp;amp; Lean Queries",
+                "title": "Mongoose 8 ODM: Schemas, Models, Middleware Hooks, Virtuals &amp; Lean Queries",
                 "url": "learn/mongodb/mongoose-odm.html"
               },
               "next": {
@@ -1771,7 +1771,7 @@
               },
               "next": {
                 "slug": "postgresql/relational-model",
-                "title": "PostgreSQL Relational Model &amp;amp;amp; ACID Guarantees",
+                "title": "PostgreSQL Relational Model &amp; ACID Guarantees",
                 "url": "learn/postgresql/relational-model.html"
               }
             }
@@ -1792,7 +1792,7 @@
             {
               "track": "postgresql",
               "lesson": "relational-model",
-              "title": "PostgreSQL Relational Model &amp;amp;amp; ACID Guarantees",
+              "title": "PostgreSQL Relational Model &amp; ACID Guarantees",
               "level": 1,
               "order": 1,
               "estMinutes": 30,
@@ -1826,7 +1826,7 @@
               "slug": "postgresql/sql-syntax-data-types",
               "prev": {
                 "slug": "postgresql/relational-model",
-                "title": "PostgreSQL Relational Model &amp;amp;amp; ACID Guarantees",
+                "title": "PostgreSQL Relational Model &amp; ACID Guarantees",
                 "url": "learn/postgresql/relational-model.html"
               },
               "next": {
@@ -1854,7 +1854,7 @@
               },
               "next": {
                 "slug": "postgresql/indexes-query-planner",
-                "title": "PostgreSQL Indexes &amp;amp;amp; Query Optimization: B-Tree, GIN, BRIN &amp;amp;amp; EXPLAIN ANALYZE",
+                "title": "PostgreSQL Indexes &amp; Query Optimization: B-Tree, GIN, BRIN &amp; EXPLAIN ANALYZE",
                 "url": "learn/postgresql/indexes-query-planner.html"
               }
             }
@@ -1866,7 +1866,7 @@
             {
               "track": "postgresql",
               "lesson": "indexes-query-planner",
-              "title": "PostgreSQL Indexes &amp;amp;amp; Query Optimization: B-Tree, GIN, BRIN &amp;amp;amp; EXPLAIN ANALYZE",
+              "title": "PostgreSQL Indexes &amp; Query Optimization: B-Tree, GIN, BRIN &amp; EXPLAIN ANALYZE",
               "level": 2,
               "order": 4,
               "estMinutes": 26,
@@ -1882,7 +1882,7 @@
               },
               "next": {
                 "slug": "postgresql/transactions-concurrency",
-                "title": "Transactions, Isolation Levels, MVCC &amp;amp;amp; Row-Level Locking in PostgreSQL",
+                "title": "Transactions, Isolation Levels, MVCC &amp; Row-Level Locking in PostgreSQL",
                 "url": "learn/postgresql/transactions-concurrency.html"
               }
             }
@@ -1894,7 +1894,7 @@
             {
               "track": "postgresql",
               "lesson": "transactions-concurrency",
-              "title": "Transactions, Isolation Levels, MVCC &amp;amp;amp; Row-Level Locking in PostgreSQL",
+              "title": "Transactions, Isolation Levels, MVCC &amp; Row-Level Locking in PostgreSQL",
               "level": 3,
               "order": 5,
               "estMinutes": 28,
@@ -1905,19 +1905,19 @@
               "slug": "postgresql/transactions-concurrency",
               "prev": {
                 "slug": "postgresql/indexes-query-planner",
-                "title": "PostgreSQL Indexes &amp;amp;amp; Query Optimization: B-Tree, GIN, BRIN &amp;amp;amp; EXPLAIN ANALYZE",
+                "title": "PostgreSQL Indexes &amp; Query Optimization: B-Tree, GIN, BRIN &amp; EXPLAIN ANALYZE",
                 "url": "learn/postgresql/indexes-query-planner.html"
               },
               "next": {
                 "slug": "postgresql/jsonb-hybrid-patterns",
-                "title": "PostgreSQL JSONB: Hybrid Relational-Document Storage, Operators &amp;amp;amp; Indexing",
+                "title": "PostgreSQL JSONB: Hybrid Relational-Document Storage, Operators &amp; Indexing",
                 "url": "learn/postgresql/jsonb-hybrid-patterns.html"
               }
             },
             {
               "track": "postgresql",
               "lesson": "jsonb-hybrid-patterns",
-              "title": "PostgreSQL JSONB: Hybrid Relational-Document Storage, Operators &amp;amp;amp; Indexing",
+              "title": "PostgreSQL JSONB: Hybrid Relational-Document Storage, Operators &amp; Indexing",
               "level": 3,
               "order": 6,
               "estMinutes": 26,
@@ -1928,19 +1928,19 @@
               "slug": "postgresql/jsonb-hybrid-patterns",
               "prev": {
                 "slug": "postgresql/transactions-concurrency",
-                "title": "Transactions, Isolation Levels, MVCC &amp;amp;amp; Row-Level Locking in PostgreSQL",
+                "title": "Transactions, Isolation Levels, MVCC &amp; Row-Level Locking in PostgreSQL",
                 "url": "learn/postgresql/transactions-concurrency.html"
               },
               "next": {
                 "slug": "postgresql/subqueries-ctes",
-                "title": "Advanced SQL: Common Table Expressions (CTEs), Recursive CTEs &amp;amp;amp; Window Functions",
+                "title": "Advanced SQL: Common Table Expressions (CTEs), Recursive CTEs &amp; Window Functions",
                 "url": "learn/postgresql/subqueries-ctes.html"
               }
             },
             {
               "track": "postgresql",
               "lesson": "subqueries-ctes",
-              "title": "Advanced SQL: Common Table Expressions (CTEs), Recursive CTEs &amp;amp;amp; Window Functions",
+              "title": "Advanced SQL: Common Table Expressions (CTEs), Recursive CTEs &amp; Window Functions",
               "level": 3,
               "order": 7,
               "estMinutes": 28,
@@ -1951,19 +1951,19 @@
               "slug": "postgresql/subqueries-ctes",
               "prev": {
                 "slug": "postgresql/jsonb-hybrid-patterns",
-                "title": "PostgreSQL JSONB: Hybrid Relational-Document Storage, Operators &amp;amp;amp; Indexing",
+                "title": "PostgreSQL JSONB: Hybrid Relational-Document Storage, Operators &amp; Indexing",
                 "url": "learn/postgresql/jsonb-hybrid-patterns.html"
               },
               "next": {
                 "slug": "postgresql/triggers-stored-procedures",
-                "title": "PL/pgSQL Functions, Triggers, Audit Logging &amp;amp;amp; Generated Columns",
+                "title": "PL/pgSQL Functions, Triggers, Audit Logging &amp; Generated Columns",
                 "url": "learn/postgresql/triggers-stored-procedures.html"
               }
             },
             {
               "track": "postgresql",
               "lesson": "triggers-stored-procedures",
-              "title": "PL/pgSQL Functions, Triggers, Audit Logging &amp;amp;amp; Generated Columns",
+              "title": "PL/pgSQL Functions, Triggers, Audit Logging &amp; Generated Columns",
               "level": 3,
               "order": 8,
               "estMinutes": 26,
@@ -1974,58 +1974,58 @@
               "slug": "postgresql/triggers-stored-procedures",
               "prev": {
                 "slug": "postgresql/subqueries-ctes",
-                "title": "Advanced SQL: Common Table Expressions (CTEs), Recursive CTEs &amp;amp;amp; Window Functions",
+                "title": "Advanced SQL: Common Table Expressions (CTEs), Recursive CTEs &amp; Window Functions",
                 "url": "learn/postgresql/subqueries-ctes.html"
               },
               "next": {
                 "slug": "postgresql/connection-pooling",
-                "title": "PostgreSQL Connection Lifecycles &amp;amp;amp; High-Performance Pooling with PgBouncer",
+                "title": "PostgreSQL Connection Lifecycles &amp; High-Performance Pooling with PgBouncer",
                 "url": "learn/postgresql/connection-pooling.html"
               }
             },
             {
               "track": "postgresql",
               "lesson": "connection-pooling",
-              "title": "PostgreSQL Connection Lifecycles &amp;amp;amp; High-Performance Pooling with PgBouncer",
+              "title": "PostgreSQL Connection Lifecycles &amp; High-Performance Pooling with PgBouncer",
               "level": 3,
               "order": 9,
               "estMinutes": 26,
               "teachesVersion": "PostgreSQL 16 / PgBouncer",
-              "patternLabel": "Infrastructure &amp;amp;amp; Performance",
+              "patternLabel": "Infrastructure &amp; Performance",
               "prereqs": [],
               "url": "learn/postgresql/connection-pooling.html",
               "slug": "postgresql/connection-pooling",
               "prev": {
                 "slug": "postgresql/triggers-stored-procedures",
-                "title": "PL/pgSQL Functions, Triggers, Audit Logging &amp;amp;amp; Generated Columns",
+                "title": "PL/pgSQL Functions, Triggers, Audit Logging &amp; Generated Columns",
                 "url": "learn/postgresql/triggers-stored-procedures.html"
               },
               "next": {
                 "slug": "postgresql/security-backup-pg",
-                "title": "PostgreSQL Production Security: Row-Level Security (RLS), pg_dump &amp;amp;amp; WAL Archiving",
+                "title": "PostgreSQL Production Security: Row-Level Security (RLS), pg_dump &amp; WAL Archiving",
                 "url": "learn/postgresql/security-backup-pg.html"
               }
             },
             {
               "track": "postgresql",
               "lesson": "security-backup-pg",
-              "title": "PostgreSQL Production Security: Row-Level Security (RLS), pg_dump &amp;amp;amp; WAL Archiving",
+              "title": "PostgreSQL Production Security: Row-Level Security (RLS), pg_dump &amp; WAL Archiving",
               "level": 3,
               "order": 10,
               "estMinutes": 26,
               "teachesVersion": "PostgreSQL 16 Production",
-              "patternLabel": "Security &amp;amp;amp; Disaster Recovery",
+              "patternLabel": "Security &amp; Disaster Recovery",
               "prereqs": [],
               "url": "learn/postgresql/security-backup-pg.html",
               "slug": "postgresql/security-backup-pg",
               "prev": {
                 "slug": "postgresql/connection-pooling",
-                "title": "PostgreSQL Connection Lifecycles &amp;amp;amp; High-Performance Pooling with PgBouncer",
+                "title": "PostgreSQL Connection Lifecycles &amp; High-Performance Pooling with PgBouncer",
                 "url": "learn/postgresql/connection-pooling.html"
               },
               "next": {
                 "slug": "prisma/what-is-an-orm",
-                "title": "What is an ORM: Prisma Architecture &amp;amp;amp; Type Safety",
+                "title": "What is an ORM: Prisma Architecture &amp; Type Safety",
                 "url": "learn/prisma/what-is-an-orm.html"
               }
             }
@@ -2046,7 +2046,7 @@
             {
               "track": "prisma",
               "lesson": "what-is-an-orm",
-              "title": "What is an ORM: Prisma Architecture &amp;amp;amp; Type Safety",
+              "title": "What is an ORM: Prisma Architecture &amp; Type Safety",
               "level": 1,
               "order": 1,
               "estMinutes": 30,
@@ -2057,7 +2057,7 @@
               "slug": "prisma/what-is-an-orm",
               "prev": {
                 "slug": "postgresql/security-backup-pg",
-                "title": "PostgreSQL Production Security: Row-Level Security (RLS), pg_dump &amp;amp;amp; WAL Archiving",
+                "title": "PostgreSQL Production Security: Row-Level Security (RLS), pg_dump &amp; WAL Archiving",
                 "url": "learn/postgresql/security-backup-pg.html"
               },
               "next": {
@@ -2080,19 +2080,19 @@
               "slug": "prisma/schema-modeling",
               "prev": {
                 "slug": "prisma/what-is-an-orm",
-                "title": "What is an ORM: Prisma Architecture &amp;amp;amp; Type Safety",
+                "title": "What is an ORM: Prisma Architecture &amp; Type Safety",
                 "url": "learn/prisma/what-is-an-orm.html"
               },
               "next": {
                 "slug": "prisma/migrations-lifecycle",
-                "title": "Prisma Migrate: prisma migrate dev, deploy, reset &amp;amp;amp; The Shadow Database",
+                "title": "Prisma Migrate: prisma migrate dev, deploy, reset &amp; The Shadow Database",
                 "url": "learn/prisma/migrations-lifecycle.html"
               }
             },
             {
               "track": "prisma",
               "lesson": "migrations-lifecycle",
-              "title": "Prisma Migrate: prisma migrate dev, deploy, reset &amp;amp;amp; The Shadow Database",
+              "title": "Prisma Migrate: prisma migrate dev, deploy, reset &amp; The Shadow Database",
               "level": 1,
               "order": 3,
               "estMinutes": 24,
@@ -2108,14 +2108,14 @@
               },
               "next": {
                 "slug": "prisma/crud-queries",
-                "title": "Prisma Client CRUD: findUnique, findFirst, findMany, create, update &amp;amp;amp; delete",
+                "title": "Prisma Client CRUD: findUnique, findFirst, findMany, create, update &amp; delete",
                 "url": "learn/prisma/crud-queries.html"
               }
             },
             {
               "track": "prisma",
               "lesson": "crud-queries",
-              "title": "Prisma Client CRUD: findUnique, findFirst, findMany, create, update &amp;amp;amp; delete",
+              "title": "Prisma Client CRUD: findUnique, findFirst, findMany, create, update &amp; delete",
               "level": 1,
               "order": 4,
               "estMinutes": 24,
@@ -2126,12 +2126,12 @@
               "slug": "prisma/crud-queries",
               "prev": {
                 "slug": "prisma/migrations-lifecycle",
-                "title": "Prisma Migrate: prisma migrate dev, deploy, reset &amp;amp;amp; The Shadow Database",
+                "title": "Prisma Migrate: prisma migrate dev, deploy, reset &amp; The Shadow Database",
                 "url": "learn/prisma/migrations-lifecycle.html"
               },
               "next": {
                 "slug": "prisma/relations-filtering",
-                "title": "Nested Relations, Deep Querying: include vs select &amp;amp;amp; Fluent API",
+                "title": "Nested Relations, Deep Querying: include vs select &amp; Fluent API",
                 "url": "learn/prisma/relations-filtering.html"
               }
             }
@@ -2143,7 +2143,7 @@
             {
               "track": "prisma",
               "lesson": "relations-filtering",
-              "title": "Nested Relations, Deep Querying: include vs select &amp;amp;amp; Fluent API",
+              "title": "Nested Relations, Deep Querying: include vs select &amp; Fluent API",
               "level": 2,
               "order": 5,
               "estMinutes": 26,
@@ -2154,7 +2154,7 @@
               "slug": "prisma/relations-filtering",
               "prev": {
                 "slug": "prisma/crud-queries",
-                "title": "Prisma Client CRUD: findUnique, findFirst, findMany, create, update &amp;amp;amp; delete",
+                "title": "Prisma Client CRUD: findUnique, findFirst, findMany, create, update &amp; delete",
                 "url": "learn/prisma/crud-queries.html"
               },
               "next": {
@@ -2177,12 +2177,12 @@
               "slug": "prisma/transactions-batching",
               "prev": {
                 "slug": "prisma/relations-filtering",
-                "title": "Nested Relations, Deep Querying: include vs select &amp;amp;amp; Fluent API",
+                "title": "Nested Relations, Deep Querying: include vs select &amp; Fluent API",
                 "url": "learn/prisma/relations-filtering.html"
               },
               "next": {
                 "slug": "prisma/raw-queries",
-                "title": "Raw SQL Escape Hatches: $queryRaw, $executeRaw &amp;amp;amp; SQL Template Tags",
+                "title": "Raw SQL Escape Hatches: $queryRaw, $executeRaw &amp; SQL Template Tags",
                 "url": "learn/prisma/raw-queries.html"
               }
             }
@@ -2194,7 +2194,7 @@
             {
               "track": "prisma",
               "lesson": "raw-queries",
-              "title": "Raw SQL Escape Hatches: $queryRaw, $executeRaw &amp;amp;amp; SQL Template Tags",
+              "title": "Raw SQL Escape Hatches: $queryRaw, $executeRaw &amp; SQL Template Tags",
               "level": 3,
               "order": 7,
               "estMinutes": 24,
@@ -2210,14 +2210,14 @@
               },
               "next": {
                 "slug": "prisma/middleware-extensions",
-                "title": "Prisma Client Extensions: Query, Model, Result &amp;amp;amp; Client Methods",
+                "title": "Prisma Client Extensions: Query, Model, Result &amp; Client Methods",
                 "url": "learn/prisma/middleware-extensions.html"
               }
             },
             {
               "track": "prisma",
               "lesson": "middleware-extensions",
-              "title": "Prisma Client Extensions: Query, Model, Result &amp;amp;amp; Client Methods",
+              "title": "Prisma Client Extensions: Query, Model, Result &amp; Client Methods",
               "level": 3,
               "order": 8,
               "estMinutes": 26,
@@ -2228,19 +2228,19 @@
               "slug": "prisma/middleware-extensions",
               "prev": {
                 "slug": "prisma/raw-queries",
-                "title": "Raw SQL Escape Hatches: $queryRaw, $executeRaw &amp;amp;amp; SQL Template Tags",
+                "title": "Raw SQL Escape Hatches: $queryRaw, $executeRaw &amp; SQL Template Tags",
                 "url": "learn/prisma/raw-queries.html"
               },
               "next": {
                 "slug": "prisma/performance-optimization",
-                "title": "Prisma Performance Optimization: Solving N+1 Queries, Select Projection &amp;amp;amp; Index Tuning",
+                "title": "Prisma Performance Optimization: Solving N+1 Queries, Select Projection &amp; Index Tuning",
                 "url": "learn/prisma/performance-optimization.html"
               }
             },
             {
               "track": "prisma",
               "lesson": "performance-optimization",
-              "title": "Prisma Performance Optimization: Solving N+1 Queries, Select Projection &amp;amp;amp; Index Tuning",
+              "title": "Prisma Performance Optimization: Solving N+1 Queries, Select Projection &amp; Index Tuning",
               "level": 3,
               "order": 9,
               "estMinutes": 26,
@@ -2251,30 +2251,30 @@
               "slug": "prisma/performance-optimization",
               "prev": {
                 "slug": "prisma/middleware-extensions",
-                "title": "Prisma Client Extensions: Query, Model, Result &amp;amp;amp; Client Methods",
+                "title": "Prisma Client Extensions: Query, Model, Result &amp; Client Methods",
                 "url": "learn/prisma/middleware-extensions.html"
               },
               "next": {
                 "slug": "prisma/production-deployment",
-                "title": "Prisma in Production: Connection Limits, Accelerate, Pulse &amp;amp;amp; Serverless Architecture",
+                "title": "Prisma in Production: Connection Limits, Accelerate, Pulse &amp; Serverless Architecture",
                 "url": "learn/prisma/production-deployment.html"
               }
             },
             {
               "track": "prisma",
               "lesson": "production-deployment",
-              "title": "Prisma in Production: Connection Limits, Accelerate, Pulse &amp;amp;amp; Serverless Architecture",
+              "title": "Prisma in Production: Connection Limits, Accelerate, Pulse &amp; Serverless Architecture",
               "level": 3,
               "order": 10,
               "estMinutes": 26,
               "teachesVersion": "Prisma 5.x/6.x Enterprise",
-              "patternLabel": "Cloud Architecture &amp;amp;amp; Serverless",
+              "patternLabel": "Cloud Architecture &amp; Serverless",
               "prereqs": [],
               "url": "learn/prisma/production-deployment.html",
               "slug": "prisma/production-deployment",
               "prev": {
                 "slug": "prisma/performance-optimization",
-                "title": "Prisma Performance Optimization: Solving N+1 Queries, Select Projection &amp;amp;amp; Index Tuning",
+                "title": "Prisma Performance Optimization: Solving N+1 Queries, Select Projection &amp; Index Tuning",
                 "url": "learn/prisma/performance-optimization.html"
               },
               "next": {
@@ -2311,7 +2311,7 @@
               "slug": "architecture/layered-architecture",
               "prev": {
                 "slug": "prisma/production-deployment",
-                "title": "Prisma in Production: Connection Limits, Accelerate, Pulse &amp;amp;amp; Serverless Architecture",
+                "title": "Prisma in Production: Connection Limits, Accelerate, Pulse &amp; Serverless Architecture",
                 "url": "learn/prisma/production-deployment.html"
               },
               "next": {
@@ -2635,7 +2635,7 @@
       "slug": "foundations/how-web-works",
       "track": "foundations",
       "lesson": "how-web-works",
-      "title": "How the Web Works: HTTP/3 &amp;amp;amp; DNS Lifecycle",
+      "title": "How the Web Works: HTTP/3 &amp; DNS Lifecycle",
       "level": 1,
       "order": 1,
       "url": "learn/foundations/how-web-works.html",
@@ -2656,12 +2656,12 @@
       "url": "learn/foundations/html-semantic.html",
       "prev": {
         "slug": "foundations/how-web-works",
-        "title": "How the Web Works: HTTP/3 &amp;amp;amp; DNS Lifecycle",
+        "title": "How the Web Works: HTTP/3 &amp; DNS Lifecycle",
         "url": "learn/foundations/how-web-works.html"
       },
       "next": {
         "slug": "foundations/js-essentials",
-        "title": "JS Execution Context, Scope &amp;amp;amp; Closures",
+        "title": "JS Execution Context, Scope &amp; Closures",
         "url": "learn/foundations/js-essentials.html"
       }
     },
@@ -2669,7 +2669,7 @@
       "slug": "foundations/js-essentials",
       "track": "foundations",
       "lesson": "js-essentials",
-      "title": "JS Execution Context, Scope &amp;amp;amp; Closures",
+      "title": "JS Execution Context, Scope &amp; Closures",
       "level": 1,
       "order": 2,
       "url": "learn/foundations/js-essentials.html",
@@ -2694,7 +2694,7 @@
       "url": "learn/foundations/css-box-model.html",
       "prev": {
         "slug": "foundations/js-essentials",
-        "title": "JS Execution Context, Scope &amp;amp;amp; Closures",
+        "title": "JS Execution Context, Scope &amp; Closures",
         "url": "learn/foundations/js-essentials.html"
       },
       "next": {
@@ -2889,7 +2889,7 @@
       },
       "next": {
         "slug": "foundations/async-js",
-        "title": "Asynchronous JS: Event Loop &amp;amp;amp; Promises",
+        "title": "Asynchronous JS: Event Loop &amp; Promises",
         "url": "learn/foundations/async-js.html"
       }
     },
@@ -2897,7 +2897,7 @@
       "slug": "foundations/async-js",
       "track": "foundations",
       "lesson": "async-js",
-      "title": "Asynchronous JS: Event Loop &amp;amp;amp; Promises",
+      "title": "Asynchronous JS: Event Loop &amp; Promises",
       "level": 2,
       "order": 3,
       "url": "learn/foundations/async-js.html",
@@ -2908,7 +2908,7 @@
       },
       "next": {
         "slug": "foundations/fetch-api",
-        "title": "Fetch API, Streams &amp;amp;amp; AbortController",
+        "title": "Fetch API, Streams &amp; AbortController",
         "url": "learn/foundations/fetch-api.html"
       }
     },
@@ -2916,13 +2916,13 @@
       "slug": "foundations/fetch-api",
       "track": "foundations",
       "lesson": "fetch-api",
-      "title": "Fetch API, Streams &amp;amp;amp; AbortController",
+      "title": "Fetch API, Streams &amp; AbortController",
       "level": 2,
       "order": 4,
       "url": "learn/foundations/fetch-api.html",
       "prev": {
         "slug": "foundations/async-js",
-        "title": "Asynchronous JS: Event Loop &amp;amp;amp; Promises",
+        "title": "Asynchronous JS: Event Loop &amp; Promises",
         "url": "learn/foundations/async-js.html"
       },
       "next": {
@@ -2941,7 +2941,7 @@
       "url": "learn/react/thinking-in-react.html",
       "prev": {
         "slug": "foundations/fetch-api",
-        "title": "Fetch API, Streams &amp;amp;amp; AbortController",
+        "title": "Fetch API, Streams &amp; AbortController",
         "url": "learn/foundations/fetch-api.html"
       },
       "next": {
@@ -2965,7 +2965,7 @@
       },
       "next": {
         "slug": "react/use-state",
-        "title": "useState Hook: Fiber Linked Lists &amp;amp;amp; Immutability",
+        "title": "useState Hook: Fiber Linked Lists &amp; Immutability",
         "url": "learn/react/use-state.html"
       }
     },
@@ -2973,7 +2973,7 @@
       "slug": "react/use-state",
       "track": "react",
       "lesson": "use-state",
-      "title": "useState Hook: Fiber Linked Lists &amp;amp;amp; Immutability",
+      "title": "useState Hook: Fiber Linked Lists &amp; Immutability",
       "level": 1,
       "order": 2,
       "url": "learn/react/use-state.html",
@@ -2998,7 +2998,7 @@
       "url": "learn/react/event-handling.html",
       "prev": {
         "slug": "react/use-state",
-        "title": "useState Hook: Fiber Linked Lists &amp;amp;amp; Immutability",
+        "title": "useState Hook: Fiber Linked Lists &amp; Immutability",
         "url": "learn/react/use-state.html"
       },
       "next": {
@@ -3041,7 +3041,7 @@
       },
       "next": {
         "slug": "react/use-effect",
-        "title": "useEffect Hook: Synchronization &amp;amp;amp; Cleanup",
+        "title": "useEffect Hook: Synchronization &amp; Cleanup",
         "url": "learn/react/use-effect.html"
       }
     },
@@ -3049,7 +3049,7 @@
       "slug": "react/use-effect",
       "track": "react",
       "lesson": "use-effect",
-      "title": "useEffect Hook: Synchronization &amp;amp;amp; Cleanup",
+      "title": "useEffect Hook: Synchronization &amp; Cleanup",
       "level": 2,
       "order": 3,
       "url": "learn/react/use-effect.html",
@@ -3060,7 +3060,7 @@
       },
       "next": {
         "slug": "react/reconciliation",
-        "title": "Reconciliation: Virtual DOM &amp;amp;amp; Diffing Algorithm",
+        "title": "Reconciliation: Virtual DOM &amp; Diffing Algorithm",
         "url": "learn/react/reconciliation.html"
       }
     },
@@ -3068,13 +3068,13 @@
       "slug": "react/reconciliation",
       "track": "react",
       "lesson": "reconciliation",
-      "title": "Reconciliation: Virtual DOM &amp;amp;amp; Diffing Algorithm",
+      "title": "Reconciliation: Virtual DOM &amp; Diffing Algorithm",
       "level": 2,
       "order": 4,
       "url": "learn/react/reconciliation.html",
       "prev": {
         "slug": "react/use-effect",
-        "title": "useEffect Hook: Synchronization &amp;amp;amp; Cleanup",
+        "title": "useEffect Hook: Synchronization &amp; Cleanup",
         "url": "learn/react/use-effect.html"
       },
       "next": {
@@ -3093,7 +3093,7 @@
       "url": "learn/react/component-patterns.html",
       "prev": {
         "slug": "react/reconciliation",
-        "title": "Reconciliation: Virtual DOM &amp;amp;amp; Diffing Algorithm",
+        "title": "Reconciliation: Virtual DOM &amp; Diffing Algorithm",
         "url": "learn/react/reconciliation.html"
       },
       "next": {
@@ -3269,7 +3269,7 @@
       },
       "next": {
         "slug": "nodejs/what-node-is",
-        "title": "What Node.js Is: V8 &amp;amp;amp; libuv Architecture",
+        "title": "What Node.js Is: V8 &amp; libuv Architecture",
         "url": "learn/nodejs/what-node-is.html"
       }
     },
@@ -3277,7 +3277,7 @@
       "slug": "nodejs/what-node-is",
       "track": "nodejs",
       "lesson": "what-node-is",
-      "title": "What Node.js Is: V8 &amp;amp;amp; libuv Architecture",
+      "title": "What Node.js Is: V8 &amp; libuv Architecture",
       "level": 1,
       "order": 1,
       "url": "learn/nodejs/what-node-is.html",
@@ -3302,7 +3302,7 @@
       "url": "learn/nodejs/node-modules.html",
       "prev": {
         "slug": "nodejs/what-node-is",
-        "title": "What Node.js Is: V8 &amp;amp;amp; libuv Architecture",
+        "title": "What Node.js Is: V8 &amp; libuv Architecture",
         "url": "learn/nodejs/what-node-is.html"
       },
       "next": {
@@ -3326,7 +3326,7 @@
       },
       "next": {
         "slug": "nodejs/event-emitter",
-        "title": "The EventEmitter Pattern, Custom Events &amp;amp;amp; Memory Leak Guards",
+        "title": "The EventEmitter Pattern, Custom Events &amp; Memory Leak Guards",
         "url": "learn/nodejs/event-emitter.html"
       }
     },
@@ -3334,7 +3334,7 @@
       "slug": "nodejs/event-emitter",
       "track": "nodejs",
       "lesson": "event-emitter",
-      "title": "The EventEmitter Pattern, Custom Events &amp;amp;amp; Memory Leak Guards",
+      "title": "The EventEmitter Pattern, Custom Events &amp; Memory Leak Guards",
       "level": 2,
       "order": 4,
       "url": "learn/nodejs/event-emitter.html",
@@ -3345,7 +3345,7 @@
       },
       "next": {
         "slug": "nodejs/fs-path",
-        "title": "File System Operations: Promises API, Streams &amp;amp;amp; Path Normalization",
+        "title": "File System Operations: Promises API, Streams &amp; Path Normalization",
         "url": "learn/nodejs/fs-path.html"
       }
     },
@@ -3353,18 +3353,18 @@
       "slug": "nodejs/fs-path",
       "track": "nodejs",
       "lesson": "fs-path",
-      "title": "File System Operations: Promises API, Streams &amp;amp;amp; Path Normalization",
+      "title": "File System Operations: Promises API, Streams &amp; Path Normalization",
       "level": 2,
       "order": 5,
       "url": "learn/nodejs/fs-path.html",
       "prev": {
         "slug": "nodejs/event-emitter",
-        "title": "The EventEmitter Pattern, Custom Events &amp;amp;amp; Memory Leak Guards",
+        "title": "The EventEmitter Pattern, Custom Events &amp; Memory Leak Guards",
         "url": "learn/nodejs/event-emitter.html"
       },
       "next": {
         "slug": "nodejs/http-module",
-        "title": "Native HTTP/HTTPS Servers &amp;amp;amp; Raw Request Routing Without Frameworks",
+        "title": "Native HTTP/HTTPS Servers &amp; Raw Request Routing Without Frameworks",
         "url": "learn/nodejs/http-module.html"
       }
     },
@@ -3372,13 +3372,13 @@
       "slug": "nodejs/http-module",
       "track": "nodejs",
       "lesson": "http-module",
-      "title": "Native HTTP/HTTPS Servers &amp;amp;amp; Raw Request Routing Without Frameworks",
+      "title": "Native HTTP/HTTPS Servers &amp; Raw Request Routing Without Frameworks",
       "level": 2,
       "order": 7,
       "url": "learn/nodejs/http-module.html",
       "prev": {
         "slug": "nodejs/fs-path",
-        "title": "File System Operations: Promises API, Streams &amp;amp;amp; Path Normalization",
+        "title": "File System Operations: Promises API, Streams &amp; Path Normalization",
         "url": "learn/nodejs/fs-path.html"
       },
       "next": {
@@ -3397,7 +3397,7 @@
       "url": "learn/nodejs/process-env.html",
       "prev": {
         "slug": "nodejs/http-module",
-        "title": "Native HTTP/HTTPS Servers &amp;amp;amp; Raw Request Routing Without Frameworks",
+        "title": "Native HTTP/HTTPS Servers &amp; Raw Request Routing Without Frameworks",
         "url": "learn/nodejs/http-module.html"
       },
       "next": {
@@ -3421,7 +3421,7 @@
       },
       "next": {
         "slug": "nodejs/error-handling-node",
-        "title": "Operational vs Programmer Errors, Uncaught Exceptions &amp;amp;amp; Process Safety",
+        "title": "Operational vs Programmer Errors, Uncaught Exceptions &amp; Process Safety",
         "url": "learn/nodejs/error-handling-node.html"
       }
     },
@@ -3429,7 +3429,7 @@
       "slug": "nodejs/error-handling-node",
       "track": "nodejs",
       "lesson": "error-handling-node",
-      "title": "Operational vs Programmer Errors, Uncaught Exceptions &amp;amp;amp; Process Safety",
+      "title": "Operational vs Programmer Errors, Uncaught Exceptions &amp; Process Safety",
       "level": 2,
       "order": 9,
       "url": "learn/nodejs/error-handling-node.html",
@@ -3440,7 +3440,7 @@
       },
       "next": {
         "slug": "nodejs/streams-buffers",
-        "title": "Streams, Buffers &amp;amp;amp; Backpressure Management",
+        "title": "Streams, Buffers &amp; Backpressure Management",
         "url": "learn/nodejs/streams-buffers.html"
       }
     },
@@ -3448,18 +3448,18 @@
       "slug": "nodejs/streams-buffers",
       "track": "nodejs",
       "lesson": "streams-buffers",
-      "title": "Streams, Buffers &amp;amp;amp; Backpressure Management",
+      "title": "Streams, Buffers &amp; Backpressure Management",
       "level": 3,
       "order": 3,
       "url": "learn/nodejs/streams-buffers.html",
       "prev": {
         "slug": "nodejs/error-handling-node",
-        "title": "Operational vs Programmer Errors, Uncaught Exceptions &amp;amp;amp; Process Safety",
+        "title": "Operational vs Programmer Errors, Uncaught Exceptions &amp; Process Safety",
         "url": "learn/nodejs/error-handling-node.html"
       },
       "next": {
         "slug": "nodejs/npm-packages",
-        "title": "NPM Ecosystem, Semantic Versioning (SemVer), Package-Lock &amp;amp;amp; Security Audits",
+        "title": "NPM Ecosystem, Semantic Versioning (SemVer), Package-Lock &amp; Security Audits",
         "url": "learn/nodejs/npm-packages.html"
       }
     },
@@ -3467,18 +3467,18 @@
       "slug": "nodejs/npm-packages",
       "track": "nodejs",
       "lesson": "npm-packages",
-      "title": "NPM Ecosystem, Semantic Versioning (SemVer), Package-Lock &amp;amp;amp; Security Audits",
+      "title": "NPM Ecosystem, Semantic Versioning (SemVer), Package-Lock &amp; Security Audits",
       "level": 3,
       "order": 11,
       "url": "learn/nodejs/npm-packages.html",
       "prev": {
         "slug": "nodejs/streams-buffers",
-        "title": "Streams, Buffers &amp;amp;amp; Backpressure Management",
+        "title": "Streams, Buffers &amp; Backpressure Management",
         "url": "learn/nodejs/streams-buffers.html"
       },
       "next": {
         "slug": "nodejs/testing-node",
-        "title": "Automated Testing with Jest: Unit Tests, Mocks, Spies &amp;amp;amp; Integration",
+        "title": "Automated Testing with Jest: Unit Tests, Mocks, Spies &amp; Integration",
         "url": "learn/nodejs/testing-node.html"
       }
     },
@@ -3486,18 +3486,18 @@
       "slug": "nodejs/testing-node",
       "track": "nodejs",
       "lesson": "testing-node",
-      "title": "Automated Testing with Jest: Unit Tests, Mocks, Spies &amp;amp;amp; Integration",
+      "title": "Automated Testing with Jest: Unit Tests, Mocks, Spies &amp; Integration",
       "level": 3,
       "order": 12,
       "url": "learn/nodejs/testing-node.html",
       "prev": {
         "slug": "nodejs/npm-packages",
-        "title": "NPM Ecosystem, Semantic Versioning (SemVer), Package-Lock &amp;amp;amp; Security Audits",
+        "title": "NPM Ecosystem, Semantic Versioning (SemVer), Package-Lock &amp; Security Audits",
         "url": "learn/nodejs/npm-packages.html"
       },
       "next": {
         "slug": "nodejs/debugging-node",
-        "title": "Node.js Debugging: Inspector Protocol, Chrome DevTools &amp;amp;amp; Memory Leak Profiling",
+        "title": "Node.js Debugging: Inspector Protocol, Chrome DevTools &amp; Memory Leak Profiling",
         "url": "learn/nodejs/debugging-node.html"
       }
     },
@@ -3505,18 +3505,18 @@
       "slug": "nodejs/debugging-node",
       "track": "nodejs",
       "lesson": "debugging-node",
-      "title": "Node.js Debugging: Inspector Protocol, Chrome DevTools &amp;amp;amp; Memory Leak Profiling",
+      "title": "Node.js Debugging: Inspector Protocol, Chrome DevTools &amp; Memory Leak Profiling",
       "level": 3,
       "order": 13,
       "url": "learn/nodejs/debugging-node.html",
       "prev": {
         "slug": "nodejs/testing-node",
-        "title": "Automated Testing with Jest: Unit Tests, Mocks, Spies &amp;amp;amp; Integration",
+        "title": "Automated Testing with Jest: Unit Tests, Mocks, Spies &amp; Integration",
         "url": "learn/nodejs/testing-node.html"
       },
       "next": {
         "slug": "nodejs/security-node",
-        "title": "Node.js Security Best Practices: Helmet, Input Sanitization, Rate Limiting &amp;amp;amp; CSRF",
+        "title": "Node.js Security Best Practices: Helmet, Input Sanitization, Rate Limiting &amp; CSRF",
         "url": "learn/nodejs/security-node.html"
       }
     },
@@ -3524,18 +3524,18 @@
       "slug": "nodejs/security-node",
       "track": "nodejs",
       "lesson": "security-node",
-      "title": "Node.js Security Best Practices: Helmet, Input Sanitization, Rate Limiting &amp;amp;amp; CSRF",
+      "title": "Node.js Security Best Practices: Helmet, Input Sanitization, Rate Limiting &amp; CSRF",
       "level": 3,
       "order": 14,
       "url": "learn/nodejs/security-node.html",
       "prev": {
         "slug": "nodejs/debugging-node",
-        "title": "Node.js Debugging: Inspector Protocol, Chrome DevTools &amp;amp;amp; Memory Leak Profiling",
+        "title": "Node.js Debugging: Inspector Protocol, Chrome DevTools &amp; Memory Leak Profiling",
         "url": "learn/nodejs/debugging-node.html"
       },
       "next": {
         "slug": "express/hello-express",
-        "title": "Hello Express: Server Architecture &amp;amp;amp; Routing",
+        "title": "Hello Express: Server Architecture &amp; Routing",
         "url": "learn/express/hello-express.html"
       }
     },
@@ -3543,13 +3543,13 @@
       "slug": "express/hello-express",
       "track": "express",
       "lesson": "hello-express",
-      "title": "Hello Express: Server Architecture &amp;amp;amp; Routing",
+      "title": "Hello Express: Server Architecture &amp; Routing",
       "level": 1,
       "order": 1,
       "url": "learn/express/hello-express.html",
       "prev": {
         "slug": "nodejs/security-node",
-        "title": "Node.js Security Best Practices: Helmet, Input Sanitization, Rate Limiting &amp;amp;amp; CSRF",
+        "title": "Node.js Security Best Practices: Helmet, Input Sanitization, Rate Limiting &amp; CSRF",
         "url": "learn/nodejs/security-node.html"
       },
       "next": {
@@ -3568,12 +3568,12 @@
       "url": "learn/express/routing-params.html",
       "prev": {
         "slug": "express/hello-express",
-        "title": "Hello Express: Server Architecture &amp;amp;amp; Routing",
+        "title": "Hello Express: Server Architecture &amp; Routing",
         "url": "learn/express/hello-express.html"
       },
       "next": {
         "slug": "express/request-response",
-        "title": "Request &amp;amp;amp; Response Lifecycle, Content Negotiation &amp;amp;amp; Custom Responses",
+        "title": "Request &amp; Response Lifecycle, Content Negotiation &amp; Custom Responses",
         "url": "learn/express/request-response.html"
       }
     },
@@ -3581,7 +3581,7 @@
       "slug": "express/request-response",
       "track": "express",
       "lesson": "request-response",
-      "title": "Request &amp;amp;amp; Response Lifecycle, Content Negotiation &amp;amp;amp; Custom Responses",
+      "title": "Request &amp; Response Lifecycle, Content Negotiation &amp; Custom Responses",
       "level": 1,
       "order": 4,
       "url": "learn/express/request-response.html",
@@ -3592,7 +3592,7 @@
       },
       "next": {
         "slug": "express/middleware",
-        "title": "Middleware Conveyor Pipeline &amp;amp;amp; Error Guards",
+        "title": "Middleware Conveyor Pipeline &amp; Error Guards",
         "url": "learn/express/middleware.html"
       }
     },
@@ -3600,18 +3600,18 @@
       "slug": "express/middleware",
       "track": "express",
       "lesson": "middleware",
-      "title": "Middleware Conveyor Pipeline &amp;amp;amp; Error Guards",
+      "title": "Middleware Conveyor Pipeline &amp; Error Guards",
       "level": 2,
       "order": 2,
       "url": "learn/express/middleware.html",
       "prev": {
         "slug": "express/request-response",
-        "title": "Request &amp;amp;amp; Response Lifecycle, Content Negotiation &amp;amp;amp; Custom Responses",
+        "title": "Request &amp; Response Lifecycle, Content Negotiation &amp; Custom Responses",
         "url": "learn/express/request-response.html"
       },
       "next": {
         "slug": "express/error-handling-express",
-        "title": "Centralized Error Middleware, Express 5 Auto-Catch &amp;amp;amp; Custom AppErrors",
+        "title": "Centralized Error Middleware, Express 5 Auto-Catch &amp; Custom AppErrors",
         "url": "learn/express/error-handling-express.html"
       }
     },
@@ -3619,18 +3619,18 @@
       "slug": "express/error-handling-express",
       "track": "express",
       "lesson": "error-handling-express",
-      "title": "Centralized Error Middleware, Express 5 Auto-Catch &amp;amp;amp; Custom AppErrors",
+      "title": "Centralized Error Middleware, Express 5 Auto-Catch &amp; Custom AppErrors",
       "level": 2,
       "order": 5,
       "url": "learn/express/error-handling-express.html",
       "prev": {
         "slug": "express/middleware",
-        "title": "Middleware Conveyor Pipeline &amp;amp;amp; Error Guards",
+        "title": "Middleware Conveyor Pipeline &amp; Error Guards",
         "url": "learn/express/middleware.html"
       },
       "next": {
         "slug": "express/validation-sanitization",
-        "title": "Schema Validation &amp;amp;amp; Sanitization with Zod in Express APIs",
+        "title": "Schema Validation &amp; Sanitization with Zod in Express APIs",
         "url": "learn/express/validation-sanitization.html"
       }
     },
@@ -3638,18 +3638,18 @@
       "slug": "express/validation-sanitization",
       "track": "express",
       "lesson": "validation-sanitization",
-      "title": "Schema Validation &amp;amp;amp; Sanitization with Zod in Express APIs",
+      "title": "Schema Validation &amp; Sanitization with Zod in Express APIs",
       "level": 2,
       "order": 6,
       "url": "learn/express/validation-sanitization.html",
       "prev": {
         "slug": "express/error-handling-express",
-        "title": "Centralized Error Middleware, Express 5 Auto-Catch &amp;amp;amp; Custom AppErrors",
+        "title": "Centralized Error Middleware, Express 5 Auto-Catch &amp; Custom AppErrors",
         "url": "learn/express/error-handling-express.html"
       },
       "next": {
         "slug": "express/authentication",
-        "title": "Authentication Architecture: JWTs, Password Hashing &amp;amp;amp; HttpOnly Cookies",
+        "title": "Authentication Architecture: JWTs, Password Hashing &amp; HttpOnly Cookies",
         "url": "learn/express/authentication.html"
       }
     },
@@ -3657,18 +3657,18 @@
       "slug": "express/authentication",
       "track": "express",
       "lesson": "authentication",
-      "title": "Authentication Architecture: JWTs, Password Hashing &amp;amp;amp; HttpOnly Cookies",
+      "title": "Authentication Architecture: JWTs, Password Hashing &amp; HttpOnly Cookies",
       "level": 2,
       "order": 8,
       "url": "learn/express/authentication.html",
       "prev": {
         "slug": "express/validation-sanitization",
-        "title": "Schema Validation &amp;amp;amp; Sanitization with Zod in Express APIs",
+        "title": "Schema Validation &amp; Sanitization with Zod in Express APIs",
         "url": "learn/express/validation-sanitization.html"
       },
       "next": {
         "slug": "express/authorization-rbac",
-        "title": "Role-Based Access Control (RBAC), Permissions &amp;amp;amp; Auth Guards",
+        "title": "Role-Based Access Control (RBAC), Permissions &amp; Auth Guards",
         "url": "learn/express/authorization-rbac.html"
       }
     },
@@ -3676,18 +3676,18 @@
       "slug": "express/authorization-rbac",
       "track": "express",
       "lesson": "authorization-rbac",
-      "title": "Role-Based Access Control (RBAC), Permissions &amp;amp;amp; Auth Guards",
+      "title": "Role-Based Access Control (RBAC), Permissions &amp; Auth Guards",
       "level": 2,
       "order": 9,
       "url": "learn/express/authorization-rbac.html",
       "prev": {
         "slug": "express/authentication",
-        "title": "Authentication Architecture: JWTs, Password Hashing &amp;amp;amp; HttpOnly Cookies",
+        "title": "Authentication Architecture: JWTs, Password Hashing &amp; HttpOnly Cookies",
         "url": "learn/express/authentication.html"
       },
       "next": {
         "slug": "express/api-pagination",
-        "title": "API Pagination &amp;amp;amp; Query Optimization: Offset vs Cursor-Based Pagination",
+        "title": "API Pagination &amp; Query Optimization: Offset vs Cursor-Based Pagination",
         "url": "learn/express/api-pagination.html"
       }
     },
@@ -3695,13 +3695,13 @@
       "slug": "express/api-pagination",
       "track": "express",
       "lesson": "api-pagination",
-      "title": "API Pagination &amp;amp;amp; Query Optimization: Offset vs Cursor-Based Pagination",
+      "title": "API Pagination &amp; Query Optimization: Offset vs Cursor-Based Pagination",
       "level": 2,
       "order": 11,
       "url": "learn/express/api-pagination.html",
       "prev": {
         "slug": "express/authorization-rbac",
-        "title": "Role-Based Access Control (RBAC), Permissions &amp;amp;amp; Auth Guards",
+        "title": "Role-Based Access Control (RBAC), Permissions &amp; Auth Guards",
         "url": "learn/express/authorization-rbac.html"
       },
       "next": {
@@ -3720,12 +3720,12 @@
       "url": "learn/express/file-uploads.html",
       "prev": {
         "slug": "express/api-pagination",
-        "title": "API Pagination &amp;amp;amp; Query Optimization: Offset vs Cursor-Based Pagination",
+        "title": "API Pagination &amp; Query Optimization: Offset vs Cursor-Based Pagination",
         "url": "learn/express/api-pagination.html"
       },
       "next": {
         "slug": "express/rest-crud",
-        "title": "Production REST CRUD API &amp;amp;amp; Validation",
+        "title": "Production REST CRUD API &amp; Validation",
         "url": "learn/express/rest-crud.html"
       }
     },
@@ -3733,7 +3733,7 @@
       "slug": "express/rest-crud",
       "track": "express",
       "lesson": "rest-crud",
-      "title": "Production REST CRUD API &amp;amp;amp; Validation",
+      "title": "Production REST CRUD API &amp; Validation",
       "level": 3,
       "order": 3,
       "url": "learn/express/rest-crud.html",
@@ -3744,7 +3744,7 @@
       },
       "next": {
         "slug": "express/rate-limiting-security",
-        "title": "API Rate Limiting, CORS Whitelisting &amp;amp;amp; Advanced Security Headers",
+        "title": "API Rate Limiting, CORS Whitelisting &amp; Advanced Security Headers",
         "url": "learn/express/rate-limiting-security.html"
       }
     },
@@ -3752,18 +3752,18 @@
       "slug": "express/rate-limiting-security",
       "track": "express",
       "lesson": "rate-limiting-security",
-      "title": "API Rate Limiting, CORS Whitelisting &amp;amp;amp; Advanced Security Headers",
+      "title": "API Rate Limiting, CORS Whitelisting &amp; Advanced Security Headers",
       "level": 3,
       "order": 12,
       "url": "learn/express/rate-limiting-security.html",
       "prev": {
         "slug": "express/rest-crud",
-        "title": "Production REST CRUD API &amp;amp;amp; Validation",
+        "title": "Production REST CRUD API &amp; Validation",
         "url": "learn/express/rest-crud.html"
       },
       "next": {
         "slug": "express/deployment-production",
-        "title": "Express Production Readiness: PM2 Cluster, Reverse Proxy &amp;amp;amp; Graceful Shutdowns",
+        "title": "Express Production Readiness: PM2 Cluster, Reverse Proxy &amp; Graceful Shutdowns",
         "url": "learn/express/deployment-production.html"
       }
     },
@@ -3771,13 +3771,13 @@
       "slug": "express/deployment-production",
       "track": "express",
       "lesson": "deployment-production",
-      "title": "Express Production Readiness: PM2 Cluster, Reverse Proxy &amp;amp;amp; Graceful Shutdowns",
+      "title": "Express Production Readiness: PM2 Cluster, Reverse Proxy &amp; Graceful Shutdowns",
       "level": 3,
       "order": 14,
       "url": "learn/express/deployment-production.html",
       "prev": {
         "slug": "express/rate-limiting-security",
-        "title": "API Rate Limiting, CORS Whitelisting &amp;amp;amp; Advanced Security Headers",
+        "title": "API Rate Limiting, CORS Whitelisting &amp; Advanced Security Headers",
         "url": "learn/express/rate-limiting-security.html"
       },
       "next": {
@@ -3796,12 +3796,12 @@
       "url": "learn/express/api-documentation.html",
       "prev": {
         "slug": "express/deployment-production",
-        "title": "Express Production Readiness: PM2 Cluster, Reverse Proxy &amp;amp;amp; Graceful Shutdowns",
+        "title": "Express Production Readiness: PM2 Cluster, Reverse Proxy &amp; Graceful Shutdowns",
         "url": "learn/express/deployment-production.html"
       },
       "next": {
         "slug": "mongodb/document-model",
-        "title": "MongoDB Document Model: BSON &amp;amp;amp; Embedding",
+        "title": "MongoDB Document Model: BSON &amp; Embedding",
         "url": "learn/mongodb/document-model.html"
       }
     },
@@ -3809,7 +3809,7 @@
       "slug": "mongodb/document-model",
       "track": "mongodb",
       "lesson": "document-model",
-      "title": "MongoDB Document Model: BSON &amp;amp;amp; Embedding",
+      "title": "MongoDB Document Model: BSON &amp; Embedding",
       "level": 1,
       "order": 1,
       "url": "learn/mongodb/document-model.html",
@@ -3834,7 +3834,7 @@
       "url": "learn/mongodb/crud-operations.html",
       "prev": {
         "slug": "mongodb/document-model",
-        "title": "MongoDB Document Model: BSON &amp;amp;amp; Embedding",
+        "title": "MongoDB Document Model: BSON &amp; Embedding",
         "url": "learn/mongodb/document-model.html"
       },
       "next": {
@@ -3858,7 +3858,7 @@
       },
       "next": {
         "slug": "mongodb/indexes-performance",
-        "title": "MongoDB Index Strategies: Single, Compound, Multikey, TTL &amp;amp;amp; Explain Plans",
+        "title": "MongoDB Index Strategies: Single, Compound, Multikey, TTL &amp; Explain Plans",
         "url": "learn/mongodb/indexes-performance.html"
       }
     },
@@ -3866,7 +3866,7 @@
       "slug": "mongodb/indexes-performance",
       "track": "mongodb",
       "lesson": "indexes-performance",
-      "title": "MongoDB Index Strategies: Single, Compound, Multikey, TTL &amp;amp;amp; Explain Plans",
+      "title": "MongoDB Index Strategies: Single, Compound, Multikey, TTL &amp; Explain Plans",
       "level": 2,
       "order": 4,
       "url": "learn/mongodb/indexes-performance.html",
@@ -3891,12 +3891,12 @@
       "url": "learn/mongodb/aggregation-pipeline.html",
       "prev": {
         "slug": "mongodb/indexes-performance",
-        "title": "MongoDB Index Strategies: Single, Compound, Multikey, TTL &amp;amp;amp; Explain Plans",
+        "title": "MongoDB Index Strategies: Single, Compound, Multikey, TTL &amp; Explain Plans",
         "url": "learn/mongodb/indexes-performance.html"
       },
       "next": {
         "slug": "mongodb/mongoose-odm",
-        "title": "Mongoose 8 ODM: Schemas, Models, Middleware Hooks, Virtuals &amp;amp;amp; Lean Queries",
+        "title": "Mongoose 8 ODM: Schemas, Models, Middleware Hooks, Virtuals &amp; Lean Queries",
         "url": "learn/mongodb/mongoose-odm.html"
       }
     },
@@ -3904,7 +3904,7 @@
       "slug": "mongodb/mongoose-odm",
       "track": "mongodb",
       "lesson": "mongoose-odm",
-      "title": "Mongoose 8 ODM: Schemas, Models, Middleware Hooks, Virtuals &amp;amp;amp; Lean Queries",
+      "title": "Mongoose 8 ODM: Schemas, Models, Middleware Hooks, Virtuals &amp; Lean Queries",
       "level": 3,
       "order": 7,
       "url": "learn/mongodb/mongoose-odm.html",
@@ -3929,7 +3929,7 @@
       "url": "learn/mongodb/schema-validation.html",
       "prev": {
         "slug": "mongodb/mongoose-odm",
-        "title": "Mongoose 8 ODM: Schemas, Models, Middleware Hooks, Virtuals &amp;amp;amp; Lean Queries",
+        "title": "Mongoose 8 ODM: Schemas, Models, Middleware Hooks, Virtuals &amp; Lean Queries",
         "url": "learn/mongodb/mongoose-odm.html"
       },
       "next": {
@@ -3991,7 +3991,7 @@
       },
       "next": {
         "slug": "postgresql/relational-model",
-        "title": "PostgreSQL Relational Model &amp;amp;amp; ACID Guarantees",
+        "title": "PostgreSQL Relational Model &amp; ACID Guarantees",
         "url": "learn/postgresql/relational-model.html"
       }
     },
@@ -3999,7 +3999,7 @@
       "slug": "postgresql/relational-model",
       "track": "postgresql",
       "lesson": "relational-model",
-      "title": "PostgreSQL Relational Model &amp;amp;amp; ACID Guarantees",
+      "title": "PostgreSQL Relational Model &amp; ACID Guarantees",
       "level": 1,
       "order": 1,
       "url": "learn/postgresql/relational-model.html",
@@ -4024,7 +4024,7 @@
       "url": "learn/postgresql/sql-syntax-data-types.html",
       "prev": {
         "slug": "postgresql/relational-model",
-        "title": "PostgreSQL Relational Model &amp;amp;amp; ACID Guarantees",
+        "title": "PostgreSQL Relational Model &amp; ACID Guarantees",
         "url": "learn/postgresql/relational-model.html"
       },
       "next": {
@@ -4048,7 +4048,7 @@
       },
       "next": {
         "slug": "postgresql/indexes-query-planner",
-        "title": "PostgreSQL Indexes &amp;amp;amp; Query Optimization: B-Tree, GIN, BRIN &amp;amp;amp; EXPLAIN ANALYZE",
+        "title": "PostgreSQL Indexes &amp; Query Optimization: B-Tree, GIN, BRIN &amp; EXPLAIN ANALYZE",
         "url": "learn/postgresql/indexes-query-planner.html"
       }
     },
@@ -4056,7 +4056,7 @@
       "slug": "postgresql/indexes-query-planner",
       "track": "postgresql",
       "lesson": "indexes-query-planner",
-      "title": "PostgreSQL Indexes &amp;amp;amp; Query Optimization: B-Tree, GIN, BRIN &amp;amp;amp; EXPLAIN ANALYZE",
+      "title": "PostgreSQL Indexes &amp; Query Optimization: B-Tree, GIN, BRIN &amp; EXPLAIN ANALYZE",
       "level": 2,
       "order": 4,
       "url": "learn/postgresql/indexes-query-planner.html",
@@ -4067,7 +4067,7 @@
       },
       "next": {
         "slug": "postgresql/transactions-concurrency",
-        "title": "Transactions, Isolation Levels, MVCC &amp;amp;amp; Row-Level Locking in PostgreSQL",
+        "title": "Transactions, Isolation Levels, MVCC &amp; Row-Level Locking in PostgreSQL",
         "url": "learn/postgresql/transactions-concurrency.html"
       }
     },
@@ -4075,18 +4075,18 @@
       "slug": "postgresql/transactions-concurrency",
       "track": "postgresql",
       "lesson": "transactions-concurrency",
-      "title": "Transactions, Isolation Levels, MVCC &amp;amp;amp; Row-Level Locking in PostgreSQL",
+      "title": "Transactions, Isolation Levels, MVCC &amp; Row-Level Locking in PostgreSQL",
       "level": 3,
       "order": 5,
       "url": "learn/postgresql/transactions-concurrency.html",
       "prev": {
         "slug": "postgresql/indexes-query-planner",
-        "title": "PostgreSQL Indexes &amp;amp;amp; Query Optimization: B-Tree, GIN, BRIN &amp;amp;amp; EXPLAIN ANALYZE",
+        "title": "PostgreSQL Indexes &amp; Query Optimization: B-Tree, GIN, BRIN &amp; EXPLAIN ANALYZE",
         "url": "learn/postgresql/indexes-query-planner.html"
       },
       "next": {
         "slug": "postgresql/jsonb-hybrid-patterns",
-        "title": "PostgreSQL JSONB: Hybrid Relational-Document Storage, Operators &amp;amp;amp; Indexing",
+        "title": "PostgreSQL JSONB: Hybrid Relational-Document Storage, Operators &amp; Indexing",
         "url": "learn/postgresql/jsonb-hybrid-patterns.html"
       }
     },
@@ -4094,18 +4094,18 @@
       "slug": "postgresql/jsonb-hybrid-patterns",
       "track": "postgresql",
       "lesson": "jsonb-hybrid-patterns",
-      "title": "PostgreSQL JSONB: Hybrid Relational-Document Storage, Operators &amp;amp;amp; Indexing",
+      "title": "PostgreSQL JSONB: Hybrid Relational-Document Storage, Operators &amp; Indexing",
       "level": 3,
       "order": 6,
       "url": "learn/postgresql/jsonb-hybrid-patterns.html",
       "prev": {
         "slug": "postgresql/transactions-concurrency",
-        "title": "Transactions, Isolation Levels, MVCC &amp;amp;amp; Row-Level Locking in PostgreSQL",
+        "title": "Transactions, Isolation Levels, MVCC &amp; Row-Level Locking in PostgreSQL",
         "url": "learn/postgresql/transactions-concurrency.html"
       },
       "next": {
         "slug": "postgresql/subqueries-ctes",
-        "title": "Advanced SQL: Common Table Expressions (CTEs), Recursive CTEs &amp;amp;amp; Window Functions",
+        "title": "Advanced SQL: Common Table Expressions (CTEs), Recursive CTEs &amp; Window Functions",
         "url": "learn/postgresql/subqueries-ctes.html"
       }
     },
@@ -4113,18 +4113,18 @@
       "slug": "postgresql/subqueries-ctes",
       "track": "postgresql",
       "lesson": "subqueries-ctes",
-      "title": "Advanced SQL: Common Table Expressions (CTEs), Recursive CTEs &amp;amp;amp; Window Functions",
+      "title": "Advanced SQL: Common Table Expressions (CTEs), Recursive CTEs &amp; Window Functions",
       "level": 3,
       "order": 7,
       "url": "learn/postgresql/subqueries-ctes.html",
       "prev": {
         "slug": "postgresql/jsonb-hybrid-patterns",
-        "title": "PostgreSQL JSONB: Hybrid Relational-Document Storage, Operators &amp;amp;amp; Indexing",
+        "title": "PostgreSQL JSONB: Hybrid Relational-Document Storage, Operators &amp; Indexing",
         "url": "learn/postgresql/jsonb-hybrid-patterns.html"
       },
       "next": {
         "slug": "postgresql/triggers-stored-procedures",
-        "title": "PL/pgSQL Functions, Triggers, Audit Logging &amp;amp;amp; Generated Columns",
+        "title": "PL/pgSQL Functions, Triggers, Audit Logging &amp; Generated Columns",
         "url": "learn/postgresql/triggers-stored-procedures.html"
       }
     },
@@ -4132,18 +4132,18 @@
       "slug": "postgresql/triggers-stored-procedures",
       "track": "postgresql",
       "lesson": "triggers-stored-procedures",
-      "title": "PL/pgSQL Functions, Triggers, Audit Logging &amp;amp;amp; Generated Columns",
+      "title": "PL/pgSQL Functions, Triggers, Audit Logging &amp; Generated Columns",
       "level": 3,
       "order": 8,
       "url": "learn/postgresql/triggers-stored-procedures.html",
       "prev": {
         "slug": "postgresql/subqueries-ctes",
-        "title": "Advanced SQL: Common Table Expressions (CTEs), Recursive CTEs &amp;amp;amp; Window Functions",
+        "title": "Advanced SQL: Common Table Expressions (CTEs), Recursive CTEs &amp; Window Functions",
         "url": "learn/postgresql/subqueries-ctes.html"
       },
       "next": {
         "slug": "postgresql/connection-pooling",
-        "title": "PostgreSQL Connection Lifecycles &amp;amp;amp; High-Performance Pooling with PgBouncer",
+        "title": "PostgreSQL Connection Lifecycles &amp; High-Performance Pooling with PgBouncer",
         "url": "learn/postgresql/connection-pooling.html"
       }
     },
@@ -4151,18 +4151,18 @@
       "slug": "postgresql/connection-pooling",
       "track": "postgresql",
       "lesson": "connection-pooling",
-      "title": "PostgreSQL Connection Lifecycles &amp;amp;amp; High-Performance Pooling with PgBouncer",
+      "title": "PostgreSQL Connection Lifecycles &amp; High-Performance Pooling with PgBouncer",
       "level": 3,
       "order": 9,
       "url": "learn/postgresql/connection-pooling.html",
       "prev": {
         "slug": "postgresql/triggers-stored-procedures",
-        "title": "PL/pgSQL Functions, Triggers, Audit Logging &amp;amp;amp; Generated Columns",
+        "title": "PL/pgSQL Functions, Triggers, Audit Logging &amp; Generated Columns",
         "url": "learn/postgresql/triggers-stored-procedures.html"
       },
       "next": {
         "slug": "postgresql/security-backup-pg",
-        "title": "PostgreSQL Production Security: Row-Level Security (RLS), pg_dump &amp;amp;amp; WAL Archiving",
+        "title": "PostgreSQL Production Security: Row-Level Security (RLS), pg_dump &amp; WAL Archiving",
         "url": "learn/postgresql/security-backup-pg.html"
       }
     },
@@ -4170,18 +4170,18 @@
       "slug": "postgresql/security-backup-pg",
       "track": "postgresql",
       "lesson": "security-backup-pg",
-      "title": "PostgreSQL Production Security: Row-Level Security (RLS), pg_dump &amp;amp;amp; WAL Archiving",
+      "title": "PostgreSQL Production Security: Row-Level Security (RLS), pg_dump &amp; WAL Archiving",
       "level": 3,
       "order": 10,
       "url": "learn/postgresql/security-backup-pg.html",
       "prev": {
         "slug": "postgresql/connection-pooling",
-        "title": "PostgreSQL Connection Lifecycles &amp;amp;amp; High-Performance Pooling with PgBouncer",
+        "title": "PostgreSQL Connection Lifecycles &amp; High-Performance Pooling with PgBouncer",
         "url": "learn/postgresql/connection-pooling.html"
       },
       "next": {
         "slug": "prisma/what-is-an-orm",
-        "title": "What is an ORM: Prisma Architecture &amp;amp;amp; Type Safety",
+        "title": "What is an ORM: Prisma Architecture &amp; Type Safety",
         "url": "learn/prisma/what-is-an-orm.html"
       }
     },
@@ -4189,13 +4189,13 @@
       "slug": "prisma/what-is-an-orm",
       "track": "prisma",
       "lesson": "what-is-an-orm",
-      "title": "What is an ORM: Prisma Architecture &amp;amp;amp; Type Safety",
+      "title": "What is an ORM: Prisma Architecture &amp; Type Safety",
       "level": 1,
       "order": 1,
       "url": "learn/prisma/what-is-an-orm.html",
       "prev": {
         "slug": "postgresql/security-backup-pg",
-        "title": "PostgreSQL Production Security: Row-Level Security (RLS), pg_dump &amp;amp;amp; WAL Archiving",
+        "title": "PostgreSQL Production Security: Row-Level Security (RLS), pg_dump &amp; WAL Archiving",
         "url": "learn/postgresql/security-backup-pg.html"
       },
       "next": {
@@ -4214,12 +4214,12 @@
       "url": "learn/prisma/schema-modeling.html",
       "prev": {
         "slug": "prisma/what-is-an-orm",
-        "title": "What is an ORM: Prisma Architecture &amp;amp;amp; Type Safety",
+        "title": "What is an ORM: Prisma Architecture &amp; Type Safety",
         "url": "learn/prisma/what-is-an-orm.html"
       },
       "next": {
         "slug": "prisma/migrations-lifecycle",
-        "title": "Prisma Migrate: prisma migrate dev, deploy, reset &amp;amp;amp; The Shadow Database",
+        "title": "Prisma Migrate: prisma migrate dev, deploy, reset &amp; The Shadow Database",
         "url": "learn/prisma/migrations-lifecycle.html"
       }
     },
@@ -4227,7 +4227,7 @@
       "slug": "prisma/migrations-lifecycle",
       "track": "prisma",
       "lesson": "migrations-lifecycle",
-      "title": "Prisma Migrate: prisma migrate dev, deploy, reset &amp;amp;amp; The Shadow Database",
+      "title": "Prisma Migrate: prisma migrate dev, deploy, reset &amp; The Shadow Database",
       "level": 1,
       "order": 3,
       "url": "learn/prisma/migrations-lifecycle.html",
@@ -4238,7 +4238,7 @@
       },
       "next": {
         "slug": "prisma/crud-queries",
-        "title": "Prisma Client CRUD: findUnique, findFirst, findMany, create, update &amp;amp;amp; delete",
+        "title": "Prisma Client CRUD: findUnique, findFirst, findMany, create, update &amp; delete",
         "url": "learn/prisma/crud-queries.html"
       }
     },
@@ -4246,18 +4246,18 @@
       "slug": "prisma/crud-queries",
       "track": "prisma",
       "lesson": "crud-queries",
-      "title": "Prisma Client CRUD: findUnique, findFirst, findMany, create, update &amp;amp;amp; delete",
+      "title": "Prisma Client CRUD: findUnique, findFirst, findMany, create, update &amp; delete",
       "level": 1,
       "order": 4,
       "url": "learn/prisma/crud-queries.html",
       "prev": {
         "slug": "prisma/migrations-lifecycle",
-        "title": "Prisma Migrate: prisma migrate dev, deploy, reset &amp;amp;amp; The Shadow Database",
+        "title": "Prisma Migrate: prisma migrate dev, deploy, reset &amp; The Shadow Database",
         "url": "learn/prisma/migrations-lifecycle.html"
       },
       "next": {
         "slug": "prisma/relations-filtering",
-        "title": "Nested Relations, Deep Querying: include vs select &amp;amp;amp; Fluent API",
+        "title": "Nested Relations, Deep Querying: include vs select &amp; Fluent API",
         "url": "learn/prisma/relations-filtering.html"
       }
     },
@@ -4265,13 +4265,13 @@
       "slug": "prisma/relations-filtering",
       "track": "prisma",
       "lesson": "relations-filtering",
-      "title": "Nested Relations, Deep Querying: include vs select &amp;amp;amp; Fluent API",
+      "title": "Nested Relations, Deep Querying: include vs select &amp; Fluent API",
       "level": 2,
       "order": 5,
       "url": "learn/prisma/relations-filtering.html",
       "prev": {
         "slug": "prisma/crud-queries",
-        "title": "Prisma Client CRUD: findUnique, findFirst, findMany, create, update &amp;amp;amp; delete",
+        "title": "Prisma Client CRUD: findUnique, findFirst, findMany, create, update &amp; delete",
         "url": "learn/prisma/crud-queries.html"
       },
       "next": {
@@ -4290,12 +4290,12 @@
       "url": "learn/prisma/transactions-batching.html",
       "prev": {
         "slug": "prisma/relations-filtering",
-        "title": "Nested Relations, Deep Querying: include vs select &amp;amp;amp; Fluent API",
+        "title": "Nested Relations, Deep Querying: include vs select &amp; Fluent API",
         "url": "learn/prisma/relations-filtering.html"
       },
       "next": {
         "slug": "prisma/raw-queries",
-        "title": "Raw SQL Escape Hatches: $queryRaw, $executeRaw &amp;amp;amp; SQL Template Tags",
+        "title": "Raw SQL Escape Hatches: $queryRaw, $executeRaw &amp; SQL Template Tags",
         "url": "learn/prisma/raw-queries.html"
       }
     },
@@ -4303,7 +4303,7 @@
       "slug": "prisma/raw-queries",
       "track": "prisma",
       "lesson": "raw-queries",
-      "title": "Raw SQL Escape Hatches: $queryRaw, $executeRaw &amp;amp;amp; SQL Template Tags",
+      "title": "Raw SQL Escape Hatches: $queryRaw, $executeRaw &amp; SQL Template Tags",
       "level": 3,
       "order": 7,
       "url": "learn/prisma/raw-queries.html",
@@ -4314,7 +4314,7 @@
       },
       "next": {
         "slug": "prisma/middleware-extensions",
-        "title": "Prisma Client Extensions: Query, Model, Result &amp;amp;amp; Client Methods",
+        "title": "Prisma Client Extensions: Query, Model, Result &amp; Client Methods",
         "url": "learn/prisma/middleware-extensions.html"
       }
     },
@@ -4322,18 +4322,18 @@
       "slug": "prisma/middleware-extensions",
       "track": "prisma",
       "lesson": "middleware-extensions",
-      "title": "Prisma Client Extensions: Query, Model, Result &amp;amp;amp; Client Methods",
+      "title": "Prisma Client Extensions: Query, Model, Result &amp; Client Methods",
       "level": 3,
       "order": 8,
       "url": "learn/prisma/middleware-extensions.html",
       "prev": {
         "slug": "prisma/raw-queries",
-        "title": "Raw SQL Escape Hatches: $queryRaw, $executeRaw &amp;amp;amp; SQL Template Tags",
+        "title": "Raw SQL Escape Hatches: $queryRaw, $executeRaw &amp; SQL Template Tags",
         "url": "learn/prisma/raw-queries.html"
       },
       "next": {
         "slug": "prisma/performance-optimization",
-        "title": "Prisma Performance Optimization: Solving N+1 Queries, Select Projection &amp;amp;amp; Index Tuning",
+        "title": "Prisma Performance Optimization: Solving N+1 Queries, Select Projection &amp; Index Tuning",
         "url": "learn/prisma/performance-optimization.html"
       }
     },
@@ -4341,18 +4341,18 @@
       "slug": "prisma/performance-optimization",
       "track": "prisma",
       "lesson": "performance-optimization",
-      "title": "Prisma Performance Optimization: Solving N+1 Queries, Select Projection &amp;amp;amp; Index Tuning",
+      "title": "Prisma Performance Optimization: Solving N+1 Queries, Select Projection &amp; Index Tuning",
       "level": 3,
       "order": 9,
       "url": "learn/prisma/performance-optimization.html",
       "prev": {
         "slug": "prisma/middleware-extensions",
-        "title": "Prisma Client Extensions: Query, Model, Result &amp;amp;amp; Client Methods",
+        "title": "Prisma Client Extensions: Query, Model, Result &amp; Client Methods",
         "url": "learn/prisma/middleware-extensions.html"
       },
       "next": {
         "slug": "prisma/production-deployment",
-        "title": "Prisma in Production: Connection Limits, Accelerate, Pulse &amp;amp;amp; Serverless Architecture",
+        "title": "Prisma in Production: Connection Limits, Accelerate, Pulse &amp; Serverless Architecture",
         "url": "learn/prisma/production-deployment.html"
       }
     },
@@ -4360,13 +4360,13 @@
       "slug": "prisma/production-deployment",
       "track": "prisma",
       "lesson": "production-deployment",
-      "title": "Prisma in Production: Connection Limits, Accelerate, Pulse &amp;amp;amp; Serverless Architecture",
+      "title": "Prisma in Production: Connection Limits, Accelerate, Pulse &amp; Serverless Architecture",
       "level": 3,
       "order": 10,
       "url": "learn/prisma/production-deployment.html",
       "prev": {
         "slug": "prisma/performance-optimization",
-        "title": "Prisma Performance Optimization: Solving N+1 Queries, Select Projection &amp;amp;amp; Index Tuning",
+        "title": "Prisma Performance Optimization: Solving N+1 Queries, Select Projection &amp; Index Tuning",
         "url": "learn/prisma/performance-optimization.html"
       },
       "next": {
@@ -4385,7 +4385,7 @@
       "url": "learn/architecture/layered-architecture.html",
       "prev": {
         "slug": "prisma/production-deployment",
-        "title": "Prisma in Production: Connection Limits, Accelerate, Pulse &amp;amp;amp; Serverless Architecture",
+        "title": "Prisma in Production: Connection Limits, Accelerate, Pulse &amp; Serverless Architecture",
         "url": "learn/prisma/production-deployment.html"
       },
       "next": {

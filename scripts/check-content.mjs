@@ -43,6 +43,55 @@ function checkFile(filePath, relPath) {
   const errors = [];
   const warnings = [];
 
+  // Studio Mode A branch (<script id="lesson-data" type="application/json">)
+  const lgMatch = html.match(/<script\s+id=["']lesson-data["']\s+type=["']application\/json["']\s*>([\s\S]*?)<\/script>/i);
+  if (lgMatch) {
+    if (!/<html[^>]*lang=["']ar["'][^>]*dir=["']rtl["']/i.test(html) && !/<html[^>]*dir=["']rtl["'][^>]*lang=["']ar["']/i.test(html)) {
+      errors.push('Studio <html> must include lang="ar" and dir="rtl"');
+    }
+    const fsaMetas = (html.match(/<meta\s+name=["']fsa-[^"']+["']\s+content=["'][^"']*["']/gi) || []).length;
+    if (fsaMetas < 8) {
+      errors.push(`Expected >= 8 <meta name="fsa-*"> tags, found ${fsaMetas}`);
+    }
+    if (html.includes('&amp;amp;')) {
+      errors.push('Double-escaped entity &amp;amp; found in HTML metadata');
+    }
+    const externalTags = html.match(/<(?:script|link)[^>]+(?:src|href)=["'](https?:\/\/[^"']+)["']/gi) || [];
+    for (const tag of externalTags) {
+      const m = tag.match(/(?:src|href)=["'](https?:\/\/[^"']+)["']/i);
+      if (m && !m[1].includes('fonts.googleapis.com') && !m[1].includes('fonts.gstatic.com') && !m[1].includes('w3.org/2000/svg')) {
+        errors.push(`External unauthorized URL in studio page: ${m[1]}`);
+      }
+    }
+    try {
+      const data = JSON.parse(lgMatch[1].replace(/<\\\//g, '</'));
+      const levels = Array.isArray(data.levels) ? data.levels : [];
+      if (levels.length < 4) errors.push(`Expected >= 4 levels in #lesson-data, found ${levels.length}`);
+      const teachLevels = levels.filter(l => !l.boss);
+      const bossLevels = levels.filter(l => l.boss);
+      if (bossLevels.length < 1) errors.push('Missing boss exam level');
+      if (teachLevels.some(l => !Array.isArray(l.docs) || l.docs.length === 0)) {
+        errors.push('Every non-boss section must include docs[] tabs');
+      }
+      if (!Array.isArray(data.recall) || data.recall.length < 5) {
+        warnings.push(`Low recall flashcard count: ${(data.recall || []).length}`);
+      }
+      if (!Array.isArray(data.summary) || data.summary.length < 4) {
+        warnings.push(`Low summary bullet count: ${(data.summary || []).length}`);
+      }
+    } catch (e) {
+      errors.push(`Invalid JSON in #lesson-data: ${e.message}`);
+    }
+    if (errors.length > 0 || warnings.length > 0) {
+      console.log(`\n📄 ${relPath}`);
+      errors.forEach(e => console.log(`  ❌ ERROR: ${e}`));
+      warnings.forEach(w => console.log(`  ⚠️ WARN:  ${w}`));
+      totalErrors += errors.length;
+      totalWarnings += warnings.length;
+    }
+    return;
+  }
+
   // 1. Exactly one <h1> in document body (excluding scripts/templates/code/pre/textarea)
   const bodyWithoutScripts = html
     .replace(/<script[\s\S]*?<\/script>/gi, '')

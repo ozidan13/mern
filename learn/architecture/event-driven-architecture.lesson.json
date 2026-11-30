@@ -1,0 +1,854 @@
+{
+  "id": "architecture-event-driven-architecture",
+  "title": "المعمارية الموجهة بالأحداث: Event Sourcing و CQRS و Kafka",
+  "subtitle": "من سجل الأحداث غير القابل للتعديل لفصل القراءة والكتابة وتدفقات Apache Kafka",
+  "accent": "#15808D",
+  "lang": "js",
+  "theme": "js",
+  "summary": [
+    "فرّق بدقة بين Event Notification و Event-Carried State Transfer و Event Sourcing واختار النمط الصح لكل خدمة.",
+    "ابني Append-Only Event Store يدعم Event Replay و Time-Travel و Snapshots وحماية Optimistic Concurrency برقم الإصدار.",
+    "طبّق CQRS لفصل Write Model عن Read Projections مع معالجة Eventual Consistency بذكاء في الواجهة والسيرفر.",
+    "صمّم تدفقات Apache Kafka صح باستخدام Topics و Partitions و Partition Keys و Consumer Groups و Offsets.",
+    "احمي النظام الإنتاجي بـ Schema Registry و Upcasting وحل مشكلة الـ Dual-Write عبر Transactional Outbox و CDC Debezium."
+  ],
+  "recall": [
+    {
+      "q": "إيه الفرق الجوهري بين Event Notification و Event-Carried State Transfer (ECST) و Event Sourcing؟",
+      "a": "Event Notification بيبعت إشعار خفيف بالـ ID بس والمستقبل يرجع يسأل المصدر. ECST بيبعت نسخة من البيانات جوا الحدث عشان المستقبل يحتفظ بنسخة محلية. Event Sourcing بيخلي سجل الأحداث نفسه هو مصدر الحقيقة الوحيد والحالة الحالية بتتحسب بإعادة تشغيل الأحداث."
+    },
+    {
+      "q": "ليه ممنوع نعمل UPDATE أو DELETE لحدث اتسجل في الـ Event Store، وإزاي نصحح غلطة؟",
+      "a": "لأن الـ Event Store سجل حقائق تاريخية غير قابل للتعديل (Immutable Append-Only Log) يضمن التدقيق المالي وإعادة بناء الحالة بدقة. عشان نصحح غلطة، بنضيف حدث تعويضي جديد (Compensating Event) زي FundsRefunded أو OrderCancelled يلغي أثر الحدث القديم."
+    },
+    {
+      "q": "إيه فايدة Snapshots في Event Sourcing وإمتى بنحتاجها؟",
+      "a": "لما كيان زي حساب بنكي يجمع آلاف الأحداث، إعادة تشغيلها كلها عند كل قراءة بتكون بطيئة جداً. الـ Snapshot بيحفظ الحالة المحسوبة عند نسخة معينة (مثلاً كل 1000 حدث)، فإعادة البناء بتقرأ آخر Snapshot وتطبق الأحداث اللي بعده بس."
+    },
+    {
+      "q": "إزاي بنمنع الـ Race Condition أثناء الكتابة في الـ Event Store؟",
+      "a": "عن طريق Optimistic Concurrency Control: كل Aggregate ليه version رقمي، وعند حفظ أحداث جديدة بنمرر expectedVersion؛ لو رقم الإصدار في الداتابيز اتغير بسبب طلب تاني متزامن، العملية بتترفض بخطأ ConcurrencyConflict."
+    },
+    {
+      "q": "إيه مشكلة الـ Eventual Consistency في CQRS وإزاي بنعالجها لتجربة مستخدم ناعمة؟",
+      "a": "بعد حفظ الحدث في Write Store، تحديث الـ Read Projection بياخد أجزاء من الثانية. بنعالجها في الفرونت إند بـ Optimistic UI Updates أو تمرير رقم الإصدار والانتظار السريع أو إرسال تحديث فوري عبر WebSocket أول ما الـ Projection يخلص."
+    },
+    {
+      "q": "إزاي Apache Kafka بيضمن ترتيب الرسائل وفي نفس الوقت بيعالج ملايين الرسائل بالتوازي؟",
+      "a": "Kafka بيضمن الترتيب الصارم داخل الـ Partition الواحد فقط. لما نبعت كل أحداث نفس العميل أو الطلب بنفس الـ Partition Key (زي orderId)، بتروح لنفس الـ Partition بالترتيب، بينما طلبات العملاء التانيين تتوزع على باقي الـ Partitions وتتعالج بالتوازي عبر Consumer Group."
+    },
+    {
+      "q": "يعني إيه Event Upcasting وإيه علاقته بـ Schema Evolution؟",
+      "a": "الأحداث القديمة في الـ Event Store مبتتعدلش، لكن شكل الحدث بيتطور مع الوقت (v1 ثم v2). الـ Upcaster هو محوّل برمجي بيشتغل وقت القراءة عشان يرقّي الحدث القديم v1 في الذاكرة لشكل v2 قبل ما الكود الجديد يعالجه، مع حفظ التوافق عبر Schema Registry."
+    },
+    {
+      "q": "إزاي نمط Transactional Outbox مع Debezium CDC بيحل مشكلة الـ Dual-Write؟",
+      "a": "بدل ما نكتب في PostgreSQL وبعدين نبعت لـ Kafka في خطوتين منفصلتين ممكن التانية تفشل، بنكتب التعديل والرسالة في جدول outbox داخل نفس الـ ACID Transaction. بعدها Debezium يقرأ التغييرات من سجل الـ WAL في الداتابيز ويبثها لـ Kafka بضمان عدم فقدان أي رسالة."
+    }
+  ],
+  "levels": [
+    {
+      "id": "lvl-1",
+      "num": 1,
+      "title": "أساسيات المعمارية الموجهة بالأحداث (EDA)",
+      "en": "EDA Patterns: Notification vs ECST vs Event Sourcing",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "الأنماط التلاتة للأحداث",
+          "heading": "Event Notification مقابل ECST مقابل Event Sourcing",
+          "body": [
+            "كلمة «Event-Driven» ناس كتير بتستخدمها كأنها حاجة واحدة، لكن الحقيقة إن فيه <strong>٣ أنماط معمارية مختلفة تماماً</strong> بتستخدم الأحداث. لو خلطت بينهم هتلاقي نفسك بتبني نظام معقد على الفاضي أو بتخسر بيانات تاريخية مهمة.",
+            "أول نمط هو <bdi><code>Event Notification</code></bdi>: الخدمة بتقول «حصل كذا» وتبعت إشعار خفيف فيه الـ <bdi><code>orderId</code></bdi> بس، وأي خدمة مهتمة ترجع تعمل API Call عشان تجيب التفاصيل. تاني نمط هو <bdi><code>Event-Carried State Transfer (ECST)</code></bdi>: الحدث بيشيل نسخة من البيانات جواه عشان الخدمات التانية تخزّن نسخة محلية وتشتغل حتى لو الخدمة الأصلية واقعة.",
+            "أما تالت نمط — والأعمق — فهو <bdi><code>Event Sourcing</code></bdi>: هنا الأحداث مش مجرد إشعارات، دي <strong>قاعدة البيانات نفسها</strong>! بدل ما تعمل <bdi><code>UPDATE</code></bdi> وتمسح التاريخ، بتخزن كل تغيير كحدث تاريخي ثابت (<bdi><code>Immutable Event</code></bdi>) وتحسب الحالة الحالية بإعادة تشغيل الأحداث."
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "فكّر فيها زي كشف حساب البنك",
+            "text": "داتابيز CRUD التقليدية زي ورقة مكتوب فيها «رصيدك دلوقتي 550 جنيه» وكل ما تصرف بتمسح الرقم وتكتب غيره. أما Event Sourcing فزي كشف الحساب البنكي: إيداع 500، إيداع 200، سحب 150 — ومنهم تعرف رصيدك دلوقتي وكمان رصيدك يوم 15 يناير الساعة 3 العصر!"
+          },
+          "table": {
+            "headers": ["النمط", "محتوى الحدث", "مصدر الحقيقة", "أفضل استخدام"],
+            "rows": [
+              ["<bdi><code>Event Notification</code></bdi>", "معرّف فقط (<bdi><code>orderId</code></bdi>)", "داتابيز الخدمة الأصلية", "إرسال إيميل أو إشعار بسيط"],
+              ["<bdi><code>ECST</code></bdi>", "البيانات الكاملة للتغيير", "داتابيز المصدر + نسخ محلية", "تقليل الاعتمادية والـ Latency بين الخدمات"],
+              ["<bdi><code>Event Sourcing</code></bdi>", "حقائق تاريخية مرتبة", "الـ <bdi><code>Event Store</code></bdi> نفسه", "البنوك، المحافظ، التدقيق المالي، الـ Audit"]
+            ]
+          },
+          "filename": "eda-patterns.js",
+          "code": "// 1. Event Notification (خفيف - يحتاج Callback)\nconst notify = [[0|{ type: 'OrderPlaced', orderId: 'ord_9' }]];\n\n// 2. Event-Carried State Transfer (يشيل البيانات)\nconst ecst = [[1|{ type: 'OrderPlaced', orderId: 'ord_9', total: 450 }]];\n\n// 3. Event Sourcing (سجل حقائق يُحسب منه الرصيد)\nconst stream = [\n  { type: 'ACCOUNT_OPENED', amount: 500 },\n  [[2|{ type: 'FUNDS_DEPOSITED', amount: 200 }]],\n  { type: 'FUNDS_WITHDRAWN', amount: 150 }\n];\nconst balance = stream.reduce((b, e) =>\n  e.type === 'FUNDS_WITHDRAWN' ? b - e.amount : b + e.amount, 0);\nconsole.log('Balance:', balance);",
+          "spots": [
+            {
+              "title": "Event Notification",
+              "say": "بيشيل المعرّف بس، فلو خدمة الشحن محتاجة العنوان هترجع تنادي Order Service بالـ HTTP."
+            },
+            {
+              "title": "ECST Payload",
+              "say": "بيشيل البيانات المهمة جوا الحدث، فخدمة الفواتير تشتغل فوراً بدون ما تستنى رد من Order Service."
+            },
+            {
+              "title": "Domain Fact في Event Sourcing",
+              "say": "حدث بصيغة الماضي يصف حقيقة حصلت فعلاً ومستحيل تتعدل؛ الحالة كلها ناتج تجميع السجل."
+            }
+          ],
+          "console": [
+            "Balance: 550"
+          ]
+        },
+        {
+          "tab": "Pub/Sub وفك الارتباط",
+          "heading": "إزاي الأحداث بتفك التشابك (Decoupling) بين الخدمات؟",
+          "body": [
+            "في المعمارية المتزامنة التقليدية، لما المستخدم يشتري منتج، خدمة الطلبات بتضطر تنادي خدمة الدفع ثم المخزون ثم الإيميل ثم النقاط بالـ HTTP واحد ورا التاني. لو خدمة الإيميل بطيئة أو واقعة، عملية الشراء كلها بتقع أو تتأخر!",
+            "مع نمط <bdi><code>Pub/Sub</code></bdi> في الـ EDA، خدمة الطلبات (<bdi><code>Producer / Publisher</code></bdi>) بتبث حدث واحد بس اسمه <bdi><code>OrderPlaced</code></bdi> على الـ Event Broker وتخلص شغلها فوراً. أي عدد من المستهلكين (<bdi><code>Consumers / Subscribers</code></bdi>) يقدروا يسمعوا الحدث ده ويشتغلوا بالتوازي بدون ما خدمة الطلبات تعرف حتى مين بيسمعها.",
+            "ده بيحققلك <strong>توسّع سهل (Extensibility)</strong>: لو بكرة الإدارة طلبت تضيف خدمة ولاء ونقاط (<bdi><code>Loyalty Service</code></bdi>)، هتشترك في نفس الحدث بدون ما تلمس سطر واحد في كود خدمة الطلبات."
+          ],
+          "cards": [
+            {
+              "title": "Temporal Decoupling",
+              "code": "Async Broker",
+              "desc": "الناشر والمستهلك مش لازم يكونوا شغالين في نفس اللحظة؛ الـ Broker بيحفظ الرسائل لحد ما المستهلك يرجع."
+            },
+            {
+              "title": "Past-Tense Naming",
+              "code": "OrderPlaced",
+              "desc": "الأحداث دايماً بصيغة الماضي لأنها حقيقة حصلت، عكس الأوامر (<bdi><code>PlaceOrder</code></bdi>) اللي ممكن تترفض."
+            }
+          ],
+          "tip": "خلّي بالك: لو الخدمة محتاجة رد فوري متزامن عشان تكمل منطقها (زي التأكد من كلمة السر)، استخدم Request/Response مش Event.",
+          "filename": "event-bus.js",
+          "code": "class EventBus {\n  constructor() { this.subs = new Map(); }\n  [[0|on(eventType, handler)]] {\n    const list = this.subs.get(eventType) || [];\n    this.subs.set(eventType, [...list, handler]);\n  }\n  [[1|publish(event)]] {\n    const list = this.subs.get(event.type) || [];\n    list.forEach(fn => fn(event));\n  }\n}\n\nconst bus = new EventBus();\nbus.on('OrderPlaced', e => console.log('Email:', e.id));\nbus.on('OrderPlaced', e => console.log('Points:', e.total));\nbus.publish({ type: 'OrderPlaced', id: 'ord_7', total: 300 });",
+          "spots": [
+            {
+              "title": "تسجيل المستهلك (Subscribe)",
+              "say": "كل خدمة مستقلة بتسجل نفسها على نوع الحدث اللي يهمها بدون أي تعديل في الناشر."
+            },
+            {
+              "title": "بث الحدث (Publish)",
+              "say": "الناشر بيبعت الحدث مرة واحدة بس ومبيعرفش كام خدمة هتستقبله أو هتعمل بيه إيه."
+            }
+          ],
+          "console": [
+            "Email: ord_7",
+            "Points: 300"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s1-1",
+          "type": "explore",
+          "prompt": "افحص كود الـ Event-Driven Broker واضغط على العلامات المضيئة عشان تفهم دور كل جزء في فك الارتباط.",
+          "coach": "دوس على كل علامة في الكود عشان تشوف إزاي الناشر والمستهلك بيشتغلوا من غير ما يعرفوا بعض.",
+          "code": "const event = {\n  [[0|type: 'PaymentCaptured']],\n  [[1|aggregateId: 'ord_42']],\n  amount: 250,\n  [[2|occurredAt: Date.now()]]\n};\n\nbroker.publish('payments', event);",
+          "spots": [
+            {
+              "title": "اسم الحدث بصيغة الماضي",
+              "say": "PaymentCaptured بيوصف حقيقة تمت خلاص، مش طلب لسه هيتنفذ."
+            },
+            {
+              "title": "معرّف الكيان (Aggregate ID)",
+              "say": "بيربط الحدث بالطلب رقم ord_42 وبيستخدم غالباً كـ Partition Key لحفظ الترتيب."
+            },
+            {
+              "title": "الطابع الزمني (Timestamp)",
+              "say": "بيحدد لحظة وقوع الحدث بدقة عشان التدقيق والـ Time-Travel."
+            }
+          ]
+        },
+        {
+          "id": "s1-2",
+          "type": "buckets",
+          "prompt": "صنّف كل سيناريو على النمط المعماري الأنسب ليه: Event Notification ولا ECST ولا Event Sourcing.",
+          "coach": "اسأل نفسك: هل محتاجين سجل تاريخي كامل، ولا نسخة بيانات سريعة، ولا مجرد إشعار خفيف؟",
+          "layout": "columns",
+          "buckets": [
+            { "id": "notif", "label": "Event Notification" },
+            { "id": "ecst", "label": "ECST" },
+            { "id": "es", "label": "Event Sourcing" }
+          ],
+          "items": [
+            {
+              "t": "بعتنا { userId: 5 } بس عشان خدمة الإيميل تجيب بياناته وتبعت ترحيب",
+              "b": "notif",
+              "why": "الحدث خفيف جداً وفيه الـ ID بس، والمستقبل بيرجع يسأل المصدر."
+            },
+            {
+              "t": "بعتنا اسم وسعر المنتج جوا الحدث عشان خدمة البحث تخزن نسخة محلية",
+              "b": "ecst",
+              "why": "الحدث شال البيانات معاه عشان خدمة البحث متعتمدش على API وقت القراءة."
+            },
+            {
+              "t": "حفظنا كل إيداع وسحب كسجل ثابت وبنحسب الرصيد البنكي بإعادة التشغيل",
+              "b": "es",
+              "why": "سجل الأحداث هنا هو مصدر الحقيقة الوحيد والحالة بتتحسب منه."
+            },
+            {
+              "t": "محتاجين نعرف حالة سلة المشتريات بالظبط يوم 12 مارس الساعة 8 مساءً",
+              "b": "es",
+              "why": "الـ Time-Travel وإعادة بناء الحالة في أي لحظة ماضية من أقوى مزايا Event Sourcing."
+            },
+            {
+              "t": "بعتنا عنوان العميل الجديد جوا الحدث عشان خدمة الشحن تشتغل حتى لو خدمة العملاء واقعة",
+              "b": "ecst",
+              "why": "نقل الحالة جوا الحدث بيدي المستهلك استقلالية عالية وتقليل للـ Latency."
+            }
+          ]
+        },
+        {
+          "id": "s1-3",
+          "type": "choice",
+          "prompt": "ليه تسمية الحدث بـ OrderPlaced صح معمارياً بينما تسميته بـ PlaceOrder غلط؟",
+          "coach": "فرّق بين الأمر (Command) اللي ممكن يترفض، والحدث (Event) اللي حصل وخلص.",
+          "options": [
+            {
+              "t": "لأن الحدث حقيقة تاريخية حصلت فعلاً ومينفعش تترفض، أما PlaceOrder ده Command",
+              "why": "بالظبط! الـ Command طلب تغيير ممكن يتقبل أو يترفض، أما الـ Event فحقيقة تمت خلاص بصيغة الماضي."
+            },
+            {
+              "t": "لأن JavaScript بتمنع استخدام الأفعال المضارعة في أسماء المفاتيح",
+              "why": "لأ، دي قاعدة تصميم معماري في EDA مش قيد في لغة JavaScript."
+            },
+            {
+              "t": "لأن Kafka بيرفض أي رسالة مش منتهية بحرف ed",
+              "why": "Kafka بيتعامل مع بايتات ومش بيفرض صيغة لغوية على أسماء الأحداث."
+            },
+            {
+              "t": "مفيش فرق خالص والاتنين بيؤدوا نفس المعنى المعماري",
+              "why": "الخلط بين Command و Event بيبوظ التصميم وبيخلي المستهلكين يحاولوا يرفضوا حقائق حصلت بالفعل."
+            }
+          ],
+          "answer": 0
+        }
+      ]
+    },
+    {
+      "id": "lvl-2",
+      "num": 2,
+      "title": "سجل الأحداث واللقطات والتزامن (Event Sourcing)",
+      "en": "Append-Only Store, Replay, Snapshots & Optimistic Concurrency",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "سجل الأحداث و Event Replay",
+          "heading": "Append-Only Event Store وإعادة بناء الحالة (Time-Travel)",
+          "body": [
+            "في <bdi><code>Event Sourcing</code></bdi>، قاعدة البيانات الرئيسية هي <bdi><code>Append-Only Event Store</code></bdi>. كل كيان (<bdi><code>Aggregate</code></bdi>) زي الحساب البنكي رقم <bdi><code>ACC_101</code></bdi> ليه Stream خاص بيه فيه كل الأحداث اللي حصلتله بالترتيب من أول ما اتفتح.",
+            "لما نحتاج نعرف الحالة الحالية للحساب، بنقرأ الـ Stream بتاعه ونعدّي الأحداث على دالة <bdi><code>reducer / apply</code></bdi> نقية (Pure Function) بتحسب الرصيد والحالة. والعبقري هنا هو الـ <strong>Time-Travel</strong>: لو عايز تعرف الرصيد يوم 15 يناير، بتوقف إعادة التشغيل عند تاريخ 15 يناير وتشوف الحالة بالملّي!",
+            "ممنوع منعاً باتاً تعمل <bdi><code>UPDATE</code></bdi> أو <bdi><code>DELETE</code></bdi> لحدث قديم في الـ Event Store. لو حصل خطأ في سحب مبلغ أو عميل طلب استرجاع، بتسجل <strong>حدث تعويضي (<bdi><code>Compensating Event</code></bdi>)</strong> زي <bdi><code>FundsRefunded</code></bdi> عشان التاريخ يفضل كامل ونظيف للتدقيق."
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "زي سجل الـ Git Commits",
+            "text": "في Git، لو عملت Commit غلط على الـ main مبتروحش تمسح التاريخ؛ بتعمل git revert (حدث تعويضي جديد) وتقدر في أي وقت تعمل checkout لأي لحظة في الماضي وتشوف المشروع كان شكله إيه."
+          },
+          "filename": "event-store-replay.js",
+          "code": "function replayState(events, untilTime = Infinity) {\n  let state = { status: 'NEW', balance: 0, version: 0 };\n  for (const ev of events) {\n    if (ev.ts > untilTime) [[0|break]];\n    if (ev.type === 'ACCOUNT_OPENED') {\n      state.status = 'ACTIVE'; state.balance = ev.amount;\n    } else if (ev.type === 'FUNDS_DEPOSITED') state.balance += ev.amount;\n    else if (ev.type === 'FUNDS_WITHDRAWN') state.balance -= ev.amount;\n    [[1|state.version = ev.version]];\n  }\n  return state;\n}\nconst log = [\n  { version: 1, ts: 10, type: 'ACCOUNT_OPENED', amount: 500 },\n  { version: 2, ts: 20, type: 'FUNDS_DEPOSITED', amount: 200 },\n  { version: 3, ts: 30, type: 'FUNDS_WITHDRAWN', amount: 150 }\n];\nconsole.log('At t=20:', replayState(log, 20).balance);\nconsole.log('Now:', replayState(log).balance);",
+          "spots": [
+            {
+              "title": "Time-Travel Query",
+              "say": "بمجرد ما نوقف الـ Replay عند لحظة زمنية معينة، بنرجع الحالة التاريخية بالظبط زي ما كانت وقتها."
+            },
+            {
+              "title": "تتبع رقم الإصدار (Version)",
+              "say": "كل حدث بيزود رقم الـ Version بتاع الـ Aggregate بواحد عشان نحمي الكتابة المتزامنة."
+            }
+          ],
+          "console": [
+            "At t=20: 700",
+            "Now: 550"
+          ]
+        },
+        {
+          "tab": "Snapshots و Optimistic Concurrency",
+          "heading": "تسريع القراءة بالـ Snapshots وحماية التزامن برقم الإصدار",
+          "body": [
+            "السؤال اللي بيتسأل في كل إنترفيو: «لو حساب بنكي عنده 500,000 حدث، هل كل مرة العميل يفتح التطبيق هعيد تشغيل نص مليون حدث؟». الإجابة طبعاً لأ! الحل هو <bdi><code>Snapshots</code></bdi>: كل مثلاً 1,000 حدث بنحفظ لقطة للحالة المحسوبة (<bdi><code>{ balance: 9200, version: 1000 }</code></bdi>)، فلما نقرأ الحساب بنجيب آخر Snapshot ونعمل Replay للأحداث اللي بعد رقم 1000 بس.",
+            "المشكلة التانية الخطيرة هي الـ <strong>Concurrent Writes</strong>: تخيل طلبين سحب جم في نفس الملي ثانية على نفس الحساب (version = 5) ورصيده 100 جنيه. الاتنين قرأوا الرصيد 100 ووافقوا على السحب! عشان نمنع الكارثة دي بنستخدم <bdi><code>Optimistic Concurrency Control</code></bdi>.",
+            "لما بنضيف حدث جديد بنبعت <bdi><code>expectedVersion: 5</code></bdi> ومعاه قيد فريد في الداتابيز <bdi><code>UNIQUE(aggregate_id, version)</code></bdi>. أول طلب بيكتب version 6 وينجح، والتاني بيحاول يكتب version 6 فيترفض فوراً بخطأ <bdi><code>ConcurrencyConflictError</code></bdi> ويعيد المحاولة على الرصيد الجديد."
+          ],
+          "warning": "أوعى تعتمد على فحص الرصيد في الذاكرة بس من غير التحقق الذري من expectedVersion في الـ Event Store — وإلا هيحصل Double-Spend تحت الضغط!",
+          "cards": [
+            {
+              "title": "Snapshot Checkpoint",
+              "code": "version: 1000",
+              "desc": "لقطة اختيارية لتسريع القراءة؛ لو اتمسحت نقدر نعيد بناءها تاني من سجل الأحداث الأصلي."
+            },
+            {
+              "title": "Optimistic Lock",
+              "code": "expectedVersion",
+              "desc": "شرط ذري يضمن إن مفيش حد كتب حدث جديد بين لحظة قراءتك للحالة ولحظة حفظ الحدث."
+            }
+          ],
+          "filename": "concurrency-snapshot.js",
+          "code": "class EventStore {\n  constructor() { this.streams = new Map(); }\n  append(aggId, expectedVersion, newEvent) {\n    const stream = this.streams.get(aggId) || [];\n    const currentVer = stream.length;\n    if ([[0|currentVer !== expectedVersion]]) {\n      throw new Error('ConcurrencyConflict');\n    }\n    const saved = { ...newEvent, version: [[1|currentVer + 1]] };\n    this.streams.set(aggId, [...stream, saved]);\n    return saved;\n  }\n}\n\nconst store = new EventStore();\nstore.append('ACC_1', 0, { type: 'OPENED', amount: 100 });\nconsole.log('Saved v1 ok');\ntry { store.append('ACC_1', 0, { type: 'WITHDRAW', amount: 80 }); }\ncatch (e) { console.log('Blocked:', e.message); }",
+          "spots": [
+            {
+              "title": "فحص Optimistic Concurrency",
+              "say": "لو النسخة الحالية مختلفة عن المتوقعة، ده معناه إن طلب تاني سبقنا وعدّل الحساب."
+            },
+            {
+              "title": "زيادة الإصدار تسلسلياً",
+              "say": "كل حدث جديد بياخد رقم النسخة التالي بالظبط، مع Unique Index في الداتابيز الحقيقية."
+            }
+          ],
+          "console": [
+            "Saved v1 ok",
+            "Blocked: ConcurrencyConflict"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s2-1",
+          "type": "explore",
+          "prompt": "افحص كود تحميل الحساب باستخدام الـ Snapshot واضغط على الأجزاء المضيئة لفهم إزاي بيوفر وقت الـ Replay.",
+          "coach": "ركّز إزاي بنبدأ من نسخة الـ Snapshot ونقرأ الأحداث اللي بعدها بس.",
+          "code": "async function loadAccount(id) {\n  const snap = await [[0|snapStore.getLatest(id)]];\n  const base = snap ? snap.state : { balance: 0 };\n  const fromVer = snap ? [[1|snap.version]] : 0;\n  const delta = await eventStore.readAfter(id, fromVer);\n  return [[2|replayFrom(base, delta)]];\n}",
+          "spots": [
+            {
+              "title": "قراءة آخر Snapshot",
+              "say": "بنجيب أحدث لقطة محفوظة للحساب بدل ما نبدأ من الصفر."
+            },
+            {
+              "title": "نقطة البداية (fromVer)",
+              "say": "بنقرأ من الـ Event Store الأحداث اللي رقمها أكبر من نسخة الـ Snapshot بس."
+            },
+            {
+              "title": "تطبيق الفروقات (Delta Replay)",
+              "say": "بنطبق الـ 10 أو 20 حدث الجداد على حالة الـ Snapshot فالقراءة بتخلص في ملي ثانية."
+            }
+          ]
+        },
+        {
+          "id": "s2-2",
+          "type": "slot",
+          "prompt": "كمّل دالة الحفظ في الـ Event Store عشان تطبق Optimistic Concurrency وتحمي من الكتابة المتزامنة.",
+          "coach": "قارن النسخة الحالية بالنسخة المتوقعة، وارفض لو مختلفين، وزوّد النسخة بـ 1 عند الحفظ.",
+          "code": "function appendEvent(stream, expectedVer, ev) {\n  if (stream.length [[0]] expectedVer) {\n    throw new Error([[1]]);\n  }\n  stream.push({ ...ev, version: stream.length + [[2]] });\n}",
+          "tokens": ["!==", "===", "'ConcurrencyConflict'", "1", "0"],
+          "answer": ["!==", "'ConcurrencyConflict'", "1"],
+          "hint": "الخطأ بيحصل لما طول السجل لا يساوي expectedVer.",
+          "why": "مقارنة stream.length !== expectedVer بتكشف أي كتابة متزامنة سبقتنا، والحدث الجديد بياخد النسخة التالية (+ 1)."
+        },
+        {
+          "id": "s2-3",
+          "type": "bughunt",
+          "prompt": "في كود Event Sourcing ده غلطة معمارية قاتلة بتدمر سجل التدقيق. اصطاد السطر الغلط!",
+          "coach": "افتكر القاعدة الدهبية: الأحداث التاريخية مبتتعدلش ومبتتمسحش أبداً.",
+          "code": "async function refundOrder(orderId, amount) {\n  [[ok|const stream = await store.read(orderId);]]\n  [[0|await store.deleteEvent(orderId, 'PaymentCaptured');]]\n  [[ok|await notifyCustomer(orderId, amount);]]\n}",
+          "bugs": [
+            {
+              "why": "ممنوع حذف أو تعديل حدث تاريخي من الـ Event Store! الحل الصح هو إضافة حدث تعويضي جديد زي PaymentRefunded."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "lvl-3",
+      "num": 3,
+      "title": "فصل القراءة عن الكتابة (CQRS)",
+      "en": "CQRS: Write Models, Read Projections & Eventual Consistency",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "معمارية CQRS و Projections",
+          "heading": "ليه بنفصل نموذج الكتابة (Commands) عن نموذج القراءة (Queries)؟",
+          "body": [
+            "في الأنظمة الكبيرة، شكل البيانات اللي محتاجه عشان «تكتب» مختلف تماماً عن الشكل اللي محتاجه عشان «تقرأ». مسار الكتابة (<bdi><code>Command Side</code></bdi>) محتاج قواعد أعمال صارمة وتطبيع (<bdi><code>Normalized</code></bdi>) أو <bdi><code>Event Store</code></bdi>، أما مسار القراءة (<bdi><code>Query Side</code></bdi>) فمحتاج شاشات تقارير وبحث سريع بدون 7 جداول <bdi><code>JOIN</code></bdi>.",
+            "نمط <bdi><code>CQRS (Command Query Responsibility Segregation)</code></bdi> بيفصل المسارين تماماً: الـ <strong>Command Handler</strong> بيتحقق من القواعد ويحفظ الحدث في داتابيز الكتابة، وبعدها <strong>Projector</strong> بيسمع الأحداث ويبني جداول قراءة جاهزة ومفككة (<bdi><code>Denormalized Read Projections</code></bdi>) في PostgreSQL أو Elasticsearch أو Redis.",
+            "الميزة الجبارة هنا إنك تقدر توسّع القراءة لوحدها (مثلاً 10 سيرفرات قراءة قصاد سيرفر كتابة واحد) وتقدر كمان تبني Read Projection جديد من الصفر في أي وقت عن طريق إعادة تشغيل الأحداث من الـ Event Store."
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "زي المطبخ وقائمة العرض في المطعم",
+            "text": "المطبخ (Write Model) متقسم مخازن وتلاجات وخامات عشان الطبخ يطلع مظبوط ومنظم. أما البوفيه المفتوح (Read Projection) فالأكل محطوط جاهز ومغروف عشان الزبون ياخد طبقه في ثانية من غير ما يستنى الطبخ."
+          },
+          "table": {
+            "headers": ["الجانب", "المسؤولية", "شكل البيانات", "الداتابيز المناسبة"],
+            "rows": [
+              ["<bdi><code>Command (Write)</code></bdi>", "التحقق من القواعد وتنفيذ التغيير", "Event Stream أو Normalized", "EventStoreDB / PostgreSQL"],
+              ["<bdi><code>Query (Read)</code></bdi>", "عرض وتصفية وبحث سريع فقط", "Denormalized Views جاهزة", "Elasticsearch / Redis / MongoDB"]
+            ]
+          },
+          "filename": "cqrs-projection.js",
+          "code": "// Read Projection (محسّن للعرض الفوري)\nconst orderViews = new Map();\n\nfunction [[0|projectOrderEvent]](event) {\n  if (event.type === 'OrderPlaced') {\n    orderViews.set(event.orderId, {\n      id: event.orderId, status: 'PENDING', total: event.total\n    });\n  } else if (event.type === 'OrderShipped') {\n    const view = orderViews.get(event.orderId);\n    if (view) view.status = 'SHIPPED';\n  }\n}\n\nprojectOrderEvent({ type: 'OrderPlaced', orderId: 'o1', total: 400 });\nprojectOrderEvent({ type: 'OrderShipped', orderId: 'o1' });\nconsole.log([[1|orderViews.get('o1')]]);",
+          "spots": [
+            {
+              "title": "دالة الـ Projector",
+              "say": "بتسمع الأحداث الخارجة من Write Model وتحدّث جدول القراءة الجاهز بشكل غير متزامن."
+            },
+            {
+              "title": "استعلام القراءة O(1)",
+              "say": "الـ Query بيقرأ من الـ View الجاهز مباشرة بدون أي حسابات أو JOINs معقدة."
+            }
+          ],
+          "console": [
+            "{ id: 'o1', status: 'SHIPPED', total: 400 }"
+          ]
+        },
+        {
+          "tab": "Eventual Consistency و Idempotency",
+          "heading": "إزاي نتعامل مع تأخر التزامن وتكرار الأحداث؟",
+          "body": [
+            "أكبر تحدي في CQRS هو <bdi><code>Eventual Consistency</code></bdi>: المستخدم يضغط «حفظ»، الـ Command ينجح في 5ms، لكن تحديث الـ Read Projection ياخد 80ms. لو الفرونت إند عمل Refresh فوري ممكن يشوف البيانات القديمة لمدة لحظة ويفتكر إن الحفظ فشل!",
+            "عشان نحل ده في الإنتاج بنستخدم ٣ تقنيات ذكية: (1) <bdi><code>Optimistic UI</code></bdi> في React لعرض التعديل فوراً، (2) إرجاع <bdi><code>version</code></bdi> مع رد الـ Command عشان القراءة تعرف هل الـ Projection وصل للإصدار ده ولا لسه، (3) بعت إشعار عبر <bdi><code>WebSocket</code></bdi> أول ما الـ Projection يتحدث.",
+            "كمان لازم كل Projector يكون <strong>Idempotent</strong>: يعني لو نفس الحدث وصل مرتين بسبب إعادة محاولة في Kafka (<bdi><code>At-Least-Once Delivery</code></bdi>)، ميحسبش الرصيد أو العدد مرتين! بنحقق ده بتخزين <bdi><code>lastProcessedEventId</code></bdi> أو <bdi><code>lastVersion</code></bdi> جوا الـ View وتجاهل أي حدث قديم."
+          ],
+          "tip": "ما تطبقش CQRS على كل مشروع CRUD بسيط! استخدمه بس لما يكون فيه فرق ضخم بين حمل القراءة والكتابة أو منطق أعمال معقد.",
+          "warning": "لو الـ Projector بتاعك مش Idempotent، أي إعادة تشغيل للـ Consumer هتضاعف الأرقام في تقارير المبيعات!",
+          "filename": "idempotent-projector.js",
+          "code": "const walletView = { balance: 0, lastVer: 0 };\n\nfunction applyIdempotent(ev) {\n  if ([[0|ev.version <= walletView.lastVer]]) {\n    console.log('Skipped duplicate v' + ev.version);\n    return;\n  }\n  if (ev.type === 'DEPOSITED') walletView.balance += ev.amount;\n  [[1|walletView.lastVer = ev.version]];\n}\n\napplyIdempotent({ version: 1, type: 'DEPOSITED', amount: 100 });\napplyIdempotent({ version: 1, type: 'DEPOSITED', amount: 100 });\nconsole.log('Final:', walletView);",
+          "spots": [
+            {
+              "title": "فحص الـ Idempotency",
+              "say": "لو رقم إصدار الحدث أصغر من أو يساوي آخر إصدار اتعالج، بنتجاهله فوراً عشان منجمعش المبلغ مرتين."
+            },
+            {
+              "title": "تحديث العلامة المرجعية",
+              "say": "بنحدّث lastVer في نفس العملية مع تحديث الرصيد عشان نضمن التماسك."
+            }
+          ],
+          "console": [
+            "Skipped duplicate v1",
+            "Final: { balance: 100, lastVer: 1 }"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s3-1",
+          "type": "match",
+          "prompt": "وصّل كل مصطلح في CQRS بدوره الحقيقي في المنظومة.",
+          "coach": "افتكر مين المسؤول عن الكتابة ومين بيبني جداول القراءة ومين بيحمي من التكرار.",
+          "pairs": [
+            ["Command Handler", "يتحقق من قواعد الأعمال ويحفظ الحدث في Write Store"],
+            ["Read Projection", "جدول قراءة جاهز ومفكك مخصص للاستعلام السريع"],
+            ["Eventual Consistency", "تأخر بسيط بالملي ثانية بين الكتابة وتحديث نموذج القراءة"],
+            ["Idempotent Projector", "يعالج الحدث المكرر بأمان بدون ما يضاعف الأرقام"]
+          ]
+        },
+        {
+          "id": "s3-2",
+          "type": "order",
+          "prompt": "رتّب خطوات رحلة طلب جديد داخل نظام شغال بـ CQRS + Event Sourcing من البداية للنهاية.",
+          "coach": "ابدأ من الأمر اللي جاي من العميل لحد ما شاشة القراءة تتحدث.",
+          "items": [
+            "استقبال PlaceOrderCommand والتحقق من قواعد الأعمال",
+            "حفظ حدث OrderPlaced في الـ Event Store",
+            "بث الحدث على الـ Message Broker زي Kafka",
+            "استلام الحدث في الـ Projector وتحديث الـ Read Model"
+          ],
+          "why": "الأمر بيتفحص الأول، بعدين الحدث يتحفظ في Write Store، وبعدين يتبث للـ Projector اللي بيبني جدول القراءة."
+        },
+        {
+          "id": "s3-3",
+          "type": "patch",
+          "prompt": "عدّل دالة الـ Projector عشان تبقى Idempotent: تجاهل الحدث لو ev.version أصغر من أو يساوي view.lastVer، وحدّث view.lastVer.",
+          "coach": "ضيف شرط if في أول الدالة يرجع فوراً للنسخ المكررة، وما تنساش تحديث lastVer بعد التعديل.",
+          "start": "function project(view, ev) {\n  view.count += 1;\n}",
+          "chips": ["if (ev.version <= view.lastVer) return;", "view.lastVer = ev.version;"],
+          "checks": [
+            {
+              "regex": "if\\s*\\(\\s*ev\\.version\\s*<=\\s*view\\.lastVer\\s*\\)\\s*return",
+              "fail": "ضيف شرط: if (ev.version <= view.lastVer) return; عشان تتجاهل الأحداث المكررة."
+            },
+            {
+              "regex": "view\\.lastVer\\s*=\\s*ev\\.version",
+              "fail": "لازم تحدّث view.lastVer = ev.version; بعد ما تعالج الحدث."
+            }
+          ],
+          "solution": "function project(view, ev) {\n  if (ev.version <= view.lastVer) return;\n  view.count += 1;\n  view.lastVer = ev.version;\n}"
+        }
+      ]
+    },
+    {
+      "id": "lvl-4",
+      "num": 4,
+      "title": "محرك التدفقات Apache Kafka من الداخل",
+      "en": "Kafka Internals: Topics, Partitions, Keys, Consumer Groups & Offsets",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "Topics و Partitions و Ordering",
+          "heading": "إزاي Kafka بيحقق سرعة رهيبة مع ضمان الترتيب؟",
+          "body": [
+            "<bdi><code>Apache Kafka</code></bdi> مش مجرد طابور رسائل تقليدي بيمسح الرسالة أول ما تتقري — ده <strong>سجل تدفقات موزع (<bdi><code>Distributed Commit Log</code></bdi>)</strong> بيحفظ الرسائل على الديسك بشكل متسلسل لمدة أيام أو أسابيع (<bdi><code>Retention Policy</code></bdi>).",
+            "البيانات في Kafka بتتقسم لـ <bdi><code>Topics</code></bdi> (زي <bdi><code>order-events</code></bdi>)، وكل Topic بيتقسم لعدد من الـ <bdi><code>Partitions</code></bdi> (مثلاً P0, P1, P2). الـ Partition هو <strong>وحدة التوازي الأساسية</strong>: كل ما زوّدت Partitions تقدر تعالج رسائل أكتر بالتوازي.",
+            "النقطة الذهبية في الترتيب: Kafka <strong>بيضمن الترتيب داخل الـ Partition الواحد فقط</strong> ومش بيضمنه عبر الـ Topic كله! عشان كده بنمرر <bdi><code>Partition Key</code></bdi> (زي <bdi><code>orderId</code></bdi> أو <bdi><code>userId</code></bdi>)، فـ Kafka بيعمل <bdi><code>hash(key) % numPartitions</code></bdi> ويضمن إن كل أحداث نفس الطلب تروح لنفس الـ Partition بالترتيب."
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "زي شبابيك البنك المرقّمة",
+            "text": "الـ Topic هو البنك كله، والـ Partitions هي الشبابيك (شباك 0، 1، 2). لو عميل عنده 3 معاملات لازم يتعملوا بالترتيب (إيداع ثم تحويل ثم إغلاق)، بنبعته دايماً لنفس الشباك عن طريق رقم حسابه (Partition Key) عشان يفضلوا ورا بعض بالترتيب."
+          },
+          "table": {
+            "headers": ["المكوّن", "الوظيفة الأساسية", "ملاحظة إنتاجية"],
+            "rows": [
+              ["<bdi><code>Topic</code></bdi>", "قناة منطقية لنوع أحداث معين", "زي <bdi><code>payments</code></bdi> أو <bdi><code>orders</code></bdi>"],
+              ["<bdi><code>Partition</code></bdi>", "ملف Log مرتب غير قابل للتعديل", "يحدد أقصى عدد Consumers متوازيين في المجموعة"],
+              ["<bdi><code>Partition Key</code></bdi>", "تحديد الـ Partition المستهدف بالـ Hash", "يضمن ترتيب أحداث نفس الـ Entity"]
+            ]
+          },
+          "filename": "kafka-producer.js",
+          "code": "// محاكاة توزيع الرسائل على Partitions باستخدام Partition Key\nfunction getPartition(key, numPartitions) {\n  let hash = 0;\n  for (const ch of key) hash = (hash * 31 + ch.charCodeAt(0)) | 0;\n  return Math.abs(hash) % numPartitions;\n}\n\nconst events = [\n  { [[0|key: 'ord_55']], type: 'OrderPlaced' },\n  { [[1|key: 'ord_55']], type: 'OrderPaid' },\n  { key: 'ord_88', type: 'OrderPlaced' }\n];\nevents.forEach(e => {\n  const p = getPartition(e.key, 4);\n  console.log(e.key, e.type, '-> Partition', p);\n});",
+          "spots": [
+            {
+              "title": "Partition Key للطلب ord_55",
+              "say": "استخدام orderId كمفتاح بيضمن إن OrderPlaced و OrderPaid يروحوا لنفس الـ Partition."
+            },
+            {
+              "title": "ضمان الترتيب الصارم",
+              "say": "بما إن الحدثين ليهم نفس الـ Key، مستحيل OrderPaid يتعالج قبل OrderPlaced."
+            }
+          ],
+          "console": [
+            "ord_55 OrderPlaced -> Partition 2",
+            "ord_55 OrderPaid -> Partition 2",
+            "ord_88 OrderPlaced -> Partition 1"
+          ]
+        },
+        {
+          "tab": "Consumer Groups و Offsets",
+          "heading": "إزاي المستهلكين بيتشاركوا الشغل ويتتبعوا الـ Offset؟",
+          "body": [
+            "في Kafka، كل خدمة بتشغّل مجموعة نسخ منها تحت اسم واحد اسمه <bdi><code>Consumer Group</code></bdi> (مثلاً <bdi><code>billing-group</code></bdi>). Kafka بيوزّع الـ Partitions على أعضاء المجموعة بحيث كل Partition ياخده Consumer واحد بس جوا نفس المجموعة.",
+            "خد بالك من القاعدة المهمة دي: لو عندك Topic فيه <strong>4 Partitions</strong> وشغّلت <strong>6 Consumers</strong> في نفس الـ Consumer Group، فيه 2 Consumers هيفضلوا قاعدين فاضيين (Idle)! وفي المقابل، لو عندك مجموعتين مختلفتين (<bdi><code>billing-group</code></bdi> و <bdi><code>analytics-group</code></bdi>)، كل مجموعة بتقرأ نسخة كاملة ومستقلة من كل الرسائل.",
+            "كل رسالة جوا الـ Partition ليها رقم متسلسل اسمه <bdi><code>Offset</code></bdi> (0, 1, 2...). الـ Consumer بيحفظ آخر Offset خلّصه (<bdi><code>Commit Offset</code></bdi>). ولأن Kafka مبيمسحش الرسائل بعد القراءة، تقدر ترجّع الـ Offset لصفر في أي وقت وتعيد قراءة كل الرسائل عشان تبني خدمة تحليلات جديدة!"
+          ],
+          "cards": [
+            {
+              "title": "Competing Consumers",
+              "code": "Same Group ID",
+              "desc": "نسخ نفس الخدمة بتتقاسم الـ Partitions عشان تعالج الحمل بالتوازي."
+            },
+            {
+              "title": "Broadcast Fan-Out",
+              "code": "Different Group IDs",
+              "desc": "كل خدمة مختلفة ليها Group ID مستقل وتستلم كل الرسائل بـ Offset مستقل."
+            }
+          ],
+          "warning": "لو عملت Auto-Commit للـ Offset قبل ما تخلص معالجة الرسالة، والسيرفر وقع في النص، الرسالة هتضيع للأبد! اعمل Manual Commit بعد نجاح المعالجة.",
+          "filename": "kafka-consumer-offset.js",
+          "code": "const partitionLog = ['OrderPlaced', 'OrderPaid', 'OrderShipped'];\nconst offsets = new Map([['billing', 0], ['analytics', 0]]);\n\nasync function consume(group, handler) {\n  const off = offsets.get(group);\n  if (off >= partitionLog.length) return;\n  const msg = partitionLog[off];\n  [[0|await handler(msg)]];\n  [[1|offsets.set(group, off + 1)]]; // Manual Commit بعد النجاح\n}\n\nawait consume('billing', m => console.log('Bill:', m));\nawait consume('analytics', m => console.log('Stats:', m));\nconsole.log('Offsets:', Object.fromEntries(offsets));",
+          "spots": [
+            {
+              "title": "معالجة الرسالة أولاً",
+              "say": "بننفذ منطق الأعمال (الدفع أو التحديث) الأول ونتأكد إنه نجح بدون أخطاء."
+            },
+            {
+              "title": "Manual Offset Commit",
+              "say": "بنحفظ الـ Offset الجديد بس بعد نجاح المعالجة عشان نضمن At-Least-Once Delivery."
+            }
+          ],
+          "console": [
+            "Bill: OrderPlaced",
+            "Stats: OrderPlaced",
+            "Offsets: { billing: 1, analytics: 1 }"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s4-1",
+          "type": "explore",
+          "prompt": "افحص إعدادات إرسال رسالة لـ Kafka بالـ KafkaJS واضغط على العلامات عشان تفهم ضمانات الترتيب والموثوقية.",
+          "coach": "بص على key و acks وشوف إزاي بيحموا النظام في الإنتاج.",
+          "code": "await producer.send({\n  topic: 'order-events',\n  [[0|acks: -1]],\n  messages: [{\n    [[1|key: order.id]],\n    value: JSON.stringify(order),\n    [[2|headers: { schemaVersion: '2' }]]\n  }]\n});",
+          "spots": [
+            {
+              "title": "acks: -1 (all)",
+              "say": "بيستنى تأكيد الكتابة من الـ Leader وكل الـ In-Sync Replicas عشان مفيش رسالة تضيع لو Broker وقع."
+            },
+            {
+              "title": "Partition Key",
+              "say": "بيوجه كل أحداث نفس الطلب لنفس الـ Partition عشان يحافظ على ترتيبها الزمني."
+            },
+            {
+              "title": "Message Headers",
+              "say": "بيحمل Metadata زي رقم نسخة الـ Schema أو Trace ID من غير ما نلخبط الـ Payload."
+            }
+          ]
+        },
+        {
+          "id": "s4-2",
+          "type": "choice",
+          "prompt": "عندك Kafka Topic فيه 3 Partitions، وشغّلت 5 Consumers في نفس الـ Consumer Group. إيه اللي هيحصل بالظبط؟",
+          "coach": "افتكر القاعدة: الـ Partition الواحد بيتقرأ بواسطة Consumer واحد بس جوا نفس المجموعة.",
+          "options": [
+            {
+              "t": "3 Consumers هياخدوا الـ 3 Partitions و 2 Consumers هيفضلوا Idle بدون شغل",
+              "why": "مظبوط 100%! أقصى توازي داخل Consumer Group واحدة بيساوي عدد الـ Partitions، والزيادة بتقعد احتياطي (Idle)."
+            },
+            {
+              "t": "الـ 5 Consumers هيقرأوا نفس الرسائل مع بعض ويتضاعف الشغل",
+              "why": "لأ، داخل نفس الـ Consumer Group كل Partition مخصص لـ Consumer واحد فقط."
+            },
+            {
+              "t": "Kafka هيضرب Error ويرفض تشغيل الـ Consumer الرابع والخامس",
+              "why": "مبيضربش Error؛ بيقبلهم كاحتياطي (Standby) يشتغلوا فوراً لو واحد من التلاتة وقع."
+            },
+            {
+              "t": "Kafka هيقسّم الـ 3 Partitions تلقائياً لـ 5 Partitions",
+              "why": "Kafka مش بيغير عدد الـ Partitions تلقائياً؛ ده قرار إداري لأن تغييره بيغير توزيع الـ Hash Keys."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "s4-3",
+          "type": "slot",
+          "prompt": "كمّل كود إرسال حدث لـ Kafka مع ضمان ترتيب أحداث العميل وحفظ الـ Offset يدوياً بعد نجاح المعالجة.",
+          "coach": "اختار المفتاح اللي يحفظ ترتيب أحداث نفس المستخدم والخطوة اللي تثبّت الـ Offset.",
+          "code": "await producer.send({\n  topic: 'user-events',\n  messages: [{ [[0]]: user.id, value: payload }]\n});\n// Inside consumer:\nawait processEvent(msg);\nawait consumer.[[1]]([{ topic, partition, offset: nextOff }]);",
+          "tokens": ["key", "partition", "commitOffsets", "deleteMessage"],
+          "answer": ["key", "commitOffsets"],
+          "hint": "بنستخدم key عشان التوجيه لـ Partition ثابت، و commitOffsets عشان نحفظ مكان القراءة.",
+          "why": "تمرير key: user.id بيضمن ترتيب أحداث المستخدم، و commitOffsets بعد processEvent بيضمن إن مفيش رسالة تضيع."
+        }
+      ]
+    },
+    {
+      "id": "lvl-5",
+      "num": 5,
+      "title": "تطور العقود وحل الـ Dual-Write في الإنتاج",
+      "en": "Schema Registry, Upcasting, Transactional Outbox & CDC Debezium",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "Schema Registry و Upcasting",
+          "heading": "إزاي نطوّر شكل الأحداث (Schema Evolution) من غير ما نكسر الخدمات؟",
+          "body": [
+            "تخيل خدمة الطلبات غيرت اسم حقل <bdi><code>price</code></bdi> لـ <bdi><code>totalAmount</code></bdi> وبعتت أحداث على Kafka. فجأة 4 خدمات تانية بتقرأ من نفس الـ Topic هتقع بـ <bdi><code>NaN</code></bdi> أو <bdi><code>TypeError</code></bdi>! عشان نمنع الفوضى دي بنستخدم <bdi><code>Schema Registry</code></bdi> (بصيغ <bdi><code>Avro</code></bdi> أو <bdi><code>Protobuf</code></bdi> أو <bdi><code>JSON Schema</code></bdi>).",
+            "الـ Schema Registry بيفرض قواعد التوافق زي <bdi><code>Backward Compatibility</code></bdi> (الكود الجديد يقدر يقرأ الأحداث القديمة) — فمثلاً يسمحلك تضيف حقل جديد بقيمة افتراضية (<bdi><code>default</code></bdi>)، لكن يمنعك تحذف حقل إلزامي أو تغيّر نوعه.",
+            "وفي الـ Event Sourcing تحديداً، الأحداث القديمة اللي اتسجلت السنة اللي فاتت (v1) لسه موجودة في الـ Event Store وممنوع نعدلها. الحل هو <bdi><code>Event Upcasting</code></bdi>: دالة محوّلة بتشتغل وقت القراءة تحوّل v1 لشكل v2 في الذاكرة قبل ما الـ Aggregate أو الـ Projector يشوفها."
+          ],
+          "table": {
+            "headers": ["نوع التوافق", "المعنى", "مثال مسموح"],
+            "rows": [
+              ["<bdi><code>Backward</code></bdi>", "المستهلك الجديد يقرأ بيانات قديمة", "إضافة حقل اختياري بقيمة <bdi><code>default</code></bdi>"],
+              ["<bdi><code>Forward</code></bdi>", "المستهلك القديم يقرأ بيانات جديدة", "إضافة حقل جديد المستهلك القديم يتجاهله"],
+              ["<bdi><code>Full</code></bdi>", "التوافق في الاتجاهين معاً", "تغييرات آمنة تماماً للـ Rolling Deployments"]
+            ]
+          },
+          "tip": "استخدم Avro أو Protobuf مع Schema Registry في الأنظمة عالية الضغط لأن حجمها الثنائي (Binary) أصغر بكتير من JSON وأسرع في الـ Parsing.",
+          "filename": "event-upcaster.js",
+          "code": "// Upcaster يحوّل حدث v1 القديم لشكل v2 في الذاكرة وقت القراءة\nfunction upcastOrderPlaced(ev) {\n  if ([[0|ev.schemaVersion === 1]]) {\n    return {\n      ...ev,\n      schemaVersion: 2,\n      [[1|currency: 'EGP']], // قيمة افتراضية للأحداث القديمة\n      totalAmount: ev.price\n    };\n  }\n  return ev;\n}\n\nconst oldEv = { schemaVersion: 1, orderId: 'o9', price: 250 };\nconsole.log(upcastOrderPlaced(oldEv));",
+          "spots": [
+            {
+              "title": "فحص إصدار الـ Schema",
+              "say": "بنكشف إن الحدث متسجل بالنسخة القديمة v1 من غير ما نعدّل ملف الـ Event Store الأصلي."
+            },
+            {
+              "title": "ترقية الحدث في الذاكرة (Upcast)",
+              "say": "بنضيف الحقول الجديدة بقيم افتراضية آمنة عشان كود v2 يتعامل مع كل الأحداث بشكل موحد."
+            }
+          ],
+          "console": [
+            "{ schemaVersion: 2, orderId: 'o9', price: 250, currency: 'EGP', totalAmount: 250 }"
+          ]
+        },
+        {
+          "tab": "Transactional Outbox و CDC",
+          "heading": "حل مشكلة الـ Dual-Write عبر Outbox Pattern و Debezium",
+          "body": [
+            "أشهر فخ إنتاجي في المعمارية الموجهة بالأحداث هو <strong>مشكلة الكتابة المزدوجة (<bdi><code>Dual-Write Problem</code></bdi>)</strong>: كودك بيعمل <bdi><code>INSERT</code></bdi> للطلب في PostgreSQL، وفي السطر اللي بعده بيعمل <bdi><code>kafka.send()</code></bdi>. لو الشبكة فصلت أو السيرفر وقع بين السطرين، الطلب اتسجل في الداتابيز لكن مفيش حدث اتبعت لـ Kafka — فالدفع والشحن عمرهم ما هيعرفوا عنه حاجة!",
+            "الحل المعتمد عالمياً هو <strong><bdi><code>Transactional Outbox Pattern</code></bdi></strong>: داخل <strong>نفس الـ ACID Transaction</strong> في PostgreSQL، بنكتب الطلب في جدول <bdi><code>orders</code></bdi> وكمان بنكتب صف الحدث في جدول <bdi><code>outbox_events</code></bdi>. كده يا الاتنين ينجحوا سوا يا الاتنين يحصلهم Rollback سوا!",
+            "بعدها إزاي الرسالة توصل لـ Kafka؟ بدل ما نعمل Polling تقيل على الداتابيز كل ثانية، بنستخدم <strong><bdi><code>CDC (Change Data Capture)</code></bdi></strong> بأداة زي <bdi><code>Debezium</code></bdi>: بتقرأ التغييرات مباشرة من سجل <bdi><code>PostgreSQL WAL (Write-Ahead Log)</code></bdi> وتبثها على Kafka فورياً بأقل حمل ممكن على الداتابيز."
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "زي صندوق البريد جوا نفس المكتب",
+            "text": "بدل ما تكتب العقد في ملف الشركة وتطلع تجري لمكتب البريد في الشارع (ممكن تقع في الطريق)، بتحط العقد في الملف وتحط الجواب في صندوق البريد اللي جوا نفس المكتب في نفس اللحظة، وساعي البريد (Debezium) بياخده ويوصلّه لـ Kafka."
+          },
+          "warning": "ما تحاولش تحل Dual-Write بـ 2-Phase Commit (2PC) بين PostgreSQL و Kafka — بطيء وهش في الأنظمة الموزعة. Outbox + CDC هو المعيار الإنتاجي.",
+          "filename": "transactional-outbox.js",
+          "code": "async function createOrderAtomic(db, order) {\n  return db.[[0|transaction]](async (tx) => {\n    // 1. حفظ بيانات الأعمال\n    await tx.orders.insert(order);\n    // 2. حفظ الحدث في جدول Outbox داخل نفس المعاملة\n    await tx.[[1|outbox_events]].insert({\n      aggregate_id: order.id,\n      event_type: 'OrderPlaced',\n      payload: JSON.stringify(order)\n    });\n  });\n  // Debezium CDC يقرأ الـ WAL ويبث الحدث لـ Kafka تلقائياً\n}\nconsole.log('Atomic Outbox ready for Debezium CDC');",
+          "spots": [
+            {
+              "title": "ACID Transaction واحدة",
+              "say": "بتضمن إن حفظ الطلب وحفظ الحدث يتموا مع بعض كوحدة واحدة غير قابلة للتجزئة."
+            },
+            {
+              "title": "جدول outbox_events",
+              "say": "Debezium بيراقب الجدول ده من خلال الـ WAL ويبعت كل صف جديد لـ Kafka بضمان عدم فقدان الرسائل."
+            }
+          ],
+          "console": [
+            "Atomic Outbox ready for Debezium CDC"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s5-1",
+          "type": "bughunt",
+          "prompt": "الكود ده واقع في فخ الـ Dual-Write الخطير! اصطاد السطر اللي بيعرض النظام لفقدان الأحداث لو السيرفر وقع.",
+          "coach": "بص على اللي بيحصل بعد ما الـ Transaction تخلص.",
+          "code": "async function placeOrder(db, kafka, order) {\n  [[ok|await db.transaction(async tx => {]]\n    [[ok|await tx.orders.insert(order);]]\n  });\n  [[0|await kafka.send('orders', order);]]\n}",
+          "bugs": [
+            {
+              "why": "بعت الرسالة لـ Kafka برا الـ Transaction بيعمل Dual-Write! لو السيرفر وقع أو Kafka فصلت هنا، الطلب اتحفظ بدون ما يتبعت حدث. الحل: كتابة الحدث في جدول outbox داخل نفس الـ Transaction."
+            }
+          ]
+        },
+        {
+          "id": "s5-2",
+          "type": "order",
+          "prompt": "رتّب خطوات تدفق Transactional Outbox مع Debezium CDC بالترتيب الصحيح.",
+          "coach": "ابدأ بالمعاملة الذرية في الداتابيز لحد ما المستهلكين يستلموا الرسالة.",
+          "items": [
+            "تنفيذ INSERT في جدول orders وجدول outbox داخل Transaction واحدة",
+            "تسجيل المعاملة في سجل PostgreSQL WAL بعد الـ Commit",
+            "التقاط Debezium للصف الجديد من الـ WAL وبثه على Kafka Topic",
+            "قراءة الخدمات المستهلكة للحدث وتنفيذ الشحن والفوترة"
+          ],
+          "why": "المعاملة الذرية بتكتب في الداتابيز والـ WAL، بعدين Debezium ينقلها لـ Kafka ومنها للمستهلكين بأمان تام."
+        },
+        {
+          "id": "s5-3",
+          "type": "patch",
+          "prompt": "صلّح دالة createOrder عشان تطبق Transactional Outbox: اكتب الحدث جوا tx.outbox.insert داخل الـ transaction وشيل kafka.send المباشر.",
+          "coach": "انقل الحدث لجدول tx.outbox جوا المعاملة وامسح سطر kafka.send اللي برا.",
+          "start": "async function createOrder(db, kafka, order) {\n  await db.transaction(async (tx) => {\n    await tx.orders.insert(order);\n  });\n  await kafka.send('orders', order);\n}",
+          "chips": ["await tx.outbox.insert({ type: 'OrderPlaced', payload: order });"],
+          "checks": [
+            {
+              "regex": "tx\\.outbox\\.insert",
+              "fail": "لازم تكتب الحدث في tx.outbox.insert داخل نفس الـ transaction."
+            },
+            {
+              "notRegex": "kafka\\.send",
+              "fail": "امسح kafka.send المباشر عشان نمنع الـ Dual-Write، و Debezium هيبعتها من الـ Outbox."
+            }
+          ],
+          "solution": "async function createOrder(db, kafka, order) {\n  await db.transaction(async (tx) => {\n    await tx.orders.insert(order);\n    await tx.outbox.insert({ type: 'OrderPlaced', payload: order });\n  });\n}"
+        }
+      ]
+    },
+    {
+      "id": "lvl-6",
+      "num": 6,
+      "title": "تحدي المعماري: معمارية أحداث بنكية",
+      "en": "Boss Exam: Production Event-Driven Architecture",
+      "boss": true,
+      "stages": [
+        {
+          "id": "b6-1",
+          "type": "choice",
+          "prompt": "في نظام بنكي شغال بـ Event Sourcing، طلبين سحب جم في نفس اللحظة على حساب رصيده 500 جنيه ونسخته version=12. إيه اللي بيمنع السحب المزدوج؟",
+          "coach": "افتكر آلية الحماية الذرية في الـ Event Store.",
+          "options": [
+            {
+              "t": "Optimistic Concurrency بـ expectedVersion=12 مع Unique Index على (aggregate_id, version)",
+              "why": "برافو! أول طلب يكتب version 13 وينجح، والتاني يترفض بـ ConcurrencyConflict ويعيد فحص الرصيد الجديد."
+            },
+            {
+              "t": "استخدام Event Notification بدل Event Sourcing",
+              "why": "تغيير النمط للإشعارات مش بيحل الـ Race Condition في الكتابة المتزامنة."
+            },
+            {
+              "t": "زيادة عدد الـ Partitions في Kafka لـ 32 Partition",
+              "why": "عدد الـ Partitions مش بيمنع كتابة حدثين متضاربين في الـ Event Store."
+            },
+            {
+              "t": "حذف حدث السحب التاني بعد ما يتسجل",
+              "why": "ممنوع حذف أحداث في Event Sourcing، وده كمان بعد ما المشكلة حصلت أصلاً."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "b6-2",
+          "type": "buckets",
+          "prompt": "وزّع كل مشكلة إنتاجية على الحل المعماري الصح ليها.",
+          "coach": "اربط كل وجع في الأنظمة الموزعة بالدواء الصح بتاعه.",
+          "layout": "columns",
+          "buckets": [
+            { "id": "perf", "label": "Snapshots & CQRS" },
+            { "id": "rel", "label": "Outbox & Idempotency" },
+            { "id": "evo", "label": "Schema Registry & Upcasting" }
+          ],
+          "items": [
+            {
+              "t": "حساب قديم عليه 200 ألف حدث وقراءته بتاخد 3 ثواني",
+              "b": "perf",
+              "why": "الـ Snapshots بتحفظ لقطات دورية عشان نعيد تشغيل الأحداث الأخيرة بس."
+            },
+            {
+              "t": "الطلب اتحفظ في PostgreSQL بس السيرفر وقع قبل ما يبعت لـ Kafka",
+              "b": "rel",
+              "why": "Transactional Outbox + Debezium بيحلوا مشكلة الـ Dual-Write بشكل ذري."
+            },
+            {
+              "t": "أضفنا حقل currency جديد في OrderPlaced v2 وعندنا مليون حدث v1 قديم",
+              "b": "evo",
+              "why": "Upcasting بيرقّي أحداث v1 لـ v2 وقت القراءة و Schema Registry يحفظ التوافق."
+            },
+            {
+              "t": "نفس رسالة الدفع اتبعتت مرتين من Kafka والرصيد زاد الضعف",
+              "b": "rel",
+              "why": "لازم الـ Consumer/Projector يكون Idempotent ويتجاهل أي eventId أو version اتعالج."
+            },
+            {
+              "t": "شاشة تقارير المبيعات بتعمل 8 JOINs وتقلّت داتابيز الكتابة",
+              "b": "perf",
+              "why": "CQRS بيفصل القراءة في Read Projections مفككة وجاهزة بدون ضغط على داتابيز الكتابة."
+            }
+          ]
+        },
+        {
+          "id": "b6-3",
+          "type": "bughunt",
+          "prompt": "راجع كود Kafka Consumer ده واصطاد الخطأين اللي بيضيعوا الرسائل أو بيلخبطوا الترتيب!",
+          "coach": "بص على وقت الـ Commit وبص على مفتاح التوزيع في الـ Producer.",
+          "code": "await producer.send({\n  topic: 'wallets',\n  messages: [{ [[0|key: Math.random().toString()]], value: data }]\n});\n\nasync function onMessage(msg) {\n  [[1|await consumer.commitOffsets(msg.offset);]]\n  [[ok|await applyWalletProjection(msg.value);]]\n}",
+          "bugs": [
+            {
+              "why": "استخدام مفتاح عشوائي بيبعت أحداث نفس المحفظة لـ Partitions مختلفة ويكسر الترتيب! لازم نستخدم walletId."
+            },
+            {
+              "why": "عمل commitOffsets قبل applyWalletProjection بيضيع الرسالة لو المعالجة فشلت! لازم الـ Commit يكون بعد النجاح."
+            }
+          ]
+        },
+        {
+          "id": "b6-4",
+          "type": "match",
+          "prompt": "وصّل كل مكوّن في Apache Kafka والـ EDA بالخاصية اللي بتميزه.",
+          "coach": "راجع الفروق بين Debezium و WAL و Offset و Compensating Event.",
+          "pairs": [
+            ["Debezium CDC", "يقرأ التغييرات من PostgreSQL WAL ويبثها لـ Kafka"],
+            ["Kafka Offset", "رقم متسلسل يحدد مكان قراءة الـ Consumer داخل الـ Partition"],
+            ["Compensating Event", "حدث جديد يلغي أثر حدث سابق بدون تعديل التاريخ"],
+            ["Backward Compatibility", "قدرة الكود الجديد على قراءة الأحداث المسجلة بالـ Schema القديمة"]
+          ]
+        },
+        {
+          "id": "b6-5",
+          "type": "patch",
+          "prompt": "اكتب دالة Upcaster لترقية حدث TransferCreated من v1 لـ v2: لو schemaVersion === 1 رجّع نفس الحدث مع schemaVersion: 2 وحقل fee: 0.",
+          "coach": "تأكد إنك بترجع كائن جديد فيه schemaVersion: 2 و fee: 0 بدون تعديل الكائن القديم مباشرة.",
+          "start": "function upcastTransfer(ev) {\n  return ev;\n}",
+          "chips": ["if (ev.schemaVersion === 1)", "return { ...ev, schemaVersion: 2, fee: 0 };"],
+          "checks": [
+            {
+              "regex": "schemaVersion\\s*===\\s*1",
+              "fail": "افحص الأول هل ev.schemaVersion === 1."
+            },
+            {
+              "regex": "schemaVersion\\s*:\\s*2",
+              "fail": "لازم الحدث المرقّى يكون فيه schemaVersion: 2."
+            },
+            {
+              "regex": "fee\\s*:\\s*0",
+              "fail": "ضيف القيمة الافتراضية fee: 0 للحدث المرقّى."
+            }
+          ],
+          "solution": "function upcastTransfer(ev) {\n  if (ev.schemaVersion === 1) {\n    return { ...ev, schemaVersion: 2, fee: 0 };\n  }\n  return ev;\n}"
+        }
+      ]
+    }
+  ]
+}

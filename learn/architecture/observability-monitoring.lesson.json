@@ -1,0 +1,982 @@
+{
+  "id": "architecture-observability-monitoring",
+  "lang": "js",
+  "theme": "js",
+  "accent": "#15808D",
+  "title": "Observability & Monitoring: Metrics, Logs, Traces, Prometheus & Grafana",
+  "subtitle": "المراقبة وقابلية الرصد (Observability): الركائز الثلاث، Prometheus و Grafana وهندسة الموثوقية (SRE)",
+  "estMinutes": 35,
+  "track": "Architecture & System Design",
+  "badge": "TRACK 08 • SRE & OBSERVABILITY",
+  "summary": [
+    "التمييز بين الـ Monitoring التقليدي والـ Observability (الـ Unknown Unknowns) والجمع بين Black-box و White-box Monitoring.",
+    "تطبيق Structured JSON Logging باستخدام Pino مع تمرير Correlation IDs عبر AsyncLocalStorage وحجب البيانات الحساسة (PII Redaction).",
+    "بناء مقاييس Prometheus القياسية (Counter, Gauge, Histogram, Summary) وتطبيق منهجيتي RED و USE مع تجنب كارثة High-Cardinality Labels.",
+    "تتبع الطلبات الموزعة عبر OpenTelemetry (Traces, Spans, W3C traceparent) واستخدام Tail-based Sampling لتقليل التكلفة.",
+    "تصميم مؤشرات SRE العملية (SLIs, SLOs, SLAs, Error Budgets) وتنبيهات Burn-Rate الذكية للقضاء على Alert Fatigue."
+  ],
+  "recall": [
+    {
+      "q": "إيه الفرق الجوهري بين Monitoring و Observability؟",
+      "a": "الـ Monitoring بيجاوب على أسئلة معروفة مسبقاً (Known Unknowns) زي هل السيرفر شغال أو الـ CPU عالي، أما الـ Observability فبتخليك تسأل أسئلة جديدة مكنتش متوقعها (Unknown Unknowns) وتكتشف سبب عطل غريب من غير ما تنشر كود جديد."
+    },
+    {
+      "q": "إيه الفرق بين Black-box Monitoring و White-box Monitoring؟",
+      "a": "الـ Black-box بيراقب النظام من بره زي ما العميل بيشوفه (Uptime Pings، Synthetic Checks) وبيقولك هل في عطل مأثر على المستخدم دلوقتي. أما الـ White-box فبيقرأ أحشاء النظام الداخلية (Metrics, Logs, Traces) ويقولك العطل فين بالظبط وليه حصل."
+    },
+    {
+      "q": "ليه قياس متوسط زمن الاستجابة (Average Latency) مضلل مقارنة بـ P95 و P99؟",
+      "a": "لأن المتوسط بيخبي الكوارث؛ لو 99 طلب خلصوا في 10ms وطلب واحد أخد 10,000ms، المتوسط هيبان 109ms ويديك إحساس كاذب إن النظام سريع، بينما P99 هيكشف فوراً إن أبطأ 1% من المستخدمين بيعانوا من 10 ثواني انتظار."
+    },
+    {
+      "q": "ليه إضافة user_id أو req.originalUrl كـ Label في Prometheus تعتبر كارثة؟",
+      "a": "لأنها بتعمل High-Cardinality Explosion: كل قيمة فريدة بتنشئ Time Series جديدة في ذاكرة Prometheus. مع ملايين المستخدمين الذاكرة بتنفجر وPrometheus بيقع (OOM). لازم نستخدم قيم محدودة زي req.route.path و status_code فقط."
+    },
+    {
+      "q": "إمتى تستخدم منهجية RED وإمتى تستخدم منهجية USE؟",
+      "a": "منهجية RED (Rate, Errors, Duration) لمراقبة الخدمات والـ APIs اللي بتستقبل طلبات، أما منهجية USE (Utilization, Saturation, Errors) فلمراقبة موارد البنية التحتية زي الـ CPU والذاكرة والـ Disk والـ DB Connection Pool."
+    },
+    {
+      "q": "إزاي OpenTelemetry بيربط طلب واحد مر على 15 مايكروسيرفس مختلفة؟",
+      "a": "عن طريق Context Propagation باستخدام هيدر قياسي اسمه W3C traceparent بيحمل نفس الـ Trace ID والـ Parent Span ID في كل طلب HTTP أو رسالة Kafka، فكل خدمة بتسجل Span فرعي يترسم في مخطط Waterfall واحد."
+    },
+    {
+      "q": "إيه الفرق بين SLI و SLO و SLA و Error Budget؟",
+      "a": "الـ SLI هو القياس الفعلي (نسبة الطلبات الناجحة)، الـ SLO هو الهدف الداخلي للفريق (مثلاً 99.9%)، الـ SLA هو العقد القانوني مع العميل بجزاءات مالية (أقل صرامة زي 99.5%)، والـ Error Budget هو 100% ناقص الـ SLO (الهامش المسموح فيه بالأخطاء قبل تجميد النشر)."
+    },
+    {
+      "q": "إزاي AsyncLocalStorage بيحل مشكلة الـ Correlation ID في Node.js؟",
+      "a": "بيخلق مخزن سياقي معزول لكل طلب HTTP، فيقدر الـ Logger في أي Service أو Repository عميق يقرأ الـ requestId تلقائياً ويحطه في كل سطر Log من غير ما نضطر نمرر req كـ parameter لكل دالة."
+    }
+  ],
+  "levels": [
+    {
+      "id": "l1-pillars",
+      "num": 1,
+      "title": "المراقبة وقابلية الرصد والركائز الثلاث",
+      "subtitle": "Monitoring vs Observability و Black-box vs White-box و Metrics / Logs / Traces",
+      "docs": [
+        {
+          "tab": "Monitoring vs Observability",
+          "heading": "الفرق بين المراقبة التقليدية وقابلية الرصد",
+          "body": [
+            "في الأنظمة الموزعة الكبيرة، السؤال الحقيقي مش «هل النظام هيقع؟»، لكن «إمتى هيقع، وإزاي نكتشف السبب في أقل من 60 ثانية قبل ما العميل يشتكي على السوشيال ميديا؟». هنا بيظهر الفرق بين المطور التقليدي ومهندس الـ <bdi><code>SRE</code></bdi>.",
+            "الـ <bdi><code>Monitoring</code></bdi> التقليدي بيعتمد على أسئلة إحنا عارفينها مسبقاً (<bdi><code>Known Unknowns</code></bdi>) زي: هل الـ CPU عدّى 85%؟ هل الـ API بيرجع 500؟ ده مفيد عشان يديك إنذار إن في مشكلة، لكنه مش كافي لما يظهر عطل غريب بيحصل بس لعملاء Android في مصر لما يشتروا بـ Apple Pay في نفس اللحظة!",
+            "أما الـ <bdi><code>Observability</code></bdi> فمعناها إن النظام بيصدر بيانات غنية ومنظمة (<bdi><code>Telemetry</code></bdi>) تخليك تستكشف الأعطال غير المتوقعة (<bdi><code>Unknown Unknowns</code></bdi>) وتسأل أسئلة جديدة تماماً من غير ما تضطر تعدل الكود وتعمل Deploy عشان تطبع سطر Debug.",
+            "عشان المنظومة تكتمل بنجمع بين نوعين: <bdi><code>Black-box Monitoring</code></bdi> اللي بيفحص النظام من بره زي العميل (Uptime Pings و Synthetic Login) عشان يقولك «هل العميل متأثر الآن؟»، و <bdi><code>White-box Monitoring</code></bdi> اللي بيبص جوه الكود والـ Heap والـ DB Pool عشان يقولك «العطل فين بالظبط وليه حصل؟»."
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "تشبيه لوحة قيادة الطيارة",
+            "text": "الـ <bdi><code>Monitoring</code></bdi> زي لمبة «تحذير المحرك» في العربية — بتقولك إن في مشكلة وخلاص. أما الـ <bdi><code>Observability</code></bdi> فهي الصندوق الأسود وجهاز الفحص OBD-II اللي بيقولك بالمللي أي سلندر حرارته زادت، وضغط البنزين كان كام في الثانية دي، وإيه اللي حصل قبلها بـ 3 ثواني."
+          },
+          "cards": [
+            {
+              "title": "Black-box Monitoring",
+              "desc": "رصد خارجي من منظور المستخدم: <bdi><code>HTTP Uptime</code></bdi>، <bdi><code>DNS</code></bdi>، واختبارات <bdi><code>Synthetic</code></bdi>."
+            },
+            {
+              "title": "White-box Monitoring",
+              "desc": "رصد داخلي من قلب التطبيق: <bdi><code>V8 Heap</code></bdi>، <bdi><code>Event Loop Lag</code></bdi>، و <bdi><code>SQL Latency</code></bdi>."
+            }
+          ]
+        },
+        {
+          "tab": "الركائز الثلاث",
+          "heading": "Metrics و Logs و Traces — كل ركيزة ودورها",
+          "body": [
+            "قابلية الرصد بتقوم على 3 ركائز أساسية (<bdi><code>The Three Pillars of Observability</code></bdi>)، وكل واحدة ليها وظيفة محددة وتكلفة تخزين مختلفة، ومينفعش واحدة تغني عن التانية.",
+            "<strong>1. المقاييس (<bdi><code>Metrics</code></bdi>):</strong> أرقام مجمعة عبر الزمن (<bdi><code>Time-Series</code></bdi>) زي معدل الطلبات في الثانية أو نسبة أخطاء 5xx. رخيصة جداً في التخزين وممتازة للـ Dashboards والـ Alerting الفوري في <bdi><code>Prometheus</code></bdi> و <bdi><code>Grafana</code></bdi>، لكنها مابتقولكش تفاصيل طلب معين.",
+            "<strong>2. السجلات (<bdi><code>Logs</code></bdi>):</strong> توثيق تفصيلي لأحداث محددة بصيغة <bdi><code>Structured JSON</code></bdi> (زي <bdi><code>Pino</code></bdi> مع <bdi><code>ELK / Loki</code></bdi>). بتديك السياق الكامل للخطأ والـ Stack Trace، لكنها أغلى في التخزين والبحث لو مكنتش منظمة.",
+            "<strong>3. التتبع الموزع (<bdi><code>Distributed Traces</code></bdi>):</strong> بترسم رحلة طلب واحد بالكامل عبر 15 مايكروسيرفس وداتابيز وكاش (<bdi><code>OpenTelemetry + Jaeger/Tempo</code></bdi>) عشان تعرف بالظبط أنهي خدمة أكلت 90% من الوقت."
+          ],
+          "table": {
+            "headers": [
+              "الركيزة",
+              "بتجاوب على إيه؟",
+              "الأدوات الأشهر",
+              "التكلفة"
+            ],
+            "rows": [
+              [
+                "<bdi><code>Metrics</code></bdi>",
+                "هل في مشكلة وحجمها قد إيه؟",
+                "Prometheus, Grafana",
+                "منخفضة جداً"
+              ],
+              [
+                "<bdi><code>Traces</code></bdi>",
+                "أنهي خدمة أو استعلام سبب البطء؟",
+                "OpenTelemetry, Jaeger",
+                "متوسطة (مع Sampling)"
+              ],
+              [
+                "<bdi><code>Logs</code></bdi>",
+                "إيه التفاصيل الدقيقة ورسالة الخطأ؟",
+                "Pino, Loki, ELK",
+                "عالية (حجم نصي كبير)"
+              ]
+            ]
+          }
+        },
+        {
+          "tab": "ربط الركائز معاً",
+          "heading": "إزاي مهندس SRE بيحل حادث في 60 ثانية",
+          "body": [
+            "القوة الحقيقية مش إنك تجمع الـ 3 ركائز في 3 أدوات منفصلة، القوة إنهم يكونوا مربوطين ببعض (<bdi><code>Telemetry Correlation</code></bdi>) عن طريق <bdi><code>traceId</code></bdi> و <bdi><code>Exemplars</code></bdi>.",
+            "لما إنذار <bdi><code>Prometheus</code></bdi> يضرب إن الـ <bdi><code>P99 Latency</code></bdi> طلع لـ 3 ثواني في خدمة الدفع، بتدوس على نقطة الارتفاع في <bdi><code>Grafana</code></bdi> فتفتحلك الـ <bdi><code>Trace</code></bdi> البطيء في <bdi><code>Tempo</code></bdi>، ومن نفس الـ <bdi><code>traceId</code></bdi> بتجيب الـ <bdi><code>JSON Logs</code></bdi> المرتبطة بالطلب ده بس وتكتشف إن في Deadlock في جدول الفواتير!"
+          ],
+          "filename": "telemetry-correlation.js",
+          "code": "// ربط المقاييس والسجلات والتتبع بنفس الـ traceId\nasync function handleCheckout(req, res) {\n  const [[0|traceId]] = getActiveTraceId();\n  const start = process.hrtime.bigint();\n  try {\n    await chargeCard(req.body.orderId);\n    [[1|httpDuration.observe]]({ route: '/checkout', code: 200 }, ms(start));\n  } catch (err) {\n    [[2|logger.error]]({ traceId, err: err.message, route: '/checkout' });\n    httpDuration.observe({ route: '/checkout', code: 500 }, ms(start));\n    res.status(500).json({ error: 'Payment failed', traceId });\n  }\n}",
+          "spots": [
+            {
+              "title": "Trace ID الموحد",
+              "say": "نفس المعرّف بيتسجل في الـ Span وفي الـ Log ويرجع للعميل في الرد عشان الدعم الفني يقدر يوصله فوراً."
+            },
+            {
+              "title": "تسجيل المقياس (Metric)",
+              "say": "بيسجل زمن الاستجابة في Histogram بتكلفة شبه صفرية لرسم لوحة Grafana وتشغيل التنبيهات."
+            },
+            {
+              "title": "سجل JSON مربوط بالـ Trace",
+              "say": "بدل ما تدور في مليون سطر Log، بتفلتر بالـ traceId فتلاقي تفاصيل الخطأ في ثانية واحدة."
+            }
+          ],
+          "tip": "دايماً رجّع <bdi><code>traceId</code></bdi> أو <bdi><code>requestId</code></bdi> في ردود الأخطاء <bdi><code>5xx</code></bdi> للعميل عشان أي بلاغ من الدعم الفني تقدر تجيب الـ Trace بتاعه بضغطة زر."
+        }
+      ],
+      "stages": [
+        {
+          "id": "s1-1",
+          "type": "buckets",
+          "prompt": "صنّف كل إشارة أو سؤال رصد في الركيزة الصح من الركائز الثلاث للـ Observability:",
+          "coach": "فكّر: الرقم المجمع = Metrics، رحلة الطلب بين الخدمات = Traces، تفاصيل الحدث النصية = Logs.",
+          "layout": "columns",
+          "buckets": [
+            {
+              "id": "metrics",
+              "label": "Metrics (مقاييس)"
+            },
+            {
+              "id": "logs",
+              "label": "Logs (سجلات)"
+            },
+            {
+              "id": "traces",
+              "label": "Traces (تتبع موزع)"
+            }
+          ],
+          "items": [
+            {
+              "t": "معدل أخطاء 5xx وصل 4.2% آخر 5 دقايق",
+              "b": "metrics",
+              "why": "دي نسبة رقمية مجمعة عبر الزمن، ودي وظيفة الـ Metrics في Prometheus."
+            },
+            {
+              "t": "الطلب أخد 12ms في Auth و 1800ms في Payment",
+              "b": "traces",
+              "why": "توزيع زمن طلب واحد عبر خدمات متعددة هو بالظبط الـ Distributed Trace."
+            },
+            {
+              "t": "سجل JSON فيه رسالة Deadlock والـ Stack Trace",
+              "b": "logs",
+              "why": "السياق التفصيلي ورسالة الخطأ والـ Stack Trace مكانهم في الـ Structured Logs."
+            },
+            {
+              "t": "عدد الاتصالات المفتوحة حالياً في PostgreSQL Pool",
+              "b": "metrics",
+              "why": "قيمة رقمية لحظية بتطلع وتنزل (Gauge Metric) لمراقبة صحة الموارد."
+            },
+            {
+              "t": "مخطط Waterfall يوضح 7 Spans لطلب Checkout",
+              "b": "traces",
+              "why": "مخطط الـ Waterfall هو طريقة عرض الـ Spans المتداخلة جوه الـ Trace."
+            },
+            {
+              "t": "حدث audit يوثق تغيير صلاحية مستخدم مع timestamp",
+              "b": "logs",
+              "why": "الأحداث المنفصلة ذات السياق الغني بتتسجل كـ Structured Logs."
+            }
+          ]
+        },
+        {
+          "id": "s1-2",
+          "type": "choice",
+          "prompt": "إيه الفرق الحقيقي بين Black-box Monitoring و White-box Monitoring في بيئة الإنتاج؟",
+          "coach": "فكّر مين بيبص على النظام من بره زي العميل، ومين بيبص جوه الكود والموارد.",
+          "options": [
+            {
+              "t": "Black-box بيختبر النظام من بره زي العميل، و White-box بيقيس أحشاء التطبيق الداخلية زي Heap و DB Pool",
+              "why": "بالظبط! الـ Black-box بيقولك هل العميل متأثر الآن، والـ White-box بيقولك السبب الجذري جوه النظام."
+            },
+            {
+              "t": "Black-box بيستخدم في الإنتاج فقط و White-box بيستخدم في بيئة التطوير المحلية فقط",
+              "why": "غلط، الاتنين أساسيين في الإنتاج مع بعض؛ واحد يكشف الأعراض والتاني يكشف السبب الداخلي."
+            },
+            {
+              "t": "Black-box بيقرأ ملفات الـ Logs والـ White-box بيقرأ شهادة SSL بس",
+              "why": "العكس تقريباً! فحص SSL و Uptime من بره ده Black-box، أما الـ Logs والـ Metrics الداخلية فدي White-box."
+            },
+            {
+              "t": "White-box بيعني إن السيرفر مشفر و Black-box بيعني إنه بدون تشفير",
+              "why": "المصطلحين ملهمش علاقة بالتشفير، دول منهجيتين للرصد: خارجي (صندوق أسود) وداخلي (صندوق أبيض)."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "s1-3",
+          "type": "match",
+          "prompt": "وصّل كل مصطلح رصد بالدور الدقيق اللي بيقوم بيه وقت الأزمات:",
+          "coach": "اربط كل مفهوم بالنتيجة اللي بيديهالك في غرفة الطوارئ.",
+          "pairs": [
+            [
+              "Unknown Unknowns",
+              "أعطال جديدة غير متوقعة تكشفها الـ Observability"
+            ],
+            [
+              "Metrics (Prometheus)",
+              "أرقام مجمعة رخيصة للتنبيهات ولوحات Grafana"
+            ],
+            [
+              "Distributed Traces",
+              "تحديد أي مايكروسيرفس سببت التأخير في الطلب"
+            ],
+            [
+              "Structured Logs",
+              "سياق تفصيلي بصيغة JSON لشرح سبب الخطأ بدقة"
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "id": "l2-logs",
+      "num": 2,
+      "title": "السجلات المهيكلة بـ Pino و Correlation IDs",
+      "subtitle": "Structured JSON Logging و AsyncLocalStorage وحجب البيانات الحساسة (PII Redaction)",
+      "docs": [
+        {
+          "tab": "Pino & Structured JSON",
+          "heading": "ليه console.log ممنوع في الإنتاج وليه Pino هو المعيار؟",
+          "body": [
+            "استخدام <bdi><code>console.log('Error for user ' + id)</code></bdi> في الإنتاج كارثة لسببين: أولاً، هو نص عشوائي (<bdi><code>Unstructured Text</code></bdi>) مستحيل تعمل عليه Query دقيق في <bdi><code>Loki</code></bdi> أو <bdi><code>Elasticsearch</code></bdi>. ثانياً، <bdi><code>console.log</code></bdi> متزامن (<bdi><code>Synchronous</code></bdi>) لما يكتب على الـ Terminal أو الملفات وبيخنق الـ <bdi><code>Event Loop</code></bdi> تحت الضغط.",
+            "الحل الاحترافي هو <strong>Structured JSON Logging</strong> باستخدام مكتبة <bdi><code>Pino</code></bdi> (أسرع Logger في عالم Node.js). كل سطر Log بيطلع كـ JSON نظيف فيه حقول ثابتة: <bdi><code>level</code></bdi>، <bdi><code>time</code></bdi>، <bdi><code>service</code></bdi>، <bdi><code>reqId</code></bdi>، و <bdi><code>msg</code></bdi>.",
+            "كمان لازم تلتزم بمستويات الـ Log الصح: <bdi><code>debug</code></bdi> للتطوير، <bdi><code>info</code></bdi> للأحداث الطبيعية المهمة، <bdi><code>warn</code></bdi> لمشكلة اتعافت، <bdi><code>error</code></bdi> لفشل طلب، و <bdi><code>fatal</code></bdi> قبل ما الـ Process يقع."
+          ],
+          "filename": "logger.js",
+          "code": "import pino from 'pino';\n\nexport const logger = pino({\n  [[0|level]]: process.env.LOG_LEVEL || 'info',\n  [[1|base]]: { service: 'orders-api', env: process.env.NODE_ENV },\n  [[2|redact]]: {\n    paths: ['req.headers.authorization', '*.password', '*.cvv'],\n    censor: '[REDACTED]'\n  }\n});",
+          "spots": [
+            {
+              "title": "التحكم الديناميكي في المستوى",
+              "say": "في الإنتاج بنشغل info أو warn عشان منغرقش الديسك بـ debug logs ونرفع الفاتورة."
+            },
+            {
+              "title": "حقول أساسية ثابتة (base)",
+              "say": "بتتضاف تلقائياً لكل سطر Log عشان تعرف أنهي خدمة وأنهي بيئة أصدرت السجل."
+            },
+            {
+              "title": "حجب البيانات الحساسة (redact)",
+              "say": "Pino بيمسح التوكنز والباسوردات تلقائياً قبل الطباعة عشان مفيش سر يتسرب في نظام الـ Logs."
+            }
+          ],
+          "console": [
+            "{\"level\":30,\"time\":1732791200,\"service\":\"orders-api\",\"reqId\":\"req_9a2f\",\"msg\":\"Order paid\"}"
+          ]
+        },
+        {
+          "tab": "AsyncLocalStorage",
+          "heading": "تمرير Correlation ID تلقائياً بدون تلويث الدوال",
+          "body": [
+            "تخيل 500 مستخدم بيبعتوا طلبات في نفس الثانية على نفس سيرفر Node.js. سطور الـ Logs هتتدخل في بعض، ومش هتعرف أي سطر تبع أي طلب! الحل هو توليد <strong>Correlation ID</strong> (أو قراءته من هيدر <bdi><code>x-request-id</code></bdi>) وإضافته لكل سطر Log في رحلة الطلب.",
+            "الطريقة البدائية إنك تمرر <bdi><code>reqId</code></bdi> كـ argument في كل دالة من الـ Controller للـ Service للـ Repository. لكن في Node.js الحديث عندنا سلاح سري مدمج اسمه <bdi><code>AsyncLocalStorage</code></bdi> من موديول <bdi><code>node:async_hooks</code></bdi>.",
+            "<bdi><code>AsyncLocalStorage</code></bdi> بيعمل سياق معزول لكل طلب يعيش طول سلسلة الـ <bdi><code>Promises</code></bdi> والـ <bdi><code>async/await</code></bdi>، فتقدر من أي مكان عميق في الكود تستدعي <bdi><code>getLogger()</code></bdi> فيطبعلك الـ <bdi><code>reqId</code></bdi> أوتوماتيك!"
+          ],
+          "filename": "request-context.js",
+          "code": "import { AsyncLocalStorage } from 'node:async_hooks';\nimport crypto from 'node:crypto';\nimport { logger } from './logger.js';\n\nconst als = new AsyncLocalStorage();\n\nexport function contextMiddleware(req, res, next) {\n  const reqId = req.headers['x-request-id'] || crypto.randomUUID();\n  res.setHeader('x-request-id', reqId);\n  const childLog = [[0|logger.child]]({ reqId });\n  [[1|als.run]]({ reqId, log: childLog }, () => next());\n}\n\nexport const getLog = () => als.getStore()?.log || logger;",
+          "spots": [
+            {
+              "title": "Pino Child Logger",
+              "say": "بيعمل نسخة خفيفة جداً من الـ Logger مربوطة بالـ reqId بتاع الطلب الحالي بس."
+            },
+            {
+              "title": "نطاق العزل (als.run)",
+              "say": "أي كود async يشتغل جوه next() هيشوف نفس الـ store بأمان كامل بدون أي تداخل بين الطلبات."
+            }
+          ],
+          "callout": {
+            "kind": "tip",
+            "title": "قاعدة ذهبية في Microservices",
+            "text": "لما خدمة A تكلم خدمة B بالـ HTTP، ابعت نفس الـ <bdi><code>x-request-id</code></bdi> في الهيدرز عشان الـ Logs في كل الخدمات تتربط ببعض بخيط واحد."
+          }
+        },
+        {
+          "tab": "PII Redaction & Hygiene",
+          "heading": "أمن السجلات وحجب البيانات الشخصية (PII)",
+          "body": [
+            "من أخطر الثغرات الأمنية في الشركات إن الـ Logs تتحول لمخزن مسرّب لكلمات السر، أرقام الكروت البنكية، توكنات <bdi><code>JWT</code></bdi>، أو الإيميلات وأرقام التليفونات (<bdi><code>PII — Personally Identifiable Information</code></bdi>). ده مش بس اختراق أمني، ده كمان مخالفة قانونية لـ <bdi><code>GDPR</code></bdi> و <bdi><code>PCI-DSS</code></bdi>.",
+            "دايماً فعّل خاصية <bdi><code>redact</code></bdi> في <bdi><code>Pino</code></bdi> على مستوى مركزي، وماتعملش أبداً <bdi><code>logger.info(req.body)</code></bdi> على إطلاقه؛ اطبع الحقول المسموحة بس (<bdi><code>Allowlist</code></bdi>) زي <bdi><code>orderId</code></bdi> و <bdi><code>amount</code></bdi>."
+          ],
+          "warning": "تجنب تماماً طباعة <bdi><code>req.headers</code></bdi> أو <bdi><code>req.body</code></bdi> بالكامل؛ هيدر واحد زي <bdi><code>Authorization</code></bdi> أو <bdi><code>Cookie</code></bdi> كفيل يخلي أي حد عنده صلاحية قراءة الـ Logs يسرق حسابات العملاء!"
+        }
+      ],
+      "stages": [
+        {
+          "id": "s2-1",
+          "type": "explore",
+          "prompt": "اضغط على الأجزاء المظللة في إعداد Pino + AsyncLocalStorage ده عشان تفهم كل سطر بيحمي الإنتاج إزاي:",
+          "coach": "استكشف الـ 4 نقاط عشان تتأكد إنك فاهم الـ redaction والـ child logger والـ ALS.",
+          "code": "const als = new [[0|AsyncLocalStorage]]();\nconst baseLog = pino({\n  level: 'info',\n  [[1|redact]]: ['req.headers.authorization', '*.password']\n});\nfunction middleware(req, res, next) {\n  const id = req.headers['x-request-id'] || randomUUID();\n  const log = [[2|baseLog.child]]({ reqId: id });\n  [[3|als.run]]({ log }, () => next());\n}",
+          "spots": [
+            {
+              "title": "AsyncLocalStorage",
+              "say": "مخزن سياقي معزول لكل طلب في Node.js بيحافظ على الـ reqId عبر كل عمليات الـ async/await."
+            },
+            {
+              "title": "PII Redaction",
+              "say": "بيستبدل التوكنز والباسوردات بـ [REDACTED] تلقائياً قبل ما تخرج من السيرفر لنظام الـ Logs."
+            },
+            {
+              "title": "Child Logger",
+              "say": "بيثبت حقل reqId في كل سطر Log يطلع خلال الطلب ده من غير ما تكتبه بإيدك كل مرة."
+            },
+            {
+              "title": "als.run()",
+              "say": "بيشغل باقي الـ middlewares والـ controllers جوه سياق الطلب الحالي بأمان تام."
+            }
+          ]
+        },
+        {
+          "id": "s2-2",
+          "type": "bughunt",
+          "prompt": "الـ Middleware ده فيه مشكلتين خطيرتين في الـ Logging والأمان — اصطادهم وسيب الأجزاء السليمة:",
+          "coach": "دور على أي تسريب بيانات حساسة أو طباعة غير مهيكلة تضر الإنتاج.",
+          "code": "app.post('/login', (req, res) => {\n  const [[ok|reqId]] = req.headers['x-request-id'] || randomUUID();\n  [[0|console.log('Login attempt: ' + JSON.stringify(req.body))]];\n  const log = [[ok|logger.child({ reqId })]];\n  log.info({ [[1|authHeader: req.headers.authorization]], route: '/login' });\n  res.json({ ok: true });\n});",
+          "bugs": [
+            {
+              "why": "استخدام console.log نصي وطباعة req.body بالكامل بيسرب الباسورد في الـ Logs وبيكسر الـ Structured JSON!"
+            },
+            {
+              "why": "تسجيل هيدر authorization الخام بيسرب توكن المستخدم (PII/Secret Leak) لكل اللي بيقروا الـ Logs."
+            }
+          ]
+        },
+        {
+          "id": "s2-3",
+          "type": "slot",
+          "prompt": "كمّل كود الـ Request Context Middleware عشان يربط كل سطر Log بالـ Correlation ID تلقائياً:",
+          "coach": "اختار الأوامر الصح لإنشاء child logger وتشغيل سياق AsyncLocalStorage.",
+          "code": "const als = new [[0]]();\nfunction reqContext(req, res, next) {\n  const reqId = req.headers['x-request-id'] || crypto.randomUUID();\n  const log = logger.[[1]]({ reqId });\n  als.[[2]]({ reqId, log }, () => next());\n}\nexport const getLog = () => als.[[3]]()?.log || logger;",
+          "tokens": [
+            "AsyncLocalStorage",
+            "child",
+            "run",
+            "getStore",
+            "EventEmitter",
+            "emit"
+          ],
+          "answer": [
+            "AsyncLocalStorage",
+            "child",
+            "run",
+            "getStore"
+          ],
+          "hint": "ننشئ AsyncLocalStorage، نعمل logger.child، نشغل السياق بـ als.run، ونقرأه بـ als.getStore().",
+          "why": "الرباعي ده (AsyncLocalStorage + child + run + getStore) هو النمط القياسي لتمرير Correlation IDs في Node.js بدون تلويث توقيعات الدوال."
+        }
+      ]
+    },
+    {
+      "id": "l3-metrics",
+      "num": 3,
+      "title": "مقاييس Prometheus ومنهجيتي RED و USE",
+      "subtitle": "Counter, Gauge, Histogram, Summary — فخ المتوسط و High-Cardinality Explosion",
+      "docs": [
+        {
+          "tab": "أنواع Prometheus الأربعة",
+          "heading": "Counter و Gauge و Histogram و Summary",
+          "body": [
+            "<bdi><code>Prometheus</code></bdi> بيشتغل بنظام السحب (<bdi><code>Pull / Scrape Model</code></bdi>): السيرفر بتاعك بيفتح مسار <bdi><code>GET /metrics</code></bdi> وPrometheus بيزوره كل 15 ثانية يقرأ الأرقام. لازم تختار نوع المقياس الصح من الأربعة:",
+            "<strong>1. Counter:</strong> عدّاد بيزيد بس (أو يتصفّر لما السيرفر يعمل Restart) زي إجمالي الطلبات <bdi><code>http_requests_total</code></bdi> أو عدد الأخطاء. بنستخدم معاه دالة <bdi><code>rate()</code></bdi> في PromQL عشان نحسب المعدل في الثانية.",
+            "<strong>2. Gauge:</strong> قيمة بتطلع وتنزل لحظياً زي استهلاك الـ RAM أو عدد الاتصالات المفتوحة في الداتابيز <bdi><code>active_connections</code></bdi>.",
+            "<strong>3. Histogram:</strong> بيوزع القياسات (زي زمن الاستجابة) في سلات (<bdi><code>buckets</code></bdi>) زي 10ms, 50ms, 100ms, 500ms, 1s. ميزته الكبرى إنك تقدر تجمع الـ buckets من 20 Pod في Kubernetes وتحسب <bdi><code>P95</code></bdi> و <bdi><code>P99</code></bdi> بدقة!",
+            "<strong>4. Summary:</strong> بيحسب الـ quantiles على السيرفر نفسه (Client-side)، وعيبه الخطير إنك <strong>ماتقدرش تجمعه عبر أكتر من سيرفر</strong>، عشان كده الـ <bdi><code>Histogram</code></bdi> هو الاختيار القياسي في الإنتاج."
+          ],
+          "filename": "metrics.js",
+          "code": "import client from 'prom-client';\n\n[[0|client.collectDefaultMetrics]]({ prefix: 'node_api_' });\n\nexport const httpDuration = new [[1|client.Histogram]]({\n  name: 'http_request_duration_seconds',\n  help: 'HTTP latency in seconds',\n  [[2|labelNames]]: ['method', 'route', 'status_code'],\n  [[3|buckets]]: [0.01, 0.05, 0.1, 0.3, 0.5, 1, 2, 5]\n});",
+          "spots": [
+            {
+              "title": "المقاييس الافتراضية لـ Node.js",
+              "say": "بتجمع تلقائياً استهلاك الـ CPU والـ V8 Heap والـ Event Loop Lag وعدد الـ Handles المفتوحة."
+            },
+            {
+              "title": "Histogram لأزمنة الاستجابة",
+              "say": "بيسمحلك تحسب P95 و P99 عبر كل الـ Replicas باستخدام histogram_quantile() في PromQL."
+            },
+            {
+              "title": "Low-Cardinality Labels",
+              "say": "حقول محدودة العدد (method, route template, status_code) عشان ذاكرة Prometheus تفضل آمنة."
+            },
+            {
+              "title": "توزيع الـ Buckets",
+              "say": "حدود زمنية بالثواني متصممة حول الـ SLO بتاعك (مثلاً 0.3s و 0.5s و 1s)."
+            }
+          ]
+        },
+        {
+          "tab": "RED vs USE و P99",
+          "heading": "إيه اللي تراقبه فعلاً؟ RED و USE وخدعة المتوسط",
+          "body": [
+            "أكبر غلطة إنك تبني Dashboard فيه 80 رسم بياني محدش فاهم منه حاجة! مهندسو الـ SRE بيستخدموا منهجيتين ذهبيتين:",
+            "<strong>منهجية RED للخدمات (Request-driven):</strong> راقب 3 حاجات بس لأي API: <strong>R</strong>ate (الطلبات/ثانية)، <strong>E</strong>rrors (نسبة الطلبات الفاشلة)، و <strong>D</strong>uration (توزيع زمن الاستجابة P50/P95/P99).",
+            "<strong>منهجية USE للموارد (Infrastructure):</strong> راقب 3 حاجات لأي CPU أو Disk أو DB Pool: <strong>U</strong>tilization (نسبة الاستغلال)، <strong>S</strong>aturation (الطابور أو الاختناق لما المورد يتملي)، و <strong>E</strong>rrors (أخطاء الهاردوير أو الاتصال).",
+            "وافتكر دايماً: <strong>المتوسط الحسابي (Average) بيخبي الكوارث!</strong> لو 99 مستخدم رديت عليهم في 10ms ومستخدم واحد رديت عليه في 10,000ms (10 ثواني)، المتوسط هيبان 109ms وتفتكر السيرفر صاروخ! لكن <bdi><code>P99 Percentile</code></bdi> هيكشف فوراً إن أبطأ 1% من عملائك واقفين 10 ثواني."
+          ],
+          "table": {
+            "headers": [
+              "المنهجية",
+              "بتراقب إيه؟",
+              "المؤشرات الثلاثة"
+            ],
+            "rows": [
+              [
+                "<bdi><code>RED Method</code></bdi>",
+                "الخدمات والـ Microservices",
+                "Rate, Errors, Duration (P95/P99)"
+              ],
+              [
+                "<bdi><code>USE Method</code></bdi>",
+                "السيرفرات والـ CPU و DB Pool",
+                "Utilization, Saturation, Errors"
+              ]
+            ]
+          }
+        },
+        {
+          "tab": "فخ High-Cardinality",
+          "heading": "إزاي Label واحد غلط يوقّع Prometheus بالكامل (OOM)",
+          "body": [
+            "في <bdi><code>Prometheus</code></bdi>، كل تركيبة فريدة من اسم المقياس + قيم الـ <bdi><code>Labels</code></bdi> بتعمل <strong>Time Series مستقلة</strong> في الذاكرة وعلى الديسك.",
+            "لو عندك 3 labels محدودة (<bdi><code>method</code></bdi>: 4 قيم × <bdi><code>route</code></bdi>: 20 مسار × <bdi><code>status</code></bdi>: 5 أكواد) = 400 Time Series بس — خفيفة جداً! لكن لو حطيت <bdi><code>user_id</code></bdi> أو <bdi><code>req.originalUrl</code></bdi> (اللي فيه <bdi><code>/users/98231</code></bdi>) وعندك مليون مستخدم، هتضرب في مليون فجأة وتعمل <strong>Cardinality Explosion</strong> يوقّع سيرفر Prometheus بـ <bdi><code>Out Of Memory</code></bdi>!",
+            "الحل الصارم: استخدم دايماً المسار القالب <bdi><code>req.route?.path</code></bdi> (زي <bdi><code>/users/:id</code></bdi>) وماتحطش أبداً <bdi><code>user_id</code></bdi> أو <bdi><code>email</code></bdi> أو <bdi><code>request_id</code></bdi> في Prometheus labels — مكان الحاجات الفريدة دي هو الـ Logs والـ Traces فقط."
+          ],
+          "warning": "أي Label عدد قيمه غير محدود (<bdi><code>Unbounded</code></bdi>) زي <bdi><code>userId</code></bdi> أو <bdi><code>orderId</code></bdi> أو <bdi><code>IP</code></bdi> ممنوع منعاً باتاً في Prometheus!"
+        }
+      ],
+      "stages": [
+        {
+          "id": "s3-1",
+          "type": "buckets",
+          "prompt": "اختار نوع مقياس Prometheus الأنسب لكل حالة من الحالات الإنتاجية دي:",
+          "coach": "Counter بيزيد بس، Gauge بيطلع وينزل، Histogram لتوزيع الأزمنة والأحجام.",
+          "layout": "columns",
+          "buckets": [
+            {
+              "id": "counter",
+              "label": "Counter"
+            },
+            {
+              "id": "gauge",
+              "label": "Gauge"
+            },
+            {
+              "id": "histogram",
+              "label": "Histogram"
+            }
+          ],
+          "items": [
+            {
+              "t": "إجمالي طلبات الدفع الفاشلة (payment_errors_total)",
+              "b": "counter",
+              "why": "عدد الأخطاء التراكمي بيزيد بس مع الوقت، وبنحسب منه المعدل بـ rate()."
+            },
+            {
+              "t": "عدد الاتصالات النشطة حالياً في Redis",
+              "b": "gauge",
+              "why": "الاتصالات بتزيد وتقل لحظياً حسب الضغط، فده Gauge بامتياز."
+            },
+            {
+              "t": "زمن استجابة الـ API لحساب P95 و P99 عبر 10 Pods",
+              "b": "histogram",
+              "why": "الـ Histogram بيجمع الـ buckets عبر كل الـ Pods عشان تحسب P99 بدقة."
+            },
+            {
+              "t": "نسبة استهلاك الـ V8 Heap Memory بالميجابايت",
+              "b": "gauge",
+              "why": "الذاكرة بتطلع وتنزل مع الـ Garbage Collection فبتتقاس كـ Gauge."
+            },
+            {
+              "t": "إجمالي الرسائل المعالجة من طابور Kafka",
+              "b": "counter",
+              "why": "عدّاد تصاعدي مستمر لعدد الرسائل اللي اتعالجت."
+            },
+            {
+              "t": "توزيع زمن استعلامات PostgreSQL بالثواني",
+              "b": "histogram",
+              "why": "توزيع الأزمنة في buckets هو شغل الـ Histogram."
+            }
+          ]
+        },
+        {
+          "id": "s3-2",
+          "type": "choice",
+          "prompt": "عندك 100 طلب: 99 طلب خلصوا في 15ms وطلب واحد أخد 8,000ms. ليه مهندس الـ SRE بيبص على P99 مش المتوسط (Average)؟",
+          "coach": "احسب المتوسط التقريبي وقارنه باللي عاشه أبطأ 1% من المستخدمين.",
+          "options": [
+            {
+              "t": "المتوسط هيبان ~95ms ويخبي المشكلة، أما P99 هيكشف فوراً إن في شريحة بتستنى 8 ثواني",
+              "why": "صح 100%! المتوسط بيتمويه بالأغلبية السريعة، أما الـ Tail Latency (P95/P99) فبيفضح الاختناقات الحقيقية."
+            },
+            {
+              "t": "لأن Prometheus مبيعرفش يحسب المتوسط الحسابي أصلاً",
+              "why": "Prometheus يقدر يحسب المتوسط بسهولة (sum / count)، لكن المتوسط نفسه مضلل هندسياً."
+            },
+            {
+              "t": "لأن P99 بيقيس أسرع 99% من الطلبات ويتجاهل الأخطاء",
+              "why": "P99 بيقيس الحد الأقصى للزمن اللي وصلتله 99% من الطلبات، يعني بيكشف أسوأ 1%."
+            },
+            {
+              "t": "لأن P99 بيستهلك ذاكرة أقل من Counter",
+              "why": "بالعكس الـ Histogram بياخد series أكتر من الـ Counter، لكنه ضروري لكشف الـ Tail Latency."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "s3-3",
+          "type": "patch",
+          "prompt": "الكود ده فيه كارثة High-Cardinality هتوقّع Prometheus! صلّح الـ labelNames وقيم الـ observe عشان تستخدم req.route.path و res.statusCode بدل userId و originalUrl:",
+          "coach": "امسح userId و originalUrl، واستخدم route و status_code مع req.route.path و res.statusCode.",
+          "start": "const httpLatency = new client.Histogram({\n  name: 'http_duration_seconds',\n  help: 'HTTP latency',\n  labelNames: ['method', 'url', 'userId'],\n  buckets: [0.05, 0.1, 0.5, 1, 2]\n});\n\nfunction record(req, res, sec) {\n  httpLatency.observe({ method: req.method, url: req.originalUrl, userId: req.user.id }, sec);\n}",
+          "chips": [
+            "'route'",
+            "'status_code'",
+            "req.route.path",
+            "res.statusCode"
+          ],
+          "checks": [
+            {
+              "notRegex": "userId|req\\.user\\.id",
+              "fail": "لسه في userId أو req.user.id — ده High-Cardinality وهيوقّع Prometheus!"
+            },
+            {
+              "notRegex": "originalUrl",
+              "fail": "امسح req.originalUrl واستخدم المسار القالب req.route.path."
+            },
+            {
+              "regex": "route['\"]",
+              "fail": "أضف label اسمه 'route' في labelNames."
+            },
+            {
+              "regex": "req\\.route\\??\\.path",
+              "fail": "مرر req.route.path كقيمة للـ route."
+            },
+            {
+              "regex": "res\\.statusCode",
+              "fail": "سجل res.statusCode كـ Low-Cardinality label للـ status_code."
+            }
+          ],
+          "solution": "const httpLatency = new client.Histogram({\n  name: 'http_duration_seconds',\n  help: 'HTTP latency',\n  labelNames: ['method', 'route', 'status_code'],\n  buckets: [0.05, 0.1, 0.5, 1, 2]\n});\n\nfunction record(req, res, sec) {\n  httpLatency.observe({ method: req.method, route: req.route.path, status_code: res.statusCode }, sec);\n}"
+        }
+      ]
+    },
+    {
+      "id": "l4-tracing",
+      "num": 4,
+      "title": "التتبع الموزع بـ OpenTelemetry و W3C Context",
+      "subtitle": "Traces, Spans, W3C traceparent Propagation و Head vs Tail Sampling",
+      "docs": [
+        {
+          "tab": "Traces & Spans بـ OTel",
+          "heading": "إزاي OpenTelemetry بيرسم خريطة الطلب عبر 20 خدمة",
+          "body": [
+            "في معمارية المايكروسيرفس، طلب واحد من العميل زي <bdi><code>POST /checkout</code></bdi> ممكن يعدي على API Gateway -> Orders -> Inventory -> PostgreSQL -> Redis -> Stripe -> Notifications. لو الطلب أخد 2.4 ثانية، هتعرف منين أنهي خطوة السبب؟",
+            "هنا بييجي <strong>OpenTelemetry (<bdi><code>OTel</code></bdi>)</strong> — المعيار المفتوح الموحد (Vendor-neutral) اللي بيخليك تجمع Traces و Metrics و Logs من غير ما تقفل نفسك على شركة واحدة (تقدر تصدّر لـ Jaeger أو Tempo أو Datadog بتغيير سطر Config).",
+            "كل رحلة طلب اسمها <strong>Trace</strong> (ليها <bdi><code>traceId</code></bdi> واحد)، وكل خطوة جواها اسمها <strong>Span</strong> (ليها <bdi><code>spanId</code></bdi> و <bdi><code>parentSpanId</code></bdi> وبداية ونهاية و <bdi><code>attributes</code></bdi>). النتيجة بتترسم كمخطط مائي (<bdi><code>Waterfall</code></bdi>) يكشفلك فوراً هل التأخير في استعلام SQL ولا في استدعاء خارجي."
+          ],
+          "filename": "otel-span.js",
+          "code": "import { trace, SpanStatusCode } from '@opentelemetry/api';\nconst tracer = trace.getTracer('checkout-service');\n\nexport async function processPayment(orderId, amount) {\n  return [[0|tracer.startActiveSpan]]('payment.charge', async (span) => {\n    try {\n      [[1|span.setAttribute]]('order.id', orderId);\n      span.setAttribute('payment.amount', amount);\n      return await callStripe(orderId, amount);\n    } catch (err) {\n      [[2|span.recordException]](err);\n      span.setStatus({ code: SpanStatusCode.ERROR });\n      throw err;\n    } finally {\n      [[3|span.end]]();\n    }\n  });\n}",
+          "spots": [
+            {
+              "title": "بدء Span نشط",
+              "say": "startActiveSpan بيخلق Span فرعي ويربطه تلقائياً بالـ Parent Span الحالي في السياق."
+            },
+            {
+              "title": "إضافة Attributes مفيدة",
+              "say": "هنا مسموح تحط order.id أو user.id بأمان لأن الـ Traces مش Time-Series زي Prometheus!"
+            },
+            {
+              "title": "توثيق الاستثناء وحالة الخطأ",
+              "say": "recordException بتسجل الـ Stack Trace جوه الـ Span وبتلونه بالأحمر في Jaeger/Tempo."
+            },
+            {
+              "title": "إغلاق الـ Span في finally",
+              "say": "ضروري جداً تقفل الـ Span في finally وإلا هيحصل Memory Leak ومش هيتبعت أبداً للـ Collector."
+            }
+          ]
+        },
+        {
+          "tab": "W3C traceparent & Sampling",
+          "heading": "انتقال السياق عبر الشبكة وتقليل التكلفة بالـ Sampling",
+          "body": [
+            "إزاي خدمة Payment بتعرف إن الـ Span بتاعها هو ابن الـ Span اللي بدأ في API Gateway؟ عن طريق <strong>W3C Trace Context</strong> — هيدر HTTP قياسي اسمه <bdi><code>traceparent</code></bdi> شكله كده:",
+            "<bdi><code>traceparent: 00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01</code></bdi> — بيتكون من 4 أجزاء: الإصدار (<bdi><code>00</code></bdi>)، الـ <bdi><code>trace-id</code></bdi> (32 حرف hex)، الـ <bdi><code>parent-span-id</code></bdi> (16 حرف hex)، و <bdi><code>trace-flags</code></bdi> (<bdi><code>01</code></bdi> يعني مسجل Sampled).",
+            "طيب لو عندك 50,000 طلب في الثانية، هل تسجل 100% من الـ Traces؟ هتدفع فاتورة فلكية! هنا بنستخدم <strong>Sampling</strong>:",
+            "<strong>Head-based Sampling:</strong> القرار بيتاخد في بداية الطلب (مثلاً سجّل 5% عشوائي). رخيص لكن ممكن يفوّتلك طلب فيه Error! أما <strong>Tail-based Sampling</strong> (جوه OpenTelemetry Collector) فبيستنى الطلب يخلص، ويسجّل <strong>100% من الطلبات اللي فيها Errors أو Latency &gt; 1s</strong>، ويسجّل 2% بس من الطلبات السريعة السليمة."
+          ],
+          "callout": {
+            "kind": "tip",
+            "title": "استخدم OTel Collector كوسيط مركزي",
+            "text": "ماتخليش الـ Node.js APIs تبعت مباشرة لـ Jaeger أو Datadog؛ ابعت لـ <bdi><code>OpenTelemetry Collector</code></bdi> عشان يعمل Batching و PII Filtering و <bdi><code>Tail-based Sampling</code></bdi> في مكان واحد."
+          }
+        }
+      ],
+      "stages": [
+        {
+          "id": "s4-1",
+          "type": "explore",
+          "prompt": "افحص هيدر W3C traceparent ده واضغط على كل جزء عشان تعرف إزاي السياق بيتنقل بين المايكروسيرفس:",
+          "coach": "كل جزء بين الشرطات (-) ليه معنى محدد في معيار W3C Trace Context.",
+          "code": "// HTTP Request Header: Gateway -> Orders -> Payment\ntraceparent: [[0|00]]-[[1|4bf92f3577b34da6a3ce929d0e0e4736]]-[[2|00f067aa0ba902b7]]-[[3|01]]",
+          "spots": [
+            {
+              "title": "Version (00)",
+              "say": "رقم إصدار بروتوكول W3C Trace Context، حالياً 00."
+            },
+            {
+              "title": "Trace ID (16 bytes / 32 hex)",
+              "say": "المعرّف الموحد للرحلة بالكامل؛ بيفضل ثابت في كل الخدمات اللي بيمر عليها الطلب."
+            },
+            {
+              "title": "Parent Span ID (8 bytes / 16 hex)",
+              "say": "معرّف الـ Span الأب في الخدمة اللي بعتت الطلب عشان الخدمة المستقبلة تربط نفسها تحته في الـ Waterfall."
+            },
+            {
+              "title": "Trace Flags (01 = Sampled)",
+              "say": "علامة بتحدد هل الـ Trace ده متعلّم للتسجيل (01) ولا لأ (00)."
+            }
+          ]
+        },
+        {
+          "id": "s4-2",
+          "type": "order",
+          "prompt": "رتّب خطوات رحلة التتبع الموزع (Distributed Trace) لطلب Checkout من البداية للنهاية:",
+          "coach": "ابدأ من وصول الطلب للـ Gateway لحد ما الـ Collector يعرضه في الـ Waterfall.",
+          "items": [
+            "الـ API Gateway ينشئ Root Span ويولّد Trace ID جديد",
+            "الـ Gateway يحقن هيدر traceparent في الطلب المتجه لـ Orders Service",
+            "خدمة Orders تقرأ الهيدر وتفتح Child Span لاستعلام PostgreSQL",
+            "كل خدمة تغلق الـ Span بتاعها في finally وترسله للـ OTel Collector",
+            "الـ Collector يطبق Tail-based Sampling ويرسم الـ Waterfall في Jaeger"
+          ],
+          "why": "ده التدفق الكامل للـ Context Propagation: توليد الـ Trace -> تمرير traceparent -> ربط الـ Child Spans -> الإغلاق والتصدير للـ Collector."
+        },
+        {
+          "id": "s4-3",
+          "type": "slot",
+          "prompt": "كمّل كود OpenTelemetry Span عشان يسجل الأخطاء ويقفل الـ Span بأمان بدون Memory Leak:",
+          "coach": "تأكد إن الاستثناء بيتسجل، والحالة بتبقى ERROR، والـ Span بيتقفل في finally.",
+          "code": "tracer.[[0]]('db.findOrder', async (span) => {\n  try {\n    span.[[1]]('order.id', id);\n    return await db.orders.findUnique({ where: { id } });\n  } catch (err) {\n    span.[[2]](err);\n    span.setStatus({ code: SpanStatusCode.ERROR });\n    throw err;\n  } finally {\n    span.[[3]]();\n  }\n});",
+          "tokens": [
+            "startActiveSpan",
+            "setAttribute",
+            "recordException",
+            "end",
+            "close",
+            "logError"
+          ],
+          "answer": [
+            "startActiveSpan",
+            "setAttribute",
+            "recordException",
+            "end"
+          ],
+          "hint": "نبدأ بـ startActiveSpan، نضيف بيانات بـ setAttribute، نسجل الخطأ بـ recordException، ونقفل بـ end().",
+          "why": "تطبيق النمط ده في try/catch/finally بيضمن إن كل Span بيتقفل ويتصدر للـ Collector حتى لو حصل Exception."
+        }
+      ]
+    },
+    {
+      "id": "l5-sre",
+      "num": 5,
+      "title": "هندسة الموثوقية: SLIs, SLOs, Error Budgets والتنبيهات",
+      "subtitle": "قياس الموثوقية بلغة البيزنس، ميزانية الخطأ، والقضاء على Alert Fatigue",
+      "docs": [
+        {
+          "tab": "SLI vs SLO vs SLA",
+          "heading": "الفرق بين المؤشر والهدف والعقد القانوني",
+          "body": [
+            "أكبر غلطة بتعملها فرق الهندسة إنها تقول «عايزين الموقع شغال 100% طول الوقت». الموثوقية 100% هدف مستحيل وتكلفته لا نهائية! هندسة الموثوقية (<bdi><code>SRE</code></bdi>) بتستخدم 3 مفاهيم دقيقة:",
+            "<strong>1. <bdi><code>SLI</code></bdi> (Service Level Indicator):</strong> المقياس الفعلي اللي بتحسبه من بياناتك، زي نسبة الطلبات اللي رجعت غير 5xx وفي أقل من 300ms (<bdi><code>good_events / total_events * 100</code></bdi>).",
+            "<strong>2. <bdi><code>SLO</code></bdi> (Service Level Objective):</strong> الهدف الداخلي اللي الفريق متفق عليه، زي «99.9% من طلبات الدفع تنجح في أقل من 300ms خلال آخر 30 يوم».",
+            "<strong>3. <bdi><code>SLA</code></bdi> (Service Level Agreement):</strong> العقد القانوني مع العميل اللي فيه تعويض مالي لو نزلنا عنه. لازم دايماً يكون أسهل من الـ SLO (مثلاً SLO = 99.9% و SLA = 99.5%) عشان يبقى عندك إنذار مبكر قبل ما تدفع غرامات!"
+          ],
+          "table": {
+            "headers": [
+              "الهدف (SLO)",
+              "التوقف المسموح شهرياً (30 يوم)",
+              "التوقف المسموح سنوياً"
+            ],
+            "rows": [
+              [
+                "99% (Two Nines)",
+                "7.2 ساعة",
+                "3.65 يوم"
+              ],
+              [
+                "99.9% (Three Nines)",
+                "43.2 دقيقة",
+                "8.76 ساعة"
+              ],
+              [
+                "99.95%",
+                "21.6 دقيقة",
+                "4.38 ساعة"
+              ],
+              [
+                "99.99% (Four Nines)",
+                "4.32 دقيقة",
+                "52.6 دقيقة"
+              ]
+            ]
+          }
+        },
+        {
+          "tab": "Error Budget Policy",
+          "heading": "ميزانية الخطأ: الميزان بين السرعة والاستقرار",
+          "body": [
+            "معادلة ميزانية الخطأ بسيطة وعبقرية: <bdi><code>Error Budget = 100% - SLO</code></bdi>. لو الـ SLO بتاعك هو <bdi><code>99.9%</code></bdi>، يبقى عندك ميزانية خطأ <bdi><code>0.1%</code></bdi> (يعني حوالي 43 دقيقة توقف أو 1,000 طلب فاشل من كل مليون طلب في الشهر).",
+            "الفكرة مش إننا نضيع الميزانية، الفكرة إنها بتحل الصراع الأزلي بين فريق الـ Product (عايز ينشر Features بسرعة) وفريق الـ Ops/SRE (عايز يوقف النشر عشان الاستقرار):",
+            "طول ما الميزانية فيها رصيد، فريق التطوير يقدر ينشر ميزات جديدة ويجرب تجارب براحته. لكن لو حصلت أعطال و<strong>استنفدنا الـ Error Budget (وصل 0%)</strong>، بيتم تفعيل سياسة التجميد (<bdi><code>Release Freeze</code></bdi>): مفيش Features جديدة هتتنشر لحد ما نعالج أسباب الأعطال ونحسّن الاستقرار."
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "ميزانية المصروف الشهري",
+            "text": "تخيل الـ <bdi><code>Error Budget</code></bdi> زي ميزانية الطوارئ الشهرية. لو لسه معاك رصيد تقدر تجرب استثمارات جديدة (Deploys)، لكن أول ما الرصيد يخلص بتوقف أي مصاريف جانبية وتركز على تأمين البيت (Stability & Post-Mortems)."
+          }
+        },
+        {
+          "tab": "Alertmanager & Alert Fatigue",
+          "heading": "التنبيهات الذكية ومكافحة إرهاق الإنذارات (Alert Fatigue)",
+          "body": [
+            "لو موبايل مهندس الـ On-call بيرن الساعة 3 الفجر 5 مرات في الأسبوع عشان الـ <bdi><code>CPU &gt; 75%</code></bdi> لمدة دقيقة وبعدها يرجع طبيعي لوحده، بعد شهر المهندس هيعمل Mute لـ PagerDuty وهيتجاهل الإنذار الحقيقي! الظاهرة دي اسمها <strong>Alert Fatigue</strong>.",
+            "القاعدة الذهبية في <bdi><code>Prometheus Alertmanager</code></bdi>: <strong>صحّي المهندس على الأعراض (Symptoms) مش الأسباب (Causes)!</strong> العميل ميهموش الـ CPU كام، العميل يهمه إن الموقع بطيء أو بيرجع 500.",
+            "عشان كده بنبني تنبيهات على معدل حرق ميزانية الخطأ (<bdi><code>Multi-window Burn Rate Alerts</code></bdi>): لو بنحرق 2% من ميزانية الشهر في ساعة واحدة، ده <bdi><code>Critical Page</code></bdi> يروح لـ PagerDuty ومعاه رابط <bdi><code>Runbook</code></bdi> يشرح خطوات الحل. أما ارتفاع CPU مؤقت فيروح <bdi><code>Ticket</code></bdi> أو Slack تاني يوم الصبح."
+          ],
+          "filename": "alert-rules.yml",
+          "code": "- alert: HighErrorBudgetBurnRate\n  [[0|expr]]: |\n    sum(rate(http_requests_total{status=~\"5..\"}[5m]))\n    / sum(rate(http_requests_total[5m])) > 0.0144\n  [[1|for]]: 5m\n  labels:\n    severity: [[2|critical]]\n  annotations:\n    summary: \"Fast SLO burn rate on checkout-api\"\n    [[3|runbook_url]]: \"https://wiki.internal/runbooks/checkout-5xx\"",
+          "spots": [
+            {
+              "title": "معادلة حرق الـ Error Budget",
+              "say": "بتقيس عرض حقيقي (نسبة أخطاء 5xx للعملاء) بمعدل حرق سريع يهدد الـ SLO الشهري."
+            },
+            {
+              "title": "مدة التأكيد (for: 5m)",
+              "say": "بتمنع الإنذارات الكاذبة من أي شرارة لحظية (Transient Spike) وتستنى 5 دقايق تأكيد."
+            },
+            {
+              "title": "تصنيف الخطورة",
+              "say": "critical بس هو اللي يصحّي مهندس الـ On-call على PagerDuty؛ باقي المستويات تروح Slack."
+            },
+            {
+              "title": "رابط الـ Runbook",
+              "say": "كل إنذار Page لازم يكون معاه دليل خطوات واضحة للتشخيص والتصرف عشان المهندس ميتوهش الساعة 3 الفجر."
+            }
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s5-1",
+          "type": "match",
+          "prompt": "وصّل كل مفهوم من مفاهيم هندسة الموثوقية (SRE) بالوصف الدقيق بتاعه:",
+          "coach": "فرّق بين القياس الفعلي، الهدف الداخلي، العقد القانوني، والهامش المسموح.",
+          "pairs": [
+            [
+              "SLI",
+              "نسبة الطلبات الفعلية اللي نجحت في أقل من 300ms"
+            ],
+            [
+              "SLO",
+              "الهدف الهندسي الداخلي (مثلاً 99.9% خلال 30 يوم)"
+            ],
+            [
+              "SLA",
+              "العقد القانوني مع العميل بجزاءات مالية عند الإخلال"
+            ],
+            [
+              "Error Budget",
+              "الهامش المسموح فيه بالأخطاء (100% - SLO) لتنظيم النشر"
+            ]
+          ]
+        },
+        {
+          "id": "s5-2",
+          "type": "choice",
+          "prompt": "خدمة الدفع عندها SLO = 99.9% شهرياً (ميزانية خطأ 43 دقيقة). حصل عطل كبير استغرق 50 دقيقة في نص الشهر. إيه التصرف الصح حسب سياسة الـ SRE؟",
+          "coach": "الميزانية الشهرية خلصت بالكامل ووصلت بالسالب — إيه الأولوية دلوقتي؟",
+          "options": [
+            {
+              "t": "تجميد نشر الـ Features الجديدة (Release Freeze) وتوجيه الفريق لتحسين الموثوقية والـ Post-Mortem لحد تجديد الميزانية",
+              "why": "ممتاز! ده الهدف الجوهري من الـ Error Budget Policy: لما الميزانية تخلص، الاستقرار بياخد أولوية مطلقة على الميزات الجديدة."
+            },
+            {
+              "t": "نغيّر رقم الـ SLO في لوحة Grafana لـ 95% عشان الميزانية ترجع خضرا",
+              "why": "التلاعب بالأرقام مش بيحل المشكلة للعميل وبيهدم مصداقية نظام الـ SRE بالكامل."
+            },
+            {
+              "t": "نكمل نشر ميزات جديدة عادي طالما السيرفر رجع يشتغل دلوقتي",
+              "why": "نشر ميزات جديدة فوق نظام هش استنفد ميزانيته بيزود احتمالية كسر الـ SLA القانوني."
+            },
+            {
+              "t": "نوقف سيرفر Prometheus عشان ميحسبش أخطاء تاني",
+              "why": "طفي المراقبة زي كسر ترمومتر الحرارة؛ المشكلة هتفضل موجودة وهتتفاجئ بيها من العملاء."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "s5-3",
+          "type": "bughunt",
+          "prompt": "قاعدة التنبيه دي بتسبب Alert Fatigue فظيع لفريق الـ On-call الساعة 3 الفجر — اصطاد العيبين الأساسيين فيها:",
+          "coach": "راجع نوع المؤشر (سبب ولا عرض؟) ومدة التأكيد (for) والخطورة.",
+          "code": "- alert: HighCpuUsage\n  [[0|expr: node_cpu_utilization > 0.70]]\n  [[1|for: 10s]]\n  labels:\n    severity: critical\n  annotations:\n    summary: [[ok|\"CPU crossed 70% on worker-2\"]]\n    runbook_url: [[ok|\"https://wiki.internal/cpu\"]]",
+          "bugs": [
+            {
+              "why": "الـ CPU > 70% ده سبب داخلي (Cause) مش عرض مأثر على العميل (Symptom)؛ ممكن الـ CPU يكون 75% والـ Latency 20ms والعميل مبسوط!"
+            },
+            {
+              "why": "مدة for: 10s قصيرة جداً وبتصحّي المهندس على أي شرارة مؤقتة (Flapping Alert) بدون داعي."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "l6-boss",
+      "num": 6,
+      "boss": true,
+      "title": "تحدي الـ Boss: إنقاذ Production في 60 ثانية",
+      "subtitle": "اختبار SRE شامل: الركائز الثلاث، Pino، Prometheus، OpenTelemetry، و Error Budgets",
+      "stages": [
+        {
+          "id": "b6-1",
+          "type": "choice",
+          "prompt": "الـ Uptime Check (Black-box) شغال أخضر، ومتوسط الاستجابة 85ms، لكن عملاء كتير بيشتكوا إن صفحة الدفع بتعلّق 6 ثواني! إيه التشخيص الصح؟",
+          "coach": "افتكر الفرق بين المتوسط والـ P99، والفرق بين Black-box و White-box.",
+          "options": [
+            {
+              "t": "مشكلة Tail Latency مخفية ورا المتوسط؛ لازم نفحص P99 Histogram في Prometheus ثم نفتح Trace لطلب بطيء",
+              "why": "تفكير مهندس SRE محترف! الـ Uptime Ping بيفحص صفحة بسيطة والمتوسط بيخبي الأبطأ 1%؛ الـ P99 والـ Traces هيكشفوا الجاني فوراً."
+            },
+            {
+              "t": "العملاء عندهم مشكلة في الإنترنت لأن المتوسط 85ms ممتاز",
+              "why": "أكبر غلطة إنك تثق في المتوسط الحسابي وتتجاهل شكاوى العملاء؛ المتوسط بيخبي الكوارث في الـ P99."
+            },
+            {
+              "t": "لازم نحول كل الـ Histograms لـ Counters عشان نعرف السبب",
+              "why": "الـ Counter مش بيقيس توزيع أزمنة الاستجابة؛ الـ Histogram هو اللي بيحسب P95 و P99."
+            },
+            {
+              "t": "نضيف user_id كـ label في Prometheus عشان نتابع كل عميل بيشتكي",
+              "why": "ده هيعمل High-Cardinality Explosion ويوقّع Prometheus! تتبع عميل معين بيتم في الـ Traces والـ Logs."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "b6-2",
+          "type": "bughunt",
+          "prompt": "الكود الإنتاجي ده فيه 3 كوارث Observability (في Prometheus و Pino و OpenTelemetry) — اصطادهم التلاتة:",
+          "coach": "دور على High-Cardinality، تسريب PII، و Span مش بيتقفل في حالة الخطأ.",
+          "code": "app.post('/pay', async (req, res) => {\n  return tracer.startActiveSpan('pay', async (span) => {\n    [[0|logger.info({ card: req.body.cardNumber, id: req.id })]];\n    [[1|payCounter.inc({ userId: req.user.id, route: '/pay' })]];\n    try {\n      await [[ok|charge(req.body.orderId)]];\n      [[2|span.end()]];\n      res.json({ ok: true });\n    } catch (e) { res.status(500).end(); }\n  });\n});",
+          "bugs": [
+            {
+              "why": "تسريب PII/PCI خطير! رقم الكارت البنكي مينفعش يتطبع أبداً في الـ Logs ولازم يتعمله Redact."
+            },
+            {
+              "why": "إضافة userId كـ label في Prometheus Counter بتسبب High-Cardinality Explosion وتوقّع ذاكرة Prometheus."
+            },
+            {
+              "why": "وجود span.end() جوه try بس معناه لو حصل Error الـ Span مش هيتقفل ولا هيتسجل! لازم يكون في finally مع recordException."
+            }
+          ]
+        },
+        {
+          "id": "b6-3",
+          "type": "order",
+          "prompt": "رتّب خطوات استجابة مهندس الـ SRE لحادث ارتفاع أخطاء 5xx في الإنتاج باستخدام الركائز الثلاث:",
+          "coach": "ابدأ من التنبيه الذكي، ثم المقاييس، ثم التتبع، ثم السجلات، وأخيراً المراجعة.",
+          "items": [
+            "استلام Burn-Rate Alert من Alertmanager على PagerDuty مع رابط Runbook",
+            "فحص لوحة RED في Grafana لتحديد المسار المتأثر وزمن P99",
+            "القفز من المقياس إلى Trace بطيء أو فاشل لتحديد المايكروسيرفس المتعطلة",
+            "الفلترة بالـ traceId في Pino JSON Logs لقراءة رسالة الخطأ والـ Stack Trace",
+            "حل العطل وتحديث حالة الـ Error Budget وكتابة Blameless Post-Mortem"
+          ],
+          "why": "التسلسل ده (Alert -> Metrics -> Traces -> Logs -> Post-Mortem) هو المنهجية القياسية للوصول للسبب الجذري في أقل من دقيقة."
+        },
+        {
+          "id": "b6-4",
+          "type": "slot",
+          "prompt": "كمّل استعلام PromQL ده لحساب زمن الاستجابة P99 خلال آخر 5 دقايق من مقياس Histogram:",
+          "coach": "في PromQL بنحسب الـ P99 بـ histogram_quantile(0.99, sum by (le) (rate(...[5m]))).",
+          "code": "[[0]](0.99,\n  sum by ([[1]]) (\n    [[2]](http_request_duration_seconds_bucket[[[3]]])\n  )\n)",
+          "tokens": [
+            "histogram_quantile",
+            "le",
+            "rate",
+            "5m",
+            "avg_over_time",
+            "user_id"
+          ],
+          "answer": [
+            "histogram_quantile",
+            "le",
+            "rate",
+            "5m"
+          ],
+          "hint": "نستخدم histogram_quantile مع 0.99، ونجمع حسب label الحدود le على rate خلال نافذة 5m.",
+          "why": "استعلام histogram_quantile(0.99, sum by (le) (rate(metric_bucket[5m]))) هو أشهر استعلام PromQL في العالم لحساب P99 عبر كل الـ Replicas."
+        },
+        {
+          "id": "b6-5",
+          "type": "patch",
+          "prompt": "المهمة الأخيرة: حصّن الكود ده بإضافة redact لهيدر authorization في Pino، واستبدال req.url بـ req.route.path في Prometheus، وتسجيل status_code:",
+          "coach": "أضف redact في pino واستبدل url بـ route و req.route.path وأضف status_code.",
+          "start": "const log = pino({ level: 'info' });\nconst reqTotal = new client.Counter({\n  name: 'http_requests_total',\n  help: 'Total HTTP requests',\n  labelNames: ['method', 'url']\n});\n\nfunction onFinish(req, res) {\n  reqTotal.inc({ method: req.method, url: req.url });\n  log.info({ reqId: req.id, route: req.route.path });\n}",
+          "chips": [
+            "redact: ['req.headers.authorization']",
+            "'route'",
+            "'status_code'",
+            "req.route.path",
+            "res.statusCode"
+          ],
+          "checks": [
+            {
+              "regex": "redact\\s*:",
+              "fail": "أضف خيار redact في إعدادات pino لحجب الهيدرز الحساسة."
+            },
+            {
+              "regex": "authorization",
+              "fail": "أدرج req.headers.authorization داخل قائمة redact."
+            },
+            {
+              "notRegex": "req\\.url",
+              "fail": "امسح req.url لأنه High-Cardinality واستبدله بـ req.route.path."
+            },
+            {
+              "regex": "route['\"]",
+              "fail": "استخدم 'route' في labelNames بدل 'url'."
+            },
+            {
+              "regex": "res\\.statusCode",
+              "fail": "سجل res.statusCode في label الـ status_code."
+            }
+          ],
+          "solution": "const log = pino({\n  level: 'info',\n  redact: ['req.headers.authorization']\n});\nconst reqTotal = new client.Counter({\n  name: 'http_requests_total',\n  help: 'Total HTTP requests',\n  labelNames: ['method', 'route', 'status_code']\n});\n\nfunction onFinish(req, res) {\n  reqTotal.inc({ method: req.method, route: req.route.path, status_code: res.statusCode });\n  log.info({ reqId: req.id, route: req.route.path });\n}"
+        }
+      ]
+    }
+  ]
+}

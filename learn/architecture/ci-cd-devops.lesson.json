@@ -1,0 +1,869 @@
+{
+  "id": "architecture-ci-cd-devops",
+  "lang": "js",
+  "theme": "js",
+  "accent": "#15808D",
+  "title": "Enterprise CI/CD & DevOps: GitHub Actions, Docker Multi-Stage & Zero-Downtime Deployment",
+  "subtitle": "خطوط الـ CI/CD والـ DevOps المؤسسية: GitHub Actions، بناء Docker متعدد المراحل والنشر بدون توقف",
+  "estMinutes": 35,
+  "track": "Architecture & System Design",
+  "badge": "TRACK 08 • DEVOPS & CI/CD",
+  "summary": [
+    "التمييز الدقيق بين التكامل المستمر (CI) والتسليم المستمر (Continuous Delivery) والنشر المستمر (Continuous Deployment) وبناء بوابات الجودة (Quality Gates).",
+    "تصميم خطوط GitHub Actions احترافية تشمل Caching و Service Containers للـ Integration Tests ومجموعات التزامن (Concurrency Groups).",
+    "بناء صور Docker Multi-Stage مصغرة ومحصنة مع استغلال Layer Caching وملف .dockerignore والتشغيل بمستخدم غير جذري (USER node).",
+    "إدارة الأسرار بأمان عبر OIDC Federation و HashiCorp Vault ومنع تسريب ملفات .env داخل طبقات صور Docker.",
+    "إتقان استراتيجيات النشر بدون توقف (Rolling, Blue-Green, Canary) والتراجع الآلي (Automated Rollback) وهجرات قواعد البيانات بنمط Expand-Contract."
+  ],
+  "recall": [
+    {
+      "q": "إيه الفرق بين Continuous Delivery و Continuous Deployment؟",
+      "a": "في Continuous Delivery الكود بيكون دايماً جاهز للنشر ومختبر 100% لكن محتاج موافقة يدوية بضغطة زر (Manual Gate) عشان يروح الإنتاج. أما في Continuous Deployment فكل Commit ينجح في الـ Pipeline بيتنشر تلقائياً للإنتاج بدون تدخل بشري مع Progressive Rollout."
+    },
+    {
+      "q": "ليه لازم نعمل COPY package*.json و RUN npm ci قبل COPY . . في Dockerfile؟",
+      "a": "عشان نستغل الـ Docker Layer Caching! لو نسخت الكود كله الأول، أي تعديل في سطر واحد جوه src/ هيكسر الكاش ويخلي Docker يعيد تحميل كل حزم node_modules من الأول في كل Build."
+    },
+    {
+      "q": "ليه Docker Multi-Stage Build إجراء أمني حاسم ومش مجرد توفير مساحة؟",
+      "a": "لأنه بيستبعد أدوات التطوير (C++ Compilers, Git, TypeScript, npm CLI, devDependencies) من صورة الإنتاج ويسيب ملفات الـ JS المبنية بس، فلو حصل اختراق RCE المهاجم ميلاقيش أدوات يستغلها — بيقلص مساحة الهجوم (Attack Surface) بحوالي 95%."
+    },
+    {
+      "q": "ليه لازم نشغل حاوية Node.js بـ USER node بدل المستخدم الافتراضي؟",
+      "a": "الحاوية بتشتغل كـ root افتراضياً؛ لو حصلت ثغرة في التطبيق ممكن المهاجم يستغل صلاحيات root للهروب من الحاوية (Container Breakout) والسيطرة على السيرفر المضيف. USER node بيحصر الصلاحيات في أضيق الحدود."
+    },
+    {
+      "q": "ليه حذف ملف .env في سطر RUN rm .env لاحق في Dockerfile مبيحميش الأسرار؟",
+      "a": "لأن صور Docker مبنية على طبقات غير قابلة للتعديل (Immutable Layers). أي ملف اتنسخ في طبقة سابقة بيفضل موجود للأبد في تاريخ الصورة ويقدر أي حد يستخرجه بسهولة؛ الحل هو .dockerignore وعدم نسخ الأسرار أبداً."
+    },
+    {
+      "q": "إيه ميزة OIDC Federation في GitHub Actions مقارنة بحفظ AWS Keys ثابتة؟",
+      "a": "الـ OIDC بيصدر توكن JWT قصير العمر (صالح لدقايق بس) خاص بتشغيل الـ Workflow ده فقط، فيلغي الحاجة لحفظ مفاتيح طويلة العمر (Static Credentials) ممكن تتسرب أو تتنسي من غير تدوير."
+    },
+    {
+      "q": "إيه الفرق بين Blue-Green Deployment و Canary Release؟",
+      "a": "في Blue-Green بنشغل بيئتين متطابقتين ونحوّل 100% من الزيارات فجأة في 0ms (تكلفة ضعف الموارد لكن Rollback فوري). أما في Canary فبنحوّل 5% بس من الزيارات الحقيقية للنسخة الجديدة ونراقب الـ Errors والـ P99 قبل ما نرفع النسبة تدريجياً لـ 100%."
+    },
+    {
+      "q": "إزاي نعدل اسم عمود في قاعدة البيانات بدون توقف الخدمة (Zero-Downtime Migration)؟",
+      "a": "بنمط Expand-Contract على 3 مراحل: 1) Expand: نضيف العمود الجديد ونكتب في الاتنين (Dual-Write) ونملى البيانات القديمة، 2) ننشر الكود اللي بيقرأ من العمود الجديد بس، 3) Contract: نمسح العمود القديم بعد التأكد إن مفيش أي Pod قديم شغال."
+    }
+  ],
+  "levels": [
+    {
+      "id": "l1-cicd-foundations",
+      "num": 1,
+      "title": "أسس الـ CI/CD وبوابات الجودة المؤسسية",
+      "subtitle": "CI vs Continuous Delivery vs Continuous Deployment و Immutable Artifacts",
+      "docs": [
+        {
+          "tab": "CI vs Delivery vs Deployment",
+          "heading": "وداعاً لنشر الخميس بالليل ورسالة «الموقع تحت الصيانة»",
+          "body": [
+            "زمان كان نشر تحديث جديد معناه اجتماع طارئ يوم الخميس الساعة 2 بالليل، ورفع ملفات يدوي عبر <bdi><code>FTP/SSH</code></bdi> مع إيقاف الموقع ساعتين! الشركات الحديثة بتنشر أكتر من 50 تحديث يومياً بدون ثانية توقف واحدة بفضل خطوط <strong>CI/CD</strong> المؤتمتة.",
+            "<strong>1. التكامل المستمر (<bdi><code>CI — Continuous Integration</code></bdi>):</strong> مع كل Pull Request، الـ Pipeline بيدمج الكود في بيئة نظيفة ويشغّل <bdi><code>Lint</code></bdi> و <bdi><code>Typecheck</code></bdi> والاختبارات وبناء الصورة عشان نكتشف الأخطاء في دقايق مش بعد أسبوعين.",
+            "<strong>2. التسليم المستمر (<bdi><code>Continuous Delivery</code></bdi>):</strong> الكود بيعدي كل الاختبارات ويتبني كـ Artifact جاهز للنشر في أي لحظة، لكن قرار الضغط على زر النشر للإنتاج بيكون <strong>يدوي (<bdi><code>Manual Approval Gate</code></bdi>)</strong> — مناسب للبنوك والشركات الخاضعة لرقابة.",
+            "<strong>3. النشر المستمر (<bdi><code>Continuous Deployment</code></bdi>):</strong> كل Commit يعدي بوابات الجودة الآلية بيتنشر تلقائياً للإنتاج عبر <bdi><code>Canary</code></bdi> أو <bdi><code>Blue-Green</code></bdi> بدون تدخل بشري."
+          ],
+          "table": {
+            "headers": [
+              "المرحلة",
+              "بتوقف فين؟",
+              "تدخل بشري؟",
+              "الهدف الأساسي"
+            ],
+            "rows": [
+              [
+                "<bdi><code>CI</code></bdi>",
+                "بعد الاختبارات وبناء الـ Artifact",
+                "نعم (Code Review)",
+                "كشف الأخطاء والتعارضات مبكراً"
+              ],
+              [
+                "<bdi><code>Continuous Delivery</code></bdi>",
+                "جاهز في Staging قبل Prod",
+                "موافقة يدوية للـ Prod",
+                "نشر متوقع وآمن بضغطة زر"
+              ],
+              [
+                "<bdi><code>Continuous Deployment</code></bdi>",
+                "الإنتاج مباشرة (Auto)",
+                "لا (مؤتمت 100%)",
+                "أقصى سرعة توصيل للقيمة للعميل"
+              ]
+            ]
+          }
+        },
+        {
+          "tab": "Quality Gates & Artifacts",
+          "heading": "بوابات الجودة الصارمة ومبدأ Build Once, Deploy Anywhere",
+          "body": [
+            "عشان تثق إن الـ Pipeline ينشر للإنتاج بأمان، لازم تبني <strong>بوابات جودة متدرجة (<bdi><code>Fail-Fast Quality Gates</code></bdi>)</strong>: الأسرع يشتغل الأول! لو <bdi><code>ESLint</code></bdi> أو <bdi><code>tsc --noEmit</code></bdi> فشل في 10 ثواني، نوقف الـ Pipeline فوراً بدل ما نضيع 5 دقايق في بناء Docker.",
+            "بعدها بتشتغل اختبارات الوحدات (<bdi><code>Unit Tests</code></bdi>)، ثم اختبارات التكامل (<bdi><code>Integration Tests</code></bdi>) مع قاعدة بيانات حقيقية، ثم الفحص الأمني (<bdi><code>SAST / Trivy / npm audit</code></bdi>) لصيد الثغرات في الحزم أو صورة Docker.",
+            "والقاعدة الذهبية في الـ DevOps هي <strong>Build Once, Deploy Anywhere</strong>: بنبني صورة Docker <strong>مرة واحدة فقط</strong> ونشير ليها ببصمتها الثابتة (<bdi><code>Immutable Digest @sha256:...</code></bdi>)، ونفس الصورة بالظبط اللي اختبرناها في Staging هي اللي تترقّى للـ Production بتغيير متغيرات البيئة (<bdi><code>Env Vars</code></bdi>) فقط — ممنوع تعيد الـ Build على سيرفر الإنتاج!"
+          ],
+          "callout": {
+            "kind": "tip",
+            "title": "ليه Tag اسمه latest خطير في الإنتاج؟",
+            "text": "الـ Tag <bdi><code>my-app:latest</code></bdi> قابل للتغيير (<bdi><code>Mutable</code></bdi>) ومش هتعرف منه أنهي نسخة شغالة دلوقتي ولا تقدر تعمل Rollback موثوق! دايماً علّم الصور بـ Git Commit SHA زي <bdi><code>my-app:a1b2c3d</code></bdi> أو بالـ <bdi><code>@sha256</code></bdi> Digest."
+          }
+        }
+      ],
+      "stages": [
+        {
+          "id": "s1-1",
+          "type": "buckets",
+          "prompt": "صنّف كل ممارسة DevOps في المرحلة الصح من مراحل الـ CI/CD:",
+          "coach": "CI = دمج واختبار وبناء، Delivery = جاهز بضغطة زر يدوية، Deployment = نشر تلقائي كامل للإنتاج.",
+          "layout": "columns",
+          "buckets": [
+            {
+              "id": "ci",
+              "label": "CI (التكامل المستمر)"
+            },
+            {
+              "id": "cdel",
+              "label": "Continuous Delivery"
+            },
+            {
+              "id": "cdep",
+              "label": "Continuous Deployment"
+            }
+          ],
+          "items": [
+            {
+              "t": "تشغيل ESLint و tsc --noEmit و Vitest على كل Pull Request",
+              "b": "ci",
+              "why": "الفحص التلقائي والاختبارات عند كل PR هي قلب التكامل المستمر (CI)."
+            },
+            {
+              "t": "صورة Docker مختبرة في Staging ومستنية موافقة مدير الإصدار للـ Prod",
+              "b": "cdel",
+              "why": "وجود بوابة موافقة يدوية قبل الإنتاج هو الفارق الجوهري في Continuous Delivery."
+            },
+            {
+              "t": "أي Commit يتدمج في main ويعدي الاختبارات يروح لـ 5% من عملاء Prod تلقائياً",
+              "b": "cdep",
+              "why": "النشر التلقائي للإنتاج بدون تدخل بشري هو Continuous Deployment."
+            },
+            {
+              "t": "فحص ثغرات الحزم بـ npm audit وبناء الـ Artifact بعد الدمج",
+              "b": "ci",
+              "why": "التحقق الأمني وبناء الصورة الثابتة جزء من خط الـ CI."
+            },
+            {
+              "t": "إطلاق التحديث للإنتاج بضغطة زر واحدة يوم الأحد الصبح بعد مراجعة البيزنس",
+              "b": "cdel",
+              "why": "الجاهزية الدائمة مع اختيار توقيت الإطلاق يدوياً = Continuous Delivery."
+            },
+            {
+              "t": "نشر 40 تحديثاً يومياً للإنتاج أوتوماتيكياً مع مراقبة Canary Rollout",
+              "b": "cdep",
+              "why": "التدفق الآلي الكامل من Git إلى المستخدمين = Continuous Deployment."
+            }
+          ]
+        },
+        {
+          "id": "s1-2",
+          "type": "choice",
+          "prompt": "ليه مبدأ «Build Once, Deploy Anywhere» بيمنع إعادة تشغيل npm install و npm run build على سيرفر الإنتاج؟",
+          "coach": "فكّر إيه اللي ممكن يتغير بين بيئة Staging وسيرفر الإنتاج لو بنيت مرتين.",
+          "options": [
+            {
+              "t": "عشان نضمن إن نفس الـ Immutable Artifact اللي نجح في Staging هو بالمللي اللي يشتغل في Production بدون اختلاف حزم",
+              "why": "بالظبط! إعادة البناء ممكن تجيب إصدار فرعي مختلف من حزمة أو تفشل وتكسر الإنتاج؛ الصورة الثابتة بالـ SHA بتضمن تطابق 100%."
+            },
+            {
+              "t": "لأن Node.js مش بيشتغل عليه أمر npm run build في لينكس",
+              "why": "أمر build شغال على لينكس عادي، لكن المشكلة إنك بتضيع ضمان تطابق النسخة المختبرة مع النسخة المنشورة."
+            },
+            {
+              "t": "عشان سيرفرات الإنتاج مفيهاش إنترنت أصلاً لتشغيل التطبيق",
+              "why": "حتى لو فيها إنترنت، البناء على الإنتاج يستهلك CPU/RAM وممكن يكسر التطابق مع Staging."
+            },
+            {
+              "t": "لأن Docker بيمنع وجود أكتر من نسخة من الصورة في نفس الشهر",
+              "why": "Docker مبيمنعش كده، لكن الممارسة الهندسية بتلزمنا بنشر نفس الـ Image Digest اللي اتختبر."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "s1-3",
+          "type": "match",
+          "prompt": "وصّل كل بوابة جودة (Quality Gate) بنوع المشكلة اللي بتصطادها قبل ما توصل الإنتاج:",
+          "coach": "كل أداة في خط الـ CI ليها تخصص واضح في شبكة الأمان.",
+          "pairs": [
+            [
+              "tsc --noEmit",
+              "أخطاء الأنواع والعقود البرمجية في TypeScript"
+            ],
+            [
+              "ESLint",
+              "مخالفات أسلوب الكود والأنماط المسببة للأخطاء"
+            ],
+            [
+              "Trivy / npm audit",
+              "الثغرات الأمنية المعروفة (CVEs) في الحزم والصور"
+            ],
+            [
+              "Integration Tests",
+              "أعطال التكامل الفعلية مع PostgreSQL و Redis"
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "id": "l2-github-actions",
+      "num": 2,
+      "title": "خطوط GitHub Actions المؤسسية",
+      "subtitle": "DAG Jobs، Service Containers، Dependency Caching، و Concurrency Groups",
+      "docs": [
+        {
+          "tab": "Pipeline & Caching",
+          "heading": "تسريع الـ Pipeline بـ npm ci والـ Caching والـ DAG",
+          "body": [
+            "في <bdi><code>GitHub Actions</code></bdi>، بنكتب الـ Pipeline في ملف <bdi><code>.github/workflows/ci-cd.yml</code></bdi>. أول قاعدة احترافية: استخدم دايماً <bdi><code>npm ci</code></bdi> بدل <bdi><code>npm install</code></bdi>! لأن <bdi><code>npm ci</code></bdi> بيقرأ <bdi><code>package-lock.json</code></bdi> بحذافيره، أسرع بكتير، وبيفشل فوراً لو الـ lockfile مش متطابق.",
+            "تاني قاعدة: فعّل الـ <strong>Dependency Caching</strong> (<bdi><code>cache: 'npm'</code></bdi> في <bdi><code>actions/setup-node</code></bdi>) عشان الـ Build ينزل من 5 دقايق لـ 40 ثانية، وحدد صلاحيات <bdi><code>permissions</code></bdi> على أقل حد ممكن (<bdi><code>Least Privilege</code></bdi>).",
+            "تالت قاعدة: نظّم الـ <bdi><code>jobs</code></bdi> كـ رسم بياني (<bdi><code>DAG</code></bdi>) باستخدام <bdi><code>needs:</code></bdi> بحيث <bdi><code>lint</code></bdi> و <bdi><code>typecheck</code></bdi> يشتغلوا بالتوازي، وممنوع <bdi><code>build-and-push</code></bdi> يبدأ إلا بعد نجاحهم هما والاختبارات والفحص الأمني."
+          ],
+          "filename": ".github/workflows/ci.yml",
+          "code": "permissions:\n  contents: read\n[[0|concurrency]]:\n  group: ${{ github.workflow }}-${{ github.ref }}\n  cancel-in-progress: true\njobs:\n  test:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - uses: actions/setup-node@v4\n        with:\n          node-version: 22\n          [[1|cache]]: 'npm'\n      - run: [[2|npm ci]]\n      - run: npm run lint && npx tsc --noEmit && npm test",
+          "spots": [
+            {
+              "title": "Concurrency Group للـ PRs",
+              "say": "لو المطور عمل Push جديد على نفس الـ PR، بيلغي التشغيل القديم فوراً عشان منضيعش وقت وتكلفة الـ Runners."
+            },
+            {
+              "title": "تفعيل كاش الحزم",
+              "say": "بيكيش مجلد ~/.npm بناءً على هاش package-lock.json ويوفر دقايق في كل تشغيل."
+            },
+            {
+              "title": "npm ci بدل npm install",
+              "say": "تثبيت حتمي (Deterministic) ونظيف يلتزم بـ package-lock.json ولا يعدّله أبداً."
+            }
+          ]
+        },
+        {
+          "tab": "Service Containers",
+          "heading": "اختبارات تكامل حقيقية باستخدام Service Containers",
+          "body": [
+            "الـ Unit Tests مع Mocks مش كفاية؛ ممكن الاستعلام بتاعك ينجح في الـ Mock لكنه يكسر على PostgreSQL حقيقي! في <bdi><code>GitHub Actions</code></bdi> بنشغّل قواعد بيانات مؤقتة ومعزولة جوه نفس الـ Job عن طريق <bdi><code>services:</code></bdi>.",
+            "المهم جداً إنك تضيف <bdi><code>--health-cmd</code></bdi> في الـ <bdi><code>options</code></bdi> بتاعة الـ Service Container عشان الـ Job ميبدأش تشغيل الاختبارات قبل ما PostgreSQL يفتح البورت فعلاً ويكون جاهز لاستقبال الاتصالات!"
+          ],
+          "filename": ".github/workflows/integration.yml",
+          "code": "jobs:\n  integration:\n    runs-on: ubuntu-latest\n    [[0|services]]:\n      postgres:\n        image: postgres:16-alpine\n        env:\n          POSTGRES_PASSWORD: test\n        ports: ['5432:5432']\n        options: >-\n          [[1|--health-cmd pg_isready]]\n          --health-interval 10s --health-retries 5\n    steps:\n      - uses: actions/checkout@v4\n      - run: npm ci && [[2|npm run test:integration]]",
+          "spots": [
+            {
+              "title": "Service Containers",
+              "say": "بتشغل حاوية PostgreSQL نظيفة جنباً إلى جنب مع الـ Job وتتدمّر تلقائياً بعد انتهاء الاختبارات."
+            },
+            {
+              "title": "Healthcheck قبل الاختبار",
+              "say": "يضمن إن GitHub Actions يستنى لحد ما الداتابيز تبقى Ready عشان الاختبارات ماتفشلش بـ ECONNREFUSED."
+            },
+            {
+              "title": "تشغيل اختبارات التكامل",
+              "say": "بتختبر الـ Migrations والاستعلامات الحقيقية ضد PostgreSQL مش ضد Mocks وهمية."
+            }
+          ],
+          "warning": "في Job النشر للإنتاج (<bdi><code>deploy-prod</code></bdi>)، اوعى تحط <bdi><code>cancel-in-progress: true</code></bdi>! إلغاء نشر شغال في نصه ممكن يسيب البنية التحتية في حالة مشوهة؛ خليه دايماً <bdi><code>cancel-in-progress: false</code></bdi> عشان النشر الجديد يستنى في الطابور."
+        }
+      ],
+      "stages": [
+        {
+          "id": "s2-1",
+          "type": "explore",
+          "prompt": "افحص خط GitHub Actions ده واضغط على النقاط المظللة عشان تفهم إزاي بينسّق الـ Jobs والأمان:",
+          "coach": "ركز على needs و concurrency والـ cache و npm ci.",
+          "code": "jobs:\n  ci:\n    steps:\n      - uses: actions/setup-node@v4\n        with: { node-version: 22, [[0|cache]]: 'npm' }\n      - run: [[1|npm ci]] && npm test\n  deploy:\n    [[2|needs]]: [ci]\n    concurrency:\n      group: prod-deploy\n      [[3|cancel-in-progress]]: false",
+          "spots": [
+            {
+              "title": "Dependency Cache",
+              "say": "بيكيش حزم npm عشان يسرّع تشغيل الـ CI بشكل ضخم."
+            },
+            {
+              "title": "Deterministic Install",
+              "say": "npm ci يضمن إن كل تشغيل للـ CI يثبّت نفس الإصدارات بالمللي من package-lock.json."
+            },
+            {
+              "title": "بوابة الاعتماد (needs)",
+              "say": "ممنوع job الـ deploy يشتغل إلا لما job الـ ci يعدي بنسبة 100%."
+            },
+            {
+              "title": "حماية النشر الحي",
+              "say": "cancel-in-progress: false بيمنع قطع نشر إنتاج شغال في نصه وبيخلي النشر التالي يستنى دوره بأمان."
+            }
+          ]
+        },
+        {
+          "id": "s2-2",
+          "type": "order",
+          "prompt": "رتّب مراحل خط CI/CD المؤسسي بالترتيب الصح (Fail-Fast: الأسرع فالأبطأ قبل النشر):",
+          "coach": "ابدأ بأسرع فحوصات الكود الثابتة وانتهي ببناء الصورة والنشر.",
+          "items": [
+            "فحص الكود والأنواع السريع (ESLint و tsc --noEmit)",
+            "تشغيل Unit Tests و Integration Tests مع Service Containers",
+            "فحص الثغرات الأمنية (SAST و npm audit / Trivy)",
+            "بناء صورة Docker Multi-Stage ورفعها بالـ Commit SHA",
+            "النشر التدريجي للإنتاج (Canary / Blue-Green) مع Health Checks"
+          ],
+          "why": "ترتيب Fail-Fast بيوفر وقت المطور وتكلفة الـ Runners: لو في خطأ TypeScript بنكتشفه في 10 ثواني قبل ما نشغّل Docker أو ننشر."
+        },
+        {
+          "id": "s2-3",
+          "type": "bughunt",
+          "prompt": "ملف الـ GitHub Actions ده فيه مشكلتين خطيرتين في الموثوقية والتكرارية — اصطادهم وسيب الأجزاء السليمة:",
+          "coach": "بص كويس على أمر التثبيت وعلى سلوك الـ concurrency في نشر الإنتاج.",
+          "code": "jobs:\n  build:\n    runs-on: [[ok|ubuntu-latest]]\n    steps:\n      - uses: [[ok|actions/checkout@v4]]\n      - run: [[0|npm install]] && npm test\n  deploy-prod:\n    needs: [build]\n    concurrency:\n      group: production\n      [[1|cancel-in-progress: true]]",
+          "bugs": [
+            {
+              "why": "استخدام npm install في الـ CI غير حتمي وممكن يعدل الـ lockfile أو ينزل إصدار مختلف؛ الصح دايماً npm ci."
+            },
+            {
+              "why": "وضع cancel-in-progress: true على نشر الإنتاج كارثة! لو جه Commit جديد هيلغي النشر الشغال في نصه ويسيب السيرفرات في حالة غير مستقرة."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "l3-docker-multistage",
+      "num": 3,
+      "title": "بناء Docker متعدد المراحل وتأمين الحاويات",
+      "subtitle": "Multi-Stage Builds، Layer Caching، .dockerignore، و Non-Root USER node",
+      "docs": [
+        {
+          "tab": "Multi-Stage Builds",
+          "heading": "إزاي تصغّر الصورة من 1.1GB لـ 80MB وتقلص الهجوم 95%",
+          "body": [
+            "لو بنيت تطبيق Node.js + TypeScript بـ <bdi><code>Dockerfile</code></bdi> تقليدي من مرحلة واحدة (<bdi><code>FROM node:22</code></bdi>)، الصورة النهائية هتعدي <strong>1.1 جيجابايت</strong> وهتحتوي على <bdi><code>TypeScript</code></bdi> و <bdi><code>devDependencies</code></bdi> ومترجمات C++ و Git و <bdi><code>npm CLI</code></bdi>.",
+            "المشكلة مش بس إن الـ Deploy هيبقى بطيء، المشكلة <strong>أمنية بالدرجة الأولى</strong>! لو مخترق لقى ثغرة <bdi><code>RCE</code></bdi> في تطبيقك، هيلاقي جوه الحاوية كل الأدوات الجاهزة عشان يحمّل برمجيات خبيثة ويهاجم شبكتك الداخلية.",
+            "الحل هو <strong>Docker Multi-Stage Builds</strong>: المرحلة الأولى (<bdi><code>AS builder</code></bdi>) فيها كل أدوات البناء عشان تترجم TypeScript إلى <bdi><code>dist/</code></bdi>. المرحلة الثانية (<bdi><code>AS runner</code></bdi>) بتبدأ من صورة نظيفة وخفيفة جداً (<bdi><code>node:22-alpine</code></bdi> أو <bdi><code>gcr.io/distroless/nodejs22-debian12</code></bdi>) وتنسخ منها <strong>فقط</strong> ملفات <bdi><code>dist/</code></bdi> و <bdi><code>node_modules</code></bdi> الإنتاجية!"
+          ],
+          "filename": "Dockerfile",
+          "code": "# Stage 1: Builder\nFROM node:22-alpine [[0|AS builder]]\nWORKDIR /app\n[[1|COPY package*.json ./]]\nRUN npm ci\nCOPY . .\nRUN npm run build && npm prune --omit=dev\n\n# Stage 2: Minimal Hardened Runtime\nFROM node:22-alpine AS runner\nWORKDIR /app\nENV NODE_ENV=production\n[[2|COPY --from=builder --chown=node:node /app/dist ./dist]]\nCOPY --from=builder --chown=node:node /app/node_modules ./node_modules\n[[3|USER node]]\nEXPOSE 3000\nCMD [\"node\", \"dist/server.js\"]",
+          "spots": [
+            {
+              "title": "تسمية مرحلة البناء",
+              "say": "مرحلة builder مؤقتة بتترمي بالكامل بعد ما ناخد منها ملفات الإنتاج الناتجة."
+            },
+            {
+              "title": "استغلال Layer Caching",
+              "say": "نسخ package*.json قبل COPY . . بيخلي Docker يحتفظ بكاش npm ci طالما الحزم متغيرتش."
+            },
+            {
+              "title": "نسخ المخرجات فقط مع الملكية",
+              "say": "بناخد مجلد dist المبني فقط بدون ملفات ts ولا tests ولا أدوات التطوير، وبننقل ملكيته لـ node."
+            },
+            {
+              "title": "التشغيل بمستخدم غير جذري",
+              "say": "USER node بيمنع تشغيل التطبيق بصلاحيات root الخطيرة ويحمي السيرفر المضيف من Container Breakout."
+            }
+          ]
+        },
+        {
+          "tab": "Layer Caching & .dockerignore",
+          "heading": "ترتيب الطبقات الذكي وملف .dockerignore",
+          "body": [
+            "Docker بيبني الصورة كطبقات فوق بعض (<bdi><code>Union Filesystem Layers</code></bdi>)، وأي طبقة بتتغير بتكسر كاش <strong>كل الطبقات اللي تحتها</strong>. عشان كده الترتيب الصح مقدس: الحاجات اللي نادراً ما تتغير فوق (<bdi><code>package*.json</code></bdi> و <bdi><code>npm ci</code></bdi>)، والحاجات اللي بتتغير كل دقيقة تحت (<bdi><code>COPY . .</code></bdi>).",
+            "كمان لازم دايماً يكون عندك ملف <bdi><code>.dockerignore</code></bdi> فيه <bdi><code>node_modules</code></bdi>، <bdi><code>.git</code></bdi>، <bdi><code>.env*</code></bdi>، و <bdi><code>coverage</code></bdi>. ليه؟ أولاً عشان ماتبعتش 500MB من <bdi><code>node_modules</code></bdi> المحلية للـ Docker Daemon في كل Build، وثانياً عشان مستحيل ملف <bdi><code>.env</code></bdi> أو تاريخ <bdi><code>.git</code></bdi> يتنسخ بالغلط جوه الصورة!"
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "صورة Distroless = عربية سباق بدون كراسي زيادة",
+            "text": "صورة <bdi><code>gcr.io/distroless/nodejs22-debian12</code></bdi> مفيهاش حتى <bdi><code>bash</code></bdi> ولا <bdi><code>sh</code></bdi> ولا <bdi><code>curl</code></bdi>! فيها Node.js Runtime وبس — يعني حتى لو مهاجم اخترق الكود، مش هيلاقي Shell يفتحها!"
+          }
+        }
+      ],
+      "stages": [
+        {
+          "id": "s3-1",
+          "type": "explore",
+          "prompt": "استكشف ملف .dockerignore والـ Dockerfile المحصّن ده عشان تشوف إزاي بنقفل كل ثغرات البناء:",
+          "coach": "اضغط على الـ 4 علامات عشان تربط بين .dockerignore و Multi-Stage و Distroless.",
+          "code": "# .dockerignore: [[0|.env*]], .git, node_modules\nFROM node:22-alpine AS builder\nWORKDIR /app\nCOPY package*.json ./\nRUN [[1|npm ci]] && npm run build\nFROM [[2|gcr.io/distroless/nodejs22-debian12]]\nCOPY --from=builder /app/dist /app/dist\n[[3|USER nonroot]]\nCMD [\"/app/dist/server.js\"]",
+          "spots": [
+            {
+              "title": "منع نسخ الأسرار",
+              "say": "وجود .env* في .dockerignore بيمنع Docker تماماً من رؤية ملفات الأسرار المحلية أثناء الـ Build."
+            },
+            {
+              "title": "تثبيت نظيف في Builder",
+              "say": "كل حزم التطوير بتتثبت وتُستخدم في مرحلة builder وبس."
+            },
+            {
+              "title": "صورة Distroless فائقة الأمان",
+              "say": "صورة بدون Shell (لا bash ولا sh) وبدون package manager لتقليص مساحة الهجوم لأدنى حد."
+            },
+            {
+              "title": "مستخدم غير جذري (nonroot)",
+              "say": "تشغيل العملية بصلاحيات محدودة جداً لمنع تصعيد الصلاحيات لو حصل اختراق."
+            }
+          ]
+        },
+        {
+          "id": "s3-2",
+          "type": "slot",
+          "prompt": "كمّل الـ Multi-Stage Dockerfile ده عشان يبني بأسرع كاش ويشغل الصورة النهائية بأمان:",
+          "coach": "سمّي المرحلة الأولى builder، انسخ package*.json الأول، انسخ dist من builder، وشغّل بـ USER node.",
+          "code": "FROM node:22-alpine AS [[0]]\nWORKDIR /app\nCOPY [[1]] ./\nRUN npm ci\nCOPY . .\nRUN npm run build\n\nFROM node:22-alpine AS runner\nWORKDIR /app\nCOPY [[2]] /app/dist ./dist\nUSER [[3]]\nCMD [\"node\", \"dist/server.js\"]",
+          "tokens": [
+            "builder",
+            "package*.json",
+            "--from=builder",
+            "node",
+            "root",
+            ".env"
+          ],
+          "answer": [
+            "builder",
+            "package*.json",
+            "--from=builder",
+            "node"
+          ],
+          "hint": "المرحلة اسمها builder، بننسخ package*.json الأول للكاش، بعدين --from=builder، وأخيراً USER node.",
+          "why": "الأربع خطوات دول بيدوك أسرع Build Cache وأصغر حجم صورة وأعلى مستوى أمان للحاويات."
+        },
+        {
+          "id": "s3-3",
+          "type": "patch",
+          "prompt": "الـ Dockerfile ده بطيء (بيكسر الـ Layer Cache) وغير آمن (بيشتغل كـ root)! عدّله عشان ينسخ package*.json قبل COPY . . ويستخدم USER node:",
+          "coach": "حط COPY package*.json ./ و RUN npm ci قبل COPY . .، وأضف USER node قبل CMD.",
+          "start": "FROM node:22-alpine\nWORKDIR /app\nCOPY . .\nRUN npm ci\nRUN npm run build\nEXPOSE 3000\nCMD [\"node\", \"dist/server.js\"]",
+          "chips": [
+            "COPY package*.json ./",
+            "USER node",
+            "RUN npm ci"
+          ],
+          "checks": [
+            {
+              "regex": "COPY\\s+package\\*?\\.json[\\s\\S]*RUN\\s+npm\\s+ci[\\s\\S]*COPY\\s+\\.\\s+\\.",
+              "fail": "لازم COPY package*.json ./ و RUN npm ci يجوا قبل COPY . . عشان الـ Layer Caching يشتغل!"
+            },
+            {
+              "regex": "USER\\s+node",
+              "fail": "أضف USER node قبل CMD عشان الحاوية متشتغلش بصلاحيات root الخطيرة."
+            },
+            {
+              "notRegex": "USER\\s+root",
+              "fail": "ممنوع التشغيل بـ USER root في الإنتاج!"
+            }
+          ],
+          "solution": "FROM node:22-alpine\nWORKDIR /app\nCOPY package*.json ./\nRUN npm ci\nCOPY . .\nRUN npm run build\nUSER node\nEXPOSE 3000\nCMD [\"node\", \"dist/server.js\"]"
+        }
+      ]
+    },
+    {
+      "id": "l4-secrets",
+      "num": 4,
+      "title": "إدارة الأسرار في CI/CD: OIDC و Vault",
+      "subtitle": "منع تسريب .env في طبقات Docker واستبدال المفاتيح الثابتة بـ OIDC Federation",
+      "docs": [
+        {
+          "tab": "ليه .env ممنوع في Docker",
+          "heading": "فخ الطبقات غير القابلة للتعديل (Immutable Image Layers)",
+          "body": [
+            "واحدة من أخطر غلطات المبتدئين هي كتابة <bdi><code>COPY .env ./</code></bdi> أو تمرير كلمة سر في <bdi><code>ENV DB_PASS=secret123</code></bdi> أو <bdi><code>ARG API_KEY</code></bdi> جوه الـ Dockerfile. أي حد يقدر يعمل <bdi><code>docker history</code></bdi> أو <bdi><code>docker inspect</code></bdi> للصورة وهيقرأ الأسرار كنص صريح (<bdi><code>Plaintext</code></bdi>)!",
+            "وحتى لو افتكرت نفسك ذكي وعملت <bdi><code>RUN rm .env</code></bdi> في سطر لاحق، السر <strong>لسه موجود للأبد</strong> في الطبقة السابقة من الصورة! لأن كل سطر في Docker بيعمل Layer مستقلة والـ <bdi><code>rm</code></bdi> مجرد إخفاء في الطبقة الجديدة.",
+            "القاعدة المطلقة: صور Docker لازم تكون <strong>خالية تماماً من الأسرار (<bdi><code>Secret-Free</code></bdi>)</strong>. الأسرار بتتحقن وقت التشغيل (<bdi><code>Runtime</code></bdi>) بس، عن طريق منصة التشغيل (Kubernetes Secrets / AWS Secrets Manager / HashiCorp Vault)."
+          ],
+          "warning": "ممنوع تمرير أسرار الإنتاج عبر <bdi><code>ENV</code></bdi> أو <bdi><code>ARG</code></bdi> أو <bdi><code>COPY .env</code></bdi> في Dockerfile! لو محتاج توكن خاص وقت الـ Build فقط (زي npm private registry)، استخدم <bdi><code>RUN --mount=type=secret,id=npmrc</code></bdi> اللي مش بيترك أي أثر في الصورة."
+        },
+        {
+          "tab": "OIDC & Vault",
+          "heading": "وداعاً للمفاتيح الثابتة: GitHub OIDC و HashiCorp Vault",
+          "body": [
+            "الطريقة القديمة في <bdi><code>GitHub Actions</code></bdi> إنك تحفظ <bdi><code>AWS_ACCESS_KEY_ID</code></bdi> و <bdi><code>AWS_SECRET_ACCESS_KEY</code></bdi> كـ Static Secrets في إعدادات الريبو. دي مفاتيح طويلة العمر (ممكن تعيش سنين من غير تدوير)، ولو اتسربت من أي مطور أو Action مشبوه، المخترق سيطر على حساب الـ Cloud بالكامل!",
+            "المعيار المؤسسي الحديث هو <strong>OIDC Federation (OpenID Connect)</strong>: بنفعّل <bdi><code>permissions: id-token: write</code></bdi> في الـ Workflow، فيصدر GitHub توكن JWT موقّع قصير العمر (صالح 15 دقيقة بس ومربوط بـ Branch محدد زي <bdi><code>main</code></bdi>)، وAWS STS بيبدّله بصلاحية مؤقتة — <strong>صفر مفاتيح ثابتة!</strong>",
+            "ووقت تشغيل التطبيق على الإنتاج، الـ Containers بتسحب أسرار قاعدة البيانات و Stripe ديناميكياً من <strong>HashiCorp Vault</strong> أو <strong>AWS Secrets Manager</strong> مع تدوير تلقائي (<bdi><code>Automatic Secret Rotation</code></bdi>) وسجل تدقيق (<bdi><code>Audit Log</code></bdi>) لكل قراءة."
+          ],
+          "filename": ".github/workflows/deploy-oidc.yml",
+          "code": "permissions:\n  [[0|id-token: write]]\n  contents: read\njobs:\n  deploy:\n    environment: [[1|production]]\n    steps:\n      - uses: aws-actions/configure-aws-credentials@v4\n        with:\n          [[2|role-to-assume]]: arn:aws:iam::123456:role/gha-prod\n          aws-region: eu-central-1",
+          "spots": [
+            {
+              "title": "تفعيل OIDC Token",
+              "say": "بيسمح لـ GitHub Actions بإصدار توكن JWT قصير العمر يثبت هوية الـ Workflow لـ AWS بدون مفاتيح ثابتة."
+            },
+            {
+              "title": "GitHub Environment Protection",
+              "say": "بيربط الـ Deploy ببيئة production اللي عليها قواعد حماية زي Required Reviewers و Branch Restrictions."
+            },
+            {
+              "title": "تقليد دور مؤقت (IAM Role)",
+              "say": "AWS بتفحص الـ OIDC Token وتدي صلاحيات محدودة للـ Job ده بس وتنتهي تلقائياً بعد دقايق."
+            }
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s4-1",
+          "type": "choice",
+          "prompt": "مطور كتب COPY .env ./ عشان يشغّل سكريبت وقت البناء وبعدها كتب RUN rm -f .env في السطر اللي بعده. هل الصورة كده آمنة؟",
+          "coach": "افتكر إزاي Docker بيخزن الطبقات (Immutable Layers).",
+          "options": [
+            {
+              "t": "لا! ملف .env هيفضل موجود للأبد في الطبقة السابقة من الصورة ويقدر أي حد يستخرجه منها",
+              "why": "صح 100%! طبقات Docker غير قابلة للتعديل؛ RUN rm بيخفي الملف في الطبقة الجديدة بس ومبيمسحوش من الطبقة القديمة."
+            },
+            {
+              "t": "أيوه آمنة لأن أمر rm -f مسح الملف نهائياً من القرص قبل رفع الصورة",
+              "why": "غلط شائع جداً! في Union Filesystem الـ rm بيكتب علامة إخفاء (Whiteout) في طبقة جديدة ويسيب الطبقة القديمة سليمة."
+            },
+            {
+              "t": "آمنة بشرط نستخدم node:22-alpine بدل ubuntu",
+              "why": "نظام طبقات Docker واحد في كل الصور سواء Alpine أو Ubuntu."
+            },
+            {
+              "t": "آمنة لو حطينا USER node في آخر الملف",
+              "why": "USER node بيحمي وقت التشغيل، لكنه مبيمسحش الأسرار المحفوظة في طبقات الصورة."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "s4-2",
+          "type": "bughunt",
+          "prompt": "الـ Dockerfile ده بيسرّب أسرار خطيرة في الصورة — اصطاد السطرين المسرّبين وسيب السطور السليمة:",
+          "coach": "أي سر بيتكتب في ENV أو بيتنسخ بـ COPY في Dockerfile بيبقى مكشوف في طبقات الصورة.",
+          "code": "FROM [[ok|node:22-alpine]]\nWORKDIR /app\n[[0|COPY .env ./]]\n[[1|ENV STRIPE_SECRET_KEY=sk_live_98234abc]]\nCOPY [[ok|package*.json ./]]\nRUN npm ci --omit=dev\nUSER [[ok|node]]",
+          "bugs": [
+            {
+              "why": "نسخ ملف .env جوه الصورة بيدمج كل الأسرار داخل طبقات Docker بشكل دائم؛ لازم .env يكون في .dockerignore."
+            },
+            {
+              "why": "كتابة STRIPE_SECRET_KEY جوه ENV في Dockerfile بيخليه ظاهر كنص صريح في docker inspect لكل من يملك الصورة!"
+            }
+          ]
+        },
+        {
+          "id": "s4-3",
+          "type": "match",
+          "prompt": "وصّل كل أداة أو ممارسة في إدارة الأسرار بالدور الأمني الدقيق بتاعها:",
+          "coach": "اربط كل حل بالخطر اللي بيقفله في خط الـ CI/CD.",
+          "pairs": [
+            [
+              "GitHub OIDC Federation",
+              "إلغاء مفاتيح Cloud الثابتة واستبدالها بتوكنات JWT مؤقتة"
+            ],
+            [
+              "HashiCorp Vault / AWS SM",
+              "تخزين مركزي وتدوير تلقائي للأسرار وقت التشغيل (Runtime)"
+            ],
+            [
+              ".dockerignore",
+              "منع ملفات .env و .git من الدخول أصلاً لسياق بناء Docker"
+            ],
+            [
+              "BuildKit --mount=type=secret",
+              "تمرير سر مؤقت لـ npm أثناء البناء بدون تركه في أي طبقة"
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "id": "l5-zero-downtime",
+      "num": 5,
+      "title": "النشر بدون توقف وهجرات قواعد البيانات الآمنة",
+      "subtitle": "Rolling vs Blue-Green vs Canary، التراجع الآلي (GitOps)، ونمط Expand-Contract",
+      "docs": [
+        {
+          "tab": "Rolling vs Blue-Green vs Canary",
+          "heading": "مقارنة استراتيجيات النشر بدون توقف (Zero-Downtime)",
+          "body": [
+            "النشر بدون توقف (<bdi><code>Zero-Downtime Deployment</code></bdi>) معناه إن النسخة الجديدة تطلع والعملاء شغالين من غير ما أي طلب يفشل أو يتقطع. عندنا 3 استراتيجيات رئيسية، وكل واحدة ليها توازن (<bdi><code>Trade-off</code></bdi>) بين التكلفة والسرعة والأمان:",
+            "<strong>1. التحديث المتدحرج (<bdi><code>Rolling Update</code></bdi>):</strong> بيبدّل الـ Pods تدريجياً (مثلاً 25% في كل خطوة) ويستنى الـ <bdi><code>Readiness Probe</code></bdi> ينجح قبل ما يطفي القديم. اقتصادي جداً (مفيش سيرفرات إضافية)، لكن النسختين v1 و v2 بيشتغلوا سوا لفترة، والـ Rollback بياخد وقت.",
+            "<strong>2. الأزرق والأخضر (<bdi><code>Blue-Green</code></bdi>):</strong> بيئتين متطابقتين بالكامل: Blue شايلة v1 الحية، و Green بننشر عليها v2 ونختبرها في عزلة. لما تطمن، الـ <bdi><code>Load Balancer</code></bdi> بيقلّب 100% من الزيارات لـ Green في <strong>0ms</strong>! لو حصلت مشكلة بتقلب راجع لـ Blue في ثانية. عيبه الوحيد إنه بيكلف <strong>2× موارد</strong> وقت النشر.",
+            "<strong>3. النشر الكناري (<bdi><code>Canary Release</code></bdi>):</strong> بيحوّل نسبة صغيرة بس من الزيارات الحقيقية (مثلاً 5%) لـ v2 ويراقب مؤشرات <bdi><code>Prometheus</code></bdi> (نسبة أخطاء 5xx وزمن P99). لو الأرقام سليمة يرفعها لـ 25% ثم 50% ثم 100% — أقل خطر ممكن على العملاء (<bdi><code>Blast Radius = 5%</code></bdi>)!"
+          ],
+          "table": {
+            "headers": [
+              "الاستراتيجية",
+              "التكلفة الإضافية",
+              "سرعة الـ Rollback",
+              "نطاق التأثير (Blast Radius)"
+            ],
+            "rows": [
+              [
+                "<bdi><code>Rolling Update</code></bdi>",
+                "منخفضة جداً",
+                "متوسطة (دقائق)",
+                "متوسط"
+              ],
+              [
+                "<bdi><code>Blue-Green</code></bdi>",
+                "عالية (2× موارد)",
+                "فوري (0ms)",
+                "100% عند التحويل"
+              ],
+              [
+                "<bdi><code>Canary Release</code></bdi>",
+                "منخفضة (+5%–10%)",
+                "فوري وآلي",
+                "ضئيل جداً (5% فقط)"
+              ]
+            ]
+          }
+        },
+        {
+          "tab": "Automated Rollbacks (GitOps)",
+          "heading": "التراجع الآلي بـ Argo Rollouts ومقاييس Prometheus",
+          "body": [
+            "في الأنظمة المؤسسية بـ <bdi><code>Kubernetes</code></bdi> و <bdi><code>ArgoCD / Argo Rollouts</code></bdi>، مابنستناش مهندس يقعد يبص على الشاشة عشان يعمل Rollback! بنربط الـ Canary بـ <bdi><code>AnalysisTemplate</code></bdi> بيسأل <bdi><code>Prometheus</code></bdi> كل دقيقة.",
+            "لو نسبة أخطاء <bdi><code>5xx</code></bdi> في النسخة الجديدة عدّت <strong>1%</strong> أو زمن <bdi><code>P99</code></bdi> عدّى 500ms، الـ Rollout Controller بيوقف النشر تلقائياً ويرجّع 100% من الزيارات للنسخة المستقرة في 0ms ويبعت تنبيه على Slack!"
+          ],
+          "filename": "canary-rollout.yml",
+          "code": "strategy:\n  canary:\n    steps:\n      - [[0|setWeight: 10]]\n      - pause: { duration: 5m }\n      - [[1|analysis]]:\n          templates: [{ templateName: error-rate-check }]\n      - setWeight: 50\n      - pause: { duration: 10m }\n# PromQL Gate: [[2|error_ratio < 0.01]] # (5xx / total over 2m)",
+          "spots": [
+            {
+              "title": "توجيه 10% من الزيارات",
+              "say": "بيبدأ بعينة صغيرة من المستخدمين الحقيقيين لحصر أي عطل في أضيق نطاق."
+            },
+            {
+              "title": "بوابة التحليل الآلي",
+              "say": "Argo Rollouts بينفذ استعلام Prometheus؛ لو فشل الشرط بيعمل Automated Rollback فوراً."
+            },
+            {
+              "title": "شرط النجاح (Error Rate < 1%)",
+              "say": "طول ما نسبة أخطاء 5xx أقل من 1%، النشر بيكمل تلقائياً لـ 50% ثم 100%."
+            }
+          ]
+        },
+        {
+          "tab": "Expand-Contract Migrations",
+          "heading": "إزاي تعدّل الداتابيز بدون ما تكسّر النسخة القديمة (v1)",
+          "body": [
+            "أكتر سبب بيكسر الـ Zero-Downtime Deployment مش الكود — بل <strong>تعديلات قاعدة البيانات (<bdi><code>Breaking DB Migrations</code></bdi>)</strong>! تخيل إنك شغلت <bdi><code>ALTER TABLE users RENAME COLUMN name TO full_name</code></bdi> بينما Pods النسخة v1 لسه شغالة وبتعمل <bdi><code>SELECT name FROM users</code></bdi>: الموقع كله هيضرب 500 فوراً!",
+            "الحل المعماري هو نمط <strong>Expand-Contract (التوسيع ثم التقليص)</strong> على 3 إصدارات متتالية:",
+            "<strong>1. Expand:</strong> أضف العمود الجديد <bdi><code>full_name</code></bdi> (Nullable) بدون لمس <bdi><code>name</code></bdi>، وانشر كود بيكتب في العمودين معاً (<bdi><code>Dual-Write</code></bdi>) واملأ الصفوف القديمة (<bdi><code>Backfill</code></bdi>).",
+            "<strong>2. Migrate Reads:</strong> انشر نسخة بتقرأ من <bdi><code>full_name</code></bdi> بس وتوقف الكتابة في <bdi><code>name</code></bdi>.",
+            "<strong>3. Contract:</strong> بعد ما تتأكد إن 0% من الـ Pods بتقرأ <bdi><code>name</code></bdi>، اعمل Migration تمسح العمود القديم بأمان تام!"
+          ],
+          "tip": "قاعدة ذهبية: أي Migration في بيئة Zero-Downtime لازم تكون متوافقة مع الإصدارين السابق والحالي (<bdi><code>N and N-1 Backward Compatible</code></bdi>)."
+        }
+      ],
+      "stages": [
+        {
+          "id": "s5-1",
+          "type": "buckets",
+          "prompt": "اختار استراتيجية النشر بدون توقف الأنسب لكل سيناريو إنتاجي:",
+          "coach": "Rolling = بدون سيرفرات زيادة، Blue-Green = بيئتين وقلب فوري 0ms، Canary = نسبة صغيرة مع مراقبة.",
+          "layout": "columns",
+          "buckets": [
+            {
+              "id": "rolling",
+              "label": "Rolling Update"
+            },
+            {
+              "id": "bluegreen",
+              "label": "Blue-Green"
+            },
+            {
+              "id": "canary",
+              "label": "Canary Release"
+            }
+          ],
+          "items": [
+            {
+              "t": "توجيه 5% فقط من زيارات الدفع لـ v2 ومراقبة P99 قبل التعميم",
+              "b": "canary",
+              "why": "حصر المخاطرة في 5% مع قياس الأداء الحقيقي هو جوهر Canary Release."
+            },
+            {
+              "t": "تشغيل بيئتين متطابقتين وقلب Load Balancer في 0ms مع Rollback فوري",
+              "b": "bluegreen",
+              "why": "البيئتين المتطابقتين والتحويل اللحظي هما تعريف Blue-Green."
+            },
+            {
+              "t": "تحديث Pods تدريجياً 25% في كل مرة بميزانية سيرفرات محدودة",
+              "b": "rolling",
+              "why": "Rolling Update بيحقق Zero-Downtime بدون دفع تكلفة مضاعفة للسيرفرات."
+            },
+            {
+              "t": "الربط مع Argo Rollouts و Prometheus لرفع الزيارات 10% -> 50% -> 100%",
+              "b": "canary",
+              "why": "الترقية التدريجية المعتمدة على المقاييس (Progressive Delivery) هي Canary."
+            },
+            {
+              "t": "اختبار النسخة الجديدة بالكامل في بيئة معزولة مطابقة للإنتاج قبل تحويل أي مستخدم",
+              "b": "bluegreen",
+              "why": "في Blue-Green تقدر تعمل Smoke Test كامل على بيئة Green قبل ما أي عميل يشوفها."
+            },
+            {
+              "t": "استبدال حاوية قديمة بحاوية جديدة واحدة تلو الأخرى بعد نجاح Readiness Probe",
+              "b": "rolling",
+              "why": "ده السلوك الافتراضي لـ Kubernetes Deployment RollingUpdate."
+            }
+          ]
+        },
+        {
+          "id": "s5-2",
+          "type": "order",
+          "prompt": "رتّب خطوات نمط Expand-Contract لتغيير اسم عمود name إلى full_name بدون توقف الخدمة:",
+          "coach": "ابدأ بالإضافة والكتابة المزدوجة، ثم تحويل القراءة، وأخيراً حذف العمود القديم.",
+          "items": [
+            "Expand: إضافة العمود الجديد full_name (Nullable) مع بقاء العمود القديم name",
+            "نشر كود يكتب في العمودين معاً (Dual-Write) وعمل Backfill للصفوف القديمة",
+            "نشر نسخة جديدة تقرأ من full_name فقط بعد اكتمال البيانات",
+            "Contract: حذف العمود القديم name بعد التأكد إن كل Pods النسخة القديمة توقفت"
+          ],
+          "why": "الترتيب ده بيحافظ على التوافق الخلفي (N و N-1) في كل لحظة، فولا طلب واحد بيفشل أثناء التحديث."
+        },
+        {
+          "id": "s5-3",
+          "type": "choice",
+          "prompt": "أثناء Canary Rollout بنسبة 10% باستخدام Argo Rollouts، ارتفعت نسبة أخطاء 5xx في النسخة v2 إلى 3.5% (الحد الأقصى 1%). إيه اللي بيحصل؟",
+          "coach": "افتكر دور AnalysisTemplate المربوط بـ Prometheus في معمارية GitOps.",
+          "options": [
+            {
+              "t": "يقوم Argo Rollouts بوقف الترقية تلقائياً وإرجاع 100% من الزيارات للنسخة v1 المستقرة في ثوانٍ",
+              "why": "برافو! ده التراجع الآلي (Automated Rollback) اللي بيحمي 90% من العملاء وينقذ الـ 10% في لحظات."
+            },
+            {
+              "t": "يرفع النسبة لـ 50% عشان يجمع بيانات أكتر عن سبب الخطأ",
+              "why": "كارثة! رفع النسبة لنسخة بتطلع 5xx هيضاعف عدد العملاء المتضررين."
+            },
+            {
+              "t": "يعيد تشغيل قاعدة البيانات تلقائياً لإصلاح الخطأ",
+              "why": "إعادة تشغيل الداتابيز هتوقّع النسخة v1 السليمة كمان! الحل الصح هو عزل v2 والرجوع لـ v1."
+            },
+            {
+              "t": "يمسح صورة Docker من الـ Registry عشان محدش يستخدمها",
+              "why": "الـ Rollout Controller بيغيّر توجيه الـ Traffic فقط ويسيب الصورة متاحة للتحقيق في السبب."
+            }
+          ],
+          "answer": 0
+        }
+      ]
+    },
+    {
+      "id": "l6-boss",
+      "num": 6,
+      "boss": true,
+      "title": "تحدي الـ Boss: مهندس CI/CD و Release Architecture",
+      "subtitle": "اختبار DevOps شامل: GitHub Actions، Multi-Stage Docker، OIDC، Canary، و Expand-Contract",
+      "stages": [
+        {
+          "id": "b6-1",
+          "type": "choice",
+          "prompt": "في إنترفيو Senior DevOps اتسألت: ليه Multi-Stage Build + USER node تعتبر ضرورة أمنية مش مجرد تحسين أداء؟ إيه أدق إجابة؟",
+          "coach": "اربط بين إزالة أدوات التطوير (Attack Surface) ومنع Container Breakout.",
+          "options": [
+            {
+              "t": "لأنها تشيل Compilers و Git و devDependencies فتقلص Attack Surface، و USER node يمنع صلاحيات root لو حصل RCE",
+              "why": "إجابة Senior نموذجية! لو حصل اختراق للكود، المهاجم مش هيلاقي أدوات بناء ولا صلاحيات root يهاجم بيها السيرفر المضيف."
+            },
+            {
+              "t": "لأنها بتشفّر كود JavaScript وتحوله لـ Binary غير قابل للقراءة",
+              "why": "Multi-Stage بينسخ ملفات الـ JS المبنية عادي ومش بيشفرها؛ الفائدة الأمنية في إزالة الأدوات الزائدة وتقييد الصلاحيات."
+            },
+            {
+              "t": "لأن Docker Hub بيرفض رفع أي صورة حجمها أكبر من 100MB",
+              "why": "Docker Hub بيقبل صور ضخمة عادي، لكن التصغير والتأمين هما معيار الإنتاج الهندسي."
+            },
+            {
+              "t": "لأن USER node بيلغي الحاجة لاستخدام HTTPS و TLS في السيرفر",
+              "why": "تأمين الحاوية ملهوش علاقة بتشفير الشبكة؛ الاتنين طبقات حماية مستقلة ومكملة لبعض."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "b6-2",
+          "type": "bughunt",
+          "prompt": "الـ Dockerfile الإنتاجي ده فيه 3 كوارث (كاش مكسور، تسريب أسرار، وصلاحيات root) — اصطادهم التلاتة:",
+          "coach": "دور على ترتيب COPY، ملف .env، ومستخدم التشغيل.",
+          "code": "FROM [[ok|node:22-alpine]]\nWORKDIR /app\n[[0|COPY . .]]\nRUN npm ci\n[[1|COPY .env.prod ./.env]]\nRUN [[ok|npm run build]]\n[[2|USER root]]\nCMD [\"node\", \"dist/server.js\"]",
+          "bugs": [
+            {
+              "why": "نسخ كل الملفات (COPY . .) قبل RUN npm ci بيكسر Docker Layer Caching مع كل تعديل كود؛ لازم COPY package*.json ./ الأول!"
+            },
+            {
+              "why": "نسخ .env.prod داخل الصورة بيدمج أسرار الإنتاج في طبقات Docker بشكل دائم؛ الأسرار تتحقن وقت التشغيل فقط."
+            },
+            {
+              "why": "التشغيل بـ USER root يمنح المهاجم صلاحيات جذرية لو حصل اختراق؛ لازم نستخدم USER node غير الجذري."
+            }
+          ]
+        },
+        {
+          "id": "b6-3",
+          "type": "order",
+          "prompt": "رتّب دورة حياة النشر المؤسسي الكاملة من لحظة فتح الـ PR لحد الـ Automated Rollback عند اكتشاف عطل:",
+          "coach": "ابدأ ببوابات الـ CI، ثم الصورة الثابتة بـ OIDC، ثم Canary، ثم تحليل Prometheus والتراجع.",
+          "items": [
+            "تشغيل بوابات CI السريعة (Lint, tsc, Tests with Service Containers, Security Scan)",
+            "بناء صورة Docker Multi-Stage آمنة ورفعها بـ OIDC و Commit SHA",
+            "نشر النسخة الجديدة كـ Canary بنسبة 10% من الزيارات الحقيقية",
+            "تشغيل AnalysisTemplate لفحص معدل أخطاء 5xx و P99 من Prometheus",
+            "تفعيل Automated Rollback وإرجاع 100% من الزيارات لـ v1 عند تخطي حد الخطأ"
+          ],
+          "why": "ده خط الـ Enterprise CI/CD + GitOps الكامل اللي بيخلي الشركات تنشر عشرات المرات يومياً بأمان تام."
+        },
+        {
+          "id": "b6-4",
+          "type": "slot",
+          "prompt": "كمّل ملف GitHub Actions ده عشان يفعل OIDC بدون مفاتيح ثابتة ويحمي نشر الإنتاج من الإلغاء المفاجئ:",
+          "coach": "تأكد من صلاحية id-token، أمر npm ci، اعتماد deploy على ci، ومنع إلغاء النشر الحي.",
+          "code": "permissions:\n  [[0]]: write\n  contents: read\njobs:\n  ci:\n    steps:\n      - run: [[1]] && npm test\n  deploy:\n    [[2]]: [ci]\n    concurrency:\n      group: prod\n      cancel-in-progress: [[3]]",
+          "tokens": [
+            "id-token",
+            "npm ci",
+            "needs",
+            "false",
+            "true",
+            "npm install"
+          ],
+          "answer": [
+            "id-token",
+            "npm ci",
+            "needs",
+            "false"
+          ],
+          "hint": "نحتاج id-token: write للـ OIDC، و npm ci للتثبيت الحتمي، و needs: [ci]، و cancel-in-progress: false.",
+          "why": "الرباعي ده بيضمن أعلى أمان (OIDC) وتكرارية (npm ci) وبوابة جودة (needs) وحماية للنشر الحي (cancel-in-progress: false)."
+        },
+        {
+          "id": "b6-5",
+          "type": "patch",
+          "prompt": "المهمة الأخيرة: حوّل الـ Dockerfile ده لصورة إنتاج Multi-Stage محصّنة (مرحلة builder + COPY package*.json قبل COPY . . + نسخ --from=builder + USER node بدون .env):",
+          "coach": "اعمل AS builder، رتب package*.json قبل COPY . .، امسح COPY .env، انسخ --from=builder، وضيف USER node.",
+          "start": "FROM node:22-alpine\nWORKDIR /app\nCOPY . .\nCOPY .env .\nRUN npm ci && npm run build\nCMD [\"node\", \"dist/server.js\"]",
+          "chips": [
+            "AS builder",
+            "COPY package*.json ./",
+            "FROM node:22-alpine AS runner",
+            "COPY --from=builder /app/dist ./dist",
+            "USER node"
+          ],
+          "checks": [
+            {
+              "regex": "AS\\s+builder",
+              "fail": "سمّي المرحلة الأولى AS builder لعمل Multi-Stage Build."
+            },
+            {
+              "regex": "COPY\\s+package\\*?\\.json[\\s\\S]*RUN\\s+npm\\s+ci[\\s\\S]*COPY\\s+\\.\\s+\\.",
+              "fail": "انسخ package*.json وشغّل npm ci قبل COPY . . للحفاظ على الـ Layer Caching."
+            },
+            {
+              "notRegex": "COPY\\s+\\.env",
+              "fail": "امسح COPY .env فوراً! ممنوع دمج الأسرار جوه صورة Docker."
+            },
+            {
+              "regex": "COPY\\s+--from=builder",
+              "fail": "استخدم COPY --from=builder لنسخ مخرجات البناء فقط لمرحلة التشغيل."
+            },
+            {
+              "regex": "USER\\s+node",
+              "fail": "أضف USER node لتأمين الحاوية بمستخدم غير جذري."
+            }
+          ],
+          "solution": "FROM node:22-alpine AS builder\nWORKDIR /app\nCOPY package*.json ./\nRUN npm ci\nCOPY . .\nRUN npm run build\n\nFROM node:22-alpine AS runner\nWORKDIR /app\nCOPY --from=builder /app/dist ./dist\nCOPY --from=builder /app/node_modules ./node_modules\nUSER node\nCMD [\"node\", \"dist/server.js\"]"
+        }
+      ]
+    }
+  ]
+}

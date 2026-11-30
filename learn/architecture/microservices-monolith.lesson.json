@@ -1,0 +1,616 @@
+{
+  "id": "architecture-microservices-monolith",
+  "title": "المونوليث مقابل المايكروسيرفس (Monolith vs Microservices)",
+  "subtitle": "المونوليث المعياري (Modular Monolith) و Database-per-Service و Circuit Breaker و Saga و Strangler Fig",
+  "accent": "#15808D",
+  "lang": "js",
+  "theme": "js",
+  "summary": [
+    "تبدأ دايماً بـ Modular Monolith نظيف بحدود نطاق صارمة (Bounded Contexts) وتبعد عن فخ الـ Premature Microservices.",
+    "تتجنب الـ Distributed Monolith وتطبّق قاعدة Database-per-Service مع فهم نظرية CAP والـ Eventual Consistency.",
+    "تختار بين التواصل التزامني (REST/gRPC) والأحداث اللاتزامنية وتحمي خدماتك بـ Timeouts و Circuit Breaker و Bulkheads.",
+    "تدير المعاملات الموزعة بنمط Saga Pattern (Choreography و Orchestration) مع خطوات تعويض عكسية بدل أقفال 2PC.",
+    "تفكّك المونوليث بأمان وتدريجياً عبر Strangler Fig Pattern وتراعي Conway's Law في تنظيم الفرق والخدمات."
+  ],
+  "levels": [
+    {
+      "id": "lvl-1",
+      "num": 1,
+      "title": "المونوليث المعياري وحكمة Monolith-First",
+      "en": "Why Monolith-First & Modular Monolith Beats Premature Microservices",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "ليه Monolith-First؟",
+          "heading": "فخ الـ Premature Microservices وتكلفة النظم الموزعة",
+          "body": [
+            "غلطة قاتلة بتقع فيها شركات ناشئة كتير: فريق من 4 مطورين يبدأ مشروع MVP فيقسّمه من أول يوم لـ 15 خدمة <bdi><code>Microservices</code></bdi>! النتيجة؟ بدل ما يبنوا ميزات للعملاء، بيقضوا 80% من وقتهم في إدارة <bdi><code>Kubernetes</code></bdi>، تصحيح أعطال الشبكة، الـ <bdi><code>Distributed Tracing</code></bdi>، وتنسيق نشر 15 مستودع مع بعض!",
+            "المعماري الكبير مارتن فاولر لخّص القاعدة الذهبية في كلمتين: <strong><bdi><code>Monolith-First</code></bdi></strong>. معظم قصص نجاح المايكروسيرفس في العالم (زي Amazon و Netflix و Shopify) بدأت بمونوليث، ومفككتش خدماتها غير لما واجهت ضغط فرق ضخمة (عشرات الفرق) أو متطلبات توسع مختلفة جذرياً.",
+            "المونوليث بيديك ميزات مجانية بتخسرها فوراً أول ما تروح مايكروسيرفس: استدعاء الدوال في الـ RAM بزمن <bdi><code>nanoseconds</code></bdi> بدل مكالمات شبكة بـ <bdi><code>milliseconds</code></bdi>، معاملات <bdi><code>ACID</code></bdi> سهلة، و Refactoring سريع في IDE واحد."
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "زي محل واحد ناجح قبل ما تفتح 12 فرع 🏪",
+            "text": "لو عندك مطعم لسه بيبدأ وبيه 4 شيفات، مش هتأجر 12 شقة منفصلة وتنقل الأكل بينهم بتوك توك (<bdi><code>Network Calls</code></bdi>)! بتشتغل في مطبخ واحد منظم، ولما تكبر وتحتاج 100 شيف تفتح فروع."
+          },
+          "table": {
+            "headers": ["المعيار", "Modular Monolith", "Microservices"],
+            "rows": [
+              ["سرعة التطوير والـ MVP", "عالية جداً (Deploy واحد)", "أبطأ بسبب تعقيد الـ DevOps والشبكة"],
+              ["زمن التواصل بين الوحدات", "نانوثانية (In-Process Call)", "ملي ثواني (HTTP/gRPC + Serialization)"],
+              ["المعاملات (Transactions)", "ACID Transaction بسيطة", "تحتاج Saga + Eventual Consistency"],
+              ["التوسّع المستقل للفرق", "يتعقد فوق ~30–50 مطور", "مثالي لفرق متعددة مستقلة تماماً"]
+            ]
+          }
+        },
+        {
+          "tab": "المونوليث المعياري (Modular Monolith)",
+          "heading": "تطبيق واحد بحدود معمارية حديدية (Bounded Contexts)",
+          "body": [
+            "كلمة «مونوليث» مش معناها <strong><bdi><code>Big Ball of Mud</code></bdi></strong> (كود سباجيتي كله سايح على بعضه)! البديل الاحترافي النهارده هو <strong>المونوليث المعياري (<bdi><code>Modular Monolith</code></bdi>)</strong>: عملية نشر واحدة (<bdi><code>Single Deployment Unit</code></bdi>)، لكن متقسمة داخلياً لوحدات نطاق معزولة تماماً (<bdi><code>Isolated Modules / Bounded Contexts</code></bdi>) زي <bdi><code>billing/</code></bdi> و <bdi><code>inventory/</code></bdi> و <bdi><code>orders/</code></bdi>.",
+            "القاعدة الصارمة في الـ Modular Monolith: ممنوع وحدة <bdi><code>orders</code></bdi> تعمل <bdi><code>import</code></bdi> لملفات الداتابيز الداخلية بتاعة <bdi><code>inventory</code></bdi> أو تعمل <bdi><code>SQL JOIN</code></bdi> مباشر على جداولها! التواصل بيحصل حصراً عبر <strong>واجهة عامة (<bdi><code>Public Module API</code></bdi>)</strong> أو <bdi><code>In-Process Domain Events</code></bdi>.",
+            "الجمال في التصميم ده إنك لو احتجت بعد سنتين تفصل وحدة <bdi><code>billing</code></bdi> لمايكروسيرفس مستقلة، بتلاقي حدودها جاهزة ونظيفة؛ كل اللي بتعمله إنك تبدّل استدعاء الدالة المحلي بمكالمة HTTP/Queue من غير ما تعيد كتابة النظام!"
+          ],
+          "tip": "استخدم قواعد ESLint مثل <bdi><code>eslint-plugin-boundaries</code></bdi> عشان تمنع أوتوماتيكياً أي مطور يستورد ملفات داخلية (<bdi><code>internal/</code></bdi>) من Module تاني في الـ CI!",
+          "filename": "modules/orders/place-order.js",
+          "code": "// ✅ Modular Monolith: التواصل عبر Public API فقط\nimport { [[0|inventoryApi]] } from \"../inventory/public-api.js\";\nimport { eventBus } from \"../../shared/event-bus.js\";\n\nexport async function placeOrder(orderDto) {\n  // ممنوع لمس جدول products مباشرة من داخل orders!\n  const ok = await inventoryApi.[[1|reserveStock]](orderDto.items);\n  if (!ok) throw new Error(\"Out of stock\");\n\n  const order = await ordersRepo.create(orderDto);\n  [[2|eventBus.emit]](\"order.placed\", { orderId: order.id });\n  return order;\n}",
+          "spots": [
+            { "title": "واجهة الوحدة العامة Public API", "say": "بنستورد من public-api.js بس مش من repository أو models الداخلية بتاعة inventory." },
+            { "title": "استدعاء محلي سريع ومنظم", "say": "بيحصل في الـ RAM في نانوثانية، لكن بحدود نظيفة تسهل فصله لمايكروسيرفس مستقبلاً." },
+            { "title": "أحداث داخلية In-Process Events", "say": "فك ارتباط بين الوحدات بحيث وحدة الإشعارات والفواتير يسمعوا للحدث من غير ما orders تعرفهم." }
+          ],
+          "console": [
+            "[OrdersModule] Called inventoryApi.reserveStock() (0.04ms)",
+            "[EventBus] Emitted order.placed -> BillingModule, MailModule"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s1-1",
+          "type": "explore",
+          "prompt": "افحص كود الـ Modular Monolith ده واكشف الـ 3 قواعد اللي بتحافظ على نظافة الحدود بين الوحدات:",
+          "coach": "دوس على الأجزاء المنورة عشان تعرف إزاي الوحدات بتتكلم من غير ما تسيح على بعض.",
+          "code": "import { [[0|billingPublicApi]] } from \"../billing/index.js\";\nimport { domainEvents } from \"../../core/events.js\";\n\nexport async function upgradePlan(userId, planId) {\n  await billingPublicApi.[[1|chargeUpgrade]](userId, planId);\n  await usersRepo.updateTier(userId, planId);\n  [[2|domainEvents.publish]](\"user.upgraded\", { userId, planId });\n}",
+          "spots": [
+            { "title": "الاستيراد من الواجهة العامة فقط", "say": "ممنوع استيراد ملفات billing الداخلية زي الـ repository أو الجداول مباشرة." },
+            { "title": "عقد برمجي واضح", "say": "كل وحدة بتخبي تفاصيل تنفيذها وتعرض دوال محددة بس لباقي النظام." },
+            { "title": "أحداث النطاق الداخلية", "say": "الـ Event Bus الداخلي بيفصل وحدة المستخدمين عن الإيميلات والتحليلات." }
+          ]
+        },
+        {
+          "id": "s1-2",
+          "type": "choice",
+          "prompt": "فريق من 5 مهندسين بيبني متجر إلكتروني جديد (MVP) ومحتاجين ينزلوا السوق في 3 شهور. إيه أنسب معمارية يبدأوا بيها؟",
+          "coach": "افتكر حكمة مارتن فاولر وتكلفة تشغيل النظم الموزعة على فريق صغير.",
+          "options": [
+            {
+              "t": "Modular Monolith: تطبيق واحد مقسم داخلياً لوحدات معزولة (Orders, Catalog, Billing) بواجهات واضحة",
+              "why": "قرار معماري مثالي! سرعة تسليم عالية بدون تعقيد الشبكات و Kubernetes، مع حدود نظيفة تسمح بالتفكيك لاحقاً عند الحاجة."
+            },
+            {
+              "t": "12 خدمة Microservices على Kubernetes من اليوم الأول عشان نبقى جاهزين لمليون مستخدم",
+              "why": "ده فخ الـ Premature Microservices! الفريق الصغير هيضيع شهور في الـ DevOps والشبكة قبل ما يثبت إن المنتج له سوق أصلاً."
+            },
+            {
+              "t": "ملف server.js واحد فيه كل الـ Routes والـ SQL Queries عشان نخلص بسرعة",
+              "why": "ده Big Ball of Mud هيتحول لكابوس صيانة بعد شهرين وهيخلي أي تعديل يكسر باقي التطبيق."
+            },
+            {
+              "t": "10 قواعد بيانات مختلفة لكن تطبيق واحد بيشتغل من غير أي تنظيم للمجلدات",
+              "why": "تعقيد 10 قواعد بيانات من غير حدود معمارية واضحة في الكود بيزود المشاكل من غير أي ميزة."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "s1-3",
+          "type": "buckets",
+          "layout": "columns",
+          "prompt": "صنّف كل خاصية: هل هي من سمات الـ Modular Monolith ولا الـ Microservices؟",
+          "coach": "فرّق بين النشر الموحد المنظم داخلياً وبين الخدمات المستقلة عبر الشبكة.",
+          "buckets": [
+            { "id": "mod", "label": "Modular Monolith" },
+            { "id": "micro", "label": "Microservices" }
+          ],
+          "items": [
+            { "t": "نشر التطبيق كوحدة واحدة (Single Deployment) مع وحدات داخلية معزولة", "b": "mod", "why": "الـ Modular Monolith بيتنشر كـ Artifact واحد لكن بحدود صارمة جوّا الكود." },
+            { "t": "توسيع خدمة معالجة الفيديو على 20 سيرفر بشكل مستقل عن خدمة المستخدمين", "b": "micro", "why": "التوسّع المستقل على مستوى العتاد لكل خدمة ميزة أساسية في المايكروسيرفس." },
+            { "t": "تواصل الوحدات عبر استدعاءات دوال في الذاكرة بزمن نانوثانية", "b": "mod", "why": "لأن الوحدات في نفس الـ Process، مفيش تكلفة شبكة ولا Serialization." },
+            { "t": "كل فريق يقدر يختار لغة برمجة مختلفة (Go لخدمة و Node لخدمة تانية)", "b": "micro", "why": "الـ Polyglot Architecture متاحة لما تكون كل خدمة Process مستقل." }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "lvl-2",
+      "num": 2,
+      "title": "الـ Distributed Monolith و Database-per-Service",
+      "en": "Distributed Monolith, Fallacies & Database-per-Service",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "الـ Distributed Monolith ومغالطات الشبكة",
+          "heading": "إزاي تحوّل نظامك لأسوأ ما في العالمين بدون ما تحس؟",
+          "body": [
+            "أسوأ كابوس معماري ممكن تبنيه هو <strong><bdi><code>Distributed Monolith</code></bdi></strong> (المونوليث الموزّع): إنك تقسّم الكود لـ 10 خدمات مايكروسيرفس، لكن لسه عشان تنشر تحديث في خدمة A لازم تنشر معاها خدمة B و C في نفس اللحظة (<bdi><code>Lockstep Deployment</code></bdi>)، أو كلهم بيضربوا في نفس الداتابيز! كده أنت أخدت تعقيد الشبكات وبطء المايكروسيرفس وخسرت بساطة المونوليث!",
+            "كمان أي مهندس بيدخل عالم النظم الموزعة لازم يحفظ <strong>مغالطات الحوسبة الموزعة (<bdi><code>Fallacies of Distributed Computing</code></bdi>)</strong> اللي بتخدع المبرمجين: 1) الشبكة موثوقة (كذب، الـ Packets بتضيع والـ Switches بتقع)، 2) الـ Latency بصفر (كذب، استدعاء 5 خدمات متسلسلة يضرب الـ P99 في السما)، 3) الـ Bandwidth لا نهائي (كذب، بعت Payloads ضخمة بيخنق الشبكة)."
+          ],
+          "callout": {
+            "kind": "warn",
+            "title": "اختبار سريع: هل نظامك Distributed Monolith؟ 🚨",
+            "text": "اسأل نفسك سؤال واحد: «لو عدّلت اسم عمود في جدول خدمة الطلبات، هل خدمة الفواتير أو الشحن هتقع في الإنتاج؟» لو الإجابة <strong>آه</strong>، يبقى أنت عامل Distributed Monolith مش Microservices!"
+          },
+          "cards": [
+            { "title": "مغالطة #1", "code": "Network is Reliable", "desc": "الشبكة دايماً بتقع وبتعمل Timeouts؛ لازم تتوقع الفشل في كل Call." },
+            { "title": "مغالطة #2", "code": "Latency is Zero", "desc": "سلسلة 10 مكالمات HTTP متتالية (Chatty Services) بتدمر زمن الاستجابة." },
+            { "title": "Lockstep Deploy", "code": "Coupled Releases", "desc": "لو مقدرتش تنشر خدمة لوحدها، فقدت أهم سبب للمايكروسيرفس." }
+          ]
+        },
+        {
+          "tab": "قاعدة Database-per-Service و CAP",
+          "heading": "ليه الداتابيز المشتركة بتقتل استقلالية الخدمات؟",
+          "body": [
+            "القاعدة المقدسة في المايكروسيرفس الحقيقية هي <strong><bdi><code>Database-per-Service</code></bdi></strong>: كل خدمة بتمتلك بياناتها الخاصة (سواء سيرفر DB منفصل أو Schema معزول بصلاحيات خاصة)، وممنوع منعاً باتاً أي خدمة تانية تقرأ أو تكتب في جداولها مباشرة.",
+            "ليه؟ لأن <strong><bdi><code>Shared Database</code></bdi></strong> بتعمل 3 كوارث: 1) <bdi><code>Schema Coupling</code></bdi> (تعديل جدول يكسر 5 خدمات تانية)، 2) <bdi><code>Single Point of Failure & Contention</code></bdi> (استعلام تقيل من خدمة التقارير يقفل جداول خدمة الدفع)، 3) بتحرمك تختار محرك البيانات الأنسب لكل خدمة (مثلاً Postgres للمدفوعات و Elasticsearch للبحث و Redis للجلسات).",
+            "طيب لو خدمة الطلبات محتاجة اسم العميل من خدمة المستخدمين ومنقدرش نعمل SQL JOIN؟ بنستخدم يا إما <strong><bdi><code>API Composition</code></bdi></strong> (نجيب البيانات من API الخدمة التانية) أو <strong>نسخ محلي بالأحداث (<bdi><code>Event-Driven Replication</code></bdi>)</strong>. وهنا بتحكمنا <strong>نظرية <bdi><code>CAP Theorem</code></bdi></strong>: عند انقطاع الشبكة (<bdi><code>Partition - P</code></bdi>)، لازم تختار بين التناسق الفوري (<bdi><code>Consistency - C</code></bdi>) أو التوافر العالي (<bdi><code>Availability - A</code></bdi>) مع قبول <strong>الاتساق النهائي (<bdi><code>Eventual Consistency</code></bdi>)</strong>."
+          ],
+          "filename": "order-service-db.js",
+          "code": "// ❌ Shared DB: ممنوع Orders تقرأ جدول users مباشرة\n// SELECT * FROM orders JOIN users ON ...\n\n// ✅ Database-per-Service: نسخة محلية محدّثة بالأحداث\neventBroker.subscribe(\"user.updated\", async (evt) => {\n  await [[0|ordersDb.userSnapshots]].upsert({\n    where: { userId: evt.id },\n    update: { name: [[1|evt.name]], tier: evt.tier },\n    create: { userId: evt.id, name: evt.name, tier: evt.tier }\n  });\n});\n// دلوقتي Orders بتقرأ من داتابيزها المحلية بسرعة وبلا اعتمادية!\nconst order = await [[2|ordersDb.orders]].findUnique({ where: { id } });",
+          "spots": [
+            { "title": "نسخة محلية للبيانات الضرورية", "say": "بنخزن الحقول اللي خدمة الطلبات محتاجاها بس (الاسم والباقة) في داتابيز الطلبات نفسها." },
+            { "title": "تحديث عبر الأحداث (Eventual Consistency)", "say": "لو العميل غيّر اسمه، الحدث يوصل خلال ملي ثواني ويحدّث النسخة المحلية بدون ربط مباشر." },
+            { "title": "استقلالية تامة في التشغيل", "say": "حتى لو خدمة المستخدمين وقعت لثواني، خدمة الطلبات شغالة وبتعرض الطلبات عادي جداً!" }
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s2-1",
+          "type": "bughunt",
+          "prompt": "كود خدمة الـ Shipping Microservice ده فيه غلطتين بيحوّلوا النظام لـ Distributed Monolith؛ اصطادهم:",
+          "coach": "دور على اختراق قاعدة Database-per-Service وعلى الـ Chatty Synchronous Coupling.",
+          "code": "export async function createShipment(orderId) {\n  // 1. استعلام مباشر على قاعدة بيانات خدمة الطلبات!\n  const row = await [[0|sharedDb.query(\"SELECT * FROM orders_db.orders WHERE id=$1\", orderId)]];\n  // 2. قراءة اسم العميل بـ JOIN مباشر على جدول Users\n  const user = await [[1|sharedDb.query(\"SELECT name FROM users_db.users WHERE id=$1\", row.uid)]];\n  return await [[ok|shippingDb.shipments.create({ orderId, recipient: user.name })]];\n}",
+          "bugs": [
+            { "why": "اختراق Database-per-Service! خدمة الشحن بتقرأ مباشرة من جدول خدمة الطلبات، فأي تغيير في Schema الطلبات هيكسر الشحن فوراً." },
+            { "why": "اختراق تاني بربط مباشر على جدول users_db! المفروض البيانات توصل في حدث OrderPaid أو عبر API رسمي موثق." }
+          ]
+        },
+        {
+          "id": "s2-2",
+          "type": "match",
+          "prompt": "وصّل كل مفهوم في النظم الموزعة بتعريفه الدقيق:",
+          "coach": "راجع الفرق بين الـ Distributed Monolith و CAP Theorem و Database-per-Service.",
+          "pairs": [
+            ["Distributed Monolith", "خدمات منفصلة شبكياً لكن مقيدة ببعض ولا تُنشر إلا معاً"],
+            ["Database-per-Service", "كل خدمة تمتلك جداولها وممنوع غيرها يقرأ منها مباشرة"],
+            ["CAP Theorem", "عند انقطاع الشبكة (P) تختار بين Consistency أو Availability"],
+            ["Eventual Consistency", "البيانات المنسوخة تتطابق خلال لحظات بدل القفل الفوري"]
+          ]
+        },
+        {
+          "id": "s2-3",
+          "type": "choice",
+          "prompt": "حسب نظرية CAP، لو حصل انقطاع في الشبكة (Network Partition) بين عقدتين في نظام موزع، إيه اللي لازم تختاره؟",
+          "coach": "الانقطاع (P) أمر واقع مفيش مفر منه في الشبكات الموزعة؛ فاضل خيارين بس.",
+          "options": [
+            {
+              "t": "تختار بين Consistency (ترفض الطلب عشان مترجعش بيانات قديمة) أو Availability (ترجع أحدث نسخة عندك وتقبل Eventual Consistency)",
+              "why": "مظبوط 100%! مستحيل تحقق C و A معاً وقت حدوث Partition؛ البنوك عادةً تميل لـ CP، والسوشيال ميديا وعربيات التسوق تميل لـ AP."
+            },
+            {
+              "t": "تحقق Consistency و Availability و Partition Tolerance التلاتة معاً باستخدام Redis",
+              "why": "نظرياً ورياضياً مستحيل تحقيق الثلاثة معاً وقت حدوث Network Partition مهما كانت التكنولوجيا المستخدمة."
+            },
+            {
+              "t": "تختار Consistency و Availability وتتجاهل الـ Partition Tolerance لأن السحابة مش بتقطع",
+              "why": "دي المغالطة رقم 1 في الحوسبة الموزعة! الشبكات بتقطع حتى في AWS و Google Cloud، فـ P مش اختياري."
+            },
+            {
+              "t": "توقف كل السيرفرات وتعمل Restart لحد ما الشبكة ترجع",
+              "why": "ده بيلغي التوافر تماماً ومش تصميم معماري سليم للأنظمة الموزعة."
+            }
+          ],
+          "answer": 0
+        }
+      ]
+    },
+    {
+      "id": "lvl-3",
+      "num": 3,
+      "title": "التواصل بين الخدمات ودرع الصمود",
+      "en": "Sync REST/gRPC vs Async Events & Circuit Breaker / Timeouts / Bulkheads",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "Sync REST/gRPC مقابل Async Events",
+          "heading": "إمتى تكلم الخدمة مباشرة وإمتى تبعت حدث؟",
+          "body": [
+            "في المايكروسيرفس عندك أسلوبين للتواصل: <strong>تزامني (<bdi><code>Synchronous</code></bdi>)</strong> زي <bdi><code>REST/HTTP</code></bdi> أو <bdi><code>gRPC</code></bdi> (أسرع بفضل HTTP/2 و Protobuf الثنائي)، و<strong>لاتزامني (<bdi><code>Asynchronous</code></bdi>)</strong> عبر Message Broker زي RabbitMQ أو Kafka.",
+            "الخطر الأكبر في التواصل التزامني هو <strong>الارتباط الزمني (<bdi><code>Temporal Coupling</code></bdi>)</strong> و<strong>الانهيار المتسلسل (<bdi><code>Cascading Failure</code></bdi>)</strong>! تخيل خدمة A بتكلم B، و B بتكلم C، و C بتكلم D؛ لو كل خدمة توافرها <bdi><code>99%</code></bdi>، فالتوافر الكلي للسلسلة بينزل لـ <bdi><code>0.99^4 = 96%</code></bdi>، ولو D بس هنجّت 30 ثانية، كل الـ Threads في A و B و C هتتعلق ويقع النظام كله!",
+            "عشان كده القاعدة العملية: استخدم <strong><bdi><code>Sync (gRPC / REST)</code></bdi></strong> فقط في عمليات القراءة الفورية اللي محتاجة رد حالاً (زي «هات رصيد العميل»)، واستخدم <strong><bdi><code>Async Events</code></bdi></strong> في عمليات الكتابة والتأثيرات الجانبية (زي «الأوردر اتدفع -> ابعت إيميل وجهّز الشحن وحدّث النقاط»)."
+          ],
+          "table": {
+            "headers": ["الأسلوب", "البروتوكول", "الميزة", "الخطر"],
+            "rows": [
+              ["Sync REST", "HTTP/JSON", "سهل القراءة والتصحيح ومدعوم في كل مكان", "أبطأ حجماً + Temporal Coupling"],
+              ["Sync gRPC", "HTTP/2 + Protobuf", "سريع جداً + عقود صارمة (Contracts)", "يحتاج Protobuf + لسه Sync Coupling"],
+              ["Async Events", "Kafka / RabbitMQ", "عزل تام + لا يوجد Cascading Failure", "Eventual Consistency وتعقيد التتبع"]
+            ]
+          }
+        },
+        {
+          "tab": "Timeouts و Circuit Breaker و Bulkheads",
+          "heading": "أنماط الصمود (Resilience Patterns) في الإنتاج",
+          "body": [
+            "أوعى تكتب <bdi><code>fetch(url)</code></bdi> بين خدمتين من غير <strong><bdi><code>Timeout</code></bdi></strong>! المكالمة اللي ملهاش Timeout ممكن تتعلق لحد ما تسحب كل الـ Connections بتاعة السيرفر وتوقّعه. دايماً حدد Timeout صارم (مثلاً <bdi><code>AbortSignal.timeout(2000)</code></bdi>).",
+            "تاني درع هو <strong>قاطع الدائرة (<bdi><code>Circuit Breaker</code></bdi>)</strong> (زي مكتبة <bdi><code>Opossum</code></bdi>): بيشتغل زي مفتاح الكهرباء الأوتوماتيك في البيت وله <strong>3 حالات</strong>: 1) <bdi><code>Closed</code></bdi> (طبيعي، الطلبات بتعدي وبيحسب نسبة الفشل)، 2) <bdi><code>Open</code></bdi> (لو نسبة الأخطاء عدت 50%، بيفتح القاطع ويرفض الطلبات فوراً في 1ms ويرجع <bdi><code>Fallback</code></bdi> من الكاش عشان يحمي الخدمة المتعثرة)، 3) <bdi><code>Half-Open</code></bdi> (بعد 30 ثانية بيعدّي كام طلب تجريبي؛ لو نجحوا يقفل القاطع وتشتغل تاني، لو فشلوا يرجع Open).",
+            "تالت درع هو <strong>العوازل (<bdi><code>Bulkhead Pattern</code></bdi>)</strong> (زي حواجز السفن ضد الغرق): بتخصص Pool اتصالات أو Concurrency منفصل لكل خدمة خارجية؛ فلو خدمة التوصيات بطّأت واستهلكت الـ 10 اتصالات بتوعها، خدمة الدفع لسه عندها الـ 50 اتصال بتوعها شغالين بسلام!"
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "السفينة وحواجز الـ Bulkheads 🚢",
+            "text": "السفن الحديثة مقسّمة لأقسام معزولة (<bdi><code>Bulkheads</code></bdi>)؛ لو قسم واحد اتخرم واتملى مية، باقي السفينة مبتغرقش! نفس الفكرة: عزل الـ Connection Pools بين الخدمات يمنع خدمة بطيئة إنها تغرّق السيرفر كله."
+          },
+          "filename": "circuit-breaker.js",
+          "code": "import CircuitBreaker from \"opossum\";\n\nasync function fetchRecommendations(userId) {\n  const res = await fetch(`http://reco.svc/u/${userId}`, {\n    signal: [[0|AbortSignal.timeout(1500)]]\n  });\n  if (!res.ok) throw new Error(\"Reco service error\");\n  return res.json();\n}\n\nconst breaker = new CircuitBreaker(fetchRecommendations, {\n  [[1|errorThresholdPercentage: 50]],\n  resetTimeout: 30000 // يجرب Half-Open بعد 30 ثانية\n});\n\nbreaker.[[2|fallback]](() => [{ id: \"top-1\", title: \"Popular Item\" }]);",
+          "spots": [
+            { "title": "Timeout إلزامي", "say": "يقطع الانتظار بعد 1.5 ثانية بدل ما الخيط يفضل متعلق للأبد." },
+            { "title": "عتبة فتح القاطع (Open)", "say": "لو 50% من الطلبات فشلت، القاطع يفتح فوراً ويوقف ضرب الخدمة المتعثرة." },
+            { "title": "استجابة بديلة Fallback", "say": "لما القاطع يكون Open، بنرجع قائمة افتراضية من الكاش في 1ms بدل ما الصفحة كلها تقع!" }
+          ],
+          "console": [
+            "[CircuitBreaker] Reco failure rate 62% -> State: OPEN",
+            "[Fallback] Served cached popular items in 0.8ms",
+            "[CircuitBreaker] 30s elapsed -> State: HALF-OPEN (testing 1 probe)"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s3-1",
+          "type": "slot",
+          "prompt": "كمّل إعدادات الـ Circuit Breaker والـ Timeout لحماية استدعاء خدمة التقييمات:",
+          "coach": "استخدم AbortSignal.timeout و errorThresholdPercentage و fallback.",
+          "code": "const fetchReviews = (id) => fetch(url, {\n  signal: [[0]](2000)\n});\nconst breaker = new CircuitBreaker(fetchReviews, {\n  [[1]]: 50,\n  resetTimeout: 30000\n});\nbreaker.[[2]](() => []);",
+          "tokens": ["AbortSignal.timeout", "errorThresholdPercentage", "fallback", "setInterval", "retryForever"],
+          "answer": ["AbortSignal.timeout", "errorThresholdPercentage", "fallback"],
+          "hint": "نقطع الانتظار بـ AbortSignal.timeout ونحدد نسبة الفشل بـ errorThresholdPercentage ونضيف بديل بـ fallback.",
+          "why": "الـ Timeout يمنع تعليق الطلبات، والـ Circuit Breaker يوقف الهجوم على الخدمة الواقعة، والـ Fallback يحافظ على تجربة المستخدم."
+        },
+        {
+          "id": "s3-2",
+          "type": "order",
+          "prompt": "رتّب دورة انتقال حالات الـ Circuit Breaker لما خدمة خارجية تقع ثم تتعافى:",
+          "coach": "ابدأ من الوضع الطبيعي (Closed) وامشي مع تعطل الخدمة ثم تعافيها.",
+          "items": [
+            "الحالة Closed: الطلبات تمر طبيعياً والـ Breaker يراقب نسبة الأخطاء",
+            "نسبة الأخطاء تتجاوز 50% فينتقل القاطع لحالة Open",
+            "حجب الطلبات فوراً وإرجاع رد Fallback من الكاش خلال 1ms",
+            "بعد انتهاء resetTimeout ينتقل لحالة Half-Open لتمرير طلبات تجريبية",
+            "نجاح الطلبات التجريبية يعيد القاطع لحالة Closed وتعود الخدمة طبيعية"
+          ],
+          "why": "المسار ده (Closed → Open → Half-Open → Closed) بيمنع الـ Cascading Failure وبيدي الخدمة المتعثرة فرصة تقوم على رجليها."
+        },
+        {
+          "id": "s3-3",
+          "type": "patch",
+          "prompt": "أصلح دالة استدعاء خدمة المخزون عشان يكون فيها Timeout لمدة 2000ms باستخدام AbortSignal.timeout، وترمِي خطأ لو res.ok بـ false:",
+          "coach": "مرّر signal: AbortSignal.timeout(2000) لـ fetch، وافحص if (!res.ok).",
+          "start": "async function getStock(sku) {\n  const res = await fetch(`http://inv.svc/stock/${sku}`);\n  return res.json();\n}",
+          "chips": ["{ signal: AbortSignal.timeout(2000) }", "if (!res.ok) throw new Error(\"Inventory error\");"],
+          "checks": [
+            { "regex": "AbortSignal\\.timeout\\(\\s*2000\\s*\\)", "fail": "لازم تضيف signal: AbortSignal.timeout(2000) جوّا خيارات fetch." },
+            { "regex": "if\\s*\\(\\s*!res\\.ok\\s*\\)", "fail": "لازم تفحص !res.ok وترمي Error عشان الـ Circuit Breaker يرصد أخطاء 500." }
+          ],
+          "solution": "async function getStock(sku) {\n  const res = await fetch(`http://inv.svc/stock/${sku}`, {\n    signal: AbortSignal.timeout(2000)\n  });\n  if (!res.ok) throw new Error(\"Inventory error\");\n  return res.json();\n}"
+        }
+      ]
+    },
+    {
+      "id": "lvl-4",
+      "num": 4,
+      "title": "المعاملات الموزعة بـ Saga Pattern",
+      "en": "Distributed Transactions: Saga Choreography vs Orchestration",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "ليه 2PC فاشل وإزاي Saga بتشتغل؟",
+          "heading": "معاملات محلية + معاملات تعويضية (Compensations)",
+          "body": [
+            "في المونوليث لو عايز تخصم مخزون وتخصم فلوس وتنشئ شحنة، بتحطهم في <bdi><code>BEGIN ... COMMIT</code></bdi> واحدة. لكن في المايكروسيرفس كل خدمة ليها داتابيز منفصلة! استخدام بروتوكول القفل الموزع <strong><bdi><code>Two-Phase Commit (2PC)</code></bdi></strong> بيفشل في الإنتاج لأنه بيقفل الجداول عبر الشبكة لحد ما كل الخدمات ترد، فبيقتل الأداء وبيقع لو خدمة واحدة هنجت.",
+            "الحل المعتمد عالمياً هو <strong>نمط <bdi><code>Saga Pattern</code></bdi></strong>: بنقسّم المعاملة الموزعة لسلسلة من <strong>المعاملات المحلية (<bdi><code>Local Transactions</code></bdi>)</strong> في كل خدمة. لو خطوة #1 (حجز المخزون) نجحت وخطوة #2 (خصم الكارت) نجحت، وبعدها خطوة #3 (الشحن) فشلت، بنشغّل <strong>معاملات تعويضية (<bdi><code>Compensating Transactions</code></bdi>)</strong> بالترتيب العكسي: نرد الفلوس للعميل (Refund) ثم نرجّع القطعة للمخزون!",
+            "لاحظ نقطة ذهبية: الـ Compensating Transaction مش «مسح» للسجل، دي عملية أعمال عكسية جديدة (زي Refund)؛ ولازم تكون <strong><bdi><code>Idempotent</code></bdi></strong> لأنها ممكن تتعاد محاولتها لحد ما تنجح!"
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "حجز رحلة سفر ✈️🏨🚗",
+            "text": "أنت حجزت الطيران ثم الفندق ثم حاولت تحجز العربية بس لقيتها خلصت. مش هتقدر تعمل Ctrl+Z في الزمن؛ بتعمل <strong>إلغاء (Compensation)</strong> للفندق ثم إلغاء للطيران عشان ترجع لحالة متسقة!"
+          },
+          "filename": "saga-orchestrator.js",
+          "code": "async function runCheckoutSaga(steps) {\n  const done = [];\n  for (const step of steps) {\n    try {\n      await [[0|step.execute]]();\n      done.push(step);\n    } catch (err) {\n      // تراجع عكسي لكل الخطوات اللي نجحت قبل الفشل\n      for (const prev of [[1|done.reverse()]]) {\n        await [[2|prev.compensate]]();\n      }\n      return { status: \"COMPENSATED\", reason: err.message };\n    }\n  }\n  return { status: \"COMPLETED\" };\n}",
+          "spots": [
+            { "title": "المعاملة المحلية للخطوة", "say": "كل خدمة تنفذ معاملتها المحلية وتعمل Commit في داتابيزها من غير ما تقفل خدمات تانية." },
+            { "title": "التعويض بالترتيب العكسي", "say": "بنعكس الخطوات اللي نجحت (LIFO): نعوّض آخر خطوة نجحت الأول لحد أول خطوة." },
+            { "title": "المعاملة التعويضية", "say": "دالة أعمال عكسية (مثل Refund أو ReleaseStock) لازم تكون Idempotent وقابلة لإعادة المحاولة." }
+          ],
+          "console": [
+            "⚡ Execute: ReserveInventory -> OK",
+            "⚡ Execute: ChargeCard -> OK",
+            "🚨 Execute: DispatchShipping -> FAILED (Carrier Offline)",
+            "↩️ Compensate: ChargeCard (Refunded) -> OK",
+            "↩️ Compensate: ReserveInventory (Restored) -> OK"
+          ]
+        },
+        {
+          "tab": "Choreography مقابل Orchestration",
+          "heading": "إمتى تختار التنسيق اللامركزي وإمتى المركزي؟",
+          "body": [
+            "عندك طريقتين لبناء الـ Saga: <strong><bdi><code>Saga Choreography</code></bdi></strong> (اللامركزية) و <strong><bdi><code>Saga Orchestration</code></bdi></strong> (المركزية).",
+            "في <strong><bdi><code>Choreography</code></bdi></strong> مفيش مدير مركزي؛ كل خدمة تنفذ شغلها وتنشر حدث (مثلاً <bdi><code>OrderCreated</code></bdi> → المخزون يسمع ويحجز وينشر <bdi><code>StockReserved</code></bdi> → الدفع يسمع ويخصم). بسيطة جداً ومفيش Single Point of Failure، لكن لو الخطوات زادت عن 4 خدمات، بتتحول لفوضى أحداث متشابكة (<bdi><code>Event Spaghetti</code></bdi>) ومحدش عارف حالة الأوردر فين!",
+            "في <strong><bdi><code>Orchestration</code></bdi></strong> فيه منسّق مركزي (<bdi><code>Orchestrator</code></bdi> زي <bdi><code>Temporal</code></bdi> أو <bdi><code>AWS Step Functions</code></bdi>) بيبعت أوامر واضحة لكل خدمة، ويحفظ حالة الـ Saga في State Machine، ويتولى تشغيل الـ Compensations بترتيب مضمون. ممتاز للعمليات المعقدة اللي فيها 5 خطوات أو أكتر."
+          ],
+          "table": {
+            "headers": ["المعيار", "Saga Choreography", "Saga Orchestration"],
+            "rows": [
+              ["التحكم", "لامركزي عبر Events", "مركزي عبر Orchestrator (State Machine)"],
+              ["عدد الخطوات المثالي", "بسيط (2–3 خدمات)", "معقد (4+ خدمات وتفرعات)"],
+              ["سهولة التتبع والمراقبة", "صعبة (موزعة على عدة خدمات)", "سهلة جداً (مكان واحد للحالة)"],
+              ["خطر الاعتمادية الدائرية", "مرتفع (Cyclic Events)", "منخفض (الخدمات لا تعرف بعضها)"]
+            ]
+          }
+        }
+      ],
+      "stages": [
+        {
+          "id": "s4-1",
+          "type": "explore",
+          "prompt": "افحص تعريف خطوات الـ Saga Orchestrator دي واكشف الـ 3 عناصر اللي بتضمن تناسق النظام عند الفشل:",
+          "coach": "دوس على الأجزاء المنورة عشان تشوف العلاقة بين execute و compensate.",
+          "code": "const checkoutSteps = [\n  {\n    name: \"ReserveInventory\",\n    execute: () => [[0|inventory.reserve(items)]],\n    compensate: () => [[1|inventory.release(items)]]\n  },\n  {\n    name: \"ChargePayment\",\n    execute: () => payments.charge(orderId, total),\n    compensate: () => [[2|payments.refund(orderId, total)]]\n  }\n];",
+          "spots": [
+            { "title": "المعاملة المحلية الأولى", "say": "بتحجز الكمية في داتابيز المخزون وتعمل Commit محلي فوراً." },
+            { "title": "تعويض المخزون", "say": "لو الدفع أو الشحن فشل بعد كده، الدالة دي بترجّع القطع المحجوزة للمخزون." },
+            { "title": "تعويض الدفع (Refund)", "say": "لو الشحن فشل بعد الخصم، بننفذ Refund عكسي عشان فلوس العميل ترجع." }
+          ]
+        },
+        {
+          "id": "s4-2",
+          "type": "buckets",
+          "layout": "columns",
+          "prompt": "صنّف كل وصف: هل بينطبق على Saga Choreography ولا Saga Orchestration؟",
+          "coach": "فرّق بين التنسيق اللامركزي بالأحداث والمنسّق المركزي بالأوامر.",
+          "buckets": [
+            { "id": "chor", "label": "Saga Choreography" },
+            { "id": "orch", "label": "Saga Orchestration" }
+          ],
+          "items": [
+            { "t": "خدمة مركزية (مثل Temporal) تبعت أوامر وتدير State Machine لكل خطوة", "b": "orch", "why": "الـ Orchestrator هو العقل المركزي اللي بيدير تسلسل الأوامر والتعويضات." },
+            { "t": "كل خدمة تنشر Event والخدمة التالية تستمع له بدون مدير مركزي", "b": "chor", "why": "في الـ Choreography التنسيق بيتم بالأحداث بين الخدمات مباشرة." },
+            { "t": "مناسبة لـ Workflow معقد من 7 خدمات وتفرعات وشروط متعددة", "b": "orch", "why": "الـ Orchestration بتمنع الـ Event Spaghetti وبتسهل تتبع الحالة في العمليات الطويلة." },
+            { "t": "بسيطة وسريعة لعملية قصيرة من خدمتين أو تلاتة بس بدون SPOF", "b": "chor", "why": "مع خدمتين أو تلاتة، الـ Choreography خفيفة ومش محتاجة خدمة منسّق إضافية." }
+          ]
+        },
+        {
+          "id": "s4-3",
+          "type": "patch",
+          "prompt": "أصلح حلقة التراجع (Rollback) في الـ Saga دي عشان تعوّض الخطوات اللي نجحت بالترتيب العكسي وتستدعي compensate():",
+          "coach": "استخدم [...executed].reverse() (أو executed.reverse()) ونادي step.compensate().",
+          "start": "async function rollbackSaga(executed) {\n  for (const step of executed) {\n    // اعكس الترتيب ونفّذ التعويض\n  }\n}",
+          "chips": ["[...executed].reverse()", "await step.compensate();"],
+          "checks": [
+            { "regex": "\\.reverse\\(\\)", "fail": "لازم تعكس ترتيب الخطوات بـ reverse() عشان تعوّض من الآخر للأول." },
+            { "regex": "await\\s+step\\.compensate\\(\\)", "fail": "لازم تستدعي await step.compensate() لكل خطوة." }
+          ],
+          "solution": "async function rollbackSaga(executed) {\n  for (const step of [...executed].reverse()) {\n    await step.compensate();\n  }\n}"
+        }
+      ]
+    },
+    {
+      "id": "lvl-5",
+      "num": 5,
+      "title": "التفكيك بـ Strangler Fig وقانون كونواي",
+      "en": "Strangler Fig Pattern & Conway's Law",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "نمط Strangler Fig Pattern",
+          "heading": "إزاي تفكّك المونوليث القديم من غير Big-Bang Rewrite؟",
+          "body": [
+            "أكبر غلطة بتدمر شركات كبيرة هي قرار <strong><bdi><code>Big-Bang Rewrite</code></bdi></strong>: «يلا نوقف الميزات الجديدة لمدة سنة ونعيد كتابة النظام كله مايكروسيرفس من الصفر!». التاريخ الهندسي أثبت إن 80% من المحاولات دي بتفشل أو بتتأخر سنين لأن المونوليث القديم بيستمر يتطور والنظام الجديد عمره ما بيلحقه.",
+            "الحل الآمن والمجرب عالمياً هو <strong>نمط <bdi><code>Strangler Fig Pattern</code></bdi></strong> (المستوحى من شجرة التين الخانقة اللي بتنمو تدريجياً حوالين الشجرة القديمة لحد ما تحل محلها). بنحط <strong>واجهة توجيه (<bdi><code>Facade / Reverse Proxy</code></bdi>)</strong> قدام المونوليث.",
+            "الخطوات العملية: 1) نختار Bounded Context واحد واضح ومستقل (مثلاً خدمة المدفوعات)، 2) نبني المايكروسيرفس الجديدة وداتابيزها ونعمل مزامنة بيانات (<bdi><code>Dual-Run / CDC</code></bdi>)، 3) نوجّه 5% ثم 100% من مسار <bdi><code>/api/payments</code></bdi> للخدمة الجديدة عبر الـ Proxy، 4) نمسح الكود القديم من المونوليث، ونكرر مع الوحدة اللي بعدها!"
+          ],
+          "filename": "strangler-proxy.js",
+          "code": "// Strangler Fig Routing Facade (Nginx / Gateway)\nexport function routeTraffic(req, res) {\n  // 1. المسار ده اتنقل بالكامل للمايكروسيرفس الجديدة\n  if (req.path.startsWith([[0|\"/api/payments\"]])) {\n    return proxyTo(\"http://payments-svc:4001\", req, res);\n  }\n  // 2. توجيه تجريبي (Canary 10%) لخدمة البحث الجديدة\n  if (req.path.startsWith(\"/api/search\") && [[1|isCanary(req, 10)]]) {\n    return proxyTo(\"http://search-svc:4002\", req, res);\n  }\n  // 3. باقي النظام لسه شغال بأمان على المونوليث القديم\n  return proxyTo([[2|\"http://legacy-monolith:3000\"]], req, res);\n}",
+          "spots": [
+            { "title": "شريحة مفككة بالكامل", "say": "العميل مش حاسس بأي تغيير في الـ URL، لكن البروكسي حوّل المسار للخدمة الجديدة." },
+            { "title": "تحويل تدريجي Canary", "say": "بنبعت 10% بس من الزيارات الأول عشان نتأكد إن الأداء والنتائج مطابقة قبل الـ 100%." },
+            { "title": "المونوليث القديم مستمر بأمان", "say": "باقي النظام شغال بدون توقف ولا مخاطرة لحد ما كل شريحة تتنقل على مهلها." }
+          ]
+        },
+        {
+          "tab": "قانون كونواي (Conway's Law)",
+          "heading": "هيكل الشركة هو اللي بيشكّل معمارية النظام!",
+          "body": [
+            "سنة 1967 قال ميلفن كونواي جملة بقت قانون أساسي في هندسة النظم (<strong><bdi><code>Conway's Law</code></bdi></strong>): «أي مؤسسة بتصمّم نظام، تصميمها بالضرورة هيكون نسخة مطابقة لهيكل التواصل بين فرقها». يعني لو عندك فريق Frontend وفريق Backend وفريق DBA منفصلين، نظامك هيطلع 3 طبقات منفصلة ومعتمدين على بعض في كل ميزة!",
+            "المهندسين الكبار بيستخدموا <strong><bdi><code>Inverse Conway Maneuver</code></bdi></strong>: بدل ما تخلي هيكل الشركة يفرض عليك معمارية وحشة، نظّم الفرق نفسها على شكل <strong>فرق صغيرة متعددة التخصصات (<bdi><code>Stream-Aligned / Two-Pizza Teams</code></bdi>)</strong>؛ كل فريق يمتلك Bounded Context واحد (زي فريق الـ Checkout) من الـ UI لحد الـ DB والنشر والمراقبة (<bdi><code>You build it, you run it</code></bdi>).",
+            "وخلاصة الدرس ده كله: المايكروسيرفس مش هدف تقني عشان السي في؛ هي <strong>حل تنظيمي ومعماري</strong> عشان 50 أو 200 مهندس يعرفوا ينشروا كود كل يوم من غير ما يدوسوا على رجلين بعض!"
+          ],
+          "callout": {
+            "kind": "tip",
+            "title": "معيار القرار الذهبي للإنترفيو 🎯",
+            "text": "لو اتسألت «إمتى أتحول من Modular Monolith لـ Microservices؟» قول 3 علامات: 1) فرق التطوير كبرت وبقت تعطل بعض في الـ Deployments، 2) وحدة معينة محتاجة Scaling مستقل جذرياً (CPU/GPU)، 3) محتاج عزل أخطاء أو تكنولوجيا مختلفة (Polyglot) لوحدة حرجة."
+          }
+        }
+      ],
+      "stages": [
+        {
+          "id": "s5-1",
+          "type": "order",
+          "prompt": "رتّب خطوات تفكيك وحدة المدفوعات من المونوليث القديم باستخدام نمط Strangler Fig Pattern:",
+          "coach": "فكّر بأمان: نبني الواجهة الأول، بعدين الخدمة الجديدة، بعدين نحول الترافيك تدريجياً، وفي الآخر نمسح القديم.",
+          "items": [
+            "وضع Reverse Proxy / API Gateway كواجهة موحدة أمام المونوليث القديم",
+            "تحديد حدود وحدة المدفوعات وبناء خدمة المدفوعات الجديدة وداتابيزها المنفصلة",
+            "مزامنة البيانات وتوجيه نسبة صغيرة (Canary 5%) للتأكد من تطابق النتائج",
+            "رفع التوجيه إلى 100% للخدمة الجديدة ومراقبة الـ P99 والأخطاء",
+            "إزالة كود وجداول المدفوعات القديمة من المونوليث بأمان"
+          ],
+          "why": "الخطوات التدريجية دي بتخليك تقدر تعمل Rollback في ثانية لو حصلت أي مشكلة، وبتلغي مخاطر الـ Big-Bang Rewrite."
+        },
+        {
+          "id": "s5-2",
+          "type": "slot",
+          "prompt": "كمّل موجه الـ Strangler Fig عشان يوجّه مسار الفواتير للخدمة الجديدة وباقي المسارات للمونوليث:",
+          "coach": "افحص بداية المسار بـ startsWith ووجّه كل واحد للـ upstream الصح.",
+          "code": "export function stranglerProxy(req, res) {\n  if (req.path.[[0]](\"/api/billing\")) {\n    return proxyTo([[1]], req, res);\n  }\n  return proxyTo([[2]], req, res);\n}",
+          "tokens": ["startsWith", "\"http://billing-svc:4005\"", "\"http://monolith:3000\"", "endsWith", "\"http://shared-db:5432\""],
+          "answer": ["startsWith", "\"http://billing-svc:4005\"", "\"http://monolith:3000\""],
+          "hint": "نستخدم startsWith لفحص بداية المسار، ونوجه /api/billing لـ billing-svc والباقي لـ monolith.",
+          "why": "توجيه مسار واحد للخدمة الجديدة مع إبقاء الباقي على المونوليث هو جوهر Strangler Fig Pattern."
+        },
+        {
+          "id": "s5-3",
+          "type": "bughunt",
+          "prompt": "اقرأ خطة التحول لمايكروسيرفس اللي كتبها مدير مشروع متحمس؛ فيها غلطتين استراتيجيتين هيوقعوا الشركة، اصطادهم:",
+          "coach": "دور على الـ Big-Bang Rewrite وعلى مخالفة Conway's Law و Database-per-Service.",
+          "code": "const migrationPlan = {\n  strategy: [[0|\"freeze-features-12-months-big-bang-rewrite\"]],\n  proxy: [[ok|\"strangler-facade-gateway\"]],\n  database: [[1|\"keep-one-shared-postgres-for-all-15-services\"]],\n  teams: [[ok|\"stream-aligned-two-pizza-teams\"]]\n};",
+          "bugs": [
+            { "why": "تجميد الميزات 12 شهر لعمل Big-Bang Rewrite بيقتل البيزنس وغالباً بيفشل؛ لازم تفكيك تدريجي بـ Strangler Fig." },
+            { "why": "الإبقاء على قاعدة بيانات واحدة مشتركة لـ 15 خدمة هيطلعلك Distributed Monolith مش Microservices!" }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "lvl-6",
+      "num": 6,
+      "title": "اختبار الزعيم: مهندس النظم الموزعة",
+      "en": "Boss Exam: Distributed Systems & Decomposition",
+      "boss": true,
+      "stages": [
+        {
+          "id": "b6-1",
+          "type": "choice",
+          "prompt": "عندك 6 خدمات مايكروسيرفس، وفي كل مرة فريق الطلبات يعدّل عمود في الداتابيز، خدمة الفواتير والشحن بيقعوا في الإنتاج ولازم التلات فرق ينشروا مع بعض. إيه التشخيص المعماري؟",
+          "coach": "الخدمات منفصلة في الكود لكن مقيدة ببعض في الداتابيز والنشر؛ الاسم المعماري إيه؟",
+          "options": [
+            {
+              "t": "Distributed Monolith بسبب Shared Database وغياب Database-per-Service",
+              "why": "تشخيص دقيق 100%! الداتابيز المشتركة فرضت Schema Coupling و Lockstep Deployments فخسرت استقلالية المايكروسيرفس."
+            },
+            {
+              "t": "Modular Monolith ناجح محتاج بس نزود عدد الـ Kubernetes Pods",
+              "why": "المودولار مونوليث بيكون نشر واحد بحدود صارمة، ومشكلة الـ Schema Coupling متتحلش بزيادة الـ Pods."
+            },
+            {
+              "t": "مشكلة في الـ Circuit Breaker محتاجة نرفع resetTimeout",
+              "why": "الـ Circuit Breaker بيحمي من أعطال الشبكة المؤقتة، مش من تكسير الـ SQL Schema في داتابيز مشتركة."
+            },
+            {
+              "t": "مشكلة في نظرية CAP محتاجة نلغي الـ Partition Tolerance",
+              "why": "ملهاش علاقة بـ CAP، دي مشكلة Coupling مباشر على نفس قاعدة البيانات."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "b6-2",
+          "type": "match",
+          "prompt": "اربط كل نمط أو قانون معماري بالهدف الحقيقي منه:",
+          "coach": "تجميع لأهم 4 أنماط في تفكيك وحماية الأنظمة الموزعة.",
+          "pairs": [
+            ["Bulkhead Pattern", "عزل Connection Pools لكل خدمة لمنع غرق السيرفر كله"],
+            ["Strangler Fig Pattern", "تفكيك المونوليث تدريجياً خلف Proxy بدون Big-Bang Rewrite"],
+            ["Saga Pattern", "إدارة معاملة موزعة بخطوات محلية وتعويضات عكسية بدل 2PC"],
+            ["Conway's Law", "هيكل التواصل بين فرق الشركة ينعكس مباشرة على معمارية النظام"]
+          ]
+        },
+        {
+          "id": "b6-3",
+          "type": "bughunt",
+          "prompt": "كود خدمة الـ Checkout الموزعة ده فيه غلطتين هيعملوا Cascading Failure وفقدان تناسق؛ اصطادهم:",
+          "coach": "دور على مكالمة شبكة بدون Timeout، وعلى عملية Saga بدون تعويض عند الفشل.",
+          "code": "async function checkout(order) {\n  await inventorySvc.reserve(order.items);\n  // 1. استدعاء خدمة الدفع بدون Timeout ولا Circuit Breaker\n  const res = await [[0|fetch(\"http://pay.svc/charge\", { method: \"POST\" })]];\n  if (!res.ok) {\n    // 2. إرجاع خطأ بدون إلغاء حجز المخزون!\n    [[1|return { error: \"Payment failed\" }]];\n  }\n  return [[ok|{ status: \"paid\" }]];\n}",
+          "bugs": [
+            { "why": "مكالمة fetch بدون AbortSignal.timeout و Circuit Breaker هتعلّق السيرفر وتعمل Cascading Failure لو خدمة الدفع بطّأت!" },
+            { "why": "الدفع فشل لكننا سبنا المخزون محجوز للأبد! لازم نشغّل المعاملة التعويضية inventorySvc.release(order.items) قبل الإرجاع." }
+          ]
+        },
+        {
+          "id": "b6-4",
+          "type": "patch",
+          "prompt": "عدّل دالة الـ Checkout عشان تشغّل التعويض العكسي await inventory.release(items) لو الدفع فشل في الـ catch، وتضيف signal: AbortSignal.timeout(3000) لمكالمة الدفع:",
+          "coach": "أضف الـ timeout لـ fetch ونادي inventory.release في الـ catch.",
+          "start": "async function payOrder(items, total) {\n  await inventory.reserve(items);\n  try {\n    const r = await fetch(\"http://pay.svc/charge\", { method: \"POST\" });\n    if (!r.ok) throw new Error(\"Pay failed\");\n  } catch (err) {\n    // نفّذ المعاملة التعويضية للمخزون هنا\n    throw err;\n  }\n}",
+          "chips": ["signal: AbortSignal.timeout(3000)", "await inventory.release(items);"],
+          "checks": [
+            { "regex": "AbortSignal\\.timeout\\(\\s*3000\\s*\\)", "fail": "لازم تضيف signal: AbortSignal.timeout(3000) في خيارات fetch." },
+            { "regex": "await\\s+inventory\\.release\\(\\s*items\\s*\\)", "fail": "لازم تنفذ التعويض العكسي await inventory.release(items) جوّا الـ catch." }
+          ],
+          "solution": "async function payOrder(items, total) {\n  await inventory.reserve(items);\n  try {\n    const r = await fetch(\"http://pay.svc/charge\", {\n      method: \"POST\",\n      signal: AbortSignal.timeout(3000)\n    });\n    if (!r.ok) throw new Error(\"Pay failed\");\n  } catch (err) {\n    await inventory.release(items);\n    throw err;\n  }\n}"
+        },
+        {
+          "id": "b6-5",
+          "type": "choice",
+          "prompt": "عندك Workflow معقد في بنك فيه 7 خدمات متتالية (KYC، فحص احتيال، حجز رصيد، تحويل، إشعار، محاسبة، تدقيق) ومحتاج لوحة واحدة تعرف منها حالة كل عملية وتدير التعويضات بدقة. إيه أنسب نمط؟",
+          "coach": "قارن بين 7 خدمات بالأحداث العشوائية مقابل منسّق مركزي بـ State Machine.",
+          "options": [
+            {
+              "t": "Saga Orchestration باستخدام Orchestrator مركزي مثل Temporal أو AWS Step Functions",
+              "why": "اختيار سينيور 100%! مع 7 خطوات مالية حرجة، الـ Orchestrator بيديك رؤية كاملة لحالة كل عملية ويمنع فوضى الـ Cyclic Events ويضمن التعويضات."
+            },
+            {
+              "t": "Saga Choreography عبر نشر أحداث عشوائية بدون أي منسّق",
+              "why": "مع 7 خدمات متفرعة، الـ Choreography هتتحول لـ Event Spaghetti وهيبقى كابوس تعرف المعاملة وقفت فين أو تعوّضها صح."
+            },
+            {
+              "t": "Two-Phase Commit (2PC) يقفل الـ 7 قواعد بيانات بالتوازي",
+              "why": "الـ 2PC بيقفل الجداول عبر الشبكة، فلو خدمة واحدة بطّأت هيوقف البنك كله!"
+            },
+            {
+              "t": "دمج الـ 7 قواعد بيانات في قاعدة واحدة مشتركة",
+              "why": "الـ Shared DB بتكسر استقلالية الخدمات وتعمل SPOF واختناق قاتل."
+            }
+          ],
+          "answer": 0
+        }
+      ]
+    }
+  ],
+  "recall": [
+    {
+      "q": "إيه هو الـ Modular Monolith وليه بيفضلوه المعماريين في البداية؟",
+      "a": "تطبيق واحد موحد النشر (Single Deployment) لكن مقسم داخلياً لوحدات نطاق معزولة بواجهات عامة صارمة؛ بيديك سرعة المونوليث وبساطته مع حدود نظيفة تسهل التفكيك مستقبلاً."
+    },
+    {
+      "q": "إيه هو الـ Distributed Monolith وإزاي بيحصل؟",
+      "a": "خدمات مقسمة شبكياً لكن مقيدة ببعض (غالباً بسبب Shared Database أو مكالمات Sync متشابكة) فمتقدرش تنشر خدمة لوحدها؛ بيجمع أسوأ ما في المونوليث وأسوأ ما في المايكروسيرفس."
+    },
+    {
+      "q": "ليه قاعدة Database-per-Service أساسية في المايكروسيرفس؟",
+      "a": "عشان تمنع الـ Schema Coupling والـ Lockstep Deployments، وتمنع الـ SPOF، وتسمح لكل خدمة تختار محرك البيانات الأنسب ليها."
+    },
+    {
+      "q": "إيه هي الحالات التلاتة بتاعة الـ Circuit Breaker؟",
+      "a": "Closed (الطلبات تمر مع مراقبة الأخطاء)، Open (يفتح القاطع عند تجاوز العتبة ويرجع Fallback فوراً)، و Half-Open (يجرب طلبات قليلة بعد مهلة للتأكد من تعافي الخدمة)."
+    },
+    {
+      "q": "إيه هو نمط Bulkhead في حماية المايكروسيرفس؟",
+      "a": "عزل الموارد والـ Connection Pools لكل خدمة خارجية على حدة، بحيث لو خدمة واحدة بطّأت واستهلكت حصتها، متغرّقش باقي خدمات السيرفر."
+    },
+    {
+      "q": "إيه الفرق بين Saga Choreography و Saga Orchestration؟",
+      "a": "Choreography لامركزية عبر Events ومناسبة لـ 2–3 خدمات؛ Orchestration فيها مدير مركزي (State Machine) يرسل الأوامر ويدير التعويضات ومناسبة للعمليات المعقدة من 4+ خطوات."
+    },
+    {
+      "q": "إزاي نمط Strangler Fig Pattern بيفكّك المونوليث بأمان؟",
+      "a": "عن طريق وضع Proxy أمام المونوليث ونقل Bounded Context واحد تلو الآخر لخدمات جديدة مع توجيه تدريجي (Canary) بدل الـ Big-Bang Rewrite الخطير."
+    },
+    {
+      "q": "إيه هو قانون كونواي (Conway's Law)؟",
+      "a": "معمارية النظام بتعكس بالضرورة هيكل التواصل بين فرق المؤسسة؛ عشان كده بننظم الفرق كفرق صغيرة متعددة التخصصات تمتلك كل خدمة بالكامل (Inverse Conway Maneuver)."
+    }
+  ]
+}

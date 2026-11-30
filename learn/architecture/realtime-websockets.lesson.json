@@ -1,0 +1,608 @@
+{
+  "id": "architecture-realtime-websockets",
+  "lang": "js",
+  "theme": "js",
+  "accent": "#15808D",
+  "title": "معمارية التطبيقات الحية: WebSockets و SSE و Socket.io و Redis Adapter",
+  "subtitle": "دليل شامل لبروتوكولات البث اللحظي، مصافحة 101، الغرف، التوسع الأفقي، والـ Backpressure",
+  "summary": [
+    "قارنت معمارياً بين Short Polling و Long Polling و Server-Sent Events (SSE) و WebSockets وعرفت إمتى تختار كل تقنية.",
+    "فهمت تشريح مصافحة HTTP Upgrade (101 Switching Protocols) وآلية Heartbeats (ping/pong) لصيد الاتصالات الميتة.",
+    "بنيت بث SSE أحادي الاتجاه بـ text/event-stream مع إعادة الاتصال التلقائي واستئناف الرسائل عبر Last-Event-ID.",
+    "أمّنت خوادم Socket.io بمصادقة JWT أثناء الـ Handshake ونظّمت الغرف والـ Namespaces و Connection State Recovery.",
+    "وسّعت التطبيقات الحية أفقياً عبر Sticky Sessions و @socket.io/redis-adapter (Pub/Sub & Streams) مع حماية Backpressure و Rate Limiting."
+  ],
+  "levels": [
+    {
+      "id": "lvl-1",
+      "num": 1,
+      "title": "خريطة البروتوكولات الحية: Polling vs SSE vs WebSockets",
+      "en": "Short/Long Polling vs SSE vs Full-Duplex WebSockets",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "مقارنة البروتوكولات الأربعة",
+          "heading": "من Short Polling لحد Full-Duplex WebSockets — مين يكسب إمتى؟",
+          "body": [
+            "في طلبات <bdi><code>HTTP</code></bdi> العادية، العميل بس هو اللي يقدر يبدأ الكلام والسيرفر يرد ويقفل. عشان كده المطور المبتدئ لما يعوز شات أو إشعارات لحظية بيلجأ لـ <bdi><strong>Short Polling</strong></bdi> (<bdi><code>setInterval(() => fetch('/msg'), 1000)</code></bdi>). النتيجة؟ مليون مستخدم بيبعتوا 60 مليون طلب HTTP في الدقيقة، وأغلبهم ردود فاضية بتحرق الـ CPU والـ Bandwidth!",
+            "التطور التاني كان <bdi><strong>Long Polling</strong></bdi>: العميل يبعت طلب والسيرفر يعلّقه لحد ما يحصل حدث جديد فيرد، والعميل يفتح طلب جديد فوراً. أفضل من Short Polling بس لسه بيهدر رؤوس HTTP مع كل رسالة.",
+            "الحلول الحديثة نوعين أساسيين: <bdi><strong>Server-Sent Events (SSE)</strong></bdi> (بث أحادي الاتجاه من السيرفر للعميل فوق HTTP القياسي مع إعادة اتصال تلقائية)، و <bdi><strong>WebSockets</strong></bdi> (اتصال TCP دائم ثنائي الاتجاه <bdi><code>Full-Duplex</code></bdi> بإطارات خفيفة جداً بدون رؤوس HTTP مكررة)."
+          ],
+          "table": {
+            "headers": ["التقنية", "الاتجاه", "البروتوكول", "إعادة الاتصال", "أفضل استخدام"],
+            "rows": [
+              ["<bdi><code>Short Polling</code></bdi>", "عميل -> سيرفر", "HTTP متكرر", "يدوي", "تحديثات نادرة غير حرجة"],
+              ["<bdi><code>Long Polling</code></bdi>", "شبه لحظي", "HTTP معلّق", "يدوي", "Fallback للبيئات القديمة"],
+              ["<bdi><code>SSE</code></bdi>", "سيرفر -> عميل فقط", "HTTP/1.1 & HTTP/2", "تلقائي (EventSource)", "بث AI، إشعارات، أسعار لحظية"],
+              ["<bdi><code>WebSockets</code></bdi>", "ثنائي (Full-Duplex)", "ws:// / wss:// (TCP)", "مكتبة أو يدوي", "شات، ألعاب، تحرير تشاركي"]
+            ]
+          },
+          "callout": {
+            "kind": "tip",
+            "title": "قاعدة الاختيار المعمارية 🎯",
+            "text": "لو العميل بيستقبل بس من السيرفر (زي بث ردود الذكاء الاصطناعي أو لوحات الأسعار أو الإشعارات)، اختار <strong>SSE</strong> فوراً لأنه أبسط وبيعدّي من كل الـ Firewalls وبيشتغل على <code>HTTP/2</code>. اختار <strong>WebSockets</strong> بس لما تحتاج إرسال لحظي كثيف في الاتجاهين!"
+          },
+          "filename": "transport-choice.js",
+          "code": "// Anti-pattern: Short Polling (60M req/min at 1M users!)\n// setInterval(() => fetch('/api/messages'), 1000);\n\n// 1. Server -> Client Only: Lightweight SSE\nconst [[0|stream]] = new EventSource('/api/ai/stream');\nstream.onmessage = (e) => appendToken(e.[[1|data]]);\n\n// 2. Bi-directional Low-Latency: WebSocket\nconst [[2|ws]] = new WebSocket('wss://chat.example.com');\nws.onmessage = (e) => renderMsg(JSON.parse(e.data));\nws.[[3|send]](JSON.stringify({ type: 'chat', text: 'أهلاً!' }));",
+          "spots": [
+            { "title": "Native EventSource (SSE)", "say": "API مدمجة في كل المتصفحات بتعيد الاتصال تلقائياً وتبعت Last-Event-ID." },
+            { "title": "Streamed Event Data", "say": "كل حزمة نصية بتوصل من السيرفر بتتشغّل فور وصولها." },
+            { "title": "Full-Duplex Socket", "say": "قناة TCP مفتوحة في الاتجاهين بدون تكرار رؤوس HTTP." },
+            { "title": "Client-to-Server Push", "say": "العميل يقدر يبعت رسائل في أجزاء من الميلي ثانية على نفس الاتصال." }
+          ],
+          "console": [
+            "SSE : 1 persistent HTTP/2 stream -> 0 wasted polls",
+            "WS  : 2-byte frame overhead vs ~800-byte HTTP headers"
+          ]
+        },
+        {
+          "tab": "ليش SSE بيكسب مع HTTP/2؟",
+          "heading": "تفاصيل الإنتاج: حدود المتصفح والـ Firewalls في SSE و WebSockets",
+          "body": [
+            "واحدة من أهم تفاصيل الإنترفيو: فوق <bdi><code>HTTP/1.1</code></bdi>، المتصفح بيسمح بحد أقصى <bdi><strong>6 اتصالات SSE متزامنة</strong></bdi> لنفس الدومين (لو المستخدم فتح 7 تابات، التاب السابع هيتجمد!). لكن بمجرد تفعيل <bdi><strong>HTTP/2</strong></bdi> على السيرفر أو الـ CDN، كل قنوات الـ SSE بتتضغط جوا اتصال TCP واحد عبر <bdi><code>Multiplexing</code></bdi> لحد 100+ قناة بدون أي مشكلة.",
+            "كمان الـ <bdi><code>SSE</code></bdi> بيمشي فوق HTTP عادي جداً، فبيعدّي بسلاسة من الـ Corporate Proxies والـ Firewalls اللي أحياناً بتحجب ترقية <bdi><code>WebSockets</code></bdi>، وبيشتغل أوتوماتيك مع الكوكيز والـ Auth Headers.",
+            "في المقابل، <bdi><strong>WebSockets</strong></bdi> بتتفوق لما تحتاج إرسال بيانات ثنائية (<bdi><code>Binary Frames / ArrayBuffer</code></bdi>) أو رسائل كثيفة جداً من العميل للسيرفر زي حركات الماوس في Figma أو إحداثيات اللاعبين في ألعاب الـ Multiplayer."
+          ],
+          "cards": [
+            { "title": "SSE + HTTP/2", "code": "Multiplexed Streams", "desc": "يتجاوز حد الـ 6 اتصالات ويعمل بسهولة خلف كل الـ Proxies." },
+            { "title": "WebSockets Binary", "code": "ArrayBuffer / Blob", "desc": "يدعم البث الثنائي فائق السرعة في الاتجاهين (صوت، ألعاب، CRDTs)." }
+          ],
+          "filename": "sse-vs-ws.js",
+          "code": "// Decision Matrix Helper\nexport function pickRealtimeProtocol({ clientSendsOften, binary }) {\n  if ([[0|binary]] || [[1|clientSendsOften]]) {\n    return '[[2|WebSockets]]'; // Chat, Multiplayer, Collab Docs\n  }\n  return '[[3|SSE]]'; // LLM Streaming, Notifications, Live Ticker\n}",
+          "spots": [
+            { "title": "Binary Payload Need", "say": "SSE نصي فقط (UTF-8)، بينما WebSockets بيدعم Binary Frames مباشرة." },
+            { "title": "Frequent Client Push", "say": "لو العميل بيبعت عشرات الرسائل في الثانية، WebSockets أوفر بكتير من POST متكرر." },
+            { "title": "Full-Duplex Winner", "say": "الخيار المثالي للشات والألعاب والتحرير التشاركي." },
+            { "title": "Unidirectional Winner", "say": "أخف وأبسط في التوسع والإدارة للبث من السيرفر للعميل فقط." }
+          ],
+          "console": [
+            "AI Token Stream -> SSE",
+            "Multiplayer Arena -> WebSockets"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s1-1",
+          "type": "buckets",
+          "layout": "columns",
+          "prompt": "اختار التقنية المعمارية الأنسب لكل ميزة: Server-Sent Events (SSE) ولا WebSockets؟",
+          "coach": "اسأل نفسك: هل التدفق من السيرفر للعميل فقط ولا في الاتجاهين بكثافة؟",
+          "buckets": [
+            { "id": "sse", "label": "Server-Sent Events (SSE)" },
+            { "id": "ws", "label": "WebSockets (Full-Duplex)" }
+          ],
+          "items": [
+            { "t": "تدفق إجابات نموذج ذكاء اصطناعي كلمة بكلمة (LLM Token Streaming)", "b": "sse", "why": "العميل بيبعت سؤال واحد والسيرفر بيبث الرد في اتجاه واحد — SSE مثالي وأخف." },
+            { "t": "لعبة Multiplayer حية تبعت إحداثيات اللاعبين 30 مرة في الثانية", "b": "ws", "why": "تدفق ثنائي كثيف بزمن استجابة مللي ثواني وبيانات Binary يتطلب WebSockets." },
+            { "t": "شريط أسعار أسهم وعملات رقمية بيتحدث لحظياً للعرض فقط", "b": "sse", "why": "تحديثات أحادية من السيرفر للمتصفح مع إعادة اتصال تلقائية مدمجة." },
+            { "t": "لوحة رسم تشاركي (زي Figma) يظهر فيها مؤشر كل مصمم لحظياً", "b": "ws", "why": "إرسال واستقبال مستمر من وإلى كل عميل في نفس اللحظة." },
+            { "t": "جرس إشعارات فوري (Notifications Feed) في لوحة تحكم", "b": "sse", "why": "السيرفر بيدفع الإشعارات بس؛ مفيش داعي لتعقيد WebSockets." }
+          ]
+        },
+        {
+          "id": "s1-2",
+          "type": "choice",
+          "prompt": "ليه الاعتماد على Short Polling (طلب HTTP كل ثانية) بيفشل معمارياً لما التطبيق يكبر لمليون مستخدم متصل؟",
+          "coach": "احسب عدد الطلبات في الدقيقة وكمية الـ Headers الفاضية اللي السيرفر هيضطر يعالجها.",
+          "options": [
+            { "t": "لأنه يولد 60 مليون طلب HTTP في الدقيقة أغلبها ردود فاضية، فيهدر الـ CPU وفتح الاتصالات ورؤوس HTTP المتكررة", "why": "صح 100%! الـ Short Polling بيخلق حمل هائل حتى لما مفيش أي بيانات جديدة تتبعت." },
+            { "t": "لأن المتصفحات الحديثة تمنع استخدام دالة fetch داخل setInterval", "why": "المتصفحات ما بتمنعهاش، لكنها قاتلة للسيرفر والبطارية على النطاق الواسع." },
+            { "t": "لأن HTTP ما يقدرش يرجّع بيانات JSON في ردوده", "why": "HTTP بيرجع JSON عادي؛ المشكلة هي تكرار الطلبات بلا داعي." },
+            { "t": "لأن Short Polling بيشتغل فقط على بروتوكول UDP", "why": "HTTP/1.1 و HTTP/2 شغالين فوق TCP مش UDP." }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "s1-3",
+          "type": "match",
+          "prompt": "وصّل كل تقنية نقل لحظي بالميزة أو القيد التقني الخاص بيها.",
+          "coach": "ركّز على HTTP/2 والـ Binary والـ Full-Duplex.",
+          "pairs": [
+            ["SSE over HTTP/2", "يتجاوز حد الـ 6 اتصالات عبر Multiplexing ويدعم إعادة الاتصال التلقائي"],
+            ["WebSockets", "اتصال TCP دائم ثنائي الاتجاه يدعم Text و Binary Frames بإطار 2 بايت"],
+            ["Long Polling", "السيرفر يعلّق طلب HTTP حتى تتوفر بيانات جديدة ثم يعيد العميل الطلب"],
+            ["Short Polling", "سؤال متكرر كل فترة ثابتة يضغط على السيرفر بردود فارغة"]
+          ]
+        }
+      ]
+    },
+    {
+      "id": "lvl-2",
+      "num": 2,
+      "title": "تشريح WebSocket: ترقية HTTP 101 والنبضات",
+      "en": "HTTP Upgrade 101 Handshake & Ping/Pong Heartbeats",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "HTTP Upgrade (101)",
+          "heading": "إزاي اتصال HTTP عادي بيتحول لـ WebSocket؟",
+          "body": [
+            "اتصال الـ <bdi><strong>WebSocket</strong></bdi> بيبدأ حياته كطلب <bdi><code>HTTP GET</code></bdi> عادي جداً، لكن العميل بيحط فيه 3 رؤوس سحرية: <bdi><code>Upgrade: websocket</code></bdi>، <bdi><code>Connection: Upgrade</code></bdi>، ومفتاح عشوائي <bdi><code>Sec-WebSocket-Key</code></bdi>.",
+            "لو السيرفر وافق (بعد ما يتحقق من الـ <bdi><code>Origin</code></bdi> ومن الهوية)، بياخد المفتاح ويجمع عليه GUID قياسي ويحسبله SHA-1 ويرده في هيدر <bdi><code>Sec-WebSocket-Accept</code></bdi> مع كود الحالة الشهير <bdi><strong>101 Switching Protocols</strong></bdi>.",
+            "من اللحظة دي، الـ HTTP بيختفي تماماً ونفس الـ <bdi><code>TCP Socket</code></bdi> بيتحول لقناة ثنائية الاتجاه (<bdi><code>Full-Duplex</code></bdi>) بتتبادل رسائل مغلّفة بإطارات صغيرة جداً (<bdi><code>Frames</code></bdi>) طول الهيدر فيها من 2 لـ 14 بايت بس بدل 800 بايت في HTTP!"
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "زي مكالمة تليفون بتبدأ بالاستقبال ☎️",
+            "text": "الـ <code>HTTP Upgrade</code> زي إنك تتصل بالسنترال وتقوله «حوّلني على الخط المباشر»؛ أول ما يرد <code>101 Switching Protocols</code>، الخط اتفتح بينكم مباشرة تتكلموا وتسمعوا في نفس اللحظة من غير ما تتصل تاني."
+          },
+          "filename": "ws-handshake.http",
+          "code": "# 1. Client HTTP Upgrade Request\nGET /ws/chat HTTP/1.1\nHost: api.codehub.dev\n[[0|Upgrade]]: websocket\n[[1|Connection]]: Upgrade\n[[2|Sec-WebSocket-Key]]: dGhlIHNhbXBsZSBub25jZQ==\n\n# 2. Server Upgrade Response\nHTTP/1.1 [[3|101 Switching Protocols]]\nUpgrade: websocket\nConnection: Upgrade\nSec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=",
+          "spots": [
+            { "title": "Upgrade Header", "say": "العميل بيطلب ترقية الاتصال الحالي من HTTP إلى بروتوكول WebSocket." },
+            { "title": "Connection: Upgrade", "say": "رأس إلزامي بيقول للـ Proxies والـ Load Balancer إن فيه ترقية بروتوكول." },
+            { "title": "Sec-WebSocket-Key", "say": "Nonce عشوائي بيثبت إن الطلب WebSocket حقيقي مش طلب HTTP متخفي." },
+            { "title": "101 Switching Protocols", "say": "موافقة السيرفر على تحويل مقبس الـ TCP لبروتوكول WebSocket الدائم." }
+          ],
+          "console": [
+            "HTTP 101 Switching Protocols -> TCP socket upgraded to WS",
+            "Full-duplex binary/text frames active"
+          ]
+        },
+        {
+          "tab": "Heartbeats (Ping / Pong)",
+          "heading": "صيد الاتصالات الميتة (Half-Open Connections) بـ Ping / Pong",
+          "body": [
+            "مشكلة حقيقية في الإنتاج: مستخدم فاتح الشات على الموبايل ودخل نفق أو فصل الواي فاي فجأة. جهاز الموبايل ما لحقش يبعت حزمة إغلاق <bdi><code>TCP FIN</code></bdi>! ساعتها السيرفر يفضل فاكر إن المستخدم متصل (<bdi><strong>Half-Open / Zombie Connection</strong></bdi>) ويفضل يستهلك رام ويحاول يبعتله رسائل لحد ما الـ Memory تنفجر!",
+            "الحل القياسي المدمج في بروتوكول WebSocket هو <bdi><strong>Heartbeats (Ping / Pong Control Frames)</strong></bdi>: السيرفر بيعمل مؤقت كل 30 ثانية يبعت إطار <bdi><code>ws.ping()</code></bdi> لكل اتصال ويضبط علم <bdi><code>ws.isAlive = false</code></bdi>. المتصفح أو العميل الحي بيرد تلقائياً بـ <bdi><code>pong</code></bdi> فيرجّع <bdi><code>ws.isAlive = true</code></bdi>.",
+            "في الدورة اللي بعدها، لو السيرفر لقى اتصال لسه <bdi><code>ws.isAlive === false</code></bdi>، بينفذ <bdi><code>ws.terminate()</code></bdi> فوراً عشان يحرر الرام والـ File Descriptor — وكمان الـ Ping بيمنع الـ Load Balancers (زي NGINX و AWS ALB) إنها تقفل الاتصال الخامل بسبب الـ Idle Timeout (غالباً 60 ثانية)."
+          ],
+          "tip": "خلي فترة الـ Heartbeat أقل من الـ <bdi><code>Idle Timeout</code></bdi> بتاع الـ Load Balancer (مثلاً Ping كل 25–30 ثانية لو الـ Timeout هو 60 ثانية).",
+          "filename": "ws-heartbeat.js",
+          "code": "wss.on('connection', (ws) => {\n  ws.[[0|isAlive]] = true;\n  ws.on('[[1|pong]]', () => { ws.isAlive = true; });\n});\n\nconst timer = setInterval(() => {\n  for (const ws of wss.clients) {\n    if (!ws.isAlive) return ws.[[2|terminate]]();\n    ws.isAlive = false;\n    ws.[[3|ping]]();\n  }\n}, 30000);\nwss.on('close', () => clearInterval(timer));",
+          "spots": [
+            { "title": "Liveness Flag", "say": "علم بسيط على كل Socket بيتابع هل رد على آخر نبضة ولا مات." },
+            { "title": "Automatic Pong Event", "say": "المتصفحات بترد على ping بـ pong تلقائياً في الطبقة السفلية للبروتوكول." },
+            { "title": "Force Terminate", "say": "إغلاق فوري للاتصال الشبح وتحرير الرام والـ File Descriptor." },
+            { "title": "Send Ping Frame", "say": "إطار تحكم خفيف بيبقي الاتصال دافئ قدام الـ Load Balancer ويكشف الانقطاع." }
+          ],
+          "console": [
+            "[30s] Ping sent to 4,200 clients -> 4,197 pongs received",
+            "[30s] Terminated 3 zombie connections (RAM freed)"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s2-1",
+          "type": "order",
+          "prompt": "رتّب خطوات تحول اتصال HTTP إلى WebSocket حي مع الحفاظ عليه بـ Heartbeats.",
+          "coach": "ابدأ بطلب العميل وانتهي بحلقة الـ Ping/Pong.",
+          "items": [
+            "العميل يرسل طلب HTTP GET يحتوي على Upgrade: websocket و Sec-WebSocket-Key",
+            "السيرفر يتحقق من الهوية والـ Origin ثم يحسب Sec-WebSocket-Accept",
+            "السيرفر يرد بكود 101 Switching Protocols لترقية نفس مقبس الـ TCP",
+            "الطرفان يتبادلان رسائل Full-Duplex بإطارات خفيفة بدون رؤوس HTTP",
+            "السيرفر يرسل Ping دوري وينهي أي اتصال لا يرد بـ Pong بـ terminate()"
+          ],
+          "why": "دي دورة الحياة الكاملة لاتصال WebSocket إنتاجي من المصافحة لحد حماية الذاكرة من الاتصالات الشبح."
+        },
+        {
+          "id": "s2-2",
+          "type": "explore",
+          "prompt": "افحص كود صيد الاتصالات الميتة (Heartbeat Reaper) واضغط على كل نقطة عشان تشوف إزاي بيمنع تسريب الذاكرة.",
+          "coach": "لاحظ ترتيب فحص isAlive قبل تصفيره وإرسال ping.",
+          "code": "wss.on('connection', (ws) => {\n  ws.isAlive = true;\n  ws.on('[[0|pong]]', () => { ws.isAlive = true; });\n});\nsetInterval(() => {\n  wss.clients.forEach((ws) => {\n    if (ws.isAlive === false) return ws.[[1|terminate]]();\n    ws.isAlive = false;\n    ws.[[2|ping]]();\n  });\n}, [[3|25000]]);",
+          "spots": [
+            { "title": "Pong Listener", "say": "أول ما العميل يرد على النبضة، نعلّمه إنه لسه عايش للدورة الجاية." },
+            { "title": "Reap Dead Socket", "say": "لو عدّت دورة كاملة من غير pong، نقفل الاتصال فوراً ونحرر الموارد." },
+            { "title": "Trigger Heartbeat", "say": "نبعث إطار ping خفيف عشان نتأكد من حياة العميل ونمنع Idle Timeout." },
+            { "title": "25s Interval", "say": "أقل من مهلة الـ 60 ثانية الافتراضية في NGINX و AWS ALB." }
+          ]
+        },
+        {
+          "id": "s2-3",
+          "type": "slot",
+          "prompt": "كمّل رؤوس مصافحة ترقية WebSocket وكود الحالة الصحيح اللي بيرجعه السيرفر عند القبول.",
+          "coach": "افتكر الـ 3 رؤوس بتوع الترقية وكود الحالة الشهير.",
+          "code": "// Client Request\nGET /ws HTTP/1.1\n[[0]]: websocket\nConnection: [[1]]\n// Server Response\nHTTP/1.1 [[2]] Switching Protocols",
+          "tokens": ["Upgrade", "Upgrade", "101", "200", "Accept"],
+          "answer": ["Upgrade", "Upgrade", "101"],
+          "hint": "الرأس Upgrade: websocket و Connection: Upgrade وكود الترقية هو 101.",
+          "why": "كود 101 Switching Protocols مع Upgrade و Connection هما المعيار الرسمي في RFC 6455 لترقية TCP لـ WebSocket."
+        }
+      ]
+    },
+    {
+      "id": "lvl-3",
+      "num": 3,
+      "title": "Server-Sent Events (SSE) وبث الذكاء الاصطناعي",
+      "en": "SSE text/event-stream, Last-Event-ID & AI Token Streaming",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "تشريح بروتوكول SSE",
+          "heading": "إزاي تبني Endpoint بث SSE صح في Express/Node.js",
+          "body": [
+            "بروتوكول <bdi><strong>Server-Sent Events (SSE)</strong></bdi> بسيط لدرجة مذهلة لكنه محتاج 3 قواعد دقيقة عشان يشتغل في الإنتاج من غير مشاكل. أولاً، السيرفر لازم يضبط الرؤوس: <bdi><code>Content-Type: text/event-stream</code></bdi>، و <bdi><code>Cache-Control: no-cache</code></bdi>، و <bdi><code>Connection: keep-alive</code></bdi> (وكمان <bdi><code>X-Accel-Buffering: no</code></bdi> عشان NGINX ما يحجزش الدفق في Buffer ويأخر وصوله!).",
+            "ثانياً، كل رسالة لازم تلتزم بصيغة نصية محددة وتنتهي بسطرين فاضيين (<bdi><code>\\n\\n</code></bdi>)! تقدر تحط فيها <bdi><code>id: 105</code></bdi> (معرف الرسالة)، <bdi><code>event: token</code></bdi> (اسم الحدث)، و <bdi><code>data: {...}</code></bdi>. لو نسيت <bdi><code>\\n\\n</code></bdi> المتصفح مش هيطلق الحدث أصلاً!",
+            "ثالثاً، لازم تسمع لحدث <bdi><code>req.on('close', ...)</code></bdi> عشان تلغي أي <bdi><code>setInterval</code></bdi> أو اشتراك Redis أو بث LLM فور ما المستخدم يقفل التاب — وإلا هيحصل <bdi><strong>Memory Leak</strong></bdi> خطير."
+          ],
+          "callout": {
+            "kind": "warn",
+            "title": "فخ NGINX Buffering مع SSE! ⚠️",
+            "text": "لو عندك NGINX قدام Node.js ونسيت هيدر <code>X-Accel-Buffering: no</code>، NGINX هيقعد يجمّع كلام الذكاء الاصطناعي لحد ما يملى 4KB وبعدين يرميه دفعة واحدة بدل ما يظهر كلمة بكلمة!"
+          },
+          "filename": "sse-ai-stream.js",
+          "code": "app.get('/api/ai/stream', (req, res) => {\n  res.setHeader('Content-Type', '[[0|text/event-stream]]');\n  res.setHeader('Cache-Control', 'no-cache');\n  res.setHeader('[[1|X-Accel-Buffering]]', 'no');\n  res.flushHeaders();\n\n  let seq = Number(req.headers['[[2|last-event-id]]'] || 0);\n  const timer = setInterval(() => {\n    seq++;\n    res.write(`id: ${seq}\\nevent: token\\ndata: {\"t\":\"hi\"}\\n\\n`);\n  }, 300);\n  req.on('[[3|close]]', () => clearInterval(timer));\n});",
+          "spots": [
+            { "title": "SSE MIME Type", "say": "ده الهيدر اللي بيقول للمتصفح افتح الاتصال كـ EventSource stream دائم." },
+            { "title": "Disable Proxy Buffer", "say": "بيمنع NGINX من تجميع الرسائل وتأخير البث اللحظي." },
+            { "title": "Last-Event-ID Resume", "say": "لو شبكة المستخدم قطعت ورجعت، المتصفح بيبعت آخر id استلمه تلقائياً عشان تكمل من بعده!" },
+            { "title": "Disconnect Cleanup", "say": "إلغاء المؤقتات والاشتراكات فور قفل التاب لمنع Memory Leaks." }
+          ],
+          "console": [
+            "Client reconnected with Last-Event-ID: 14 -> Resuming from #15",
+            "Client closed tab -> interval cleared cleanly"
+          ]
+        },
+        {
+          "tab": "Last-Event-ID وإعادة الاتصال",
+          "heading": "السحر المدمج في EventSource: الاستئناف بدون ضياع رسائل",
+          "body": [
+            "عكس WebSocket الخام اللي لازم تكتب فيه منطق إعادة الاتصال بنفسك، واجهة <bdi><code>EventSource</code></bdi> في المتصفح فيها ميزة مدمجة جبارة: لو الشبكة فصلت، المتصفح بيستنى مهلة (تقدر تحددها من السيرفر بـ <bdi><code>retry: 3000</code></bdi>) ويعيد الاتصال أوتوماتيك.",
+            "والأجمل إنه بيبعت أوتوماتيك هيدر <bdi><code>Last-Event-ID</code></bdi> فيه آخر <bdi><code>id:</code></bdi> استلمه قبل الانقطاع! السيرفر يقرأ الهيدر ده ويجيب الرسائل اللي فاتت العميل من <bdi><code>Redis Streams</code></bdi> أو Buffer ويبعتها فوراً، فالمستخدم ما يحسش بأي انقطاع.",
+            "تقدر كمان تبعت تعليق فاضي (<bdi><code>: ping\\n\\n</code></bdi>) كل 20 ثانية كـ Heartbeat خفيف يحافظ على اتصال الـ SSE مفتوح قدام أي Proxy."
+          ],
+          "filename": "sse-client.js",
+          "code": "const es = new [[0|EventSource]]('/api/notifications');\n\nes.addEventListener('[[1|alert]]', (e) => {\n  const payload = JSON.parse(e.data);\n  showToast(payload.message);\n});\n\nes.onerror = () => {\n  // Browser auto-reconnects and sends Last-Event-ID!\n  console.log('Reconnecting SSE stream...');\n};",
+          "spots": [
+            { "title": "Browser EventSource", "say": "كائن أصلي في المتصفح يدير الاتصال وإعادة الاتصال والـ Last-Event-ID تلقائياً." },
+            { "title": "Named Event Listener", "say": "تقدر تصنّف الأحداث بـ event: alert أو event: token وتسمع لكل نوع لوحده." }
+          ],
+          "console": [
+            "SSE connected -> listening to 'alert' events",
+            "Network blip -> auto-reconnected with Last-Event-ID: 402"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s3-1",
+          "type": "explore",
+          "prompt": "افحص كود بث SSE للذكاء الاصطناعي واضغط على كل نقطة عشان تتأكد من ضبط الهيدرز والتنظيف والاستئناف.",
+          "coach": "ركّز على الصيغة بتاعة الرسالة وعلى حدث الإغلاق.",
+          "code": "app.get('/sse/chat', (req, res) => {\n  res.setHeader('Content-Type', '[[0|text/event-stream]]');\n  res.setHeader('X-Accel-Buffering', 'no');\n  const since = req.headers['[[1|last-event-id]]'];\n  replayMissed(since, res);\n  const sub = bus.subscribe((ev) => {\n    res.write(`id: ${ev.id}\\ndata: ${ev.text}[[2|\\n\\n]]`);\n  });\n  req.on('[[3|close]]', () => sub.unsubscribe());\n});",
+          "spots": [
+            { "title": "text/event-stream", "say": "الرأس الإلزامي لفتح دفق SSE مع المتصفح." },
+            { "title": "Last-Event-ID Header", "say": "بيسمح للسيرفر يعيد إرسال الرسائل اللي فاتت العميل أثناء انقطاع الشبكة." },
+            { "title": "Double Newline Delimiter", "say": "علامة نهاية الرسالة في بروتوكول SSE؛ بدونها المتصفح يفضل مستني للأبد." },
+            { "title": "Unsubscribe on Close", "say": "بيوقف الاشتراك أول ما المستخدم يقفل الصفحة عشان الرام ما تتسربش." }
+          ]
+        },
+        {
+          "id": "s3-2",
+          "type": "bughunt",
+          "prompt": "في Endpoint الـ SSE ده غلطتين هيخلوا البث ما يشتغلش صح ويسرّب الرام! اصطادهم.",
+          "coach": "بص على نهاية السطر اللي بيتكتب في res.write وعلى تنظيف الـ interval.",
+          "code": "app.get('/events', (req, res) => {\n  res.setHeader('Content-Type', '[[ok|text/event-stream]]');\n  res.setHeader('Cache-Control', '[[ok|no-cache]]');\n  const id = setInterval(() => {\n    res.write('[[0|data: tick\\n]]');\n  }, 1000);\n  // [[1|Missing req.on('close') cleanup for setInterval]]\n});",
+          "bugs": [
+            { "why": "رسالة SSE لازم تنتهي بسطرين فاضيين (\\n\\n) مش سطر واحد (\\n) عشان المتصفح يعالجها فوراً." },
+            { "why": "نسيان req.on('close', () => clearInterval(id)) بيعمل Memory Leak لأن المؤقت هيفضل شغال حتى بعد ما العميل يمشي." }
+          ]
+        },
+        {
+          "id": "s3-3",
+          "type": "patch",
+          "prompt": "أصلح Endpoint الـ SSE: اضبط هيدر Content-Type الصحيح (text/event-stream)، واقرأ last-event-id من req.headers، وأنهي الرسالة بـ \\n\\n.",
+          "coach": "عدّل التلات أجزاء عشان يلتزموا بمواصفة SSE.",
+          "start": "app.get('/stream', (req, res) => {\n  res.setHeader('Content-Type', 'application/json');\n  const lastId = 0;\n  res.write(`id: 1\\ndata: hello\\n`);\n});",
+          "chips": [
+            "'text/event-stream'",
+            "req.headers['last-event-id']",
+            "\\n\\n"
+          ],
+          "checks": [
+            { "regex": "['\"]text/event-stream['\"]", "fail": "لازم تضبط Content-Type على 'text/event-stream'." },
+            { "regex": "req\\.headers\\[['\"]last-event-id['\"]\\]", "fail": "اقرأ هيدر req.headers['last-event-id'] لدعم استئناف الرسائل." },
+            { "regex": "\\\\n\\\\n", "fail": "لازم تنهي رسالة الـ SSE بسطرين فاضيين (\\n\\n)." }
+          ],
+          "solution": "app.get('/stream', (req, res) => {\n  res.setHeader('Content-Type', 'text/event-stream');\n  const lastId = req.headers['last-event-id'] || 0;\n  res.write(`id: 1\\ndata: hello\\n\\n`);\n});"
+        }
+      ]
+    },
+    {
+      "id": "lvl-4",
+      "num": 4,
+      "title": "Socket.io: الغرف والـ Namespaces ومصادقة JWT",
+      "en": "Socket.io Rooms, Namespaces, ACKs & Handshake Auth",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "Rooms & Namespaces & ACK",
+          "heading": "تنظيم التطبيقات الحية في Socket.io v4",
+          "body": [
+            "مكتبة <bdi><strong>Socket.io</strong></bdi> بتبني طبقة تطبيقية غنية فوق WebSockets (مع Fallback للـ Long Polling) وتديك أدوات جاهزة للإنتاج: (1) <bdi><strong>Namespaces</strong></bdi> (<bdi><code>io.of('/admin')</code></bdi>): قنوات منطقية منفصلة بصلاحيات مختلفة فوق نفس اتصال الـ TCP الواحد. (2) <bdi><strong>Rooms</strong></bdi> (<bdi><code>socket.join('order:99')</code></bdi>): مجموعات ديناميكية على السيرفر بس، تقدر تبعت رسالة لكل أعضائها بسطر واحد <bdi><code>io.to('order:99').emit(...)</code></bdi>.",
+            "(3) <bdi><strong>Acknowledgements (ACKs)</strong></bdi>: بتخلي الرسالة شبيهة بـ Request/Response — العميل يبعت رسالة مع Callback، والسيرفر ينادي الـ Callback لما يحفظها في الداتابيز فيظهر «صحين» الاستلام عند المستخدم!",
+            "(4) <bdi><strong>Connection State Recovery (v4.6+)</strong></bdi>: ميزة عبقرية بتحفظ رسائل وغرف العميل لفترة قصيرة (مثلاً دقيقتين)؛ لو شبكة الموبايل قطعت 15 ثانية ورجعت، Socket.io بيرجّع العميل لكل غرفه ويبعتله الرسائل اللي فاتته تلقائياً!"
+          ],
+          "filename": "socketio-rooms.js",
+          "code": "const io = new Server(httpServer, {\n  [[0|connectionStateRecovery]]: { maxDisconnectionDuration: 120000 }\n});\n\nio.on('connection', (socket) => {\n  socket.on('join_chat', async (roomId, [[1|ack]]) => {\n    if (!(await canAccessRoom(socket.data.userId, roomId))) {\n      return ack({ ok: false, err: 'Forbidden' });\n    }\n    await socket.[[2|join]](`chat:${roomId}`);\n    ack({ ok: true });\n  });\n  socket.on('send_msg', ({ roomId, text }) => {\n    io.[[3|to]](`chat:${roomId}`).emit('new_msg', { text });\n  });\n});",
+          "spots": [
+            { "title": "State Recovery", "say": "يسترجع اشتراكات الغرف والرسائل الفائتة تلقائياً بعد انقطاع شبكة مؤقت." },
+            { "title": "Acknowledgement Callback", "say": "يؤكد للعميل إن العملية نجحت أو اترفضت بدل الإرسال الأعمى." },
+            { "title": "Authorized Room Join", "say": "لازم تفحص صلاحية العضوية في الغرفة قبل socket.join عشان تمنع ثغرة IDOR!" },
+            { "title": "Targeted Room Broadcast", "say": "إرسال الرسالة لأعضاء الغرفة المحددة فقط مش لكل المتصلين بالسيرفر." }
+          ],
+          "console": [
+            "User 42 authorized & joined chat:101 (ACK ok:true)",
+            "Broadcasted new_msg to 18 members in chat:101"
+          ]
+        },
+        {
+          "tab": "مصادقة JWT على الـ Handshake",
+          "heading": "إزاي تصادق اتصالات WebSocket بأمان من أول لحظة؟",
+          "body": [
+            "أول قاعدة أمنية في WebSockets: <bdi><strong>المصادقة بتتم وقت الـ Handshake الأول</strong></bdi> عن طريق Middleware <bdi><code>io.use((socket, next) => ...)</code></bdi> قبل ما الاتصال يتقبل أصلاً! لو التوكن غير صالح، بنادي <bdi><code>next(new Error('Unauthorized'))</code></bdi> فيترفض الاتصال فوراً قبل ما يستهلك رام أو يسمع لأي أحداث.",
+            "إوعى تبعت الـ JWT في رابط الـ URL (<bdi><code>?token=eyJ...</code></bdi>) لأن الروابط بتتسجل في <bdi><code>Access Logs</code></bdi> بتاعة NGINX و CloudFront وسجل المتصفح! الصح في Socket.io هو تمرير التوكن جوا كائن <bdi><code>auth: { token }</code></bdi> (اللي بيتقري على السيرفر من <bdi><code>socket.handshake.auth.token</code></bdi>) أو عبر <bdi><code>HttpOnly Cookie</code></bdi>.",
+            "كمان ما تكتفيش بالمصادقة عند الاتصال بس: على كل حدث حساس (زي <bdi><code>join_room</code></bdi> أو <bdi><code>send_msg</code></bdi>) لازم تفحص التفويض (<bdi><code>AuthZ</code></bdi>) — هل المستخدم ده فعلاً عضو في الغرفة دي ولا بيحاول يتجسس على غرفة غيره؟"
+          ],
+          "callout": {
+            "kind": "warn",
+            "title": "تحذير أمني: CSWSH و Room IDOR 🚨",
+            "text": "لو بتعتمد على Cookies في WebSocket، لازم تفحص هيدر <code>Origin</code> في الـ Handshake لمنع <strong>Cross-Site WebSocket Hijacking (CSWSH)</strong>، ولازم تفحص صلاحية المستخدم قبل كل <code>socket.join(roomId)</code>."
+          },
+          "filename": "socketio-auth.js",
+          "code": "io.[[0|use]](async (socket, next) => {\n  const token = socket.[[1|handshake.auth]]?.token;\n  if (!token) return next(new Error('Missing token'));\n  try {\n    const payload = await verifyJwt(token);\n    socket.[[2|data.userId]] = payload.sub;\n    next();\n  } catch {\n    [[3|next]](new Error('Invalid or expired token'));\n  }\n});",
+          "spots": [
+            { "title": "Handshake Middleware", "say": "بتشتغل مرة واحدة لكل اتصال جديد قبل ما يتفعل حدث connection." },
+            { "title": "Secure Auth Payload", "say": "أأمن بكتير من query string لأنها ما بتظهرش في الـ URL ولا الـ Server Logs." },
+            { "title": "Attach Identity", "say": "حفظ هوية المستخدم الموثقة على socket.data عشان تستخدمها في فحص الغرف." },
+            { "title": "Reject Early", "say": "تمرير Error لـ next() بيقفل المصافحة فوراً قبل ما العميل يدخل السيستم." }
+          ],
+          "console": [
+            "Handshake rejected: Invalid or expired token",
+            "Handshake accepted: socket.data.userId = usr_88"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s4-1",
+          "type": "explore",
+          "prompt": "افحص كود مصادقة الـ Handshake والانضمام الآمن للغرف في Socket.io واضغط على كل نقطة.",
+          "coach": "تابع إزاي الهوية بتتوثق في io.use وبعدين بتتراجع تاني وقت join_room.",
+          "code": "io.[[0|use]](async (socket, next) => {\n  const tok = socket.[[1|handshake.auth]]?.token;\n  const user = await verifyJwt(tok).catch(() => null);\n  if (!user) return next(new Error('Unauthorized'));\n  socket.data.user = user;\n  next();\n});\nio.on('connection', (socket) => {\n  socket.on('join', async (room, ack) => {\n    if (!(await [[2|isMember]](socket.data.user.id, room))) return ack({ ok: false });\n    socket.[[3|join]](room);\n    ack({ ok: true });\n  });\n});",
+          "spots": [
+            { "title": "AuthN Middleware", "say": "بوابة التفتيش الأولى وقت الـ Handshake قبل قبول الاتصال." },
+            { "title": "Auth Object", "say": "قراءة التوكن من handshake.auth بدل URL query string." },
+            { "title": "Per-Room AuthZ", "say": "منع المستخدم من الانضمام لغرفة خاصة لا يملك صلاحية دخولها." },
+            { "title": "Room Subscription", "say": "إضافة المقبس للغرفة بعد التحقق الكامل وإرسال تأكيد ACK." }
+          ]
+        },
+        {
+          "id": "s4-2",
+          "type": "slot",
+          "prompt": "كمّل كود Socket.io عشان تقرأ التوكن بأمان من الـ Handshake، وتضم العميل للغرفة، وتبث رسالة لأعضاء الغرفة فقط.",
+          "coach": "اختار الخصائص والدوال الدقيقة في Socket.io v4.",
+          "code": "io.use((socket, next) => {\n  const token = socket.[[0]].auth?.token;\n  if (!token) return next(new Error('401'));\n  next();\n});\nio.on('connection', (socket) => {\n  socket.[[1]]('team:alpha');\n  io.[[2]]('team:alpha').emit('alert', 'Deploy done');\n});",
+          "tokens": ["handshake", "join", "to", "query", "broadcast"],
+          "answer": ["handshake", "join", "to"],
+          "hint": "التوكن جوا socket.handshake.auth، والانضمام بـ socket.join، والبث لغرفة بـ io.to().",
+          "why": "استخدام handshake.auth يحمي التوكن من التسرب في الروابط، و join + io.to هم أساس نظام الغرف."
+        },
+        {
+          "id": "s4-3",
+          "type": "bughunt",
+          "prompt": "في كود الشات ده ثغرتين أمنيتين خطيرتين في Socket.io (تسريب توكن + ثغرة IDOR على الغرف). اصطادهم!",
+          "coach": "بص على طريقة إرسال التوكن في العميل وعلى معالج join_room في السيرفر.",
+          "code": "// Client\nconst s = io('https://chat.app', {\n  [[0|query: { token: jwtToken }]]\n});\n\n// Server\nio.on('connection', (socket) => {\n  socket.on('join_room', (roomId) => {\n    // [[1|Directly joining any roomId without membership check]]\n    socket.join(roomId);\n    socket.[[ok|emit]]('joined', roomId);\n  });\n});",
+          "bugs": [
+            { "why": "إرسال الـ JWT في query string بيسربه في سجلات الـ Proxy والـ Access Logs؛ استخدم auth: { token } بدلها." },
+            { "why": "السماح لـ socket.join(roomId) بدون التحقق إن المستخدم عضو في الغرفة يفتح ثغرة Room IDOR للتجسس على أي محادثة!" }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "lvl-5",
+      "num": 5,
+      "title": "التوسع الأفقي (Redis Adapter) والـ Backpressure",
+      "en": "Horizontal Scaling, Sticky Sessions, Redis Adapter & Backpressure",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "Redis Adapter و Sticky Sessions",
+          "heading": "معضلة التوسع الأفقي: إزاي سيرفر A يبعت رسالة لعميل على سيرفر B؟",
+          "body": [
+            "طول ما عندك سيرفر Node.js واحد، <bdi><code>io.to('room:1').emit(...)</code></bdi> شغالة زي الفل لأن كل المتصلين في ذاكرة نفس العملية. لكن أول ما توسّع أفقياً لـ 4 حاويات Docker خلف Load Balancer، بتظهر كارثة: المستخدم A متصل بسيرفر 1، والمستخدم B متصل بسيرفر 2 — لما A يبعت رسالة للغرفة، سيرفر 1 ما يعرفش إن B موجود على سيرفر 2 فالرسالة ما بتوصلش!",
+            "الحل المعماري القياسي هو <bdi><strong>@socket.io/redis-adapter</strong></bdi> (أو <bdi><code>@socket.io/redis-streams-adapter</code></bdi> الأحدث اللي بيدعم Connection State Recovery الموزع). بنربط كل سيرفرات Node.js بنفس <bdi><strong>Redis</strong></bdi> عبر عميلين (<bdi><code>pubClient</code></bdi> و <bdi><code>subClient = pubClient.duplicate()</code></bdi>). لما سيرفر 1 يبعت حدث لغرفة، المحول ينشره على Redis، وباقي السيرفرات تستلمه وتوصله للعملاء المتصلين عندها فوراً!",
+            "وتفصيلة إنترفيو قاتلة: <bdi><strong>Sticky Sessions (Session Affinity)</strong></bdi>! لأن Socket.io افتراضياً بيبدأ بـ HTTP Long-Polling قبل الترقية لـ WebSocket، لو الـ Load Balancer بعت أول طلب لسيرفر 1 وتاني طلب لسيرفر 2، المصافحة بتفشل فوراً بخطأ <bdi><code>Session ID Unknown</code></bdi>. الحل: إما تفعيل <bdi><strong>Sticky Sessions</strong></bdi> في NGINX/ALB (بـ Cookie)، أو إجبار العميل على WebSocket مباشرة من أول لحظة بـ <bdi><code>transports: ['websocket']</code></bdi>."
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "فكّر في Redis Adapter زي جهاز لاسلكي بين بوابات الاستاد 📻",
+            "text": "سيرفر 1 وسيرفر 2 زي بوابتين مختلفتين في استاد كبير. بدون جهاز لاسلكي (Redis Adapter)، اللي داخل من بوابة 1 مش هيسمع نداء بوابة 2. أول ما نربط البوابات بـ Redis Pub/Sub، النداء بيوصل لكل البوابات في أقل من 1ms!"
+          },
+          "filename": "redis-adapter.js",
+          "code": "import { Server } from 'socket.io';\nimport { createAdapter } from '@socket.io/redis-adapter';\nimport { createClient } from 'redis';\n\nconst [[0|pubClient]] = createClient({ url: process.env.REDIS_URL });\nconst [[1|subClient]] = pubClient.[[2|duplicate]]();\nawait Promise.all([pubClient.connect(), subClient.connect()]);\n\nconst io = new Server(httpServer, {\n  [[3|adapter]]: createAdapter(pubClient, subClient),\n  maxHttpBufferSize: 1e5 // 100KB max message size\n});",
+          "spots": [
+            { "title": "Publish Client", "say": "اتصال Redis مخصص لنشر الأحداث الصادرة من السيرفر الحالي." },
+            { "title": "Subscribe Client", "say": "في Redis، اتصال الـ Subscribe بيدخل وضع استماع فقط فمينفعش ينشر." },
+            { "title": "duplicate() Connection", "say": "عشان كده بنعمل نسخة مستقلة بـ duplicate() للاشتراك في القنوات." },
+            { "title": "Distributed Adapter", "say": "بيربط كل نسخ Node.js ببعض عشان io.to(room).emit توصل عبر الكلاستر كله." }
+          ],
+          "console": [
+            "Server_1 emitted to room:42 -> Redis PUBLISH -> Server_2 & Server_3 relayed (0.7ms)"
+          ]
+        },
+        {
+          "tab": "Backpressure و Rate Limiting",
+          "heading": "حماية السيرفر من الانهيار: Backpressure و Event Rate Limiting",
+          "body": [
+            "اتصال الـ WebSocket مفتوح طول الوقت، ففيه خطرين كبار في الإنتاج لو سبتهم من غير حدود: أولاً <bdi><strong>Event Flooding (DoS)</strong></bdi>: عميل خبيث يبعت 10,000 حدث <bdi><code>send_msg</code></bdi> في الثانية أو رسالة حجمها 50MB! الحماية: اضبط <bdi><code>maxHttpBufferSize</code></bdi> (مثلاً 100KB) وطبّق <bdi><strong>Per-Socket Rate Limiter</strong></bdi> (زي Token Bucket لكل اتصال).",
+            "ثانياً <bdi><strong>Backpressure (الضغط العكسي)</strong></bdi>: تخيل سيرفر تداول بيبعت 500 تحديث سعر في الثانية، وعميل فاتح على شبكة 3G بطيئة ما يقدرش يستقبل غير 10 رسائل في الثانية. لو السيرفر فضّل يعمل <bdi><code>ws.send()</code></bdi> من غير مراقبة، الرسائل هتتراكم في الرام بتاعة السيرفر (<bdi><code>ws.bufferedAmount</code></bdi>) لحد ما السيرفر يضرب <bdi><strong>Out-Of-Memory (OOM)</strong></bdi> ويقع على كل المستخدمين!",
+            "الحل الاحترافي: قبل ما تبعت لعميل بطيء، افحص <bdi><code>ws.bufferedAmount</code></bdi>؛ لو عدّى حد معين (مثلاً 64KB)، إما تتخطى التحديث اللحظي (<bdi><code>Drop Non-Critical Frame</code></bdi> زي أسعار اللحظة) أو تقفل الاتصال البطيء عشان تحمي باقي الكلاستر."
+          ],
+          "filename": "backpressure-guard.js",
+          "code": "const MAX_BUFFER = 64 * 1024; // 64KB backpressure threshold\n\nexport function sendSafe(ws, payload) {\n  if (ws.readyState !== 1) return;\n  if (ws.[[0|bufferedAmount]] > [[1|MAX_BUFFER]]) {\n    // Slow consumer: drop stale price tick instead of OOM!\n    return;\n  }\n  ws.send(JSON.stringify(payload));\n}\n\nexport function allowEvent(socket, limitPerSec = 20) {\n  const now = Math.floor(Date.now() / 1000);\n  if (socket.data.sec !== now) { socket.data.sec = now; socket.data.cnt = 0; }\n  return ++socket.data.[[2|cnt]] <= limitPerSec;\n}",
+          "spots": [
+            { "title": "bufferedAmount Check", "say": "بيقيس كام بايت لسه محبوسة في الرام مستنية تتبعت للعميل البطيء." },
+            { "title": "Memory Cap", "say": "سقف أمان يمنع عميل واحد على شبكة بطيئة إنه يملى رام السيرفر كله." },
+            { "title": "Per-Socket Rate Limit", "say": "يمنع أي عميل من إغراق السيرفر بآلاف الأحداث في الثانية الواحدة." }
+          ],
+          "console": [
+            "Client_3G bufferedAmount=82KB > 64KB -> dropped stale tick (RAM safe)",
+            "Client_Spam exceeded 20 events/sec -> throttled"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s5-1",
+          "type": "order",
+          "prompt": "رتّب رحلة رسالة شات من مستخدم A (على سيرفر 1) لحد وصولها لمستخدم B (على سيرفر 2) عبر Redis Adapter.",
+          "coach": "تابع الرسالة من عميل A للسيرفر الأول ثم لـ Redis ثم للسيرفر التاني.",
+          "items": [
+            "العميل A يرسل حدث send_msg إلى سيرفر Node.js رقم 1 المتصل به",
+            "سيرفر 1 ينفذ io.to('room:5').emit() فينشر Redis Adapter الرسالة عبر pubClient",
+            "خادم Redis يوزع الرسالة فوراً على كل السيرفرات المشتركة عبر subClient",
+            "سيرفر Node.js رقم 2 يستلم الحدث من Redis ويجد أن العميل B عضو في room:5",
+            "سيرفر 2 يمرر الرسالة عبر اتصال الـ WebSocket المفتوح إلى العميل B"
+          ],
+          "why": "ده التدفق الموزع اللي بيخلي آلاف السيرفرات تشتغل كأنها سيرفر واحد مترابط عبر Redis."
+        },
+        {
+          "id": "s5-2",
+          "type": "choice",
+          "prompt": "ليه بنحتاج نفعّل Sticky Sessions على الـ Load Balancer لما نشغّل Socket.io بإعداداته الافتراضية على أكتر من سيرفر؟",
+          "coach": "افتكر البروتوكول الأولي اللي Socket.io بيبدأ بيه قبل الترقية لـ WebSocket.",
+          "options": [
+            { "t": "لأن Socket.io يبدأ بـ HTTP Long-Polling من عدة طلبات، ولو الـ Load Balancer وجّه الطلب التاني لسيرفر مختلف بتفشل المصافحة بـ Session ID Unknown", "why": "بالظبط! يا إما تفعّل Sticky Sessions في الـ Load Balancer أو تجبر transports: ['websocket'] من البداية." },
+            { "t": "لأن Redis Adapter لا يعمل إلا مع سيرفر واحد فقط", "why": "العكس، Redis Adapter معمول أصلاً لتشغيل عدة سيرفرات معاً." },
+            { "t": "لأن بروتوكول TCP بيقطع الاتصال تلقائياً بدون Sticky Sessions", "why": "بمجرد ترقية الاتصال لـ WebSocket فهو TCP مباشر على نفس السيرفر؛ المشكلة في مرحلة الـ HTTP Polling الأولية." },
+            { "t": "عشان نلغي الحاجة لمصادقة JWT", "why": "Sticky Sessions لتوجيه الشبكة بس ومالهاش علاقة بالمصادقة." }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "s5-3",
+          "type": "patch",
+          "prompt": "فعّل التوسع الأفقي لخادم Socket.io: اعمل subClient عبر pubClient.duplicate()، واربط createAdapter(pubClient, subClient)، وحدد maxHttpBufferSize.",
+          "coach": "استخدم duplicate() للاشتراك، ومرر adapter و maxHttpBufferSize لخادم Server.",
+          "start": "const pubClient = createClient({ url: process.env.REDIS_URL });\n// أنشئ subClient هنا\nawait Promise.all([pubClient.connect(), subClient.connect()]);\n\nconst io = new Server(httpServer, {\n  // أضف adapter و maxHttpBufferSize هنا\n});",
+          "chips": [
+            "const subClient = pubClient.duplicate();",
+            "adapter: createAdapter(pubClient, subClient),",
+            "maxHttpBufferSize: 1e5"
+          ],
+          "checks": [
+            { "regex": "pubClient\\.duplicate\\(\\)", "fail": "لازم تنشئ subClient عن طريق pubClient.duplicate()." },
+            { "regex": "adapter\\s*:\\s*createAdapter\\(\\s*pubClient\\s*,\\s*subClient\\s*\\)", "fail": "لازم تمرر adapter: createAdapter(pubClient, subClient) لإعدادات Server." },
+            { "regex": "maxHttpBufferSize\\s*:", "fail": "لازم تحدد maxHttpBufferSize لحماية السيرفر من الرسائل الضخمة." }
+          ],
+          "solution": "const pubClient = createClient({ url: process.env.REDIS_URL });\nconst subClient = pubClient.duplicate();\nawait Promise.all([pubClient.connect(), subClient.connect()]);\n\nconst io = new Server(httpServer, {\n  adapter: createAdapter(pubClient, subClient),\n  maxHttpBufferSize: 1e5\n});"
+        }
+      ]
+    },
+    {
+      "id": "lvl-6",
+      "num": 6,
+      "title": "اختبار البوس: مهندس الأنظمة الحية الموزعة",
+      "en": "Boss Exam: Distributed Real-Time Systems Architect",
+      "boss": true,
+      "stages": [
+        {
+          "id": "b6-1",
+          "type": "choice",
+          "prompt": "بتبني مساعد ذكاء اصطناعي بيبث الإجابة كلمة بكلمة لمليون مستخدم خلف Cloudflare و NGINX، وعايز استئناف تلقائي لو الموبايل فصل 5 ثواني. إيه القرار المعماري الأفضل؟",
+          "coach": "فكّر في اتجاه البيانات والببساطة والمميزات المدمجة.",
+          "options": [
+            { "t": "Server-Sent Events (SSE) فوق HTTP/2 مع X-Accel-Buffering: no واستئناف تلقائي عبر Last-Event-ID", "why": "قرار معماري مثالي! التدفق أحادي الاتجاه، SSE أخف بكتير، وبيشتغل فوق HTTP/2 مع استئناف مدمج." },
+            { "t": "Short Polling كل 200 مللي ثانية على REST API", "why": "هتغرق السيرفر بملايين الطلبات الفاضية وتضيع بطارية الموبايل." },
+            { "t": "فتح WebSocket ثنائي الاتجاه مع تعطيل التشفير TLS", "why": "تعطيل TLS كارثة أمنية، و WebSocket تعقيد غير مبرر لتدفق أحادي الاتجاه." },
+            { "t": "تخزين الإجابة في ملف PDF وتحميله كل ثانية", "why": "ده مش Real-Time Streaming أصلاً!" }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "b6-2",
+          "type": "buckets",
+          "layout": "columns",
+          "prompt": "صنّف كل آلية إنتاجية تحت محورها المعماري: أمان الاتصال، التوسع الأفقي، ولا الاعتمادية والـ Backpressure؟",
+          "coach": "فكّر في المشكلة اللي كل أداة بتحلها في الإنتاج.",
+          "buckets": [
+            { "id": "sec", "label": "أمان الاتصال" },
+            { "id": "scale", "label": "التوسع الأفقي" },
+            { "id": "rel", "label": "الاعتمادية و Backpressure" }
+          ],
+          "items": [
+            { "t": "التحقق من JWT في io.use() وفحص عضوية الغرفة قبل socket.join", "b": "sec", "why": "حماية الـ Handshake ومنع ثغرة Room IDOR." },
+            { "t": "ربط حاويات Node.js بـ @socket.io/redis-adapter مع Sticky Sessions", "b": "scale", "why": "تمكين البث الموزع عبر عدة سيرفرات وتأمين مصافحة الـ Load Balancer." },
+            { "t": "مراقبة ws.bufferedAmount وتخطي التحديثات للعميل البطيء لمنع OOM", "b": "rel", "why": "إدارة الـ Backpressure بتحمي ذاكرة السيرفر من الانهيار." },
+            { "t": "إرسال Ping/Pong دوري وتنفيذ ws.terminate() للاتصالات الشبح", "b": "rel", "why": "تنظيف الـ Half-Open Connections والحفاظ على استقرار الرام." },
+            { "t": "فحص هيدر Origin في المصافحة لمنع هجوم CSWSH", "b": "sec", "why": "يمنع المواقع الخبيثة من فتح اتصال WebSocket بكوكيز الضحية." }
+          ]
+        },
+        {
+          "id": "b6-3",
+          "type": "bughunt",
+          "prompt": "راجع كود السيرفر الحي ده قبل النشر على 6 حاويات Docker — فيه غلطتين كارثيتين! اصطادهم.",
+          "coach": "فكّر في التوسع على أكتر من سيرفر وفي حماية السيرفر من عميل بيبعت أو بيستقبل ببطء.",
+          "code": "// Deployed on 6 Kubernetes Pods\nconst io = new Server(httpServer, {\n  // [[0|No Redis Adapter configured for multi-pod cluster]]\n  cors: { origin: '[[ok|https://app.codehub.dev]]' }\n});\n\n// Raw WebSocket price feed\nfunction broadcastTick(wss, tick) {\n  const msg = JSON.stringify(tick);\n  for (const ws of wss.clients) {\n    // [[1|Unchecked ws.send() ignoring ws.bufferedAmount on slow clients]]\n    ws.send(msg);\n  }\n}",
+          "bugs": [
+            { "why": "تشغيل 6 Pods بدون Redis Adapter هيخلي كل Pod معزول ورسائل الغرف ما توصلش لباقي المستخدمين!" },
+            { "why": "البث المستمر بدون فحص ws.bufferedAmount بيراكم الميجابايتات في الرام للعملاء البطيئين ويضرب السيرفر بـ OOM." }
+          ]
+        },
+        {
+          "id": "b6-4",
+          "type": "slot",
+          "prompt": "كمّل إعدادات Socket.io الإنتاجية عشان تدعم التوسع بـ Redis واسترجاع الحالة بعد الانقطاع المؤقت وإلغاء الحاجة لـ Sticky Sessions.",
+          "coach": "اختار الـ adapter وميزة استرجاع الحالة وبروتوكول النقل المباشر.",
+          "code": "const io = new Server(httpServer, {\n  [[0]]: createAdapter(pubClient, subClient),\n  [[1]]: { maxDisconnectionDuration: 120000 },\n  transports: ['[[2]]']\n});",
+          "tokens": ["adapter", "connectionStateRecovery", "websocket", "polling", "cache"],
+          "answer": ["adapter", "connectionStateRecovery", "websocket"],
+          "hint": "نحتاج adapter و connectionStateRecovery و websocket.",
+          "why": "الثلاثي ده بيديك توسع أفقي عبر Redis، واسترجاع تلقائي للرسائل الفائتة، وتجاوز كامل لمشكلة Sticky Sessions بتاعة الـ Polling."
+        },
+        {
+          "id": "b6-5",
+          "type": "patch",
+          "prompt": "أضف حماية Backpressure في دالة pushTick: لو ws.bufferedAmount أكبر من 65536 بايت ارجع فوراً (تخطّى الرسالة)، وإلا ابعتها بـ ws.send.",
+          "coach": "افحص ws.readyState === 1 و ws.bufferedAmount > 65536 قبل ws.send.",
+          "start": "export function pushTick(ws, tick) {\n  if (ws.readyState !== 1) return;\n  // أضف فحص Backpressure هنا\n  ws.send(JSON.stringify(tick));\n}",
+          "chips": [
+            "if (ws.bufferedAmount > 65536) return;"
+          ],
+          "checks": [
+            { "regex": "ws\\.bufferedAmount\\s*>\\s*65536|ws\\.bufferedAmount\\s*>\\s*64\\s*\\*\\s*1024", "fail": "لازم تفحص ws.bufferedAmount > 65536 (أو 64 * 1024) قبل الإرسال." },
+            { "regex": "return\\s*;", "fail": "لازم ترجع فوراً (return) لتخطي الرسالة لو العميل بطيء." }
+          ],
+          "solution": "export function pushTick(ws, tick) {\n  if (ws.readyState !== 1) return;\n  if (ws.bufferedAmount > 65536) return;\n  ws.send(JSON.stringify(tick));\n}"
+        }
+      ]
+    }
+  ],
+  "recall": [
+    { "q": "إمتى تختار Server-Sent Events (SSE) وإمتى تختار WebSockets؟", "a": "SSE للتدفق الأحادي من السيرفر للعميل فقط (بث AI، إشعارات، أسعار) لأنه يعمل فوق HTTP/2 ويعيد الاتصال تلقائياً. WebSockets للاتصال الثنائي الكثيف أو الـ Binary (شات، ألعاب، تحرير تشاركي)." },
+    { "q": "إزاي بتحصل ترقية الاتصال من HTTP لـ WebSocket؟", "a": "العميل يبعت طلب HTTP GET برؤوس Upgrade: websocket و Connection: Upgrade و Sec-WebSocket-Key، والسيرفر يرد بكود 101 Switching Protocols فيتحول نفس مقبس TCP لقناة Full-Duplex." },
+    { "q": "ليه بنحتاج Heartbeats (Ping / Pong) في خوادم WebSocket؟", "a": "لاكتشاف الاتصالات الشبح (Half-Open TCP) لما شبكة العميل تقطع فجأة وتنفيذ ws.terminate() لمنع تسريب الرام، وكمان لمنع الـ Load Balancer من قفل الاتصال بسبب Idle Timeout." },
+    { "q": "إزاي SSE بيستأنف الرسائل اللي فاتت العميل أثناء انقطاع الشبكة؟", "a": "السيرفر بيبعت id: مع كل رسالة، ولما الشبكة ترجع، المتصفح بيعيد الاتصال تلقائياً ويبعت هيدر Last-Event-ID فيعيد السيرفر بث الرسائل اللي بعده." },
+    { "q": "ليه لازم مصادقة JWT تتم في io.use() عبر handshake.auth مش في URL query string؟", "a": "عشان نرفض الاتصالات غير المصرحة قبل دخولها السيستم، ونتجنب تسريب الـ JWT في سجلات الـ Proxies والـ Access Logs اللي بتحفظ الـ URL." },
+    { "q": "ليه بنحتاج @socket.io/redis-adapter لما نوسّع التطبيق أفقياً على عدة سيرفرات؟", "a": "لأن اتصالات WebSocket مرتبطة بذاكرة السيرفر اللي استقبلها؛ محول Redis بينشر أحداث الغرف بين كل السيرفرات عبر Pub/Sub أو Streams عشان الرسالة توصل لكل الأعضاء مهما كان السيرفر بتاعهم." },
+    { "q": "إمتى بنحتاج Sticky Sessions في الـ Load Balancer مع Socket.io وإزاي نقدر نتجاوزها؟", "a": "بنحتاجها لما Socket.io يبدأ بـ HTTP Long-Polling من عدة طلبات عشان ما تروحش لسيرفرات مختلفة وتفشل بـ Session ID Unknown؛ ونقدر نتجاوزها بإجبار transports: ['websocket'] مباشرة." },
+    { "q": "إيه هو الـ Backpressure في WebSockets وإزاي نحمي السيرفر منه؟", "a": "تراكم الرسائل في ذاكرة السيرفر لما يبعت أسرع من قدرة عميل بطيء على الاستقبال مما يسبب OOM؛ نحمي السيرفر بفحص ws.bufferedAmount وتخطي التحديثات غير الحرجة أو قطع الاتصال البطيء." }
+  ]
+}

@@ -1,0 +1,845 @@
+{
+  "id": "architecture-request-lifecycles",
+  "title": "رحلة الـ Request من أول ضغطة لحد الشاشة",
+  "subtitle": "End-to-End Full-Stack Request Lifecycle — من الـ DNS والـ TLS لحد الـ DB والـ Browser Render",
+  "accent": "#15808D",
+  "lang": "js",
+  "theme": "js",
+  "summary": [
+    "تتبع رحلة الـ Request الكاملة من DNS و Anycast CDN و TCP/TLS 1.3 لحد ما البكسلات تترسم على شاشة المستخدم.",
+    "التفريق العملي بين L4 و L7 Load Balancer ودور Nginx كـ Reverse Proxy في حماية Node.js وإنهاء الـ TLS.",
+    "تنظيم Express Middleware Pipeline بالترتيب الصح ومنع توقف الـ Event Loop أو ضياع أخطاء الـ async.",
+    "استخدام Connection Pooling مع Cache-Aside و TTL Jitter لحماية قاعدة البيانات وتقليل الـ P99 Latency.",
+    "إدارة ميزانية الزمن (Latency Budget) وربط الـ Logs بـ Correlation IDs عبر X-Request-Id و AsyncLocalStorage."
+  ],
+  "levels": [
+    {
+      "id": "lvl-1",
+      "num": 1,
+      "title": "الشبكة والـ Edge: DNS و TCP و TLS 1.3",
+      "en": "DNS Resolution, Anycast CDN & TCP/TLS 1.3 Handshake",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "DNS & Anycast CDN",
+          "heading": "إزاي المتصفح بيلاقي السيرفر في أقل من 20ms؟",
+          "body": [
+            "أول ما المستخدم يضغط على زرار أو يكتب <bdi><code>https://api.codehub.dev/orders</code></bdi>، المتصفح ميعرفش يعني إيه اسم الدومين؛ الشبكة بتتكلم أرقام <bdi><code>IP</code></bdi> بس. عشان كده بتبدأ رحلة <bdi><code>DNS Resolution</code></bdi> بالتسلسل: الأول المتصفح بيدور في الـ Browser Cache، وبعدها كاش نظام التشغيل (<bdi><code>OS Resolver</code></bdi>)، ولو مفيش نتيجة بيروح للـ <bdi><code>Recursive Resolver</code></bdi> (زي 1.1.1.1 أو DNS شركة الإنترنت).",
+            "الـ Recursive Resolver بيسأل بالترتيب: <bdi><code>Root Nameserver</code></bdi> (يدله على <bdi><code>.dev</code></bdi>) ثم <bdi><code>TLD Nameserver</code></bdi> ثم <bdi><code>Authoritative Nameserver</code></bdi> اللي بيرجع الـ IP مع وقت صلاحية اسمه <bdi><code>TTL</code></bdi>. لو الـ TTL مظبوط صح، الطلبات اللي بعدها بتاخد 0ms في الـ DNS لأنها بتيجي من الكاش.",
+            "في الأنظمة الكبيرة، الـ IP اللي بيرجع مش IP سيرفر واحد في أمريكا، لأ ده <bdi><code>Anycast IP</code></bdi> بتاع <bdi><code>CDN Edge</code></bdi> زي Cloudflare أو Fastly. بروتوكول <bdi><code>BGP</code></bdi> بيوجّه المستخدم أوتوماتيك لأقرب نقطة حضور (<bdi><code>PoP</code></bdi>) جغرافياً — يعني المستخدم في القاهرة بيكلم سيرفر في القاهرة أو فرانكفورت بدل ما يسافر 180ms لأمريكا!"
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "فكّر فيها زي دليل التليفون وفروع البنك 🏦",
+            "text": "الـ <bdi><code>DNS</code></bdi> هو دليل الأرقام اللي بيحول اسم الفرع لعنوانه، والـ <bdi><code>Anycast CDN</code></bdi> عامل زي خط ساخن واحد (مثلاً 19999) لما بتطلبه من القاهرة بيوصلك بأقرب فرع ليك بدل ما يحولك للمقر الرئيسي بره البلد."
+          },
+          "cards": [
+            {
+              "title": "DNS TTL",
+              "code": "TTL: 300s",
+              "desc": "المدة اللي الكاش بيحتفظ فيها بالـ IP. رقم قليل جداً يزود استعلامات DNS، ورقم ضخم يأخر تحويل الترافيك وقت الطوارئ."
+            },
+            {
+              "title": "CDN Edge Hit",
+              "code": "CF-Cache-Status: HIT",
+              "desc": "الـ Edge بيرد فوراً من أقرب PoP بدون ما يلمس الـ Origin Server أصلاً، ويوفر 80% من زمن الرحلة."
+            },
+            {
+              "title": "Cache-Control",
+              "code": "s-maxage=60, stale-while-revalidate=30",
+              "desc": "بيسمح للـ CDN يقدم نسخة كاش سريعة للمستخدم بينما يحدثها في الخلفية من الـ Origin."
+            }
+          ],
+          "tip": "فعّل <bdi><code>dns-prefetch</code></bdi> أو <bdi><code>preconnect</code></bdi> في الـ Frontend للدومينات المهمة زي الـ API أو الـ CDN عشان تختصر وقت الـ DNS والـ Handshake قبل ما المستخدم يضغط.",
+          "filename": "dns-edge.js",
+          "code": "import dns from 'node:dns/promises';\nimport { performance } from 'node:perf_hooks';\n\nconst t0 = performance.now();\n[[0|const { address, family } = await dns.lookup('api.codehub.dev');]]\nconst dnsMs = (performance.now() - t0).toFixed(1);\n\n// Edge CDN response headers for public catalog\n[[1|res.setHeader('Cache-Control', 'public, s-maxage=60, stale-while-revalidate=30');]]\n[[2|res.setHeader('CDN-Cache-Control', 'max-age=120');]]\nconsole.log(`DNS IPv${family}: ${address} in ${dnsMs}ms`);",
+          "spots": [
+            {
+              "title": "OS/Recursive DNS Lookup",
+              "say": "دالة dns.lookup بتسأل نظام التشغيل والـ Resolver عشان تجيب الـ IPv4 أو IPv6 قبل فتح أي Socket."
+            },
+            {
+              "title": "s-maxage + SWR",
+              "say": "توجيه للـ Shared Cache (الـ CDN) يخزن الرد 60 ثانية، ولو انتهت يرد بالنسخة القديمة فوراً ويحدثها في الخلفية."
+            },
+            {
+              "title": "CDN-Cache-Control",
+              "say": "هيدر مخصص للـ CDN بس عشان تحكم كاش الـ Edge بشكل مستقل عن كاش متصفح المستخدم."
+            }
+          ],
+          "console": [
+            "DNS IPv4: 104.21.48.12 in 11.4ms",
+            "Edge PoP: CAI -> Cache Status: HIT (TTFB: 19ms)"
+          ]
+        },
+        {
+          "tab": "TCP & TLS 1.3",
+          "heading": "المصافحة الشبكية: TCP 3-Way و TLS 1.3 في 1-RTT",
+          "body": [
+            "بعد ما جبنا الـ IP، المتصفح لازم يفتح قناة اتصال موثوقة مع السيرفر عن طريق <bdi><code>TCP 3-Way Handshake</code></bdi>: العميل يبعت <bdi><code>SYN</code></bdi>، السيرفر يرد <bdi><code>SYN-ACK</code></bdi>، العميل يأكد بـ <bdi><code>ACK</code></bdi>. ده بياخد <bdi><code>1 RTT</code></bdi> (رحلة رايح جاي). لو المسافة بين العميل والسيرفر 60ms، فالمصافحة لوحدها بتاكل 60ms قبل ما تبعت حرف واحد من الـ HTTP!",
+            "لأن كل الترافيك الحديث شغال <bdi><code>HTTPS</code></bdi>، بنحتاج بعدها <bdi><code>TLS Handshake</code></bdi> للتشفير والتحقق من الشهادة. زمان في <bdi><code>TLS 1.2</code></bdi> كان بياخد <bdi><code>2 RTTs</code></bdi> إضافية. لكن مع <bdi><code>TLS 1.3</code></bdi> اختصرنا ده لـ <bdi><code>1 RTT</code></bdi> بس (وكمان <bdi><code>0-RTT</code></bdi> للجلسات المتكررة)، وده بيوفر 60–150ms في كل اتصال جديد.",
+            "أكبر مكسب أداء في السيرفرات الداخلية والـ APIs هو <bdi><code>HTTP Keep-Alive</code></bdi> و <bdi><code>HTTP/2 Multiplexing</code></bdi>: بدل ما تعمل TCP + TLS Handshake مع كل طلب جديد، بتعيد استخدام نفس الـ Socket المفتوحة لطلبات كتير ورا بعض أو في نفس اللحظة."
+          ],
+          "callout": {
+            "kind": "warn",
+            "title": "فخ الـ Microservices: فتح Socket جديد مع كل Request",
+            "text": "لو خدمة Node.js بتكلم خدمة تانية بـ <bdi><code>https</code></bdi> من غير <bdi><code>keepAlive: true</code></bdi>، هتضيع 2 RTT في كل نداء وتستنفد الـ <bdi><code>ephemeral ports</code></bdi> على السيرفر تحت الضغط العالي."
+          },
+          "table": {
+            "headers": ["البروتوكول", "عدد الـ RTTs", "التأثير على زمن أول بايت (TTFB)"],
+            "rows": [
+              ["<code>TCP Handshake</code>", "1 RTT", "إلزامي لأي اتصال TCP جديد (HTTP/1.1 و HTTP/2)"],
+              ["<code>TLS 1.2</code>", "2 RTTs", "أبطأ بسبب تبادل الـ Cipher Suite في جولتين"],
+              ["<code>TLS 1.3</code>", "1 RTT (0-RTT resume)", "أسرع وأكثر أماناً؛ بيبعت Key Share من أول رسالة"],
+              ["<code>HTTP/3 (QUIC)</code>", "1 RTT (TCP+TLS معاً)", "فوق UDP، بيلغي Head-of-Line Blocking في الشبكات الضعيفة"]
+            ]
+          },
+          "filename": "tls-handshake.js",
+          "code": "import https from 'node:https';\n\n[[0|const keepAliveAgent = new https.Agent({]]\n[[1|  keepAlive: true,]]\n  maxSockets: 64,\n  keepAliveMsecs: 30_000,\n[[2|  minVersion: 'TLSv1.3']]\n});\n\nconst req = https.request(\n  'https://payments.internal/charge',\n  { method: 'POST', agent: keepAliveAgent }\n);\nreq.end();",
+          "spots": [
+            {
+              "title": "Reusable HTTPS Agent",
+              "say": "الـ Agent بيدير Pool من الاتصالات المفتوحة بين خدمات Node.js بدل ما يفتح اتصال من الصفر كل مرة."
+            },
+            {
+              "title": "keepAlive: true",
+              "say": "بيحافظ على الـ TCP/TLS Socket مفتوحة لإعادة الاستخدام، فتلغي تكلفة الـ Handshake من الطلب التاني فصاعداً."
+            },
+            {
+              "title": "minVersion: TLSv1.3",
+              "say": "بيفرض TLS 1.3 اللي بيخلص التشفير في 1-RTT بس ويمنع التشفير القديم الضعيف."
+            }
+          ],
+          "console": [
+            "Req #1 (Cold Socket): TCP 28ms + TLS1.3 29ms + API 18ms = 75ms",
+            "Req #2 (Keep-Alive Reuse): TCP 0ms + TLS 0ms + API 18ms = 18ms"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s1-1",
+          "type": "order",
+          "prompt": "رتّب أول 5 خطوات بتحصل لما المتصفح يطلب API لأول مرة (Cold Connection) قبل ما يوصل لـ Node.js:",
+          "coach": "ابدأ بالبحث عن العنوان (IP)، وبعدها افتح الاتصال، وبعدها شفّره، وبعدها ابعت الـ HTTP.",
+          "items": [
+            "فحص كاش الـ DNS والرجوع للـ Recursive Resolver لجلب الـ IP",
+            "توجيه الحزمة لأقرب CDN Edge عبر Anycast BGP",
+            "إتمام مصافحة TCP الثلاثية (SYN / SYN-ACK / ACK)",
+            "إتمام مصافحة TLS 1.3 (1-RTT) للتحقق من الشهادة وتبادل المفاتيح",
+            "إرسال طلب HTTP الفعلي (GET /api/orders) داخل القناة المشفرة"
+          ],
+          "why": "مينفعش تفتح TCP قبل ما تعرف الـ IP من الـ DNS، ومينفعش تشفر بـ TLS قبل ما الـ TCP Socket تتفتح، ومينفعش تبعت HTTP Headers قبل ما الـ TLS يخلص."
+        },
+        {
+          "id": "s1-2",
+          "type": "explore",
+          "prompt": "افحص إعدادات الـ HTTPS Agent في Node.js واكتشف كل جزء بيوفر Latency إزاي:",
+          "coach": "اضغط على التلات علامات اللي في الكود عشان تشوف تأثير كل إعداد على الـ Handshake.",
+          "code": "import https from 'node:https';\n\nconst agent = new https.Agent({\n  [[0|keepAlive: true]],\n  [[1|maxSockets: 50]],\n  [[2|minVersion: 'TLSv1.3']]\n});",
+          "spots": [
+            {
+              "title": "إعادة استخدام الاتصال",
+              "say": "بيخلي الـ TCP و TLS Socket مفتوحة للطلبات الجاية فتوفر 2 RTT كاملة."
+            },
+            {
+              "title": "سقف الاتصالات المتوازية",
+              "say": "بيحدد أقصى عدد Sockets مفتوحة لنفس الـ Host عشان متغرقش السيرفر أو تخلص الـ File Descriptors."
+            },
+            {
+              "title": "فرض TLS 1.3",
+              "say": "بيضمن مصافحة تشفير في 1-RTT بس بدل 2-RTT بتاعة TLS 1.2."
+            }
+          ]
+        },
+        {
+          "id": "s1-3",
+          "type": "choice",
+          "prompt": "خدمة Node.js بتعمل 300 نداء في الثانية لـ Payment API داخلي بمسافة شبكة 40ms RTT. فجأة زمن الـ Request زاد 80ms لكل نداء. إيه السبب الأرجح؟",
+          "coach": "احسبها بالـ RTT: 40ms للـ TCP + 40ms للـ TLS 1.3 = 80ms بالظبط!",
+          "options": [
+            {
+              "t": "خاصية HTTP Keep-Alive اتقفلت فكل نداء بيعمل TCP + TLS 1.3 Handshake جديد",
+              "why": "بالظبط! 1 RTT للـ TCP (40ms) + 1 RTT للـ TLS 1.3 (40ms) = 80ms ضايعين في كل نداء بسبب عدم إعادة استخدام الـ Socket."
+            },
+            {
+              "t": "ملف الـ CSS في الفرونت إند حجمه زاد",
+              "why": "الـ CSS بيأثر على ريندر المتصفح، ملوش أي علاقة بنداءات السيرفر-للسيرفر بين خدمات Node.js."
+            },
+            {
+              "t": "الـ JSON.stringify بطّأ السيرفر 80ms بالظبط",
+              "why": "الـ JSON.stringify بيستهلك CPU بس مش بيزود رقم مطابق بالظبط لـ 2x RTT على كل نداء شبكي."
+            },
+            {
+              "t": "الـ DNS TTL كبير جداً (3600 ثانية)",
+              "why": "الـ TTL الكبير بيخلي الـ DNS أسرع (كاش أطول) مش أبطأ!"
+            }
+          ],
+          "answer": 0
+        }
+      ]
+    },
+    {
+      "id": "lvl-2",
+      "num": 2,
+      "title": "بوابة الدخول: Load Balancer (L4 vs L7) و Nginx",
+      "en": "L4 vs L7 Load Balancers & Nginx Reverse Proxy",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "L4 vs L7 Load Balancer",
+          "heading": "الفرق بين L4 و L7 Load Balancer وإمتى تختار كل واحد",
+          "body": [
+            "بعد ما الـ Request يعدي الـ CDN ويوصل لمركز البيانات بتاعك، أول حارس بيقابله هو الـ <bdi><code>Load Balancer</code></bdi>. وظيفته يوزع الترافيك على كذا نسخة (<bdi><code>Instances</code></bdi>) من السيرفر ويعمل <bdi><code>Health Checks</code></bdi> عشان لو سيرفر وقع يشيله من التوزيع فوراً.",
+            "الـ <bdi><code>L4 Load Balancer</code></bdi> شغال في طبقة النقل (<bdi><code>Transport Layer - TCP/UDP</code></bdi>). بيشوف الـ IP والـ Port بس ومبيفكش تشفير الـ TLS ولا بيقرأ الـ HTTP Path أو الـ Headers. عشان كده هو صاروخ وبيستحمل ملايين الاتصالات في الثانية بـ Latency ميكروثواني.",
+            "أما الـ <bdi><code>L7 Load Balancer</code></bdi> (زي AWS ALB أو Nginx أو Envoy) فشغال في طبقة التطبيق (<bdi><code>Application Layer - HTTP/gRPC</code></bdi>). بيعمل <bdi><code>TLS Termination</code></bdi> (يفك التشفير عنده) ويقدر يقرأ الـ URL والـ Headers والـ Cookies؛ فيبعت <bdi><code>/api/payments</code></bdi> لسيرفرات الدفع و <bdi><code>/api/search</code></bdi> لسيرفرات البحث، ويطبق Rate Limiting و WAF."
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "تشبيه ساعي البريد ومكتب الاستقبال 📬",
+            "text": "الـ <bdi><code>L4</code></bdi> زي ساعي بريد بيبص على العنوان بره الظرف ويحوله فوراً بدون ما يفتحه. أما الـ <bdi><code>L7</code></bdi> زي موظف استقبال بيفتح الظرف ويقرأ الطلب جواه عشان يوديه للقسم الصح."
+          },
+          "table": {
+            "headers": ["المعيار", "L4 (Transport)", "L7 (Application)"],
+            "rows": [
+              ["المعلومات المتاحة", "IP و Port فقط", "URL، Headers، Cookies، HTTP Method"],
+              ["فك تشفير TLS", "Pass-through (بدون فك)", "TLS Termination عند الـ LB"],
+              ["السرعة والـ Overhead", "أعلى سرعة وأقل CPU", "أعلى شوية في CPU لكن مرونة ضخمة"],
+              ["التوجيه الذكي", "Round-Robin / Least Conn", "Path-based، Canary، A/B Testing، WAF"]
+            ]
+          },
+          "filename": "lb-routing.js",
+          "code": "// L7 Load Balancer routing logic (conceptual)\nconst upstreams = {\n  payments: ['10.0.1.10:4001', '10.0.1.11:4001'],\n  catalog:  ['10.0.2.10:4002', '10.0.2.11:4002']\n};\n\nfunction routeL7(req) {\n  [[0|if (req.path.startsWith('/api/payments')) return pickHealthy(upstreams.payments);]]\n  [[1|if (req.get('x-canary') === 'true') return '10.0.2.99:4002';]]\n  [[2|return pickHealthy(upstreams.catalog);]]\n}",
+          "spots": [
+            {
+              "title": "Path-Based Routing",
+              "say": "ميزة حصرية لـ L7: توجيه الترافيك لخدمات مختلفة حسب مسار الـ URL."
+            },
+            {
+              "title": "Header-Based Canary",
+              "say": "توجيه نسبة من المستخدمين أو هيدر معين لنسخة تجريبية (Canary) بدون لمس باقي المستخدمين."
+            },
+            {
+              "title": "Health-Aware Pool",
+              "say": "الـ LB بيستبعد أي نسخة فشل عندها الـ /healthz check أوتوماتيك."
+            }
+          ]
+        },
+        {
+          "tab": "Nginx Reverse Proxy",
+          "heading": "ليه مبنحطش Node.js مباشرة في وش الإنترنت؟",
+          "body": [
+            "في الإنتاج، دايماً بنحط <bdi><code>Nginx</code></bdi> (أو Caddy/Envoy) كـ <bdi><code>Reverse Proxy</code></bdi> قدام Node.js. السبب إن Nginx مكتوب بـ C ومصمم يتعامل مع اتصالات الإنترنت البطيئة والـ <bdi><code>Slowloris attacks</code></bdi>: بيستقبل الـ Request كامل في الـ Buffer بتاعه الأول وبعدين يسلمه لـ Node.js بسرعة البرق عبر الشبكة الداخلية، عشان الـ Event Loop في Node ميفضلش مشغول بعميل عنده نت بطيء.",
+            "كمان Nginx بيشيل عن Node.js شغل تقيل زي <bdi><code>TLS Termination</code></bdi> وضغط الردود (<bdi><code>gzip / brotli</code></bdi>) وتقديم الملفات الثابتة (<bdi><code>Static Assets</code></bdi>).",
+            "لكن خد بالك من تفصيلة أمنية خطيرة: لما Nginx يبعت الطلب لـ Node.js، عنوان الـ IP اللي Node شايفه هو IP الـ Nginx نفسه (<bdi><code>127.0.0.1</code></bdi>)! عشان كده Nginx بيضيف هيدر <bdi><code>X-Forwarded-For</code></bdi> و <bdi><code>X-Forwarded-Proto</code></bdi>، ولازم تفعّل <bdi><code>app.set('trust proxy', 1)</code></bdi> في Express عشان الـ Rate Limiter والـ Secure Cookies يشتغلوا صح."
+          ],
+          "callout": {
+            "kind": "warn",
+            "title": "احذر من trust proxy = true العمياء!",
+            "text": "لو حطيت <bdi><code>app.set('trust proxy', true)</code></bdi> بدون تحديد عدد الـ Hops (زي <bdi><code>1</code></bdi> لـ Nginx واحد)، أي مهاجم يقدر يزور هيدر <bdi><code>X-Forwarded-For</code></bdi> ويتخطى الـ Rate Limiter بسهولة!"
+          },
+          "filename": "nginx-proxy.js",
+          "code": "import express from 'express';\nconst app = express();\n\n// Trust exactly 1 hop (Nginx reverse proxy)\n[[0|app.set('trust proxy', 1);]]\n\n[[1|app.get('/healthz', (req, res) => {]]\n  res.status(200).json({ status: 'ok', uptime: process.uptime() });\n});\n\napp.get('/whoami', (req, res) => {\n  [[2|res.json({ clientIp: req.ip, proto: req.protocol });]]\n});",
+          "spots": [
+            {
+              "title": "Trust Proxy Hop Count",
+              "say": "بيقول لـ Express يثق في أول Proxy بس (Nginx) ويقرأ IP العميل الحقيقي بأمان من X-Forwarded-For."
+            },
+            {
+              "title": "Liveness Health Check",
+              "say": "مسار خفيف بيرد 200 OK للـ Load Balancer عشان يتأكد إن نسخة Node شغالة."
+            },
+            {
+              "title": "Real Client IP & Proto",
+              "say": "بعد تفعيل trust proxy، قيمة req.ip بترجع IP المستخدم الحقيقي و req.protocol بترجع https."
+            }
+          ],
+          "console": [
+            "GET /healthz -> 200 OK (1.2ms)",
+            "GET /whoami  -> { clientIp: '156.204.12.88', proto: 'https' }"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s2-1",
+          "type": "buckets",
+          "layout": "columns",
+          "prompt": "صنّف كل خاصية: هل دي من شغل L4 Load Balancer ولا L7 Load Balancer؟",
+          "coach": "اسأل نفسك: هل الميزة دي محتاجة تقرأ HTTP Path/Headers ولا يكفيها IP و Port؟",
+          "buckets": [
+            { "id": "l4", "label": "L4 Load Balancer (TCP/UDP)" },
+            { "id": "l7", "label": "L7 Load Balancer (HTTP/App)" }
+          ],
+          "items": [
+            {
+              "t": "توجيه /api/billing لخدمة الفواتير و /api/auth لخدمة الدخول",
+              "b": "l7",
+              "why": "قراءة الـ URL Path محتاجة L7 يفهم HTTP."
+            },
+            {
+              "t": "تمرير الترافيك المشفر بدون فك TLS (Pass-through) بأقل Latency",
+              "b": "l4",
+              "why": "L4 بيتعامل مع حزم TCP/IP مباشرة من غير ما يفتح الـ TLS."
+            },
+            {
+              "t": "توجيه الترافيك بناءً على Cookie أو Header اسمه X-Canary",
+              "b": "l7",
+              "why": "الـ Cookies والـ Headers موجودة في طبقة التطبيق (L7)."
+            },
+            {
+              "t": "توزيع اتصالات خام لقاعدة بيانات أو بروتوكول TCP مخصص",
+              "b": "l4",
+              "why": "L4 مثالي لأي بروتوكول TCP/UDP غير HTTP."
+            }
+          ]
+        },
+        {
+          "id": "s2-2",
+          "type": "bughunt",
+          "prompt": "الكود ده شغال ورا Nginx، لكن فيه غلطتين في إعداد الـ Proxy و الـ Rate Limit. اصطاد الغلطتين!",
+          "coach": "دور على إعداد trust proxy المفتوح على البحري وعلى قراءة الهيدر يدوياً بدون تحقق.",
+          "code": "import express from 'express';\nconst app = express();\n\n[[0|app.set('trust proxy', true);]]\n[[ok|app.disable('x-powered-by');]]\n\napp.use((req, res, next) => {\n  [[1|const ip = req.get('x-forwarded-for');]]\n  [[ok|req.clientIp = ip;]]\n  next();\n});",
+          "bugs": [
+            {
+              "why": "تعيين trust proxy على true بيثق في أي عدد من الـ Proxies فيسمح بتزوير الـ IP. الصح نحدد العدد الدقيق زي 1."
+            },
+            {
+              "why": "قراءة X-Forwarded-For مباشرة كسلسلة خام ممكن يتزور أو يحتوي على كذا IP مفصولين بفاصلة؛ الصح نستخدم req.ip بعد ضبط trust proxy."
+            }
+          ]
+        },
+        {
+          "id": "s2-3",
+          "type": "slot",
+          "prompt": "كمّل كود Express عشان يثق في Nginx واحد بس ويرجع Health Check سليم للـ Load Balancer:",
+          "coach": "اختار عدد الـ hops الصح وكود الحالة المناسب للـ health endpoint.",
+          "code": "app.set('[[0]]', [[1]]);\n\napp.get('/healthz', (req, res) => {\n  res.status([[2]]).json({ ok: true });\n});",
+          "tokens": ["trust proxy", "1", "200", "true", "500"],
+          "answer": ["trust proxy", "1", "200"],
+          "hint": "نثق في Proxy واحد فقط (1)، والـ Health Check الناجح بيرجع 200.",
+          "why": "إعداد trust proxy على 1 يحمي req.ip من التزوير، و 200 OK بيأكد للـ Load Balancer إن السيرفر جاهز يستقبل ترافيك."
+        }
+      ]
+    },
+    {
+      "id": "lvl-3",
+      "num": 3,
+      "title": "خط إنتاج السيرفر: Express Middleware & Event Loop",
+      "en": "Express Middleware Pipeline & Non-Blocking Execution",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "Middleware Pipeline",
+          "heading": "الترتيب في Express Middleware مش اختياري!",
+          "body": [
+            "لما Nginx يسلم الطلب لـ Express، الطلب بيدخل في سلسلة دوال متتالية اسمها <bdi><code>Middleware Pipeline</code></bdi>. كل دالة بتستقبل <bdi><code>(req, res, next)</code></bdi>؛ يا إما ترد على العميل وتنهي الرحلة، يا إما تعدّل على الطلب وتنادي <bdi><code>next()</code></bdi> عشان تسلمه للمحطة اللي بعدها.",
+            "ترتيب التسجيل حاسم جداً: لازم تبدأ بـ <bdi><code>Request ID / Logging</code></bdi> و <bdi><code>Security Headers (Helmet)</code></bdi> و <bdi><code>Rate Limiting</code></bdi> قبل ما تقرأ الـ Body، عشان لو مهاجم بعت 50MB JSON ترفضه قبل ما يملى الرامات! وبعدها <bdi><code>express.json({ limit: '100kb' })</code></bdi>، ثم <bdi><code>Auth</code></bdi>، ثم الـ <bdi><code>Route Handlers</code></bdi>.",
+            "وفي آخر السلسلة خالص بنحط <bdi><code>404 Not Found Handler</code></bdi> وبعده <bdi><code>Global Error Handler</code></bdi> اللي لازم ياخد 4 باراميترات بالظبط <bdi><code>(err, req, res, next)</code></bdi>. لو نسيت الباراميتر الرابع (<bdi><code>next</code></bdi>)، Express مش هيتعرف عليه كـ Error Middleware وهيعامله كـ Middleware عادي!"
+          ],
+          "callout": {
+            "kind": "tip",
+            "title": "قاعدة الـ 4 باراميترات الذهبية",
+            "text": "في Express، دالة <bdi><code>(err, req, res, next)</code></bdi> لازم تحتفظ بكل الـ 4 أسماء حتى لو مش بتستخدم <bdi><code>next</code></bdi> جواها، لأن Express بيفحص <bdi><code>fn.length === 4</code></bdi>!"
+          },
+          "filename": "pipeline.js",
+          "code": "import express from 'express';\nconst app = express();\n\n[[0|app.use(requestIdMiddleware);]]\n[[1|app.use(express.json({ limit: '100kb' }));]]\n\napp.get('/api/orders', requireAuth, getOrders);\n\napp.use((req, res) => res.status(404).json({ error: 'Not Found' }));\n\n[[2|app.use((err, req, res, next) => {]]\n  const status = err.statusCode || 500;\n  res.status(status).json({ error: err.message, reqId: req.id });\n});",
+          "spots": [
+            {
+              "title": "أول محطة: Request ID",
+              "say": "بيتسجل أول حاجة عشان حتى أخطاء الـ JSON parsing أو الـ 404 يكون ليها Request ID في الـ Logs."
+            },
+            {
+              "title": "سقف حجم الـ Body",
+              "say": "تحديد limit: '100kb' بيحمي السيرفر من هجمات استهلاك الذاكرة بـ Payloads ضخمة."
+            },
+            {
+              "title": "Global Error Handler",
+              "say": "لازم ييجي في الآخر خالص بـ 4 باراميترات عشان يصطاد أي خطأ مبعوت عبر next(err)."
+            }
+          ]
+        },
+        {
+          "tab": "Event Loop & Async Safety",
+          "heading": "حماية الـ Event Loop وتمرير أخطاء الـ Async",
+          "body": [
+            "Node.js شغال على <bdi><code>Single-Threaded Event Loop</code></bdi> لكود الجافاسكريبت. ده معناه إن أي عملية <bdi><code>CPU-Bound</code></bdi> متزامنة (زي تشفير ثقيل Sync أو Loop على مليون عنصر أو <bdi><code>JSON.parse</code></bdi> لملف 50MB) بتجمّد السيرفر كله وتخلي باقي الـ 500 Request اللي في الطريق واقفين في الطابور!",
+            "في Express 4، لو كتبت <bdi><code>async (req, res)</code></bdi> وحصل <bdi><code>throw</code></bdi> جواه بدون <bdi><code>try/catch</code></bdi> وتمرير الخطأ لـ <bdi><code>next(err)</code></bdi>، الطلب هيفضل متعلق لحد ما يعمل Timeout والـ Process ممكن تقع بـ <bdi><code>UnhandledPromiseRejection</code></bdi> (أما Express 5 فبيلتقطها أوتوماتيك، بس الـ wrapper أو <bdi><code>try/catch</code></bdi> يظل ممارسة نظيفة ومضمونة).",
+            "وكمان لازم دايماً تحط <bdi><code>Timeout</code></bdi> عبر <bdi><code>AbortController</code></bdi> لأي نداء خارجي عشان لو خدمة خارجية علّقت، طلبك ميفضلش محبوس للأبد."
+          ],
+          "callout": {
+            "kind": "warn",
+            "title": "الطلب المعلق (Hanging Request) قاتل صامت",
+            "text": "لو نسيت تنادي <bdi><code>res.json()</code></bdi> أو <bdi><code>next(err)</code></bdi>، المتصفح هيفضل يلف 60 ثانية لحد ما Nginx يرجع <bdi><code>504 Gateway Timeout</code></bdi>."
+          },
+          "filename": "async-guard.js",
+          "code": "[[0|const asyncHandler = (fn) => (req, res, next) =>]]\n  Promise.resolve(fn(req, res, next)).catch(next);\n\napp.get('/api/profile', asyncHandler(async (req, res) => {\n  [[1|const signal = AbortSignal.timeout(2000);]]\n  const r = await fetch('https://users.internal/me', { signal });\n  const data = await r.json();\n  [[2|res.json({ data, reqId: req.id });]]\n}));",
+          "spots": [
+            {
+              "title": "Async Error Wrapper",
+              "say": "بيمسك أي Promise Rejection ويبعته فوراً لـ next(err) عشان يروح للـ Global Error Handler."
+            },
+            {
+              "title": "AbortSignal.timeout(2000)",
+              "say": "بيلغي النداء الخارجي أوتوماتيك بعد ثانيتين بدل ما يحبس الـ Request للأبد."
+            },
+            {
+              "title": "إنهاء دورة الطلب",
+              "say": "إرسال الرد JSON بينهي الـ Response Stream ويحرر موارد الطلب."
+            }
+          ],
+          "console": [
+            "GET /api/profile -> 200 OK (42ms)",
+            "Slow upstream -> TimeoutError after 2000ms -> 504 handled cleanly"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s3-1",
+          "type": "order",
+          "prompt": "رتّب محطات Express Middleware Pipeline بالترتيب الهندسي الصحيح من أول ما الطلب يدخل لحد معالجة الأخطاء:",
+          "coach": "فكّر في الحماية والتتبع أولاً، ثم قراءة البيانات والتحقق من الهوية، ثم الـ Route، وأخيراً الـ Errors.",
+          "items": [
+            "توليد X-Request-Id وتسجيل بداية الطلب + Security Headers",
+            "Rate Limiter لصد الطلبات الزيادة قبل قراءة الـ Body",
+            "express.json({ limit: '100kb' }) لتحويل الـ Body بأمان",
+            "Auth Middleware ثم Route Handler لتنفيذ المطلوب",
+            "Global Error Handler بـ 4 باراميترات (err, req, res, next)"
+          ],
+          "why": "تسجيل الـ Request ID والـ Rate Limiter قبل body-parser بيحمي الرامات وبيضمن إن كل خطأ يكون متسجل، والـ Error Handler لازم يكون في الآخر."
+        },
+        {
+          "id": "s3-2",
+          "type": "match",
+          "prompt": "وصّل كل غلطة في Express Pipeline بالنتيجة الكارثية اللي بتحصل في الإنتاج:",
+          "coach": "اربط السبب بالأثر المباشر اللي المستخدم أو السيرفر هيشوفه.",
+          "pairs": [
+            ["Error Handler بـ 3 باراميترات فقط", "Express يتجاهله وميمسكش الأخطاء"],
+            ["عملية Sync CPU تقيلة جوا Route", "تجميد الـ Event Loop لكل المستخدمين"],
+            ["نسيان next(err) في async route", "الطلب يعلق لحد 504 Gateway Timeout"],
+            ["express.json بدون limit", "استنزاف رامات السيرفر بـ Payload ضخم"]
+          ]
+        },
+        {
+          "id": "s3-3",
+          "type": "patch",
+          "prompt": "صلّح الـ Route Handler ده عشان: (1) يحط try/catch ويبعت الخطأ لـ next(err)، (2) يضيف AbortSignal.timeout(3000) للـ fetch:",
+          "coach": "استخدم الـ chips الجاهزة لو حبيت تسرّع الكتابة.",
+          "start": "app.get('/api/rates', async (req, res, next) => {\n  const r = await fetch('https://fx.internal/usd');\n  const data = await r.json();\n  res.json(data);\n});",
+          "chips": ["try {", "} catch (err) { next(err); }", "{ signal: AbortSignal.timeout(3000) }"],
+          "checks": [
+            { "regex": "try\\s*\\{", "fail": "ضيف try { حوالين الكود الـ async عشان تمسك الأخطاء." },
+            { "regex": "catch\\s*\\(\\s*\\w+\\s*\\)[\\s\\S]*next\\s*\\(", "fail": "لازم تمرر الخطأ في catch لـ next(err)." },
+            { "regex": "AbortSignal\\.timeout\\s*\\(\\s*3000\\s*\\)", "fail": "ضيف AbortSignal.timeout(3000) جوا إعدادات fetch." }
+          ],
+          "solution": "app.get('/api/rates', async (req, res, next) => {\n  try {\n    const r = await fetch('https://fx.internal/usd', {\n      signal: AbortSignal.timeout(3000)\n    });\n    const data = await r.json();\n    res.json(data);\n  } catch (err) {\n    next(err);\n  }\n});"
+        }
+      ]
+    },
+    {
+      "id": "lvl-4",
+      "num": 4,
+      "title": "الداتا والكاش: Connection Pool و Cache-Aside",
+      "en": "DB Connection Pooling, Query Plans & Redis Cache-Aside",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "Connection Pooling",
+          "heading": "ليه فتح اتصال DB مع كل Request بيوقع السيرفر؟",
+          "body": [
+            "إنشاء اتصال جديد بـ PostgreSQL (أو MySQL/MongoDB) عملية مكلفة جداً: TCP Handshake + TLS + مصادقة (SCRAM-SHA-256) + تخصيص Process/Memory في قاعدة البيانات. ده ممكن ياخد 30–80ms لوحده! ولو جالك 500 Request في نفس اللحظة، هتوصل فوراً لحد <bdi><code>max_connections</code></bdi> والـ DB ترفض كل الطلبات الجديدة.",
+            "الحل المعماري هو <bdi><code>Connection Pool</code></bdi>: السيرفر بيفتح مجموعة صغيرة من الاتصالات الجاهزة (مثلاً 10–20 اتصال) ويحتفظ بيهم مفتوحين. لما Request يحتاج يستعلم، بيستعير اتصال من الـ Pool في أقل من 1ms، ينفذ الـ Query، ويرجعه للـ Pool فوراً.",
+            "أخطر غلطة هنا هي <bdi><code>Connection Leak</code></bdi>: لو عملت <bdi><code>pool.connect()</code></bdi> عشان Transaction ونسيت تعمل <bdi><code>client.release()</code></bdi> جوا <bdi><code>finally</code></bdi> لما يحصل خطأ، الـ Pool هيفضى خلال دقايق والسيرفر كله هيقف!"
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "فكّر فيها زي أسطول عربيات توصيل 🚚",
+            "text": "بدل ما تشتري عربية جديدة وترخصها لكل أوردر (اتصال جديد)، عندك جراج فيه 15 عربية جاهزة (Connection Pool)؛ العربية توصل الأوردر وترجع الجراج فوراً للأوردر اللي بعده."
+          },
+          "filename": "db-pool.js",
+          "code": "import { Pool } from 'pg';\n\n[[0|const pool = new Pool({]]\n  max: 20,\n  idleTimeoutMillis: 30_000,\n  [[1|connectionTimeoutMillis: 2_000]]\n});\n\nasync function transfer(fromId, toId, amount) {\n  const client = await pool.connect();\n  try {\n    await client.query('BEGIN');\n    await client.query('UPDATE accounts SET bal=bal-$1 WHERE id=$2', [amount, fromId]);\n    await client.query('UPDATE accounts SET bal=bal+$1 WHERE id=$2', [amount, toId]);\n    await client.query('COMMIT');\n  } catch (e) {\n    await client.query('ROLLBACK');\n    throw e;\n  } finally {\n    [[2|client.release();]]\n  }\n}",
+          "spots": [
+            {
+              "title": "Pool Sizing (max: 20)",
+              "say": "بيحدد سقف الاتصالات المفتوحة من نسخة Node دي، مع مراعاة عدد النسخ مقابل max_connections في Postgres."
+            },
+            {
+              "title": "Fail-Fast Timeout",
+              "say": "لو الـ Pool مشغول أكتر من ثانيتين يرجع خطأ سريع بدل ما يراكم آلاف الطلبات في الرام."
+            },
+            {
+              "title": "Mandatory finally Release",
+              "say": "وجود release() جوا finally بيضمن رجوع الاتصال للـ Pool سواء الـ Transaction نجحت أو فشلت."
+            }
+          ]
+        },
+        {
+          "tab": "Cache-Aside & Indexes",
+          "heading": "تخفيض زمن الداتا من 45ms لـ 2ms بـ Redis Cache-Aside",
+          "body": [
+            "حتى مع Connection Pool، لو عندك Query بتتطلب 10,000 مرة في الدقيقة (زي بيانات منتج أو بروفايل)، ضرب قاعدة البيانات كل مرة هدر للموارد. هنا بنطبق نمط <bdi><code>Cache-Aside (Lazy Loading)</code></bdi> مع <bdi><code>Redis</code></bdi>.",
+            "الخطوات بسيطة: (1) اسأل Redis الأول؛ لو لقيت البيانات (<bdi><code>Cache Hit</code></bdi>) رجّعها في 1–2ms. (2) لو ملقتهاش (<bdi><code>Cache Miss</code></bdi>) استعلم من قاعدة البيانات (وتأكد إن الـ Query شغالة بـ <bdi><code>Index Scan</code></bdi> مش <bdi><code>Seq Scan</code></bdi>)، وبعدين خزّن النتيجة في Redis مع <bdi><code>TTL</code></bdi>.",
+            "تفصيلة سينيور مهمة: دايماً ضيف <bdi><code>TTL Jitter</code></bdi> (رقم عشوائي صغير على مدة الانتهاء، مثلاً <bdi><code>300 + random(0..30)</code></bdi>) عشان لو 1000 مفتاح اتكيشوا مع بعض مينتهوش في نفس الثانية ويضربوا الداتابيز سوا فيما يعرف بـ <bdi><code>Cache Stampede</code></bdi>!"
+          ],
+          "callout": {
+            "kind": "tip",
+            "title": "اكتب الكاش مع الـ Invalidation",
+            "text": "لما المنتج يتعدل في الـ DB، امسح مفتاحه من Redis فوراً (<bdi><code>redis.del(key)</code></bdi>) بدل ما تستنى الـ TTL يخلص ويعرض سعر قديم للمستخدم."
+          },
+          "filename": "cache-aside.js",
+          "code": "async function getProduct(id) {\n  const key = `product:${id}`;\n  [[0|const cached = await redis.get(key);]]\n  if (cached) return JSON.parse(cached);\n\n  const params = [id];\n  [[1|const { rows } = await pool.query('SELECT * FROM products WHERE id=$1', params);]]\n  if (!rows[0]) return null;\n\n  [[2|const ttl = 300 + Math.floor(Math.random() * 30);]]\n  await redis.set(key, JSON.stringify(rows[0]), 'EX', ttl);\n  return rows[0];\n}",
+          "spots": [
+            {
+              "title": "Fast Path: Redis Lookup",
+              "say": "البحث في الذاكرة داخل Redis بياخد 1–2ms وبيوفر رحلة كاملة للـ DB."
+            },
+            {
+              "title": "Parameterized Indexed Query",
+              "say": "استخدام $1 بيمنع SQL Injection، والبحث بـ id بيستخدم الـ Primary Key Index مباشرة."
+            },
+            {
+              "title": "TTL with Jitter",
+              "say": "إضافة وقت عشوائي بيمنع انتهاء كل المفاتيح في نفس اللحظة ويحمي الداتابيز من Cache Stampede."
+            }
+          ],
+          "console": [
+            "Cache MISS product:42 -> DB 24ms -> Redis SET EX 317",
+            "Cache HIT  product:42 -> Redis 1.4ms (94% faster)"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s4-1",
+          "type": "explore",
+          "prompt": "افحص دالة Cache-Aside دي واكتشف دور كل سطر في حماية قاعدة البيانات:",
+          "coach": "اضغط على التلات نقاط عشان تفهم الـ Hit والـ Miss والـ Jitter.",
+          "code": "async function getUser(id) {\n  [[0|const hit = await redis.get(`user:${id}`);]]\n  if (hit) return JSON.parse(hit);\n  const params = [id];\n  [[1|const { rows } = await pool.query('SELECT id, name FROM users WHERE id=$1', params);]]\n  [[2|const ttl = 120 + Math.floor(Math.random() * 20);]]\n  await redis.set(`user:${id}`, JSON.stringify(rows[0]), 'EX', ttl);\n  return rows[0];\n}",
+          "spots": [
+            {
+              "title": "فحص الكاش أولاً",
+              "say": "لو المفتاح موجود في Redis بنرجع فوراً من غير ما نلمس PostgreSQL."
+            },
+            {
+              "title": "استعلام آمن من الـ Pool",
+              "say": "في حالة الـ Miss بس بنستعير اتصال من الـ Pool ونجيب الأعمدة المطلوبة فقط."
+            },
+            {
+              "title": "TTL Jitter",
+              "say": "بنوزع أوقات انتهاء الكاش عشان مفيش آلاف الطلبات تضرب الـ DB في نفس الثانية."
+            }
+          ]
+        },
+        {
+          "id": "s4-2",
+          "type": "bughunt",
+          "prompt": "الدالة دي بتعمل Transaction بس فيها غلطتين خطيرتين بيوقعوا الـ DB Pool وبيعملوا Memory Leak في Redis. اصطادهم!",
+          "coach": "شوف إمتى الاتصال بيرجع للـ Pool، وشوف هل المفتاح في Redis ليه مدة انتهاء ولا لأ.",
+          "code": "async function updateStock(id, qty) {\n  [[ok|const client = await pool.connect();]]\n  await client.query('UPDATE items SET qty=$1 WHERE id=$2', [qty, id]);\n  [[0|client.release();]]\n  [[1|await redis.set(`item:${id}`, JSON.stringify({ id, qty }));]]\n  [[ok|return true;]]\n}",
+          "bugs": [
+            {
+              "why": "لو حصل أي خطأ في client.query، سطر client.release() مش هيتنفذ وهيحصل Connection Leak! لازم يكون جوا try/finally."
+            },
+            {
+              "why": "تخزين مفتاح في Redis بدون TTL (EX) بيخليه يعيش للأبد ويملى رامات Redis ببيانات قديمة."
+            }
+          ]
+        },
+        {
+          "id": "s4-3",
+          "type": "choice",
+          "prompt": "عندك 10 نسخ من Node.js، وكل نسخة عاملة Connection Pool بـ max: 50، بينما PostgreSQL مضبوط على max_connections = 100. إيه اللي هيحصل وقت الذروة؟",
+          "coach": "اضرب عدد النسخ في max لكل Pool وقارنه بسقف قاعدة البيانات!",
+          "options": [
+            {
+              "t": "الـ 10 نسخ هيحاولوا يفتحوا 500 اتصال فـ Postgres هترفض 400 اتصال بأخطاء too many clients",
+              "why": "صح جداً! 10 * 50 = 500 > 100. لازم مجموع الـ Pools يكون أقل من max_connections أو تحط PgBouncer في النص."
+            },
+            {
+              "t": "Postgres هتضاعف max_connections أوتوماتيك لـ 500",
+              "why": "Postgres مش بيزود max_connections أوتوماتيك وقت التشغيل، وبيرفض أي اتصال زيادة فوراً."
+            },
+            {
+              "t": "Redis هيمتص الاتصالات الزيادة بدال Postgres",
+              "why": "Redis كاش منفصل مش Connection Pooler لـ PostgreSQL."
+            },
+            {
+              "t": "مفيش مشكلة لأن Node.js Single-Threaded",
+              "why": "الـ Event Loop واحد لكن كل نسخة Node بتفتح اتصالات TCP حقيقية بعدد max في الـ Pool."
+            }
+          ],
+          "answer": 0
+        }
+      ]
+    },
+    {
+      "id": "lvl-5",
+      "num": 5,
+      "title": "الرد والشاشة وميزانية الـ Latency و Correlation IDs",
+      "en": "Compression, Browser CRP, Latency Budgets & X-Request-Id",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "Compression & Browser CRP",
+          "heading": "من JSON Serialization لحد أول بكسل على الشاشة",
+          "body": [
+            "بعد ما الـ Service جهزت البيانات، السيرفر بيحولها لنص بـ <bdi><code>JSON.stringify</code></bdi> ويضغطها حسب هيدر العميل <bdi><code>Accept-Encoding: br, gzip</code></bdi>. ضغط <bdi><code>Brotli (br)</code></bdi> بيصغر حجم الـ JSON والـ JS بنسبة 15–25% أحسن من <bdi><code>gzip</code></bdi>، وبيقلل زمن التحميل على الموبايل. وكمان استخدام <bdi><code>ETag</code></bdi> بيخلي السيرفر يرد بـ <bdi><code>304 Not Modified</code></bdi> (0 بايت Body) لو البيانات متغيرتش.",
+            "أول ما الرد يوصل للمتصفح، بتبدأ المرحلة الأخيرة: <bdi><code>Critical Rendering Path (CRP)</code></bdi>. المتصفح بيحول الـ HTML لشجرة <bdi><code>DOM</code></bdi> والـ CSS لشجرة <bdi><code>CSSOM</code></bdi>، ويدمجهم في <bdi><code>Render Tree</code></bdi> (فيها العناصر المرئية فقط)، وبعدها يحسب الأبعاد والمواقع (<bdi><code>Layout</code></bdi>)، ثم يرسم البكسلات (<bdi><code>Paint</code></bdi>)، وأخيراً يجمع الطبقات على الـ GPU (<bdi><code>Composite</code></bdi>).",
+            "خد بالك: أي <bdi><code>&lt;script&gt;</code></bdi> في الـ <bdi><code>&lt;head&gt;</code></bdi> من غير <bdi><code>defer</code></bdi> أو <bdi><code>async</code></bdi> بيوقف بناء الـ DOM، وأي CSS كبير بيأخر الـ <bdi><code>First Contentful Paint (FCP)</code></bdi>!"
+          ],
+          "callout": {
+            "kind": "tip",
+            "title": "فين نضغط الـ Response؟",
+            "text": "يفضل تفعيل <bdi><code>Brotli / gzip</code></bdi> على مستوى <bdi><code>Nginx</code></bdi> أو الـ <bdi><code>CDN</code></bdi> بدل ما تستهلك CPU الـ Event Loop في Node.js بضغط كل رد."
+          },
+          "filename": "response-opt.js",
+          "code": "import crypto from 'node:crypto';\n\napp.get('/api/catalog', async (req, res) => {\n  const payload = JSON.stringify(await getCatalog());\n  [[0|const etag = `\"${crypto.createHash('sha1').update(payload).digest('hex')}\"`;]]\n\n  [[1|if (req.get('if-none-match') === etag) {]]\n    return res.status(304).end();\n  }\n  [[2|res.setHeader('ETag', etag);]]\n  res.type('application/json').send(payload);\n});",
+          "spots": [
+            {
+              "title": "حساب الـ ETag",
+              "say": "بصمة سريعة لمحتوى الرد؛ لو البيانات متغيرتش البصمة بتطلع مطابقة."
+            },
+            {
+              "title": "304 Not Modified",
+              "say": "لو المتصفح بعت نفس البصمة، بنرد بـ 304 بدون إرسال الـ Body فبنوفر 100% من الـ Bandwidth."
+            },
+            {
+              "title": "إرسال الـ ETag",
+              "say": "المتصفح بيحفظ الهيدر ده ويبعته تاني في If-None-Match في الطلب اللي بعده."
+            }
+          ]
+        },
+        {
+          "tab": "Latency Budget & Tracing",
+          "heading": "ميزانية الزمن (Latency Budget) و Correlation IDs",
+          "body": [
+            "في الإنتاج، مبنقيسش الأداء بالمتوسط (<bdi><code>Average</code></bdi>) لأن المتوسط بيخبي الكوارث! بنقيس بالـ <bdi><code>Percentiles</code></bdi>: الـ <bdi><code>P50</code></bdi> (نص المستخدمين)، الـ <bdi><code>P95</code></bdi>، والأهم الـ <bdi><code>P99</code></bdi> (أبطأ 1% — ودول غالباً أهم عملاء عندهم أكبر عدد بيانات). لو هدفنا End-to-End P95 تحت 200ms، بنوزعها ميزانية: 20ms شبكة/TLS + 10ms LB/Nginx + 15ms Auth/Middleware + 35ms DB/Cache + 20ms Serialization + 100ms Frontend Render.",
+            "طيب لما طلب واحد يبطّأ ويمر على Nginx و Node و Redis و Postgres و Payment Service، هتعرف إزاي تجمع كل الـ Logs بتاعته؟ السر في الـ <bdi><code>Correlation ID</code></bdi> (هيدر <bdi><code>X-Request-Id</code></bdi> أو <bdi><code>traceparent</code></bdi>).",
+            "في Node.js بنستخدم <bdi><code>AsyncLocalStorage</code></bdi> عشان نحفظ الـ <bdi><code>requestId</code></bdi> لكل طلب في سياق معزول؛ فتقدر أي دالة في الـ Service أو الـ Repository تطبع نفس الـ ID أوتوماتيك من غير ما تمرر <bdi><code>req</code></bdi> لكل دالة!"
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "فكّر فيها زي رقم تتبع الشحنة 📦",
+            "text": "الـ <bdi><code>X-Request-Id</code></bdi> هو باركود الشحنة اللي بيتحط في أول محطة (Nginx أو أول Middleware) ويتسجل في كل مخزن وعربية لحد ما توصل لباب البيت."
+          },
+          "filename": "trace-budget.js",
+          "code": "import { AsyncLocalStorage } from 'node:async_hooks';\nimport crypto from 'node:crypto';\n\n[[0|const ctx = new AsyncLocalStorage();]]\n\nexport function traceMiddleware(req, res, next) {\n  [[1|const reqId = req.get('x-request-id') || crypto.randomUUID();]]\n  const start = performance.now();\n  res.setHeader('X-Request-Id', reqId);\n  res.on('finish', () => {\n    const ms = (performance.now() - start).toFixed(1);\n    console.log(JSON.stringify({ reqId, path: req.path, ms }));\n  });\n  [[2|ctx.run({ reqId }, next);]]\n}",
+          "spots": [
+            {
+              "title": "AsyncLocalStorage",
+              "say": "بيخزن سياق الطلب (reqId) عبر كل عمليات الـ async/await المعزولة لكل Request على حدة."
+            },
+            {
+              "title": "Reuse or Generate ID",
+              "say": "لو الـ Gateway أو Nginx بعت X-Request-Id بنحترمه، ولو مفيش بنولّد UUID جديد."
+            },
+            {
+              "title": "ctx.run({ reqId }, next)",
+              "say": "بيشغّل باقي الـ Pipeline جوا السياق عشان أي Logger جوا الـ Service يقرأ ctx.getStore().reqId."
+            }
+          ],
+          "console": [
+            "{\"reqId\":\"9f2c-41a8\",\"path\":\"/api/orders\",\"ms\":\"47.3\"}"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s5-1",
+          "type": "slot",
+          "prompt": "كمّل الـ Middleware عشان يربط كل طلب بـ Correlation ID باستخدام AsyncLocalStorage ويرجعه في الهيدر:",
+          "coach": "اختار الأداة الصح من Node.js، الهيدر القياسي، ودالة تشغيل السياق.",
+          "code": "const store = new [[0]]();\n\nfunction trace(req, res, next) {\n  const id = req.headers['x-request-id'] || crypto.randomUUID();\n  res.setHeader('[[1]]', id);\n  store.[[2]]({ id }, next);\n}",
+          "tokens": ["AsyncLocalStorage", "X-Request-Id", "run", "localStorage", "emit"],
+          "answer": ["AsyncLocalStorage", "X-Request-Id", "run"],
+          "hint": "في Node بنستخدم AsyncLocalStorage وميثود run لتمرير السياق.",
+          "why": "AsyncLocalStorage.run بيحفظ الـ id لكل طلب بشكل مستقل عبر كل الـ Promises بدون خلط بين المستخدمين."
+        },
+        {
+          "id": "s5-2",
+          "type": "buckets",
+          "layout": "columns",
+          "prompt": "صنّف كل تقنية تحسين أداء حسب الطبقة اللي بتشتغل فيها:",
+          "coach": "فرّق بين الشبكة/الـ Edge، السيرفر/الداتا، ومتصفح المستخدم.",
+          "buckets": [
+            { "id": "edge", "label": "Network / CDN Edge" },
+            { "id": "server", "label": "Backend / Database" },
+            { "id": "browser", "label": "Browser CRP" }
+          ],
+          "items": [
+            {
+              "t": "تفعيل Brotli و HTTP/2 مع Anycast PoP",
+              "b": "edge",
+              "why": "ضغط النقل والـ Anycast بيقللوا زمن الشبكة والـ TTFB عند الـ Edge."
+            },
+            {
+              "t": "إضافة defer لتاجات script لتفادي حجب الـ DOM",
+              "b": "browser",
+              "why": "defer بيمنع توقف الـ HTML Parser أثناء بناء شجرة الـ DOM في المتصفح."
+            },
+            {
+              "t": "استخدام Connection Pool و Redis Cache-Aside",
+              "b": "server",
+              "why": "دول بيخفضوا زمن تنفيذ الـ Query واستهلاك اتصالات قاعدة البيانات في الباك إند."
+            },
+            {
+              "t": "إرجاع 304 Not Modified عبر ETag",
+              "b": "edge",
+              "why": "التحقق الشرطي بالـ ETag بيوفر نقل الـ Body عبر الشبكة بالكامل."
+            },
+            {
+              "t": "تقليل Layout Thrashing والـ Repaints",
+              "b": "browser",
+              "why": "الـ Layout والـ Paint مراحل داخل الـ Critical Rendering Path في المتصفح."
+            },
+            {
+              "t": "إضافة Index مناسب لتحويل Seq Scan إلى Index Scan",
+              "b": "server",
+              "why": "الـ Indexes بتسرّع خطة التنفيذ جوا محرك قاعدة البيانات."
+            }
+          ]
+        },
+        {
+          "id": "s5-3",
+          "type": "patch",
+          "prompt": "كمّل الـ Middleware ده عشان: (1) يرجّع هيدر X-Request-Id للعميل، (2) يحسب زمن الطلب ويحطه في هيدر Server-Timing قبل الإرسال:",
+          "coach": "استخدم res.setHeader عشان تضيف الهيدرين صح.",
+          "start": "function timingMiddleware(req, res, next) {\n  const reqId = req.headers['x-request-id'] || crypto.randomUUID();\n  const t0 = performance.now();\n  // TODO: set X-Request-Id and Server-Timing\n  next();\n}",
+          "chips": ["res.setHeader('X-Request-Id', reqId);", "const ms = (performance.now() - t0).toFixed(1);", "res.setHeader('Server-Timing', `app;dur=${ms}`);"],
+          "checks": [
+            { "regex": "setHeader\\s*\\(\\s*['\"]X-Request-Id['\"]\\s*,\\s*reqId\\s*\\)", "fail": "لازم تضيف res.setHeader('X-Request-Id', reqId)." },
+            { "regex": "setHeader\\s*\\(\\s*['\"]Server-Timing['\"]", "fail": "لازم تضيف هيدر Server-Timing بقيمة الزمن المحسوب." }
+          ],
+          "solution": "function timingMiddleware(req, res, next) {\n  const reqId = req.headers['x-request-id'] || crypto.randomUUID();\n  const t0 = performance.now();\n  res.setHeader('X-Request-Id', reqId);\n  const ms = (performance.now() - t0).toFixed(1);\n  res.setHeader('Server-Timing', `app;dur=${ms}`);\n  next();\n}"
+        }
+      ]
+    },
+    {
+      "id": "lvl-6",
+      "num": 6,
+      "title": "امتحان البوس: تشخيص رحلة Request في الإنتاج",
+      "en": "Boss Exam: Production Lifecycle Debugging",
+      "boss": true,
+      "stages": [
+        {
+          "id": "b6-1",
+          "type": "choice",
+          "prompt": "بعد Deploy جديد، الـ P99 Latency لـ GET /api/checkout نطّ من 180ms لـ 3,400ms! في الـ Trace لقيت: DNS 10ms, TLS 25ms, Nginx 4ms, DB Pool Wait 3,150ms, Query 12ms. فين المشكلة الحقيقية؟",
+          "coach": "بص على الرقم اللي أكل 92% من الزمن: مش الـ Query نفسها، ده وقت انتظار الـ Pool!",
+          "options": [
+            {
+              "t": "فيه Connection Leak أو Pool صغير جداً مخلي الطلبات تستنى 3 ثواني عشان تلاقي اتصال فاضي",
+              "why": "قراءة ممتازة للـ Trace! الـ Query نفسها 12ms بس، لكن انتظار اتصال من الـ Pool أكل 3,150ms — ده مؤشر أكيد على Leak (نسيان release في finally) أو Pool Exhaustion."
+            },
+            {
+              "t": "محتاجين نضيف Index جديد على جدول الـ checkout",
+              "why": "الـ Query نفسها خدت 12ms بس، يعني الـ Index شغال كويس والمشكلة مش في سرعة الـ SQL."
+            },
+            {
+              "t": "الـ TLS 1.3 محتاج يتفعل على Nginx",
+              "why": "الـ TLS خد 25ms بس، ده رقم ممتاز ومش هو سبب التأخير اللي وصل لـ 3.4 ثانية."
+            },
+            {
+              "t": "الـ JSON.stringify بطيء ومحتاجين نفعّل Brotli",
+              "why": "باقي المراحل كلها أقل من 200ms؛ الاختناق واضح بالأرقام إنه في DB Pool Wait."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "b6-2",
+          "type": "order",
+          "prompt": "رتّب الرحلة الكاملة لطلب HTTPS غير مكيش من ضغطة المستخدم لحد الرسم على الشاشة:",
+          "coach": "امشي مع الحزمة خطوة بخطوة: شبكة -> بوابة -> سيرفر -> داتا -> متصفح.",
+          "items": [
+            "DNS Resolution ثم TCP 3-Way و TLS 1.3 Handshake مع الـ Edge/LB",
+            "Nginx Reverse Proxy يفك الـ TLS ويضيف X-Forwarded-For ويسلم لـ Node",
+            "Express Middleware يتحقق من الـ Auth ويدخل الـ Route Handler",
+            "Cache-Aside يفحص Redis ثم يستعلم عبر DB Connection Pool عند الـ Miss",
+            "إرسال JSON مضغوط بـ Brotli ثم بناء DOM/CSSOM والـ Paint في المتصفح"
+          ],
+          "why": "ده التسلسل الفيزيائي الدقيق لكل Full-Stack Request من أول Layer 3/4 لحد Layer 7 والـ Browser Rendering Engine."
+        },
+        {
+          "id": "b6-3",
+          "type": "bughunt",
+          "prompt": "الـ Endpoint ده في الإنتاج بيعمل 3 كوارث (Connection Leak + تزوير IP + عدم إرسال X-Request-Id). اصطاد الـ 3 غلطات!",
+          "coach": "ركز في السطور اللي بتلمس الـ Pool والـ IP والـ Headers.",
+          "code": "app.post('/api/pay', async (req, res, next) => {\n  [[0|const ip = req.get('x-forwarded-for');]]\n  [[ok|const reqId = crypto.randomUUID();]]\n  const client = await pool.connect();\n  await client.query('INSERT INTO logs(ip) VALUES($1)', [ip]);\n  [[1|client.release();]]\n  [[2|res.status(201).json({ ok: true });]]\n});",
+          "bugs": [
+            {
+              "why": "قراءة X-Forwarded-For مباشرة بدون الاعتماد على req.ip مع trust proxy بتسمح للمهاجم يزوّر الـ IP."
+            },
+            {
+              "why": "استدعاء client.release() برا try/finally بيسبب Connection Leak أول ما يحصل أي خطأ في الـ Query."
+            },
+            {
+              "why": "ولّدت reqId بس مبعتش هيدر X-Request-Id في الرد ولا سجلته، فمش هتقدر تربط شكوى العميل بالـ Logs."
+            }
+          ]
+        },
+        {
+          "id": "b6-4",
+          "type": "match",
+          "prompt": "بصفتك Incident Commander، وصّل كل عرض في الإنتاج بالحل المعماري الصح:",
+          "coach": "كل مشكلة ليها طبقة معينة بتعالجها من الجذور.",
+          "pairs": [
+            ["504 Timeout لما خدمة خارجية بتتأخر", "إضافة AbortSignal.timeout + Circuit Breaker"],
+            ["آلاف الطلبات بتضرب DB في نفس الثانية", "إضافة TTL Jitter في Redis Cache-Aside"],
+            ["الـ Rate Limiter بيحظر كل المستخدمين سوا", "ضبط app.set('trust proxy', 1) واستخدام req.ip"],
+            ["بطء فتح الاتصالات بين الـ Microservices", "تفعيل HTTP Keep-Alive و TLS 1.3"]
+          ]
+        },
+        {
+          "id": "b6-5",
+          "type": "patch",
+          "prompt": "أنهي الامتحان! أصلح دالة getOrder عشان: (1) تقرأ من redis.get أولاً، (2) تستخدم try/finally لـ client.release()، (3) تخزن في Redis بـ EX و TTL:",
+          "coach": "رتّب الكاش الأول، وبعدها الـ Pool جوا try/finally، وبعدها redis.set مع EX.",
+          "start": "async function getOrder(id) {\n  const key = `order:${id}`;\n  const client = await pool.connect();\n  const { rows } = await client.query('SELECT * FROM orders WHERE id=$1', [id]);\n  client.release();\n  return rows[0];\n}",
+          "chips": ["const hit = await redis.get(key);", "if (hit) return JSON.parse(hit);", "try {", "} finally { client.release(); }", "await redis.set(key, JSON.stringify(rows[0]), 'EX', 60);"],
+          "checks": [
+            { "regex": "redis\\.get\\s*\\(\\s*key\\s*\\)", "fail": "لازم تفحص الكاش بـ redis.get(key) قبل ما تفتح اتصال بالـ DB." },
+            { "regex": "finally\\s*\\{[\\s\\S]*client\\.release\\s*\\(\\s*\\)", "fail": "لازم تحط client.release() جوا finally عشان تمنع الـ Connection Leak." },
+            { "regex": "redis\\.set\\s*\\([\\s\\S]*['\"]EX['\"]", "fail": "لازم تخزن النتيجة في Redis مع مدة صلاحية EX." }
+          ],
+          "solution": "async function getOrder(id) {\n  const key = `order:${id}`;\n  const hit = await redis.get(key);\n  if (hit) return JSON.parse(hit);\n  const client = await pool.connect();\n  try {\n    const { rows } = await client.query('SELECT * FROM orders WHERE id=$1', [id]);\n    if (rows[0]) await redis.set(key, JSON.stringify(rows[0]), 'EX', 60);\n    return rows[0];\n  } finally {\n    client.release();\n  }\n}"
+        }
+      ]
+    }
+  ],
+  "recall": [
+    {
+      "q": "إيه الفرق في عدد الـ RTTs بين TLS 1.2 و TLS 1.3، وإزاي Keep-Alive بيأثر عليهم؟",
+      "a": "TLS 1.2 بياخد 2 RTTs، بينما TLS 1.3 بياخد 1 RTT بس (أو 0-RTT للجلسات المتكررة). ومع تفعيل HTTP Keep-Alive بنعيد استخدام نفس الـ TCP/TLS Socket فالتكلفة بتبقى 0 RTT في الطلبات التالية."
+    },
+    {
+      "q": "إمتى أختار L4 Load Balancer وإمتى أختار L7 Load Balancer؟",
+      "a": "L4 شغال على TCP/UDP (IP و Port بس) فسرعته خرافية ومناسب للترافيك الخام أو TLS Pass-through. أما L7 فبيفهم HTTP/gRPC ويفك TLS ويسمح بالـ Path/Header Routing و Canary Releases و WAF."
+    },
+    {
+      "q": "ليه بنحط Nginx قدام Node.js، وإيه خطورة app.set('trust proxy', true)؟",
+      "a": "Nginx بيعزل Node.js عن الاتصالات البطيئة ويشيل عبء TLS والضغط والملفات الثابتة. لكن trust proxy: true بدون تحديد عدد الـ hops بيسمح للمهاجم يزور X-Forwarded-For ويتخطى الـ Rate Limiter؛ الصح نحدد العدد الدقيق زي 1."
+    },
+    {
+      "q": "ليه Express Global Error Handler لازم ياخد 4 باراميترات (err, req, res, next)؟",
+      "a": "لأن Express بيفحص خاصية fn.length للدالة؛ لو عدد الباراميترات أقل من 4 بيعتبرها Middleware عادي ويتجاهلها وقت حدوث الأخطاء."
+    },
+    {
+      "q": "يعني إيه Connection Leak في قاعدة البيانات وإزاي نمنعه؟",
+      "a": "معناه إنك استعرت اتصال من الـ Pool عبر pool.connect() وحصل Exception قبل ما ترجعه، فيفضل محجوز لحد ما الـ Pool ينفد. بنمنعه بوضع client.release() دايماً جوا بلوك finally."
+    },
+    {
+      "q": "إيه هو الـ Cache Stampede وإزاي الـ TTL Jitter بيمنعه؟",
+      "a": "هو انتهاء صلاحية مفاتيح كتير في Redis في نفس اللحظة فتندفع آلاف الطلبات لقاعدة البيانات سوا. إضافة رقم عشوائي صغير على الـ TTL (Jitter) بيوزع أوقات الانتهاء ويحمي الداتابيز."
+    },
+    {
+      "q": "ليه بنقيس الأداء بـ P95 و P99 بدل المتوسط (Average)؟",
+      "a": "المتوسط بيخبي أسوأ تجارب المستخدمين؛ لو 95% من الطلبات 20ms و 5% منها 4000ms هيظهر المتوسط مقبول بينما 5% من عملائك التطبيق واقف عندهم."
+    },
+    {
+      "q": "إزاي X-Request-Id مع AsyncLocalStorage بيساعدوا في تتبع الطلب؟",
+      "a": "بنولّد أو نقرأ X-Request-Id في أول Middleware ونخزنه في AsyncLocalStorage، فكل الـ Logs والـ DB queries والنداءات الخارجية تحمل نفس الـ ID بدون تمرير req لكل دالة."
+    }
+  ]
+}
