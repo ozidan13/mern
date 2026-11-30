@@ -91,6 +91,13 @@ All **14 lessons** in `learn/architecture/` (`280` interactive stages, `8` recal
 - Preserved all `9` clean `<meta name="fsa-*">` tags per file (`0` `&amp;amp;`).
 - Re-verified: `lesson-tool.mjs lint` (`0` errors, `0` warnings across all 106 HTMLs), `node scripts/check-content.mjs` (`106` files `PASSED`), Headless Chrome 8-viewport QA (`26,584 / 26,584` checks with `0` overflow and `0` console/page errors), visual screenshot checks (`desktop-explain.png`, `desktop-play.png`, `mobile-drawer.png`), and pushed all 106 updated HTMLs + this guide to `origin/main`.
 
+### Phase 11 — Permanent Headerless Standard in `/lesson-game` Skill & Export to `F:\work\SKILLS` (`DONE`)
+
+- Updated master `C:\Users\almoh\.gemini\config\skills\lesson-game\assets\lesson-shell.html` to permanently remove `<header class="topbar" id="topbar"></header>`, `$top`, and the `50px`/`42px` grid row, keeping `#railToggle` inside `.ws-heading`, `.rail-xp` inside `.rail-head`, and `#navRecall` / `#navSummary` in `.rail-foot`.
+- Verified master shell via `lesson-tool.mjs lint` (`0` errors).
+- Updated `C:\Users\almoh\.gemini\config\skills\lesson-game\SKILL.md` to document the **Headerless Standard** (`.app` single-row grid `minmax(0,1fr)`, no `<header class="topbar">`, and `readUrl` deprecated).
+- Exported the updated `lesson-game` skill folder to `F:\work\SKILLS\lesson-game\` and committed/pushed `F:\work\SKILLS` (`ozidan13/myskills`) to `origin/main`.
+
 ---
 
 ## 3. Existing Tooling & Reusable Scripts (Do Not Reinvent)
