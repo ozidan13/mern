@@ -1,0 +1,715 @@
+{
+  "id": "prisma-what-is-an-orm",
+  "title": "يعني إيه ORM؟ معمارية Prisma والأمان النوعي",
+  "subtitle": "من الفجوة بين الكائنات والجداول لحد Rust Engine و TypedSQL و Singleton Pattern",
+  "accent": "#15808D",
+  "lang": "js",
+  "theme": "js",
+  "summary": [
+    "فهمت مشكلة الـ Object-Relational Impedance Mismatch وليه بنحتاج طبقة ترجمة آمنة بين كود TypeScript وجداول SQL.",
+    "فرّقت بدقة بين Raw SQL و Query Builders (Knex/Kysely) و Active Record و Data Mapper ونهج Prisma القائم على Schema-First.",
+    "استوعبت أعمدة Prisma التلاتة (Prisma Schema و Prisma Migrate و Prisma Client) ودور محرك Rust/WASM و Driver Adapters و TypedSQL.",
+    "اتعلّمت تستفيد من End-to-End Type Safety في select و include و Prisma.GetPayload بدل الـ Type Casting اليدوي.",
+    "طبّقت نمط الـ Singleton باستخدام globalThis لحماية السيرفر من استنزاف اتصالات الداتابيز أثناء الـ HMR في التطوير."
+  ],
+  "levels": [
+    {
+      "id": "lvl-1",
+      "num": 1,
+      "title": "الفجوة بين الكائنات والجداول وطيف أدوات الداتابيز",
+      "en": "Impedance Mismatch & Raw SQL vs Query Builders vs ORMs",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "مشكلة Impedance Mismatch",
+          "heading": "ليه الكائنات في الكود مش بتركب بسهولة على جداول SQL؟",
+          "body": [
+            "في كود <bdi><code>TypeScript</code></bdi> بنشتغل بكائنات متداخلة (<bdi><code>Nested Objects</code></bdi>) ومصفوفات (<bdi><code>Arrays</code></bdi>) وعلاقات مباشرة زي <bdi><code>user.posts[0].comments</code></bdi>. أما في قواعد البيانات العلائقية زي <bdi><code>PostgreSQL</code></bdi> فكل حاجة متخزنة في جداول مسطّحة (<bdi><code>Flat Tables</code></bdi>) مربوطة بمفاتيح أجنبية (<bdi><code>Foreign Keys</code></bdi>).",
+            "الفرق البنيوي ده اسمه <strong><bdi>Object-Relational Impedance Mismatch</bdi></strong>. لو هتجيب مستخدم ومعاه بوستاته بـ <bdi><code>Raw SQL</code></bdi>، هتكتب <bdi><code>LEFT JOIN</code></bdi> ويرجعلك صفوف مكررة للـ User لكل بوست، وتضطر تكتب كود يدوي يجمعهم في Object متداخل، غير خطر <bdi><code>SQL Injection</code></bdi> لو نسيت الـ Parameterized Queries.",
+            "هنا بييجي دور الـ <strong><bdi>ORM (Object-Relational Mapper)</bdi></strong>: طبقة ذكية بتترجم استعلاماتك المكتوبة بكود JS/TS إلى SQL محسّن وآمن (<bdi><code>Parameterized</code></bdi>)، وترجعلك النتيجة جاهزة على شكل كائنات <bdi><code>Type-Safe</code></bdi>."
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "فكّر فيها زي المترجم الفوري في مؤتمر دولي 🎧",
+            "text": "تطبيقك بيتكلم لغة Objects و Arrays، والداتابيز بتتكلم لغة Tables و JOINs. الـ ORM هو المترجم الفوري اللي بيوصل كلامك بدقة من غير ما تتعب في الترجمة اليدوية لكل سطر."
+          },
+          "warning": "الـ ORM مش بديل عن فهم SQL! لازم تبقى فاهم Indexes و JOINs و Execution Plans عشان تعرف تراقب SQL اللي الـ ORM بيولّده وتمنع مشاكل زي N+1 Queries.",
+          "filename": "mismatch-compare.ts",
+          "code": "// ❌ Raw SQL: صفوف مسطّحة + تجميع يدوي + مفيش Type Safety\n[[0|const { rows } = await pg.query(]]\n  `SELECT u.id, u.email, p.title\n   FROM users u LEFT JOIN posts p ON p.author_id = u.id\n   WHERE u.id = $1`, [userId]\n);\n\n// ✅ Prisma ORM: كائن متداخل جاهز ومضمون الأنواع\n[[1|const user = await prisma.user.findUnique({]]\n  where: { id: userId },\n  [[2|include: { posts: { select: { title: true } } }]]\n});",
+          "spots": [
+            {
+              "title": "Raw SQL Driver (pg)",
+              "say": "بيرجع صفوف مسطّحة (any[])؛ لو عمود اتغير اسمه في الداتابيز مش هتعرف غير لما السيرفر يضرب في الإنتاج."
+            },
+            {
+              "title": "Prisma Client Query",
+              "say": "استعلام تصريحي بلغة TypeScript بيبعت Parameterized SQL آمن ضد SQL Injection."
+            },
+            {
+              "title": "Nested Include + Select",
+              "say": "بيرجعلك user.posts كمصفوفة كائنات متداخلة تلقائياً ومُعرّفة بالكامل في TypeScript."
+            }
+          ]
+        },
+        {
+          "tab": "طيف الأدوات (Spectrum)",
+          "heading": "Raw SQL vs Query Builders vs Active Record vs Data Mapper vs Prisma",
+          "body": [
+            "مش كل أدوات التعامل مع الداتابيز في Node.js زي بعض. فيه طيف كامل بيبدأ من التحكم المطلق (<bdi><code>Raw Drivers</code></bdi> زي <bdi><code>pg</code></bdi>) ويمر بـ <strong><bdi>Query Builders</bdi></strong> (زي <bdi><code>Knex.js</code></bdi> و <bdi><code>Kysely</code></bdi>) اللي بتديك دوال تبني بيها SQL بدون Mapping تلقائي للعلاقات المعقدة.",
+            "أما في عالم الـ ORMs التقليدية فكان فيه نمطين مشهورين: <strong><bdi>Active Record</bdi></strong> (زي <bdi><code>Sequelize</code></bdi> و <bdi><code>Rails</code></bdi>) حيث الـ Class نفسه فيه دوال الحفظ زي <bdi><code>user.save()</code></bdi>، و<strong><bdi>Data Mapper</bdi></strong> (زي <bdi><code>TypeORM</code></bdi> و <bdi><code>MikroORM</code></bdi>) اللي بيفصل كائن البيانات عن الـ <bdi><code>Repository</code></bdi> المسؤول عن الحفظ.",
+            "<strong><bdi>Prisma</bdi></strong> اخترع نهج مختلف اسمه <strong><bdi>Schema-First Next-Gen ORM</bdi></strong>: بدل ما تكتب Classes و Decorators تقيلة بتعمل تضارب مع TypeScript، بتعرّف الداتابيز في ملف <bdi><code>schema.prisma</code></bdi> واحد، و Prisma بيولّدلك Client مخصص يرجّع Plain JavaScript Objects نضيفة ومطابقة 100% لنوع الاستعلام."
+          ],
+          "table": {
+            "headers": ["الأداة / النمط", "أمثلة", "أقوى ميزة", "التنازل (Trade-off)"],
+            "rows": [
+              ["<code>Raw SQL Driver</code>", "<code>pg</code>, <code>mysql2</code>", "تحكم 100% وأقل Overhead", "مفيش Type Safety تلقائي + كود Mapping طويل"],
+              ["<code>Query Builder</code>", "<code>Knex</code>, <code>Kysely</code>", "قريب جداً من SQL + Kysely Type-Safe", "بناء العلاقات المتداخلة والهجرات يدوي أكتر"],
+              ["<code>Active Record / Data Mapper</code>", "<code>Sequelize</code>, <code>TypeORM</code>", "مألوف لمبرمجي OOP و Decorators", "الأنواع في <code>select</code>/<code>relations</code> غالباً ضعيفة أو متأخرة"],
+              ["<code>Schema-First ORM</code>", "<code>Prisma</code>", "Single Source of Truth + End-to-End Types", "محتاج خطوة <code>prisma generate</code> بعد تعديل الـ Schema"]
+            ]
+          },
+          "tip": "في الإنتاج الحقيقي، مش لازم تختار واحد وتنسى الباقي! Prisma بيسمحلك تكتب 95% من شغلك بالـ Client السريع، وفي الـ 5% المعقدين (زي تقارير Analytics ضخمة) تستخدم TypedSQL أو $queryRaw."
+        }
+      ],
+      "stages": [
+        {
+          "id": "s1-1",
+          "type": "explore",
+          "prompt": "اكشف الفروق بين Raw SQL و Prisma Client بالضغط على الأجزاء المتعلمة في الكود.",
+          "coach": "اضغط على كل جزء منوّر عشان تشوف إزاي Prisma بيحل مشكلة الـ Impedance Mismatch.",
+          "code": "// Raw SQL returns flat rows[]\n[[0|const res = await db.query(]]\n  'SELECT * FROM users WHERE id = $1', [id]\n);\n// Prisma returns typed nested objects\n[[1|const user = await prisma.user.findUnique({]]\n  where: { id },\n  [[2|include: { orders: true }]]\n});",
+          "spots": [
+            {
+              "title": "db.query (Raw Driver)",
+              "say": "بترجع صفوف مسطّحة من غير ما TypeScript يعرف أسماء الأعمدة أو أنواعها تلقائياً."
+            },
+            {
+              "title": "prisma.user.findUnique",
+              "say": "استعلام آمن Type-Safe بيتحول لـ Parameterized SQL ويضمن إن id مفتاح فريد."
+            },
+            {
+              "title": "include: { orders: true }",
+              "say": "بتحل مشكلة الـ Impedance Mismatch وترجّع orders كمصفوفة جاهزة جوا كائن user."
+            }
+          ]
+        },
+        {
+          "id": "s1-2",
+          "type": "buckets",
+          "layout": "columns",
+          "prompt": "صنّف كل أداة أو ميزة في العمود الصح: Raw/Query Builder ولا Traditional ORM ولا Prisma.",
+          "coach": "ركّز في الفرق بين بناء SQL مباشر، وبين Classes/Decorators، وبين Schema-First.",
+          "buckets": [
+            { "id": "sql", "label": "Raw / Query Builder" },
+            { "id": "trad", "label": "Traditional ORM" },
+            { "id": "prisma", "label": "Prisma Schema-First" }
+          ],
+          "items": [
+            { "t": "Kysely / Knex.js", "b": "sql", "why": "دول Query Builders بيبنوا استعلامات SQL مباشرة بالـ Method Chaining." },
+            { "t": "user.save() داخل Class Model", "b": "trad", "why": "ده أسلوب Active Record المشهور في الـ ORMs التقليدية زي Sequelize." },
+            { "t": "ملف schema.prisma يولّد Client مخصص", "b": "prisma", "why": "ده جوهر معمارية Prisma: مصدر وحيد للحقيقة يولّد الأنواع والعميل." },
+            { "t": "pg.query('SELECT ...', [id])", "b": "sql", "why": "ده Raw SQL Driver مباشر بدون طبقة ORM." },
+            { "t": "يرجّع Plain JS Objects بنوع مطابق لـ select", "b": "prisma", "why": "Prisma بيرجع كائنات JS عادية مش Instances تقيلة وبنوع دقيق لـ select." },
+            { "t": "Decorators زي @Entity() و @Column()", "b": "trad", "why": "أسلوب TypeORM التقليدي اللي بيعتمد على Classes و TypeScript Decorators." }
+          ]
+        },
+        {
+          "id": "s1-3",
+          "type": "choice",
+          "prompt": "إيه السبب الرئيسي لظهور مشكلة Object-Relational Impedance Mismatch؟",
+          "coach": "فكّر في الفرق بين شكل البيانات في الذاكرة وشكلها في الداتابيز.",
+          "options": [
+            {
+              "t": "كود التطبيق بيستخدم Objects متداخلة، بينما SQL بتخزن البيانات في جداول مسطّحة مربوطة بـ Foreign Keys.",
+              "why": "مظبوط 100%! الاختلاف البنيوي بين الكائنات المتداخلة والجداول المسطّحة هو أصل المشكلة."
+            },
+            {
+              "t": "لأن Node.js مش بيدعم الاتصال بـ PostgreSQL بشكل مباشر.",
+              "why": "لا، Node.js بيتصل بـ PostgreSQL عادي بمكتبات زي pg، المشكلة في فرق هيكل البيانات."
+            },
+            {
+              "t": "لأن قواعد بيانات SQL مش بتدعم تخزين الأرقام العشرية.",
+              "why": "بالعكس، SQL بتدعم DECIMAL بدقة أعلى من JavaScript Number!"
+            },
+            {
+              "t": "لأن TypeScript بيمنع كتابة نصوص SQL داخل الملفات.",
+              "why": "TypeScript مش بيمنع كتابة نصوص SQL، لكنه مابيقدرش يفحص صحتها لوحدها."
+            }
+          ],
+          "answer": 0
+        }
+      ]
+    },
+    {
+      "id": "lvl-2",
+      "num": 2,
+      "title": "أعمدة Prisma التلاتة ودورة عمل Code Generation",
+      "en": "The 3 Pillars: Prisma Schema, Prisma Migrate & Prisma Client",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "الأعمدة التلاتة",
+          "heading": "معمارية Prisma مبنية على 3 أدوات متكاملة",
+          "body": [
+            "قوة <bdi><code>Prisma</code></bdi> مش إنه مجرد مكتبة استعلامات، لأ — ده منظومة متكاملة من 3 أعمدة بتشتغل مع بعض بتناغم تام انطلاقاً من ملف واحد اسمه <bdi><code>schema.prisma</code></bdi>.",
+            "<strong>1) <bdi>Prisma Schema</bdi></strong>: المصدر الوحيد للحقيقة (<bdi><code>Single Source of Truth</code></bdi>). بتكتب فيه نوع الداتابيز (<bdi><code>datasource</code></bdi>)، المولّد (<bdi><code>generator</code></bdi>)، وكل الجداول والعلاقات (<bdi><code>model</code></bdi>) بلغة DSL نظيفة ومقروءة.",
+            "<strong>2) <bdi>Prisma Migrate</bdi></strong>: محرك الهجرات اللي بيقارن الـ Schema بقاعدة البيانات ويولّد ملفات SQL مؤرّخة (<bdi><code>migration.sql</code></bdi>) تتحط في Git وتُطبّق بأمان على التطوير والإنتاج.",
+            "<strong>3) <bdi>Prisma Client</bdi></strong>: عميل استعلامات مُولّد خصيصاً لمشروعك (<bdi><code>Auto-generated</code></bdi>) بيديك Autocomplete و Type Checking فوري لكل جدول وحقل وعلاقة."
+          ],
+          "cards": [
+            { "title": "Prisma Schema", "code": "prisma/schema.prisma", "desc": "تعريف الجداول والأنواع والعلاقات في مكان واحد واضح." },
+            { "title": "Prisma Migrate", "code": "npx prisma migrate dev", "desc": "تحويل تعديلات الـ Schema إلى ملفات SQL Migrations متسقة." },
+            { "title": "Prisma Client", "code": "npx prisma generate", "desc": "توليد كود TypeScript و Runtime Client مخصص لنماذجك." },
+            { "title": "Prisma Studio", "code": "npx prisma studio", "desc": "واجهة بصرية محلية لتصفح وتعديل بياناتك أثناء التطوير." }
+          ]
+        },
+        {
+          "tab": "سحر prisma generate",
+          "heading": "إيه اللي بيحصل فعلياً لما بتشغّل npx prisma generate؟",
+          "body": [
+            "في الـ ORMs التقليدية، المكتبة اللي بتثبّتها من npm بتكون واحدة لكل الناس، وبتعتمد على Runtime Reflection عشان تفهم جداولك. أما في Prisma، الأمر <bdi><code>npx prisma generate</code></bdi> بيقرأ ملف <bdi><code>schema.prisma</code></bdi> بتاعك ويبني كود TypeScript مخصص لمشروعك إنت بس!",
+            "المولّد بيكتب ملفات الأنواع (<bdi><code>index.d.ts</code></bdi>) وكود العميل داخل <bdi><code>node_modules/@prisma/client</code></bdi> (أو مسار مخصص عبر خيار <bdi><code>output</code></bdi> في Prisma 6/7 زي <bdi><code>../src/generated/prisma</code></bdi>).",
+            "عشان كده أول ما تضيف حقل جديد زي <bdi><code>phone</code></bdi> في <bdi><code>model User</code></bdi> وتشغّل <bdi><code>prisma generate</code></bdi>، فوراً بيظهر في الـ Autocomplete جوا VS Code. ولو نسيت تشغّل <bdi><code>generate</code></bdi> بعد تعديل الـ Schema، هيفضل TypeScript شايف الشكل القديم!"
+          ],
+          "callout": {
+            "kind": "tip",
+            "title": "حركة محترفين في package.json ⚡",
+            "text": "دايماً ضيف <code>\"postinstall\": \"prisma generate\"</code> في <code>package.json</code>، عشان في أي سيرفر Deploy (زي Vercel أو Docker أو GitHub Actions) يتولّد الـ Client تلقائياً بعد <code>npm install</code> من غير ما ينهار الـ Build."
+          },
+          "filename": "prisma/schema.prisma",
+          "code": "[[0|datasource db {]]\n  provider = \"postgresql\"\n  url      = env(\"DATABASE_URL\")\n}\n\n[[1|generator client {]]\n  provider = \"prisma-client-js\"\n}\n\n[[2|model User {]]\n  id    String @id @default(uuid())\n  email String @unique\n}",
+          "spots": [
+            {
+              "title": "datasource block",
+              "say": "بيحدد محرك الداتابيز (PostgreSQL/MySQL/SQLite/MongoDB) ورابط الاتصال من متغيرات البيئة."
+            },
+            {
+              "title": "generator block",
+              "say": "بيحدد إيه الكود اللي هيتولّد لما تشغّل prisma generate (هنا Prisma Client للـ JS/TS)."
+            },
+            {
+              "title": "model block",
+              "say": "بيمثّل جدول في الداتابيز + كائن TypeScript + مدخل prisma.user في الـ Client."
+            }
+          ],
+          "console": [
+            "$ npx prisma generate",
+            "✔ Generated Prisma Client (v6.x) to ./node_modules/@prisma/client in 68ms"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s2-1",
+          "type": "order",
+          "prompt": "رتّب دورة العمل الصحيحة لما تضيف عمود جديد في مشروع Prisma:",
+          "coach": "ابدأ من المصدر الوحيد للحقيقة، وبعدين طبّق على الداتابيز، وولّد الأنواع، واستخدمها في الكود.",
+          "items": [
+            "تعديل الموديل وإضافة الحقل الجديد في prisma/schema.prisma",
+            "تشغيل npx prisma migrate dev لتوليد وتطبيق ملف SQL Migration",
+            "تحديث Prisma Client وملفات TypeScript Types عبر prisma generate",
+            "استخدام الحقل الجديد في استعلامات التطبيق بـ Autocomplete كامل"
+          ],
+          "why": "الـ Schema هو نقطة البداية دايماً، بعدها Migrate بتحدّث الداتابيز وتولّد Client تلقائياً عشان الكود يشوف الحقل الجديد فوراً."
+        },
+        {
+          "id": "s2-2",
+          "type": "slot",
+          "prompt": "كمّل ملف schema.prisma الصحيح عشان تحدد قاعدة بيانات PostgreSQL وتولّد Prisma Client.",
+          "coach": "ركز في أسماء الـ blocks والـ provider الصحيح لكل واحد.",
+          "code": "[[0]] db {\n  provider = \"[[1]]\"\n  url      = env(\"DATABASE_URL\")\n}\n\n[[2]] client {\n  provider = \"[[3]]\"\n}",
+          "tokens": ["datasource", "postgresql", "generator", "prisma-client-js", "database", "model"],
+          "answer": ["datasource", "postgresql", "generator", "prisma-client-js"],
+          "hint": "الأول بيحدد مصدر البيانات datasource، والتاني المولّد generator.",
+          "why": "كتلة datasource بتربط Prisma بـ postgresql، وكتلة generator بتحدد prisma-client-js لتوليد العميل."
+        },
+        {
+          "id": "s2-3",
+          "type": "match",
+          "prompt": "وصّل كل أداة في منظومة Prisma بوظيفتها الأساسية:",
+          "coach": "كل عمود في Prisma ليه دور محدد وواضح.",
+          "pairs": [
+            ["Prisma Schema", "المصدر الوحيد للحقيقة لتعريف الجداول والعلاقات"],
+            ["Prisma Migrate", "توليد وتطبيق ملفات SQL Migrations المؤرّخة"],
+            ["Prisma Client", "عميل استعلامات Type-Safe مولّد لمشروعك"],
+            ["Prisma Studio", "واجهة بصرية لتصفح وتعديل بيانات الداتابيز"]
+          ]
+        }
+      ]
+    },
+    {
+      "id": "lvl-3",
+      "num": 3,
+      "title": "تحت الكبوت: Query Engine و Driver Adapters و TypedSQL",
+      "en": "Under the Hood: Rust/WASM Engine, Driver Adapters & TypedSQL",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "محرك الاستعلامات (Engine)",
+          "heading": "إزاي استعلامك بيوصل من Node.js للداتابيز؟",
+          "body": [
+            "لما بتنادي <bdi><code>prisma.user.findMany()</code></bdi> في كود Node.js، الطلب مابيروحش للداتابيز مباشرة. في المعمارية الكلاسيكية لـ Prisma، الطلب بيعدّي على <strong><bdi>Prisma Query Engine</bdi></strong> (مكتوب بلغة <bdi><code>Rust</code></bdi> ويشتغل كـ Native Library عبر <bdi><code>N-API</code></bdi> جوا نفس العملية).",
+            "محرك Rust ده هو اللي بيعمل الشغل التقيل: بيفحص صحة الاستعلام (<bdi><code>Validation</code></bdi>)، يترجمه إلى استعلام SQL محسّن، يدير الـ <bdi><code>Connection Pool</code></bdi>، ويعمل <strong><bdi>Query Batching</bdi></strong> (مثلاً لو عملت عدة <bdi><code>findUnique</code></bdi> في نفس الـ Tick بيجمعهم في استعلام <bdi><code>IN (...)</code></bdi> واحد لمنع N+1 في GraphQL!).",
+            "ومع تطور <bdi><code>Prisma 6+</code></bdi> و <bdi><code>Prisma 7</code></bdi>، أضاف فريق Prisma نسخة أخف بكتير ومعمارية <bdi><code>WASM</code></bdi> / <bdi><code>Driver Adapters</code></bdi> وتوجه تدريجي لمحرك TypeScript/Rust أخف عشان الـ Cold Start في بيئات Serverless و Edge يكون فائق السرعة."
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "تخيلها زي طقم مطبخ احترافي 👨‍🍳",
+            "text": "كود TypeScript هو الجرسون اللي بياخد الطلب (findMany)، و الـ Query Engine هو الشيف اللي بيحوله لوصفة SQL دقيقة ويدير البوتاجاز (Connection Pool) ويطلعلك الطبق جاهز."
+          },
+          "filename": "engine-flow.ts",
+          "code": "// 1. كودك يبعت استعلام عالي المستوى\n[[0|const posts = await prisma.post.findMany({]]\n  where: { published: true },\n  take: 10,\n});\n\n// 2. Query Engine يحوّله لـ Parameterized SQL\n// SELECT \"id\", \"title\" FROM \"Post\"\n// WHERE \"published\" = $1 LIMIT $2  -- params: [true, 10]\n\n// 3. Batching تلقائي لـ findUnique في نفس الـ Tick\nconst [u1, u2] = await [[1|Promise.all]]([\n  prisma.user.findUnique({ where: { id: 'a' } }),\n  prisma.user.findUnique({ where: { id: 'b' } })\n]); // -> SQL: WHERE id IN ($1, $2)",
+          "spots": [
+            {
+              "title": "Query Validation & SQL Generation",
+              "say": "الـ Query Engine بيتأكد من القيم ويولّد Parameterized SQL محمي تماماً من SQL Injection."
+            },
+            {
+              "title": "Automatic Dataloader Batching",
+              "say": "استدعاءات findUnique المتزامنة على نفس الموديل بتتجمع تلقائياً في استعلام SQL واحد بـ IN."
+            }
+          ]
+        },
+        {
+          "tab": "Driver Adapters و TypedSQL",
+          "heading": "تشغيل Prisma على الـ Edge وكتابة Raw SQL بأمان نوعي",
+          "body": [
+            "في بيئات زي <bdi><code>Cloudflare Workers</code></bdi> أو <bdi><code>Vercel Edge</code></bdi> مينفعش تشغّل TCP sockets عادية ولا Binaries تقيلة. هنا بتظهر ميزة <strong><bdi>Driver Adapters</bdi></strong> (زي <bdi><code>@prisma/adapter-neon</code></bdi> و <bdi><code>@prisma/adapter-pg</code></bdi> و <bdi><code>@prisma/adapter-libsql</code></bdi>): بتخلي Prisma يستخدم JavaScript Driver قياسي للاتصال بالداتابيز عبر HTTP أو WebSockets أو Pool مخصص.",
+            "تاني ميزة ثورية في <bdi><code>Prisma 6+</code></bdi> هي <strong><bdi>TypedSQL</bdi></strong>. زمان لو عندك استعلام تقارير معقد فيه <bdi><code>CTEs</code></bdi> و <bdi><code>Window Functions</code></bdi>، كنت بتكتب <bdi><code>prisma.$queryRaw</code></bdi> وتخسر الـ Type Safety وتضطر تعمل Cast يدوي.",
+            "مع <strong><bdi>TypedSQL</bdi></strong>، بتكتب ملف SQL حقيقي داخل <bdi><code>prisma/sql/topUsers.sql</code></bdi> وتشغّل <bdi><code>npx prisma generate --sql</code></bdi>. Prisma بيفحص ملف الـ SQL قدام الداتابيز الحقيقية ويولّدلك دالة TypeScript جاهزة بمعاملات ومخرجات Type-Safe 100%!"
+          ],
+          "filename": "adapters-typedsql.ts",
+          "code": "import { Pool } from 'pg';\n[[0|import { PrismaPg } from '@prisma/adapter-pg';]]\nimport { PrismaClient } from '@prisma/client';\n[[1|import { topUsers } from '@prisma/client/sql';]]\n\nconst pool = new Pool({ connectionString: process.env.DATABASE_URL });\nconst adapter = new PrismaPg(pool);\nconst prisma = new PrismaClient({ [[2|adapter]] });\n\n// استعلام SQL معقد لكن 100% Type-Safe!\nconst leaders = await prisma.$queryRawTyped(topUsers(10));",
+          "spots": [
+            {
+              "title": "Driver Adapter (@prisma/adapter-pg)",
+              "say": "بيسمح لـ Prisma يستخدم pg Pool أو Neon/Turso JS driver مباشرة للتحكم في الشبكة أو التشغيل على Edge."
+            },
+            {
+              "title": "TypedSQL Generated Function",
+              "say": "دالة متولّدة من ملف prisma/sql/topUsers.sql بتديك أنواع المدخلات والمخرجات تلقائياً."
+            },
+            {
+              "title": "تمرير adapter لـ PrismaClient",
+              "say": "بدل محرك الاتصال الافتراضي، PrismaClient بيبعت الاستعلامات عبر الـ Adapter اللي اخترته."
+            }
+          ],
+          "tip": "لو شغال بـ $queryRaw العادي، استخدم دايماً Tagged Template Literal (<code>prisma.$queryRaw`SELECT ... WHERE id = ${id}`</code>) مش <code>$queryRawUnsafe</code> عشان تفضل محمي من SQL Injection."
+        }
+      ],
+      "stages": [
+        {
+          "id": "s3-1",
+          "type": "explore",
+          "prompt": "افحص كود تهيئة Driver Adapter واستخدام TypedSQL بالضغط على الأجزاء المتعلمة.",
+          "coach": "شوف إزاي Prisma 6+ بيدمج مرونة JS Drivers مع قوة الـ Raw SQL الآمن.",
+          "code": "import { PrismaPg } from '@prisma/adapter-pg';\nimport { [[0|getRevenue]] } from '@prisma/client/sql';\n\nconst adapter = new PrismaPg(pool);\nconst prisma = new PrismaClient({ [[1|adapter]] });\n\nconst rows = await prisma.[[2|$queryRawTyped]](getRevenue(2026));",
+          "spots": [
+            {
+              "title": "TypedSQL Query Function",
+              "say": "دالة متولّدة من ملف prisma/sql/getRevenue.sql عبر prisma generate --sql."
+            },
+            {
+              "title": "Driver Adapter Option",
+              "say": "بيربط PrismaClient بـ JavaScript Driver زي pg أو Neon بدل محرك TCP الافتراضي."
+            },
+            {
+              "title": "$queryRawTyped",
+              "say": "بينفّذ ملف الـ SQL المعقّد ويرجعلك مصفوفة بنتائج Type-Safe 100%."
+            }
+          ]
+        },
+        {
+          "id": "s3-2",
+          "type": "choice",
+          "prompt": "إمتى يفضّل تستخدم TypedSQL بدل استعلامات Prisma Client العادية؟",
+          "coach": "فكّر في الحالات اللي SQL الصريح فيها أقوى مع الحفاظ على Type Safety.",
+          "options": [
+            {
+              "t": "في استعلامات التحليلات المعقدة (CTEs و Window Functions) مع الحفاظ على Type Safety كامل.",
+              "why": "بالظبط! TypedSQL بيديك قوة SQL الكاملة مع فحص الأنواع عند وقت التوليد."
+            },
+            {
+              "t": "في كل عملية findUnique بسيطة عشان Prisma Client مش آمن.",
+              "why": "لا طبعاً، Prisma Client ممتاز وآمن جداً للـ CRUD والعلاقات اليومية."
+            },
+            {
+              "t": "عشان تلغي الحاجة لملف schema.prisma نهائياً.",
+              "why": "TypedSQL بيشتغل جنب schema.prisma مش بديل عنه."
+            },
+            {
+              "t": "لما تكون عايز تسمح بـ SQL Injection في البحث.",
+              "why": "TypedSQL بيستخدم Parameterized Queries ومش بيسمح بـ SQL Injection أبداً."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "s3-3",
+          "type": "bughunt",
+          "prompt": "في الكود ده ثغرة أمنية خطيرة (SQL Injection)! اضغط على السطر المصاب.",
+          "coach": "فرّق بين Tagged Template الآمن وبين تجميع النصوص بـ Unsafe.",
+          "code": "[[ok|export async function findByEmail(email: string) {]]\n  return [[0|prisma.$queryRawUnsafe(`SELECT * FROM users WHERE email = '${email}'`)]];\n[[ok|}]]",
+          "bugs": [
+            {
+              "why": "استخدام $queryRawUnsafe مع String Interpolation بيفتح ثغرة SQL Injection مباشرة! البديل الآمن هو prisma.$queryRaw`... WHERE email = ${email}` أو TypedSQL."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "lvl-4",
+      "num": 4,
+      "title": "الأمان النوعي الكامل من الداتابيز للـ API",
+      "en": "End-to-End TypeScript Type Safety & Utility Types",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "سحر الـ Type Inference",
+          "heading": "إزاي TypeScript بيستنتج شكل النتيجة تلقائياً؟",
+          "body": [
+            "أكبر ميزة بتخلي فرق الهندسة تختار <bdi><code>Prisma</code></bdi> هي <strong><bdi>End-to-End Type Safety</bdi></strong>. لما تكتب <bdi><code>select: { id: true, email: true }</code></bdi>، نوع المتغير الراجع بيتضيّق تلقائياً إلى <bdi><code>{ id: string; email: string } | null</code></bdi>.",
+            "لو حاولت تقرأ <bdi><code>user.passwordHash</code></bdi>، مش هتستنى الإنتاج عشان يطلع <bdi><code>undefined</code></bdi> أو يسرّب بيانات — محرر الكود هيضربلك خط أحمر في نفس الثانية أثناء الكتابة (<bdi><code>Compile-Time Error</code></bdi>).",
+            "نفس السحر بيحصل مع <bdi><code>include</code></bdi>: لو ضمّنت علاقة <bdi><code>posts: true</code></bdi>، النوع الراجع بيكون <bdi><code>User & { posts: Post[] }</code></bdi>. ولو شيلت <bdi><code>include</code></bdi>، أي سطر في الكود بيقرأ <bdi><code>user.posts</code></bdi> هيتعلّم عليه فوراً كخطأ TypeScript!"
+          ],
+          "callout": {
+            "kind": "warn",
+            "title": "ممنوع استخدام as UserResponse مع Prisma! 🚫",
+            "text": "لو كتبت <code>const u = await prisma.user.findUnique(...) as MyType</code> إنت كده بتعمي TypeScript بإيدك وتضيع أكبر ميزة في Prisma. سيب TypeScript يستنتج النوع أو استخدم Utility Types الرسمية."
+          },
+          "filename": "type-inference.ts",
+          "code": "const user = await prisma.user.findUnique({\n  where: { id },\n  [[0|select: { id: true, email: true }]]\n});\n\nif (user) {\n  [[1|console.log(user.email);]] // ✅ string مضمون\n  // user.passwordHash      // ❌ Compile Error: Property does not exist\n}",
+          "spots": [
+            {
+              "title": "Partial Selection (select)",
+              "say": "بيقلل البيانات المسحوبة من SQL وبيضيّق نوع TypeScript الراجع للأعمدة المختارة فقط."
+            },
+            {
+              "title": "Strict Null Narrowing",
+              "say": "لأن findUnique ممكن يرجّع null، فحص if (user) بيضمن إن user.email نص آمن."
+            }
+          ]
+        },
+        {
+          "tab": "Prisma Utility Types",
+          "heading": "إعادة استخدام الأنواع بين الـ Services والـ Controllers",
+          "body": [
+            "طيب لو عندك دالة بتستقبل مستخدم معاه بوستاته، هتكتب نوع الـ Parameter إزاي من غير ما تعيد كتابة الـ Interface يدوي؟ Prisma بيوفّر Namespace اسمه <bdi><code>Prisma</code></bdi> مليان Utility Types جاهزة.",
+            "للمدخلات (Inputs): بتستخدم <bdi><code>Prisma.UserCreateInput</code></bdi> أو <bdi><code>Prisma.UserUpdateInput</code></bdi> أو <bdi><code>Prisma.UserWhereInput</code></bdi>. دي بتتحدث تلقائياً كل ما تعدل الـ Schema وتشغّل <bdi><code>prisma generate</code></bdi>.",
+            "وللمخرجات اللي فيها <bdi><code>include</code></bdi> أو <bdi><code>select</code></bdi>: بتستخدم <strong><bdi><code>Prisma.UserGetPayload&lt;{ include: { posts: true } }&gt;</code></bdi></strong> (أو مع <bdi><code>Prisma.validator</code></bdi> / <bdi><code>satisfies Prisma.UserFindUniqueArgs</code></bdi>) عشان تشارك نفس الشكل بالملّي في المشروع كله."
+          ],
+          "filename": "prisma-types.ts",
+          "code": "import { Prisma } from '@prisma/client';\n\n// 1. تعريف شكل الاستعلام مرة واحدة\nconst userWithPosts = [[0|Prisma.validator<Prisma.UserDefaultArgs>()({]]\n  include: { posts: { select: { id: true, title: true } } }\n});\n\n// 2. استخراج النوع تلقائياً من الاستعلام\n[[1|type UserWithPosts = Prisma.UserGetPayload<typeof userWithPosts>;]]\n\nexport function formatProfile(u: [[2|UserWithPosts]]) {\n  return `${u.email} (${u.posts.length} posts)`;\n}",
+          "spots": [
+            {
+              "title": "Prisma.validator",
+              "say": "بيتحقق من صحة خيارات include/select ويحفظها كـ Constant قابل لإعادة الاستخدام."
+            },
+            {
+              "title": "Prisma.UserGetPayload",
+              "say": "بيستخرج النوع الدقيق للنتيجة المتداخلة تلقائياً بدون كتابة أي Interface يدوي."
+            },
+            {
+              "title": "Type-Safe Function Param",
+              "say": "أي تغيير في Schema أو select هيسمّع تلقائياً في كل الدوال اللي بتستخدم النوع ده."
+            }
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s4-1",
+          "type": "slot",
+          "prompt": "كمّل استخراج نوع مستخدم شامل بوستاته باستخدام Prisma Utility Types.",
+          "coach": "استخدم Prisma.UserGetPayload مع include: { posts: true }.",
+          "code": "import { [[0]] } from '@prisma/client';\n\ntype UserWithPosts = Prisma.[[1]]<{\n  [[2]]: { posts: true };\n}>;",
+          "tokens": ["Prisma", "UserGetPayload", "include", "UserCreateInput", "PrismaClient"],
+          "answer": ["Prisma", "UserGetPayload", "include"],
+          "hint": "الـ Namespace اسمه Prisma، والـ Utility Type للمخرجات اسمه UserGetPayload.",
+          "why": "Prisma.UserGetPayload<{ include: { posts: true } }> بيولّدلك نوع User مضافاً إليه posts: Post[] تلقائياً."
+        },
+        {
+          "id": "s4-2",
+          "type": "bughunt",
+          "prompt": "اكتشف الغلطتين في كود TypeScript ده: واحدة بتضيع الأمان النوعي، والتانية هترمي خطأ TypeScript.",
+          "coach": "بص على الحقول المختارة في select وعلى الـ Type Assertion.",
+          "code": "[[ok|const user = await prisma.user.findUnique({]]\n  where: { id },\n  [[ok|select: { id: true, email: true }]]\n}) [[0|as any]];\n\nconsole.log([[1|user.passwordHash]]);",
+          "bugs": [
+            {
+              "why": "استخدام as any بيلغي كل الأمان النوعي اللي Prisma بيديهولك وبيخفي الأخطاء لحد وقت التشغيل."
+            },
+            {
+              "why": "حقل passwordHash مش موجود في select، فالقيمة هتكون undefined في التشغيل وهتعمل Bug صامت بسبب as any."
+            }
+          ]
+        },
+        {
+          "id": "s4-3",
+          "type": "patch",
+          "prompt": "عدّل الاستعلام عشان يرجّع id و name بس باستخدام select، وتفحص إن user مش null قبل ما تطبع user.name.",
+          "coach": "استخدم select بدل سحب الجدول كله، وتأكد من وجود if (user) للـ Null Safety.",
+          "start": "const user = await prisma.user.findUnique({\n  where: { id }\n});\nconsole.log(user.name);",
+          "chips": ["select: { id: true, name: true }", "if (user) {", "}"],
+          "checks": [
+            {
+              "regex": "select\\s*:\\s*\\{[^}]*id\\s*:\\s*true[^}]*name\\s*:\\s*true",
+              "fail": "لازم تضيف select: { id: true, name: true } جوا findUnique."
+            },
+            {
+              "regex": "if\\s*\\(\\s*user\\s*\\)",
+              "fail": "لازم تفحص if (user) الأول عشان findUnique ممكن يرجّع null."
+            }
+          ],
+          "solution": "const user = await prisma.user.findUnique({\n  where: { id },\n  select: { id: true, name: true }\n});\nif (user) {\n  console.log(user.name);\n}"
+        }
+      ]
+    },
+    {
+      "id": "lvl-5",
+      "num": 5,
+      "title": "نمط الـ Singleton في التطوير وإدارة الاتصال",
+      "en": "PrismaClient Singleton Pattern in Dev/HMR & Production Lifecycle",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "كارثة الـ HMR",
+          "heading": "ليه new PrismaClient() في كل ملف بتوقّع الداتابيز؟",
+          "body": [
+            "كل نسخة من <bdi><code>new PrismaClient()</code></bdi> بتفتح <strong><bdi>Connection Pool</bdi></strong> خاص بيها (مثلاً 5 إلى 10 اتصالات مفتوحة مع PostgreSQL). لو أنشأت نسخة جديدة جوا كل Route Handler أو كل Service، هتخلص الـ <bdi><code>max_connections</code></bdi> في ثواني!",
+            "حتى لو حطّيت <bdi><code>export const prisma = new PrismaClient()</code></bdi> في ملف واحد <bdi><code>lib/prisma.ts</code></bdi>، في بيئة التطوير مع أدوات الـ <strong><bdi>Hot Module Replacement (HMR)</bdi></strong> زي Next.js أو Vite أو tsx watch، كل مرة بتحفظ ملف، بيتم إعادة تحميل الـ Module وإنشاء <bdi><code>PrismaClient</code></bdi> جديد من غير ما القديم يتقفل!",
+            "بعد 10 تعديلات بس، هتلاقي السيرفر بيصرخ بالخطأ الشهير: <bdi><code>FATAL: sorry, too many clients already</code></bdi>."
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "فكّر فيها زي مفاتيح الأوض في فندق 🏨",
+            "text": "لو كل ما تدخل وتخرج بتطلب مفتاح جديد وترمي القديم في الشارع، بعد شوية الفندق مش هيلاقي ولا مفتاح فاضي. الـ Singleton بيخليك تحط المفتاح في مكان ثابت (globalThis) وتستخدمه تاني."
+          },
+          "warning": "أوعى تعمل new PrismaClient() جوا دالة API Route زي app.get('/users', () => { const prisma = new PrismaClient()... }). دي أسرع طريقة لتدمير قاعدة البيانات تحت أي ضغط!"
+        },
+        {
+          "tab": "تطبيق globalThis Singleton",
+          "heading": "الحل الرسمي المعتمد من Prisma للـ Dev والإنتاج",
+          "body": [
+            "الحل الرسمي البسيط والعبقري هو تخزين نسخة <bdi><code>PrismaClient</code></bdi> على كائن <strong><bdi><code>globalThis</code></bdi></strong> (اللي مش بيتمسح أثناء الـ HMR)، وتعيد استخدامها لو موجودة بالفعل.",
+            "بنشغّل الشرط <bdi><code>if (process.env.NODE_ENV !== 'production') globalForPrisma.prisma = prisma</code></bdi> عشان في الإنتاج مفيش HMR وملف الـ Module بيتحمّل مرة واحدة بس عند بدء السيرفر.",
+            "وكمان نقدر نفعّل <bdi><code>log: ['query', 'warn', 'error']</code></bdi> في التطوير بس عشان نشوف استعلامات SQL اللي Prisma بيولّدها، ونقفل الاتصال بشياكة عند إغلاق السيرفر باستخدام <bdi><code>prisma.$disconnect()</code></bdi> على إشارات <bdi><code>SIGTERM</code></bdi> و <bdi><code>SIGINT</code></bdi>."
+          ],
+          "filename": "src/lib/prisma.ts",
+          "code": "import { PrismaClient } from '@prisma/client';\n\n[[0|const globalForPrisma = globalThis as unknown as {]]\n  prisma: PrismaClient | undefined;\n};\n\nexport const prisma =\n  [[1|globalForPrisma.prisma ??]]\n  new PrismaClient({\n    log: process.env.NODE_ENV === 'development'\n      ? ['query', 'error', 'warn'] : ['error'],\n  });\n\n[[2|if (process.env.NODE_ENV !== 'production') {]]\n  globalForPrisma.prisma = prisma;\n}",
+          "spots": [
+            {
+              "title": "globalThis Type Wrapper",
+              "say": "كائن عام بيعيش طول عمر عملية Node.js ومش بيتمسح مع إعادة تحميل ملفات الـ HMR."
+            },
+            {
+              "title": "Nullish Coalescing (??)",
+              "say": "لو فيه نسخة محفوظة قبل كده بيرجعها فوراً، وإلا بينشئ نسخة جديدة واحدة بس."
+            },
+            {
+              "title": "حفظ النسخة في غير الإنتاج",
+              "say": "في التطوير بنحفظ النسخة على globalThis عشان التعديل الجاي يلاقيها وما يفتحش Pool جديد."
+            }
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s5-1",
+          "type": "explore",
+          "prompt": "افحص نمط الـ Singleton الرسمي لـ PrismaClient بالضغط على الأجزاء المتعلمة.",
+          "coach": "كل سطر هنا بيمنع تسريب الـ Connection Pool أثناء التطوير.",
+          "code": "const g = [[0|globalThis]] as unknown as { prisma?: PrismaClient };\n\nexport const prisma = [[1|g.prisma ?? new PrismaClient()]];\n\n[[2|if (process.env.NODE_ENV !== 'production') g.prisma = prisma;]]",
+          "spots": [
+            {
+              "title": "globalThis",
+              "say": "بيحتفظ بالنسخة عبر إعادة التحميل السريع (HMR) في Next.js و Vite."
+            },
+            {
+              "title": "إعادة الاستخدام بـ ??",
+              "say": "بيرجّع النسخة الموجودة لو موجودة، أو ينشئ واحدة جديدة أول مرة فقط."
+            },
+            {
+              "title": "شرط بيئة التطوير",
+              "say": "في الإنتاج مفيش HMR فبنحفظها على globalThis فقط في غير الإنتاج."
+            }
+          ]
+        },
+        {
+          "id": "s5-2",
+          "type": "choice",
+          "prompt": "إيه الخطأ اللي بيحصل غالباً لو أنشأت new PrismaClient() جوا كل API Request أو بدون Singleton مع HMR؟",
+          "coach": "فكّر في عدد اتصالات الداتابيز المفتوحة في الـ Connection Pool.",
+          "options": [
+            {
+              "t": "استنزاف اتصالات الداتابيز وظهور خطأ too many clients already.",
+              "why": "بالظبط! كل PrismaClient بيفتح Connection Pool مستقل لحد ما الداتابيز ترفض أي اتصال جديد."
+            },
+            {
+              "t": "ملف schema.prisma هيتمسح تلقائياً من المشروع.",
+              "why": "لا، ملف الـ Schema ملوش علاقة بعدد نسخ الـ Client في وقت التشغيل."
+            },
+            {
+              "t": "TypeScript هيوقف الـ Autocomplete.",
+              "why": "الأنواع بتشتغل في Compile Time، المشكلة هنا Runtime Connection Exhaustion."
+            },
+            {
+              "t": "الـ Migration هتتطبق مرتين على الداتابيز.",
+              "why": "الـ Migrations بتتدار بـ Prisma Migrate مش بـ PrismaClient."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "s5-3",
+          "type": "patch",
+          "prompt": "صلّح ملف lib/prisma.ts عشان يستخدم globalThis Singleton بدل إنشاء نسخة جديدة مع كل HMR.",
+          "coach": "استخدم globalForPrisma.prisma ?? new PrismaClient() واحفظها لما NODE_ENV !== 'production'.",
+          "start": "import { PrismaClient } from '@prisma/client';\n\nconst globalForPrisma = globalThis as unknown as { prisma?: PrismaClient };\n\nexport const prisma = new PrismaClient();",
+          "chips": ["globalForPrisma.prisma ?? ", "if (process.env.NODE_ENV !== 'production') globalForPrisma.prisma = prisma;"],
+          "checks": [
+            {
+              "regex": "globalForPrisma\\.prisma\\s*\\?\\?\\s*new\\s+PrismaClient\\s*\\(",
+              "fail": "لازم تعيد استخدام globalForPrisma.prisma ?? new PrismaClient()."
+            },
+            {
+              "regex": "if\\s*\\(\\s*process\\.env\\.NODE_ENV\\s*!==\\s*['\"]production['\"]\\s*\\)",
+              "fail": "ضيف شرط حفظ النسخة على globalForPrisma لما NODE_ENV !== 'production'."
+            }
+          ],
+          "solution": "import { PrismaClient } from '@prisma/client';\n\nconst globalForPrisma = globalThis as unknown as { prisma?: PrismaClient };\n\nexport const prisma = globalForPrisma.prisma ?? new PrismaClient();\n\nif (process.env.NODE_ENV !== 'production') globalForPrisma.prisma = prisma;"
+        }
+      ]
+    },
+    {
+      "id": "lvl-6",
+      "num": 6,
+      "title": "امتحان البوس: معمارية Prisma والأمان النوعي",
+      "en": "Boss Exam: Prisma Architecture & Type Safety",
+      "boss": true,
+      "stages": [
+        {
+          "id": "b6-1",
+          "type": "choice",
+          "prompt": "زميلك أضاف عمود phone في schema.prisma وعمل migrate dev، لكنه لما عمل Deploy على السيرفر ضرب خطأ إن حقل phone مش معروف في PrismaClient. إيه السبب الأرجح؟",
+          "coach": "فكّر في خطوة الـ Build على سيرفر الـ CI/CD.",
+          "options": [
+            {
+              "t": "خط الـ CI/CD مشغّلش npx prisma generate بعد npm install (أو مفيش postinstall script).",
+              "why": "صح جداً! Prisma Client بيتولّد داخل node_modules ولازم prisma generate يتشغّل في الـ Build."
+            },
+            {
+              "t": "لأن PostgreSQL مش بيدعم أعمدة النصوص.",
+              "why": "طبعاً بيدعمها، المشكلة في عدم تحديث الـ Generated Client."
+            },
+            {
+              "t": "لأن Prisma Studio كان مفتوح وقت الـ Deploy.",
+              "why": "Prisma Studio أداة محلية مالهاش علاقة بـ Build الإنتاج."
+            },
+            {
+              "t": "لأن لازم نستخدم $queryRawUnsafe عشان نقرأ الأعمدة الجديدة.",
+              "why": "لا أبداً! العميل المولّد بيدعم أي عمود جديد بمجرد تشغيل prisma generate."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "b6-2",
+          "type": "bughunt",
+          "prompt": "امسك الخطأين المعماريين الكارثيين في الـ Express Route ده!",
+          "coach": "دور على مشكلة في إدارة PrismaClient ومشكلة في أمان الاستعلام.",
+          "code": "[[ok|app.get('/users', async (req, res) => {]]\n  const prisma = [[0|new PrismaClient()]];\n  const q = String(req.query.email || '');\n  const rows = await [[1|prisma.$queryRawUnsafe(`SELECT * FROM users WHERE email = '${q}'`)]];\n  [[ok|res.json(rows);]]\n[[ok|});]]",
+          "bugs": [
+            {
+              "why": "إنشاء new PrismaClient() داخل كل HTTP Request بيفتح Connection Pool جديد لكل زائر ويوقع الداتابيز فوراً! استورد Singleton prisma من lib/prisma.ts."
+            },
+            {
+              "why": "تمرير req.query مباشرة جوا $queryRawUnsafe ثغرة SQL Injection خطيرة! استخدم prisma.user.findMany أو Tagged Template $queryRaw."
+            }
+          ]
+        },
+        {
+          "id": "b6-3",
+          "type": "order",
+          "prompt": "رتّب رحلة استعلام prisma.user.findUnique من كودك لحد ما النتيجة ترجع:",
+          "coach": "تتبّع مسار الطلب من JS/TS للـ Engine للداتابيز ورجوعه تاني.",
+          "items": [
+            "كود TypeScript يستدعي prisma.user.findUnique({ where: { id } })",
+            "Prisma Query Engine يفحص الاستعلام ويحوّله إلى Parameterized SQL",
+            "الداتابيز تنفّذ الاستعلام عبر الـ Connection Pool وترجّع الصفوف",
+            "الـ Engine يحوّل الصفوف إلى Plain JS Object متطابق مع نوع TypeScript"
+          ],
+          "why": "ده بالظبط مسار التنفيذ الكامل اللي بيضمن الأمان من SQL Injection وسرعة الـ Pool ودقة الأنواع."
+        },
+        {
+          "id": "b6-4",
+          "type": "slot",
+          "prompt": "كمّل إعداد Driver Adapter مع PostgreSQL واستدعاء استعلام TypedSQL.",
+          "coach": "مرّر adapter لـ PrismaClient واستدعِ $queryRawTyped.",
+          "code": "const adapter = new [[0]](pool);\nconst prisma = new PrismaClient({ [[1]] });\nconst stats = await prisma.[[2]](getMonthlyStats(2026));",
+          "tokens": ["PrismaPg", "adapter", "$queryRawTyped", "$queryRawUnsafe", "datasource"],
+          "answer": ["PrismaPg", "adapter", "$queryRawTyped"],
+          "hint": "الـ Adapter اسمه PrismaPg، والدالة الآمنة لـ TypedSQL هي $queryRawTyped.",
+          "why": "Driver Adapter بيربط Prisma بـ pg Pool مباشرة، و $queryRawTyped بينفّذ ملف SQL بأمان نوعي كامل."
+        },
+        {
+          "id": "b6-5",
+          "type": "patch",
+          "prompt": "استبدل الـ Type Casting اليدوي (as any) بنوع Prisma الرسمي باستخدام Prisma.UserGetPayload و select آمن.",
+          "coach": "عرّف type UserCard = Prisma.UserGetPayload<{ select: { id: true; email: true } }> وشيل as any.",
+          "start": "import { Prisma } from '@prisma/client';\ntype UserCard = any;\nexport async function getCard(id: string): Promise<UserCard | null> {\n  return prisma.user.findUnique({ where: { id } }) as any;\n}",
+          "chips": ["Prisma.UserGetPayload<{ select: { id: true; email: true } }>", "select: { id: true, email: true }"],
+          "checks": [
+            {
+              "regex": "Prisma\\.UserGetPayload<",
+              "fail": "استخدم Prisma.UserGetPayload لتعريف نوع UserCard."
+            },
+            {
+              "regex": "select\\s*:\\s*\\{[^}]*id\\s*:\\s*true[^}]*email\\s*:\\s*true",
+              "fail": "ضيف select: { id: true, email: true } جوا findUnique."
+            },
+            {
+              "notRegex": "\\bas\\s+any\\b",
+              "fail": "امسح as any عشان TypeScript يفحص النوع بشكل حقيقي."
+            }
+          ],
+          "solution": "import { Prisma } from '@prisma/client';\ntype UserCard = Prisma.UserGetPayload<{ select: { id: true; email: true } }>;\nexport async function getCard(id: string): Promise<UserCard | null> {\n  return prisma.user.findUnique({\n    where: { id },\n    select: { id: true, email: true }\n  });\n}"
+        }
+      ]
+    }
+  ],
+  "recall": [
+    {
+      "q": "يعني إيه Object-Relational Impedance Mismatch؟",
+      "a": "الفجوة البنيوية بين الكائنات المتداخلة (Objects/Arrays) في كود التطبيق وبين الجداول المسطّحة (Flat Tables) والـ Foreign Keys في قواعد البيانات العلائقية."
+    },
+    {
+      "q": "إيه الفرق الأساسي بين Prisma وبين الـ ORMs التقليدية زي Sequelize و TypeORM؟",
+      "a": "Prisma بيعتمد على Schema-First (ملف schema.prisma واحد) ويولّد Client مخصص يرجّع Plain JS Objects بنوع TypeScript مطابق 100% للـ select و include، بدل Classes و Decorators."
+    },
+    {
+      "q": "إيه هي الأعمدة التلاتة لمنظومة Prisma؟",
+      "a": "1) Prisma Schema (المصدر الوحيد للحقيقة)، 2) Prisma Migrate (محرك هجرات SQL)، 3) Prisma Client (عميل الاستعلامات المولّد Type-Safe)."
+    },
+    {
+      "q": "ليه لازم نحط postinstall: prisma generate في package.json؟",
+      "a": "لأن Prisma Client بيتولّد داخل node_modules حسب ملف schema.prisma، فبدونه ممكن يفشل الـ Build أو يشتغل بأنواع قديمة على سيرفر الـ CI/CD."
+    },
+    {
+      "q": "إيه فايدة Driver Adapters في Prisma 6+؟",
+      "a": "بتخلي Prisma يتصل بالداتابيز عبر JavaScript Drivers قياسية (زي @prisma/adapter-pg أو Neon أو Turso) عشان يشتغل بسلاسة في Serverless و Edge Runtimes."
+    },
+    {
+      "q": "إزاي TypedSQL بيحل معضلة الاستعلامات المعقدة؟",
+      "a": "بيسمحلك تكتب ملف SQL حقيقي داخل prisma/sql/ وتشغّل prisma generate --sql، فيولّدلك دالة TypeScript تفحص المدخلات والمخرجات بـ Type Safety كامل."
+    },
+    {
+      "q": "ليه بنحفظ نسخة PrismaClient على globalThis في التطوير؟",
+      "a": "لأن الـ Hot Module Replacement (HMR) بيعيد تحميل الملفات مع كل حفظ، وبدون globalThis هيفتح Connection Pool جديد في كل مرة لحد ما يضرب خطأ too many clients already."
+    },
+    {
+      "q": "إزاي تستخرج نوع TypeScript لاستعلام فيه include من غير ما تكتبه يدوي؟",
+      "a": "باستخدام Prisma.UserGetPayload<{ include: { posts: true } }> (وممكن مع Prisma.validator عشان تشارك نفس الـ Args)."
+    }
+  ]
+}

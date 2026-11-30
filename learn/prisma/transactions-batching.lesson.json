@@ -1,0 +1,608 @@
+{
+  "id": "prisma-transactions-batching",
+  "title": "المعاملات في Prisma: Sequential Batching مقابل Interactive $transaction",
+  "subtitle": "من Nested Writes و Isolation Levels لحد Timeouts و Optimistic Locking مع Retry على P2034",
+  "accent": "#15808D",
+  "lang": "js",
+  "theme": "js",
+  "summary": [
+    "اختار المستوى الصح للمعاملة: Nested Writes الضمنية أولاً، ثم Sequential $transaction([...])، ثم Interactive عند الحاجة لـ Read-then-Write.",
+    "التزم بالقاعدة المقدسة جوه Interactive Transaction: استخدم tx حصراً وأوعى تنادي prisma العام أو أي External HTTP API.",
+    "فرّق بين مستويات العزل (ReadCommitted و RepeatableRead و Serializable) واضبط maxWait و timeout لحماية الـ Connection Pool.",
+    "طبّق القفل التفاؤلي (Optimistic Concurrency Control) بحقل version وعرّف إمتى تختاره مقابل Pessimistic Locking.",
+    "ابني Retry Loop احترافية للتعامل مع تعارضات الكتابة والـ Deadlocks (P2034) وفشل تطابق الإصدار (P2025)."
+  ],
+  "levels": [
+    {
+      "id": "lvl-1",
+      "num": 1,
+      "title": "الهرم الذهبي للمعاملات و Sequential Batching",
+      "en": "Implicit Nested Writes & Sequential $transaction([...])",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "الهرم الذهبي للمعاملات",
+          "heading": "مش كل عملية محتاجة Interactive Transaction!",
+          "body": [
+            "في <bdi><code>Prisma</code></bdi> عندك 3 درجات للمعاملات الذرية (ACID Transactions)، والقاعدة الهندسية إنك دايماً تبدأ بالأبسط والأسرع:",
+            "1) <strong>Implicit Nested Writes</strong>: لو بتنشئ أو تعدل سجل وعلاقاته (زي <bdi><code>order</code></bdi> مع <bdi><code>items</code></bdi>)، Prisma بتغلفها تلقائياً في Transaction بدون <bdi><code>$transaction</code></bdi> أصلاً!",
+            "2) <strong>Sequential Batch <bdi><code>$transaction([op1, op2])</code></bdi></strong>: لو عندك عمليات مستقلة مش محتاجة تقرأ نتيجة الأولى عشان تقرر التانية (زي خصم من حساب وإضافة لحساب تاني، أو <bdi><code>findMany</code></bdi> + <bdi><code>count</code></bdi>). بتتبعت في Batch سريع من غير ما تفتح Transaction طويلة على السيرفر.",
+            "3) <strong>Interactive <bdi><code>$transaction(async (tx) => ...)</code></bdi></strong>: بتلجأ لها فقط لما يكون عندك منطق شرطي في JavaScript (Read-then-Write) بيعتمد على قراءة بيانات واتخاذ قرار قبل الحفظ."
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "طلبية واحدة vs مكالمة مفتوحة 📞",
+            "text": "<bdi><code>Sequential $transaction</code></bdi> زي إنك تبعت ورقة فيها 3 طلبات وتستلم النتيجة دفعة واحدة. أما <bdi><code>Interactive</code></bdi> فزي إنك فاتح مكالمة تليفون وحاجز الموظف معاك لحد ما تقرر الخطوة الجاية!"
+          },
+          "table": {
+            "headers": ["النوع", "الاستخدام الأمثل", "الأداء وحجز الاتصال"],
+            "rows": [
+              ["Nested Writes", "إنشاء/تعديل أب وأبناء مربوطين", "الأسرع والأبسط"],
+              ["Sequential <code>$transaction([...])</code>", "عمليات متعددة بلا منطق شرطي بينها", "سريع جداً (Batch)"],
+              ["Interactive <code>$transaction(async tx)</code>", "Read-then-Write وقرارات برمجية", "يحجز Connection طوال الـ callback"]
+            ]
+          },
+          "filename": "sequential-tx.js",
+          "code": "// Sequential Batching: مصفوفة PrismaPromises بدون await جواها!\nconst [posts, total] = await prisma.[[0|$transaction]]([\n  prisma.post.findMany({ where: { isPublished: true }, take: 20 }),\n  prisma.post.[[1|count]]({ where: { isPublished: true } })\n]);\n\n// مثال تعديلين ذريين (يا الاتنين يا ولا واحد)\nawait prisma.$transaction([\n  prisma.account.update({ where: { id: fromId }, data: { balance: { decrement: 100 } } }),\n  prisma.account.update({ where: { id: toId }, data: { balance: { increment: 100 } } })\n]);",
+          "spots": [
+            { "title": "Sequential $transaction", "say": "بتستقبل مصفوفة من PrismaPromise وتنفذهم بالترتيب جوه معاملة ACID واحدة." },
+            { "title": "Consistent Read", "say": "تجلب الصفحة والعدد الإجمالي في نفس لقطة المعاملة وتفك النتيجة بـ destructuring." }
+          ],
+          "console": [
+            "BEGIN -> SELECT posts... -> SELECT COUNT(*)... -> COMMIT"
+          ]
+        },
+        {
+          "tab": "مطب await جوه المصفوفة",
+          "heading": "أوعى تكتب await جوه مصفوفة Sequential $transaction!",
+          "body": [
+            "دوال Prisma بترجع كائن خاص اسمه <bdi><code>PrismaPromise</code></bdi> (Lazy Promise — مبتتنفذش غير لما تعملها <bdi><code>await</code></bdi> أو تمررها لـ <bdi><code>$transaction</code></bdi>).",
+            "لو بالغلط كتبت <bdi><code>await</code></bdi> قبل الاستعلامات جوه مصفوفة <bdi><code>$transaction([await op1, await op2])</code></bdi>، كل عملية هتتنفذ فوراً <strong>بره المعاملة</strong> في اتصال منفصل، وبعدين هتمرر القيم النهائية لـ <bdi><code>$transaction</code></bdi> — وكده فقدت الـ ACID Rollback تماماً!"
+          ],
+          "warning": "في Sequential <bdi><code>$transaction</code></bdi>، لازم <bdi><code>await</code></bdi> واحدة بس <strong>قبل</strong> <bdi><code>prisma.$transaction([...])</code></bdi> — وممنوع أي <bdi><code>await</code></bdi> جوه المصفوفة!",
+          "filename": "no-inner-await.js",
+          "code": "// ✅ صح: تمرير PrismaPromises غير منتظَرة\nconst [debit, credit] = [[0|await]] prisma.$transaction([\n  [[1|prisma.wallet.update]]({ where: { id: a }, data: { balance: { decrement: 50 } } }),\n  [[2|prisma.wallet.update]]({ where: { id: b }, data: { balance: { increment: 50 } } })\n]);",
+          "spots": [
+            { "title": "Outer await فقط", "say": "الـ await الوحيدة بتكون على $transaction نفسها." },
+            { "title": "Lazy PrismaPromise #1", "say": "مبتتنفذش لوحدها؛ بتستنى $transaction يجمعها في المعاملة." },
+            { "title": "Lazy PrismaPromise #2", "say": "لو فشلت التانية، الأولى بتتراجع (Rollback) تلقائياً." }
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s1-1",
+          "type": "explore",
+          "prompt": "افحص كود Sequential $transaction واضغط على العلامات عشان تشوف إزاي بيضمن قراءة متسقة للترقيم.",
+          "coach": "لاحظ مكان الـ await الوحيدة وشكل تفكيك المصفوفة الراجعة.",
+          "code": "const [[0|[items, total]]] = [[1|await]] prisma.$transaction([\n  prisma.product.findMany({ where: { active: true }, take: 10 }),\n  prisma.product.count({ where: { active: true } })\n]);",
+          "spots": [
+            { "title": "Array Destructuring", "say": "نواتج المصفوفة بترجع بنفس ترتيب الاستعلامات بالظبط." },
+            { "title": "Single await", "say": "مفيش await جوه المصفوفة؛ كده الاستعلامين يتنفذوا معاً كـ PrismaPromises." }
+          ]
+        },
+        {
+          "id": "s1-2",
+          "type": "bughunt",
+          "prompt": "في غلطة قاتلة جوه Sequential $transaction ده بتكسر الـ ACID Rollback! اصطادها.",
+          "coach": "بص على الكلمات المفتاحية قبل كل استعلام جوه المصفوفة.",
+          "code": "const res = [[ok|await]] prisma.$transaction([\n  [[0|await prisma.wallet.update]]({ where: { id: a }, data: { balance: { decrement: 50 } } }),\n  [[1|await prisma.wallet.update]]({ where: { id: b }, data: { balance: { increment: 50 } } })\n]);",
+          "bugs": [
+            { "why": "وجود await هنا بيشغل الاستعلام فوراً بره المعاملة! شيل await عشان تمرر PrismaPromise." },
+            { "why": "نفس الغلطة: await جوه المصفوفة بتنفذ الاستعلامين منفصلين وتلغي حماية الـ Rollback!" }
+          ]
+        },
+        {
+          "id": "s1-3",
+          "type": "choice",
+          "prompt": "عايز تنشئ User جديد ومعاه Profile جديد وأول Post مربوط بيه، ومفيش أي منطق شرطي بينهم. أنهي حل أنظف وأسرع؟",
+          "coach": "افتكر الهرم الذهبي للمعاملات في Prisma.",
+          "options": [
+            {
+              "t": "Nested Write في prisma.user.create واحد (Implicit Transaction تلقائية)",
+              "why": "ممتاز! Nested Writes بتتغلف تلقائياً في ACID Transaction بدون الحاجة لفتح Interactive $transaction."
+            },
+            {
+              "t": "Interactive $transaction مع isolationLevel: Serializable",
+              "why": "مبالغة وتكلفة أداء ملهاش لازمة لإنشاء بسيط بدون قراءة شرطية."
+            },
+            {
+              "t": "ثلاث استعلامات create منفصلة بدون $transaction",
+              "why": "خطر! لو إنشاء الـ Post فشل هيفضل عندك User و Profile يتامى في الداتابيز."
+            },
+            {
+              "t": "استخدام createMany على 3 جداول مختلفة",
+              "why": "createMany بتشتغل على جدول واحد بس ومبتدعمش Nested Writes."
+            }
+          ],
+          "answer": 0
+        }
+      ]
+    },
+    {
+      "id": "lvl-2",
+      "num": 2,
+      "title": "المعاملات التفاعلية والقاعدة المقدسة لـ tx",
+      "en": "Interactive $transaction(async (tx) => ...) & The tx Rule",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "Interactive $transaction",
+          "heading": "إمتى نحتاج Read-then-Write جوه المعاملة؟",
+          "body": [
+            "في نظام تحويل بنكي أو حجز تذاكر، مينفعش تستخدم Sequential batch لأنك محتاج <strong>تقرأ الرصيد الأول</strong>، تتأكد إنه <bdi><code>>= amount</code></bdi> بكود JavaScript، ولو مش كفاية ترمي <bdi><code>Error</code></bdi> وتوقف كل حاجة!",
+            "هنا بنستخدم <strong>Interactive Transaction</strong>: <bdi><code>prisma.$transaction(async (tx) => { ... })</code></bdi>. Prisma بتفتح معاملة حقيقية على الداتابيز (<bdi><code>BEGIN</code></bdi>) وتبعتلك نسخة عميل مربوطة بالاتصال ده اسمها <bdi><code>tx</code></bdi>.",
+            "لو الـ callback رجّع قيمة بنجاح، Prisma بتعمل <bdi><code>COMMIT</code></bdi> تلقائياً وترجّع القيمة دي. ولو أي سطر رمى <bdi><code>Error</code></bdi> (سواء خطأ من Prisma أو <bdi><code>throw new Error('Insufficient funds')</code></bdi> منك)، Prisma بتعمل <bdi><code>ROLLBACK</code></bdi> فوري لكل اللي فات!"
+          ],
+          "filename": "interactive-tx.js",
+          "code": "export async function transfer(fromId, toId, amount) {\n  return await prisma.$transaction(async ([[0|tx]]) => {\n    const sender = await tx.account.update({\n      where: { id: fromId },\n      data: { balance: { decrement: amount } }\n    });\n    if (sender.balance < 0) {\n      [[1|throw new Error('Insufficient balance')]]; // Rollback تلقائي!\n    }\n    return await tx.account.update({\n      where: { id: toId },\n      data: { balance: { increment: amount } }\n    });\n  });\n}",
+          "spots": [
+            { "title": "tx Client", "say": "نسخة العميل المرتبطة حصراً باتصال المعاملة المفتوحة." },
+            { "title": "Auto Rollback", "say": "رمي أي Error جوه الدالة بيلغي خصم sender ويعمل ROLLBACK فوراً." }
+          ],
+          "console": [
+            "BEGIN -> UPDATE from (-500) -> balance < 0 -> ROLLBACK!"
+          ]
+        },
+        {
+          "tab": "ممنوع prisma العام جوه tx!",
+          "heading": "ليه استخدام prisma بدل tx جوه المعاملة كارثة مزدوجة؟",
+          "body": [
+            "أخطر غلطة ممكن يعملها مبرمج جوه <bdi><code>prisma.$transaction(async (tx) => ...)</code></bdi> هي إنه ينسى ويكتب <bdi><code>prisma.order.create(...)</code></bdi> بدل <bdi><code>tx.order.create(...)</code></bdi>!",
+            "الكارثة دي بتعمل مصيبتين في وقت واحد: <strong>أولاً</strong> العملية اللي اتنفذت بـ <bdi><code>prisma</code></bdi> بتشتغل بره المعاملة، فلو حصل <bdi><code>ROLLBACK</code></bdi> هي <strong>مش هتتراجع</strong> وهتبوظ سلامة البيانات! <strong>ثانياً</strong> <bdi><code>prisma</code></bdi> بيحاول ياخد اتصال تاني من الـ Connection Pool، فلو الـ pool مليان بمعاملات مفتوحة، السيرفر هيدخل في <strong>Connection Pool Deadlock</strong> ويتجمد!"
+          ],
+          "warning": "قاعدة لا استثناء فيها: جوه <bdi><code>$transaction(async (tx) => ...)</code></bdi> كل استعلامات الداتابيز لازم تمر عبر <bdi><code>tx</code></bdi> — ولو بتستدعي دالة Helper من جوه المعاملة، مرّرلها <bdi><code>tx</code></bdi> كـ parameter!",
+          "filename": "pass-tx-helper.js",
+          "code": "// ✅ تمرير tx لأي دالة مساعدة بناديها جوه المعاملة\nasync function logAudit(db, action) {\n  return db.auditLog.create({ data: { action } });\n}\n\nawait prisma.$transaction(async (tx) => {\n  await tx.wallet.update({ where: { id }, data: { balance: { decrement: 10 } } });\n  await [[0|logAudit(tx, 'DEBIT_10')]]; // مش prisma!\n});",
+          "spots": [
+            { "title": "Pass tx to Helpers", "say": "بتمرر tx للدالة المساعدة عشان الـ auditLog يكون جزء من نفس المعاملة والـ Rollback." }
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s2-1",
+          "type": "explore",
+          "prompt": "افحص معاملة الشراء التفاعلية دي واضغط على العلامات عشان تفهم مسار الـ Commit والـ Rollback.",
+          "coach": "تابع إزاي كل العمليات بتستخدم tx وإزاي رمي Error بيحمي الرصيد.",
+          "code": "const order = await prisma.$transaction(async ([[0|tx]]) => {\n  const w = await tx.wallet.findUniqueOrThrow({ where: { userId } });\n  if (w.balance < total) [[1|throw new Error('No funds')]];\n  await tx.wallet.update({ where: { userId }, data: { balance: { decrement: total } } });\n  return [[2|tx.order.create]]({ data: { userId, total } });\n});",
+          "spots": [
+            { "title": "tx Context", "say": "كل العمليات بتتم على نفس اتصال المعاملة المعزول." },
+            { "title": "Rollback Trigger", "say": "لو الرصيد غير كافٍ، الدالة بترمي خطأ والمعاملة تتراجع فوراً." },
+            { "title": "Commit Return", "say": "لو وصلت للسطر ده بنجاح، Prisma بتعمل COMMIT وترجّع order." }
+          ]
+        },
+        {
+          "id": "s2-2",
+          "type": "bughunt",
+          "prompt": "في كود التحويل ده غلطتين كارثيتين بيلغوا أمان المعاملة — اصطادهم!",
+          "coach": "بص كويس على العميل المستخدم في كل سطر وعلى حالة الرصيد السالب.",
+          "code": "await prisma.$transaction(async (tx) => {\n  const s = await [[ok|tx.wallet.update]]({ where: { id: a }, data: { balance: { decrement: amt } } });\n  if (s.balance < 0) [[0|return null]];\n  await [[1|prisma.wallet.update]]({ where: { id: b }, data: { balance: { increment: amt } } });\n});",
+          "bugs": [
+            { "why": "return null بيعمل COMMIT للخصم السالب! عشان يحصل ROLLBACK لازم ترمي throw new Error(...)." },
+            { "why": "استخدام prisma العام بدل tx ينفذ الإضافة بره المعاملة ويكسر الـ Rollback ويعرض الـ Pool لـ Deadlock!" }
+          ]
+        },
+        {
+          "id": "s2-3",
+          "type": "slot",
+          "prompt": "كمّل المعاملة التفاعلية عشان تخصم من المخزون عبر tx وترمي خطأ لو الكمية أقل من صفر.",
+          "coach": "استخدم tx في كل الاستعلامات و throw لعمل Rollback.",
+          "code": "await prisma.$transaction(async (tx) => {\n  const p = await [[0]].product.update({\n    where: { id: prodId },\n    data: { stock: { [[1]]: qty } }\n  });\n  if (p.stock < 0) [[2]] new Error('Out of stock');\n});",
+          "tokens": ["tx", "decrement", "throw", "prisma", "return", "set"],
+          "answer": ["tx", "decrement", "throw"],
+          "hint": "نستخدم عميل المعاملة + طرح ذري + كلمة رمي الخطأ للـ Rollback.",
+          "why": "tx يبقي العملية داخل المعاملة، decrement يطرح ذرياً، و throw يجبر Prisma على عمل ROLLBACK."
+        }
+      ]
+    },
+    {
+      "id": "lvl-3",
+      "num": 3,
+      "title": "مستويات العزل (Isolation Levels)",
+      "en": "ReadCommitted, RepeatableRead & Serializable",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "مقارنة مستويات العزل",
+          "heading": "إيه الفرق بين ReadCommitted و RepeatableRead و Serializable؟",
+          "body": [
+            "لما معاملتين يشتغلوا في نفس اللحظة على نفس الجداول، <strong>Isolation Level</strong> هو اللي بيحدد كل معاملة تشوف إيه من تعديلات التانية. في PostgreSQL المستوى الافتراضي هو <bdi><code>ReadCommitted</code></bdi>.",
+            "- <bdi><code>ReadCommitted</code></bdi>: يمنع الـ Dirty Reads (مبتقرأش بيانات لسه متعملهاش Commit)، لكن لو قريت نفس الصف مرتين جوه نفس المعاملة ممكن قيمته تتغير لو معاملة تانية عملت Commit في النص (Non-Repeatable Read). سريع وممتاز لـ 90% من الـ CRUD العادي.",
+            "- <bdi><code>RepeatableRead</code></bdi>: بياخد Snapshot ثابتة في بداية المعاملة، فلو قريت نفس البيانات مرتين هتطلع بنفس القيم بالظبط. لكن لسه معرض لظاهرة نادرة اسمها <strong>Write Skew</strong> (معاملتين يقرأوا نفس الشرط وكل واحدة تعدل صف مختلف وتكسر قاعدة عمل).",
+            "- <bdi><code>Serializable</code></bdi>: أعلى مستوى عزل! بيضمن إن النتيجة كأن المعاملات اتنفذت واحدة ورا التانية تماماً — بيمنع كل الظواهر بما فيها Write Skew، لكن لو حصل تعارض، الداتابيز بترفض واحدة منهم بـ <strong><bdi><code>P2034</code></bdi></strong> ولازم كودك يعملها Retry!"
+          ],
+          "table": {
+            "headers": ["المستوى", "Non-Repeatable Read", "Write Skew", "الأداء والـ Retries"],
+            "rows": [
+              ["<code>ReadCommitted</code>", "ممكن يحصل", "ممكن يحصل", "الأسرع — افتراضي في PG"],
+              ["<code>RepeatableRead</code>", "ممنوع", "ممكن يحصل", "متوسط — Snapshot ثابت"],
+              ["<code>Serializable</code>", "ممنوع", "ممنوع تماماً", "أبطأ + يحتاج Retry على P2034"]
+            ]
+          },
+          "filename": "isolation-levels.js",
+          "code": "import { Prisma } from '@prisma/client';\n\nawait prisma.$transaction(\n  async (tx) => {\n    const count = await tx.seat.count({ where: { eventId, taken: false } });\n    if (count === 0) throw new Error('Sold out');\n    return tx.seat.update({ where: { id: seatId }, data: { taken: true } });\n  },\n  {\n    [[0|isolationLevel]]: [[1|Prisma.TransactionIsolationLevel.Serializable]]\n  }\n);",
+          "spots": [
+            { "title": "isolationLevel option", "say": "بيحدد مستوى العزل للمعاملة دي بس بدون ما يبطئ باقي التطبيق." },
+            { "title": "Serializable", "say": "يمنع Write Skew في الحجوزات والعمليات المالية الحساسة." }
+          ]
+        },
+        {
+          "tab": "Sequential مع Isolation",
+          "heading": "ينفع تحدد isolationLevel في Sequential $transaction كمان!",
+          "body": [
+            "ناس كتير فاكرة إن <bdi><code>isolationLevel</code></bdi> بيشتغل في Interactive Transaction بس، لكن تقدر تمرره كـ parameter تاني في Sequential <bdi><code>$transaction([...], { isolationLevel })</code></bdi> كمان!",
+            "مثال عملي: لو بتعمل تقرير مالي بيقرأ <bdi><code>findMany</code></bdi> + <bdi><code>aggregate</code></bdi> في Sequential Batch وعايز الأرقام تتطابق 100% على نفس اللحظة الزمنية، مرر <bdi><code>RepeatableRead</code></bdi> عشان الاستعلامين يقرأوا من نفس الـ Snapshot!"
+          ],
+          "callout": {
+            "kind": "tip",
+            "title": "قاعدة التوازن ⚖️",
+            "text": "لا ترفع كل معاملات تطبيقك لـ <bdi><code>Serializable</code></bdi> أبداً! استخدم <bdi><code>ReadCommitted</code></bdi> كافتراضي، وارفع العزل لـ <bdi><code>RepeatableRead</code></bdi> أو <bdi><code>Serializable</code></bdi> فقط في المعاملات المالية أو الحجوزات الحرجة مع Retry Loop على <bdi><code>P2034</code></bdi>."
+          },
+          "filename": "sequential-isolation.js",
+          "code": "const [orders, stats] = await prisma.$transaction(\n  [\n    prisma.order.findMany({ where: { status: 'PAID' }, take: 50 }),\n    prisma.order.aggregate({ where: { status: 'PAID' }, _sum: { total: true } })\n  ],\n  {\n    isolationLevel: [[0|Prisma.TransactionIsolationLevel.RepeatableRead]]\n  }\n);",
+          "spots": [
+            { "title": "Snapshot Consistency", "say": "يضمن إن findMany و aggregate شايفين نفس لقطة البيانات بالظبط." }
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s3-1",
+          "type": "match",
+          "prompt": "وصّل كل مستوى عزل (Isolation Level) بخصائصه الصح في PostgreSQL و Prisma.",
+          "coach": "ركز على الفرق بين الافتراضي و Snapshot القراءة ومنع Write Skew.",
+          "pairs": [
+            ["ReadCommitted", "المستوى الافتراضي في PostgreSQL والأسرع للـ CRUD العادي"],
+            ["RepeatableRead", "يثبّت لقطة قراءة (Snapshot) واحدة طوال المعاملة"],
+            ["Serializable", "أعلى عزل — يمنع Write Skew وقد يرمي P2034 عند التعارض"]
+          ]
+        },
+        {
+          "id": "s3-2",
+          "type": "buckets",
+          "prompt": "وزّع كل سيناريو على مستوى العزل الأنسب من حيث الأمان والأداء.",
+          "coach": "متستخدمش Serializable إلا لما فعلاً تحتاج منع Write Skew.",
+          "layout": "columns",
+          "buckets": [
+            { "id": "rc", "label": "ReadCommitted" },
+            { "id": "rr", "label": "RepeatableRead" },
+            { "id": "ser", "label": "Serializable" }
+          ],
+          "items": [
+            { "t": "تحديث اسم المستخدم وإضافة سجل نشاط بسيط", "b": "rc", "why": "عملية CRUD بسيطة مش محتاجة عزل تقيل؛ ReadCommitted سريع وكافي." },
+            { "t": "قراءة جدول الفواتير + حساب المجموع في تقرير مالي متسق", "b": "rr", "why": "RepeatableRead بيضمن إن الاستعلامين يقرأوا نفس الـ Snapshot بدون تكلفة Serializable." },
+            { "t": "نظام مناوبات دكاترة يمنع آخر دكتور متبقي من أخذ إجازة (Write Skew)", "b": "ser", "why": "مثال Write Skew الكلاسيكي — Serializable بس هو اللي يمنع اتنين ياخدوا إجازة في نفس اللحظة." },
+            { "t": "حجز آخر تذكرة أو تحويل بنكي حساس مع Retry Loop على P2034", "b": "ser", "why": "العمليات المالية الحرجة بتستفيد من Serializable مع إعادة المحاولة عند P2034." }
+          ]
+        },
+        {
+          "id": "s3-3",
+          "type": "choice",
+          "prompt": "رفعت مستوى العزل لـ Serializable في معاملة حجز، ولما زاد الضغط ظهرلك كود الخطأ P2034. إيه التصرف الصحيح؟",
+          "coach": "افتكر طبيعة عمل Serializable في قواعد البيانات الحديثة.",
+          "options": [
+            {
+              "t": "ده سلوك طبيعي لـ Serializable عند تعارض الكتابة؛ اعمل Retry للمعاملة بحد أقصى (مثلاً 3–5 مرات)",
+              "why": "برافو! P2034 معناه Write conflict / Deadlock، والتعامل القياسي معاه هو Retry Loop."
+            },
+            {
+              "t": "معناه إن قاعدة البيانات وقعت ولازم تعيد تشغيل السيرفر",
+              "why": "لأ، P1001 هو خطأ الاتصال بالداتابيز؛ أما P2034 فمجرد تعارض تزامن قابل لإعادة المحاولة."
+            },
+            {
+              "t": "معناه إن الحقل @unique اتكرر ولازم ترجع 409 فوراً",
+              "why": "تكرار Unique كوده P2002 مش P2034."
+            },
+            {
+              "t": "معناه إنك نسيت تعمل tx.commit()",
+              "why": "Prisma بتعمل COMMIT تلقائياً ومفيش دالة tx.commit() أصلاً."
+            }
+          ],
+          "answer": 0
+        }
+      ]
+    },
+    {
+      "id": "lvl-4",
+      "num": 4,
+      "title": "ضبط المهلات وحماية الـ Connection Pool",
+      "en": "maxWait, timeout & Never Calling External APIs Inside tx",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "maxWait و timeout",
+          "heading": "إزاي تحمي السيرفر من المعاملات المعلقة؟",
+          "body": [
+            "في <bdi><code>Interactive $transaction</code></bdi>، Prisma بتفرض مهلتين أمان افتراضيتين عشان معاملة واحدة بطيئة متوقفش النظام كله:",
+            "- <bdi><code>maxWait</code></bdi> (الافتراضي <strong>2000ms</strong>): أقصى وقت Prisma تستناه عشان تلاقي Connection فاضي من الـ Connection Pool قبل ما تبدأ المعاملة. لو خلصت المهلة بتضرب خطأ.",
+            "- <bdi><code>timeout</code></bdi> (الافتراضي <strong>5000ms</strong>): أقصى زمن مسموح للمعاملة إنها تفضل مفتوحة من أول <bdi><code>BEGIN</code></bdi> لحد <bdi><code>COMMIT</code></bdi>. لو عدّت الـ 5 ثواني، Prisma بتلغي المعاملة وتعمل <bdi><code>ROLLBACK</code></bdi> تلقائياً (كود <bdi><code>P2028</code></bdi>)!",
+            "تقدر تزودهم في عمليات التقارير أو الهجرة الثقيلة بس بحذر شديد: كل ثانية إضافية في <bdi><code>timeout</code></bdi> معناها إن اتصال داتابيز و Row Locks محجوزين!"
+          ],
+          "filename": "tx-timeouts.js",
+          "code": "await prisma.$transaction(\n  async (tx) => {\n    await tx.invoice.update({ where: { id }, data: { status: 'PAID' } });\n    await tx.ledger.create({ data: { invoiceId: id, amount } });\n  },\n  {\n    [[0|maxWait: 3000]], // انتظار اتصال من الـ Pool\n    [[1|timeout: 8000]]  // أقصى زمن لتنفيذ المعاملة نفسها\n  }\n);",
+          "spots": [
+            { "title": "maxWait", "say": "الوقت الأقصى للانتظار في طابور الـ Connection Pool قبل بدء المعاملة." },
+            { "title": "timeout", "say": "الوقت الأقصى لتنفيذ الاستعلامات جوه المعاملة قبل ما تعمل Rollback تلقائي." }
+          ]
+        },
+        {
+          "tab": "ممنوع External APIs جوه tx!",
+          "heading": "ليه نداء Stripe أو Email جوه $transaction بيدمر الإنتاج؟",
+          "body": [
+            "من أشهر الكوارث الهندسية إن المطور يكتب <bdi><code>await stripe.charges.create(...)</code></bdi> أو <bdi><code>await sendEmail(...)</code></bdi> جوه <bdi><code>prisma.$transaction(async (tx) => ...)</code></bdi>!",
+            "ليه دي كارثة؟ <strong>1)</strong> طلب HTTP خارجي ممكن ياخد 2–10 ثواني، وطول الوقت ده انت حاجز DB Connection و Row Locks — فلو جه 20 مستخدم سوا الـ Connection Pool هيخلص والنظام كله يقع! <strong>2)</strong> لو الـ DB عملت <bdi><code>ROLLBACK</code></bdi> بعد نجاح Stripe، مفيش طريقة تعمل Rollback لطلب HTTP اتبعت خلاص، فخصمت فلوس العميل والطلب مش موجود!",
+            "<strong>الحل المعماري:</strong> خلي الـ Transaction للداتابيز بس (بالملي ثانية!). إما تنفذ النداء الخارجي <strong>بعد</strong> ما المعاملة تخلص Commit (للإيميلات)، أو للدفع الموثوق استخدم <strong>Transactional Outbox Pattern</strong>: سجل مهمة في جدول <bdi><code>OutboxEvent</code></bdi> جوه نفس الـ <bdi><code>tx</code></bdi>، وخلي Worker خلفي ينفذها بـ Idempotency Key!"
+          ],
+          "callout": {
+            "kind": "warn",
+            "title": "القاعدة الذهبية للأداء 🚫🌐",
+            "text": "أوعى تحط <bdi><code>fetch()</code></bdi> أو Stripe أو Email أو رفع ملفات S3 جوه <bdi><code>prisma.$transaction</code></bdi>. المعاملة للـ SQL فقط ولازم تخلص في أقل من 50–100ms!"
+          },
+          "filename": "outbox-pattern.js",
+          "code": "// ✅ صح: سجل الحدث في Outbox جوه المعاملة (سريع جداً)\nconst order = await prisma.$transaction(async (tx) => {\n  const o = await tx.order.create({ data: { userId, total, status: 'PENDING' } });\n  await tx.outboxEvent.[[0|create]]({\n    data: { type: 'SEND_RECEIPT', payload: { orderId: o.id } }\n  });\n  return o;\n});\n// أو ابعت الإيميل غير الحرج بعد الـ Commit بره المعاملة:\nawait [[1|sendReceiptEmail]](order.id);",
+          "spots": [
+            { "title": "Outbox Event", "say": "كتابة سريعة في الداتابيز تضمن إن الحدث مش هيضيع لو السيرفر وقع." },
+            { "title": "After Commit", "say": "النداء الخارجي بيتم بعد تحرير اتصال الداتابيز والـ Locks." }
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s4-1",
+          "type": "bughunt",
+          "prompt": "الكود ده بيخلي الـ Connection Pool يخلص ويوقع السيرفر تحت الضغط! اصطاد الغلطتين.",
+          "coach": "بص على اللي جوه الـ callback وعلى قيمة الـ timeout.",
+          "code": "await prisma.$transaction(async (tx) => {\n  const o = await [[ok|tx.order.create]]({ data: { userId, total } });\n  await [[0|fetch('https://api.stripe.com/v1/charges', { method: 'POST' })]];\n  return o;\n}, { [[1|timeout: 60000]] });",
+          "bugs": [
+            { "why": "نداء HTTP خارجي (Stripe) جوه المعاملة يحجز DB connection و Locks لثواني ولا يمكن عمل Rollback له!" },
+            { "why": "رفع timeout لـ 60 ثانية بيغطي على المشكلة ويخلي المعاملات المعلقة تستنزف الـ Connection Pool!" }
+          ]
+        },
+        {
+          "id": "s4-2",
+          "type": "order",
+          "prompt": "رتّب خطوات تنفيذ طلب شراء مع إرسال إيميل تأكيد بأسلوب Transactional Outbox النظيف.",
+          "coach": "خلي المعاملة سريعة للـ DB بس، والـ HTTP في الخلفية.",
+          "items": [
+            "فتح prisma.$transaction لإنشاء الطلب وخصم المخزون عبر tx",
+            "إدخال سجل OutboxEvent في نفس المعاملة tx لضمان عدم ضياع المهمة",
+            "إنهاء المعاملة بـ COMMIT وتحرير اتصال قاعدة البيانات فوراً",
+            "قيام Background Worker بقراءة OutboxEvent وإرسال الإيميل بره المعاملة"
+          ],
+          "why": "الـ Outbox بيخلي المعاملة سريعة جداً بدون HTTP، وفي نفس الوقت بيضمن إن الإيميل هيتبعت حتى لو السيرفر عمل Restart."
+        },
+        {
+          "id": "s4-3",
+          "type": "patch",
+          "prompt": "صلّح الكود عشان يطلع sendWelcomeEmail بره الـ $transaction ويضبط maxWait: 3000 و timeout: 6000.",
+          "coach": "رجّع user من المعاملة، وبعدين نادي sendWelcomeEmail بره، وضيف كائن الخيارات.",
+          "start": "const user = await prisma.$transaction(async (tx) => {\n  const u = await tx.user.create({ data: { email } });\n  await sendWelcomeEmail(u.email);\n  return u;\n});",
+          "chips": [
+            "{ maxWait: 3000, timeout: 6000 }",
+            "await sendWelcomeEmail(user.email);"
+          ],
+          "checks": [
+            { "regex": "maxWait\\s*:\\s*3000", "fail": "ضيف maxWait: 3000 في خيارات المعاملة." },
+            { "regex": "timeout\\s*:\\s*6000", "fail": "ضيف timeout: 6000 في خيارات المعاملة." },
+            { "regex": "\\}\\s*,\\s*\\{[^}]*timeout\\s*:\\s*6000[^}]*\\}\\s*\\)\\s*;[\\s\\S]*sendWelcomeEmail", "fail": "طلّع sendWelcomeEmail بره $transaction بعد ما تخلص المعاملة." }
+          ],
+          "solution": "const user = await prisma.$transaction(\n  async (tx) => {\n    const u = await tx.user.create({ data: { email } });\n    return u;\n  },\n  { maxWait: 3000, timeout: 6000 }\n);\nawait sendWelcomeEmail(user.email);"
+        }
+      ]
+    },
+    {
+      "id": "lvl-5",
+      "num": 5,
+      "title": "القفل التفاؤلي وإعادة المحاولة على P2034",
+      "en": "Optimistic Locking (version) & Retry Loops on P2034",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "Optimistic Locking بـ version",
+          "heading": "إزاي تمنع تعارض التعديلات بدون ما تقفل الداتابيز؟",
+          "body": [
+            "في <strong>Optimistic Concurrency Control (OCC)</strong>، بنفترض إن التعارض نادر، فبدل ما نحجز Row Locks تقيلة، بنضيف عمود <bdi><code>version Int @default(0)</code></bdi> على الـ Model.",
+            "لما تقرأ السجل بتاخد <bdi><code>currentVersion</code></bdi> معاك. ولما تيجي تعدله، بتحط <bdi><code>version: currentVersion</code></bdi> جوه شرط <bdi><code>where</code></bdi> وتزوده بـ <bdi><code>version: { increment: 1 }</code></bdi>. لو مستخدم تاني عدل السجل قبلك وزوّد الـ version، تحديثك مش هيلاقي الصف المطابق: مع <bdi><code>updateMany</code></bdi> هيرجع <bdi><code>count === 0</code></bdi> (أو مع <bdi><code>update</code></bdi> يرمي <bdi><code>P2025</code></bdi>)، فتكتشف التعارض فوراً!",
+            "<strong>إمتى Optimistic وإمتى Pessimistic (<bdi><code>FOR UPDATE</code></bdi>)؟</strong> اختار <strong>Optimistic</strong> لما التعارض نادر (< 5% زي تعديل مستند أو بروفايل). واختار <strong>Pessimistic</strong> (<bdi><code>$queryRaw SELECT ... FOR UPDATE</code></bdi> جوه <bdi><code>tx</code></bdi>) لما المنافسة شرسة على نفس الصف (زي 500 عميل بيتنافسوا على آخر تذكرة في نفس الثانية) عشان متضيعش CPU في Retries فاشلة!"
+          ],
+          "filename": "optimistic-lock.js",
+          "code": "async function updateStock(id, qty, currentVersion) {\n  const res = await prisma.product.updateMany({\n    where: { id, [[0|version: currentVersion]], stock: { gte: qty } },\n    data: {\n      stock: { decrement: qty },\n      version: { [[1|increment: 1]] }\n    }\n  });\n  if (res.count === 0) {\n    [[2|throw new Error('Conflict: record changed or out of stock')]];\n  }\n}",
+          "spots": [
+            { "title": "Version Guard", "say": "لو حد عدل الصف قبلك، version هيبقى اتغير والشرط ده مش هيطابق." },
+            { "title": "Bump Version", "say": "لازم تزود version بـ 1 ذرياً عشان أي عميل تاني ماسك النسخة القديمة يترفض." },
+            { "title": "Conflict Detection", "say": "count === 0 معناه يا إما حصل تعارض version يا إما المخزون خلص." }
+          ]
+        },
+        {
+          "tab": "Retry Loop على P2034",
+          "heading": "بناء دالة withTxRetry احترافية للـ Serializable والـ Deadlocks",
+          "body": [
+            "لما تستخدم <bdi><code>Serializable</code></bdi> أو يحصل <strong>Deadlock</strong> بين معاملتين، Prisma بترمي <bdi><code>PrismaClientKnownRequestError</code></bdi> بكود <strong><bdi><code>P2034</code></bdi></strong> (Transaction failed due to a write conflict or a deadlock).",
+            "الممارسة الإنتاجية القياسية هي تغليف المعاملة بدالة Retry تعيد المحاولة <strong>فقط</strong> لما <bdi><code>err.code === 'P2034'</code></bdi>، بحد أقصى (مثلاً <bdi><code>MAX_RETRIES = 3</code></bdi>)، مع تأخير عشوائي بسيط (Jitter) عشان المعاملتين المتعارضتين ميرجعوش يخبطوا في بعض تاني في نفس المللي ثانية!"
+          ],
+          "warning": "أوعى تعمل Retry على كل الأخطاء! لو عملت Retry على <bdi><code>P2002</code></bdi> أو <bdi><code>Insufficient balance</code></bdi> هتضيع وقت عالفاضي — اعمل Retry <strong>فقط</strong> على أخطاء التزامن العابرة زي <bdi><code>P2034</code></bdi>.",
+          "filename": "retry-p2034.js",
+          "code": "import { Prisma } from '@prisma/client';\n\nexport async function withTxRetry(fn, maxRetries = 3) {\n  for (let attempt = 1; attempt <= maxRetries; attempt++) {\n    try {\n      return await fn();\n    } catch (err) {\n      const isConflict = err instanceof Prisma.PrismaClientKnownRequestError\n        && err.code === [[0|'P2034']];\n      if (!isConflict || attempt === [[1|maxRetries]]) throw err;\n      await new Promise((r) => setTimeout(r, [[2|attempt * 50]]));\n    }\n  }\n}",
+          "spots": [
+            { "title": "P2034 Filter", "say": "يعيد المحاولة فقط عند Write Conflict أو Deadlock وليس كل الأخطاء." },
+            { "title": "Retry Cap", "say": "لو فشل بعد آخر محاولة، بيرمي الخطأ عشان ميدخلش في infinite loop." },
+            { "title": "Backoff Delay", "say": "انتظار بسيط بين المحاولات يقلل احتمالية التصادم مرة تانية." }
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s5-1",
+          "type": "slot",
+          "prompt": "كمّل كود القفل التفاؤلي (Optimistic Locking) للتحقق من الإصدار وزيادته ذرياً.",
+          "coach": "استخدم version في الشرط و increment: 1 في التحديث.",
+          "code": "const res = await prisma.doc.updateMany({\n  where: { id, [[0]]: expectedVersion },\n  data: { content, version: { [[1]]: 1 } }\n});\nif (res.[[2]] === 0) throw new Error('Version conflict');",
+          "tokens": ["version", "increment", "count", "id", "set", "length"],
+          "answer": ["version", "increment", "count"],
+          "hint": "نطابق حقل الإصدار، نزوده بـ 1، ونفحص عدد الصفوف المعدلة.",
+          "why": "تطابق version مع زيادته بـ increment: 1 وفحص res.count === 0 هو جوهر Optimistic Locking."
+        },
+        {
+          "id": "s5-2",
+          "type": "match",
+          "prompt": "وصّل كل كود خطأ أو نمط قفل بالسيناريو الصح بتاعه في معاملات Prisma.",
+          "coach": "فرق بين P2034 و P2028 و P2025 وبين القفل التفاؤلي والتشاؤمي.",
+          "pairs": [
+            ["P2034", "Write conflict أو Deadlock في معاملة — يحتاج Retry Loop"],
+            ["P2028", "انتهاء مهلة المعاملة (timeout) أو إغلاقها"],
+            ["Optimistic Locking", "ممتاز عند ندرة التعارض (< 5%) بدون حجز Locks"],
+            ["Pessimistic Locking (FOR UPDATE)", "ممتاز عند التنافس الشرس على نفس الصف في نفس الثانية"]
+          ]
+        },
+        {
+          "id": "s5-3",
+          "type": "patch",
+          "prompt": "كمّل الـ catch block في حلقة الـ Retry عشان يعيد المحاولة فقط لو الخطأ P2034 ولسه موصلناش لـ maxRetries.",
+          "coach": "افحص instanceof Prisma.PrismaClientKnownRequestError و err.code === 'P2034'.",
+          "start": "for (let i = 1; i <= maxRetries; i++) {\n  try {\n    return await runTx();\n  } catch (err) {\n    // TODO: retry only on P2034 if i < maxRetries\n    throw err;\n  }\n}",
+          "chips": [
+            "err instanceof Prisma.PrismaClientKnownRequestError",
+            "err.code === 'P2034'",
+            "i < maxRetries",
+            "continue;"
+          ],
+          "checks": [
+            { "regex": "instanceof\\s+Prisma\\.PrismaClientKnownRequestError", "fail": "تأكد أولاً بـ instanceof Prisma.PrismaClientKnownRequestError." },
+            { "regex": "P2034", "fail": "افحص كود التزامن P2034 تحديداً." },
+            { "regex": "i\\s*<\\s*maxRetries|i\\s*===\\s*maxRetries", "fail": "تحقق من الحد الأقصى للمحاولات maxRetries عشان متدخلش في infinite loop." },
+            { "regex": "continue", "fail": "استخدم continue لإعادة المحاولة عند P2034." }
+          ],
+          "solution": "for (let i = 1; i <= maxRetries; i++) {\n  try {\n    return await runTx();\n  } catch (err) {\n    if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2034' && i < maxRetries) {\n      continue;\n    }\n    throw err;\n  }\n}"
+        }
+      ]
+    },
+    {
+      "id": "lvl-6",
+      "num": 6,
+      "title": "تحدي الـ Boss: مهندس المعاملات البنكية",
+      "en": "Boss Exam: ACID Transactions & Concurrency",
+      "boss": true,
+      "docs": [],
+      "stages": [
+        {
+          "id": "b6-1",
+          "type": "choice",
+          "prompt": "في مزاد حي، 1000 مستخدم بيبعتوا عروض على نفس القطعة في نفس الثانية. أنهي استراتيجية قفل تمنع هدر الـ CPU في Retries فاشلة؟",
+          "coach": "قارن بين High Contention (تنافس شرس) و Low Contention.",
+          "options": [
+            {
+              "t": "Pessimistic Locking باستخدام SELECT ... FOR UPDATE داخل Interactive Transaction",
+              "why": "صح 100%! تحت التنافس الشرس (High Contention)، القفل التشاؤمي بيرص الطلبات في طابور محكم بدل ما 95% منهم يفشلوا ويعيدوا المحاولة."
+            },
+            {
+              "t": "Optimistic Locking بـ version مع Retry لا نهائي",
+              "why": "تحت 1000 طلب/ثانية على نفس الصف، 99% من المحاولات هتفشل وتعمل Thundering Herd يوقع الـ CPU!"
+            },
+            {
+              "t": "قراءة السعر بـ findUnique ثم update بدون أي قفل",
+              "why": "ده هيعمل Lost Updates ويبوظ المزاد فوراً."
+            },
+            {
+              "t": "إلغاء المعاملات تماماً واستخدام Sequential findMany",
+              "why": "findMany للقراءة بس ومبتحميش التعديل المتزامن."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "b6-2",
+          "type": "bughunt",
+          "prompt": "في معاملة الدفع البنكي دي 3 غلطات قاتلة (نستهدف أخطر اتنين هنا: استخدام prisma ونداء HTTP خارجي) — اصطادهم!",
+          "coach": "فحص سريع: كل الاستعلامات عبر tx؟ وفي أي نداء خارجي جوه المعاملة؟",
+          "code": "await prisma.$transaction(async (tx) => {\n  await [[ok|tx.wallet.update]]({ where: { id }, data: { balance: { decrement: 100 } } });\n  await [[0|prisma.ledger.create]]({ data: { walletId: id, amount: -100 } });\n  await [[1|axios.post('https://pay.example.com/notify', { id })]];\n});",
+          "bugs": [
+            { "why": "استخدام prisma العام بدل tx ينفذ تسجيل الـ ledger بره المعاملة ويلغي حماية الـ Rollback!" },
+            { "why": "نداء axios.post الخارجي جوه المعاملة يحجز DB Connection و Locks ومينفعش يتراجع لو المعاملة فشلت!" }
+          ]
+        },
+        {
+          "id": "b6-3",
+          "type": "buckets",
+          "prompt": "صنّف كل عملية على نوع المعاملة الأنسب في Prisma.",
+          "coach": "افتكر: Nested Writes للأب والأبناء، Sequential للـ batch بدون قرارات، Interactive للـ Read-then-Write.",
+          "layout": "columns",
+          "buckets": [
+            { "id": "nested", "label": "Nested Write" },
+            { "id": "seq", "label": "Sequential $transaction([...])" },
+            { "id": "inter", "label": "Interactive $transaction(tx)" }
+          ],
+          "items": [
+            { "t": "إنشاء فاتورة ومعاها 5 بنود orderItems مربوطة بيها", "b": "nested", "why": "Nested Write في order.create تتغلف تلقائياً في ACID Transaction." },
+            { "t": "جلب قائمة المنتجات + عددهم الإجمالي count في نفس اللحظة", "b": "seq", "why": "Sequential $transaction([findMany, count]) أسرع وأنظف بدون منطق شرطي." },
+            { "t": "قراءة رصيد المحفظة وفحصه ثم خصمه وإنشاء الطلب لو يكفي", "b": "inter", "why": "فيها Read-then-Write وقرار شرطي في JS، فلازم Interactive Transaction." },
+            { "t": "حذف الجلسات المنتهية + تسجيل إحصائية التنظيف دفعة واحدة", "b": "seq", "why": "عمليتين مستقلتين بدون اعتماد شرطي — Sequential مثالية هنا." }
+          ]
+        },
+        {
+          "id": "b6-4",
+          "type": "slot",
+          "prompt": "كمّل خيارات المعاملة التفاعلية لضبط مستوى العزل Serializable ومهلة انتظار 2500ms ومهلة تنفيذ 5000ms.",
+          "coach": "اختار أسماء الخيارات الصحيحة من البلوكات.",
+          "code": "await prisma.$transaction(async (tx) => {\n  // critical financial logic\n}, {\n  [[0]]: Prisma.TransactionIsolationLevel.[[1]],\n  [[2]]: 2500,\n  timeout: 5000\n});",
+          "tokens": ["isolationLevel", "Serializable", "maxWait", "isolation", "ReadCommitted", "retryWait"],
+          "answer": ["isolationLevel", "Serializable", "maxWait"],
+          "hint": "اسم خيار العزل + أعلى مستوى عزل + مهلة انتظار الاتصال.",
+          "why": "isolationLevel: Serializable مع maxWait و timeout هي الإعدادات القياسية للمعاملات الحساسة."
+        },
+        {
+          "id": "b6-5",
+          "type": "patch",
+          "prompt": "صلّح معاملة التحويل دي: استخدم tx بدل prisma، وارمي Error لو الرصيد أقل من 0، واضبط timeout: 5000.",
+          "coach": "بدّل prisma بـ tx، وبدّل return بـ throw new Error، وضيف كائن الخيارات.",
+          "start": "await prisma.$transaction(async (tx) => {\n  const s = await tx.wallet.update({ where: { id: from }, data: { balance: { decrement: amt } } });\n  if (s.balance < 0) return;\n  await prisma.wallet.update({ where: { id: to }, data: { balance: { increment: amt } } });\n});",
+          "chips": [
+            "throw new Error('Insufficient balance')",
+            "tx.wallet.update",
+            "{ timeout: 5000 }"
+          ],
+          "checks": [
+            { "notRegex": "prisma\\.wallet", "fail": "شيل prisma.wallet واستخدم tx.wallet حصراً جوه المعاملة." },
+            { "regex": "throw\\s+new\\s+Error", "fail": "ارمي throw new Error عشان يحصل Rollback لما الرصيد يبقى بالسالب." },
+            { "regex": "timeout\\s*:\\s*5000", "fail": "ضيف خيار { timeout: 5000 } للمعاملة." }
+          ],
+          "solution": "await prisma.$transaction(\n  async (tx) => {\n    const s = await tx.wallet.update({ where: { id: from }, data: { balance: { decrement: amt } } });\n    if (s.balance < 0) throw new Error('Insufficient balance');\n    await tx.wallet.update({ where: { id: to }, data: { balance: { increment: amt } } });\n  },\n  { timeout: 5000 }\n);"
+        }
+      ]
+    }
+  ],
+  "recall": [
+    {
+      "q": "إمتى تستخدم Sequential $transaction([...]) وإمتى Interactive $transaction(async tx)?",
+      "a": "Sequential للعمليات المستقلة بدون منطق شرطي بينها (أسرع وأخف)، و Interactive لما تحتاج Read-then-Write وقرارات JS بين الاستعلامات."
+    },
+    {
+      "q": "ليه ممنوع تكتب await جوه مصفوفة Sequential $transaction([...])؟",
+      "a": "لأن await بتنفذ كل استعلام فوراً بره المعاملة؛ لازم تمرر PrismaPromises غير منتظَرة مع await واحدة فقط قبل $transaction."
+    },
+    {
+      "q": "ليه استخدام prisma العام بدل tx جوه Interactive Transaction كارثة؟",
+      "a": "لأن prisma بينفذ الاستعلام بره المعاملة (فلا يتراجع عند Rollback) وياخد اتصال إضافي من الـ Pool مما قد يسبب Connection Pool Deadlock."
+    },
+    {
+      "q": "إيه الفرق بين maxWait و timeout في خيارات Interactive Transaction؟",
+      "a": "maxWait (افتراضي 2s) هو وقت انتظار اتصال فاضي من الـ Pool، بينما timeout (افتراضي 5s) هو أقصى زمن لتنفيذ المعاملة نفسها قبل الـ Rollback."
+    },
+    {
+      "q": "ليه ممنوع تنادي Stripe أو Email API جوه $transaction، وإيه البديل؟",
+      "a": "لأنه بيحجز DB connection و Locks لثواني ومينفعش يتعمله Rollback؛ البديل هو تنفيذه بعد الـ Commit أو استخدام Transactional Outbox Pattern."
+    },
+    {
+      "q": "إيه الفرق بين ReadCommitted و RepeatableRead و Serializable؟",
+      "a": "ReadCommitted (افتراضي PG) سريع لكنه يسمح بـ Non-Repeatable Reads؛ RepeatableRead يثبت Snapshot قراءة؛ Serializable يمنع حتى Write Skew وقد يرمي P2034."
+    },
+    {
+      "q": "إزاي بيشتغل القفل التفاؤلي (Optimistic Locking) في Prisma؟",
+      "a": "تضيف حقل version وتحدث بشرط where: { id, version: expected } مع version: { increment: 1 }؛ لو count === 0 (أو P2025) يبقى حصل تعارض."
+    },
+    {
+      "q": "إزاي تتعامل مع كود الخطأ P2034 في معاملات Serializable؟",
+      "a": "P2034 معناه Write conflict أو Deadlock؛ بتغلف المعاملة في Retry Loop تعيد المحاولة فقط على P2034 بحد أقصى (3–5 مرات) وتأخير بسيط."
+    }
+  ]
+}

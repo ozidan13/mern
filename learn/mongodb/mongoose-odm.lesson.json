@@ -1,0 +1,982 @@
+{
+  "id": "mongodb-mongoose-odm",
+  "title": "Mongoose 8 ODM: الـ Schemas والـ Hooks والـ Lean",
+  "subtitle": "من تصميم الـ Schema لحد الـ Middleware والـ Virtuals وأداء الإنتاج — بالعامية المصرية",
+  "accent": "#15808D",
+  "lang": "js",
+  "theme": "js",
+  "summary": [
+    "عرفت إمتى تستخدم Mongoose 8 ODM وإمتى الـ Native MongoDB Driver يكون أخف وأنسب.",
+    "بنيت Schemas محكمة بـ validators و timestamps و strict و select: false وعرفت فخ runValidators في التحديثات.",
+    "فرّقت بين Document و Query و Aggregate Middleware وحميت الباسورد بـ isModified وبنيت Soft Delete مركزي.",
+    "طبّقت Virtuals و toJSON transform و Virtual Populate من غير ما تنفخ المستند الأب وتخبط في حد الـ 16MB.",
+    "سرّعت استعلامات القراءة بـ .lean() وفهمت الفرق بين populate() و $lookup وأمّنت الاتصال في الإنتاج بـ autoIndex: false."
+  ],
+  "levels": [
+    {
+      "id": "lvl-1",
+      "num": 1,
+      "title": "المعمارية والـ Schema",
+      "en": "Mongoose 8 vs Native Driver & Schema Design",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "Mongoose ولا Driver؟",
+          "heading": "إيه هو Mongoose 8 ODM وإمتى تختاره؟",
+          "body": [
+            "MongoDB بطبيعتها <bdi><code>Schema-less</code></bdi> — يعني تقدر تحط مستند فيه حقل <bdi><code>age: 25</code></bdi> وجنبه مستند تاني فيه <bdi><code>age: \"خمسة وعشرين\"</code></bdi> والـ Database مش هتقولك لأ! هنا بيجي دور <strong>Mongoose 8</strong> كطبقة <bdi><code>ODM (Object Document Mapper)</code></bdi> فوق الـ <bdi><code>Native MongoDB Driver</code></bdi>.",
+            "Mongoose بتديك 4 أسلحة أساسية على مستوى كود الـ Node.js: تعريف شكل البيانات (<bdi><code>Schema</code></bdi>)، التحقق التلقائي (<bdi><code>Validation</code></bdi>)، تحويل الأنواع (<bdi><code>Type Casting</code></bdi>)، ودورة حياة جاهزة بـ <bdi><code>Middleware Hooks</code></bdi> و <bdi><code>Virtuals</code></bdi>.",
+            "بس في المقابل فيه تكلفة: Mongoose بتلف كل مستند راجع في كائن تقيل اسمه <bdi><code>Mongoose Document</code></bdi>. علشان كده في الـ microservices فائقة السرعة أو شاشات الـ analytics الضخمة، ساعات بننزل للـ Native Driver مباشرة أو نستخدم <bdi><code>.lean()</code></bdi>."
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "تشبيه من أرض الواقع 🏗️",
+            "text": "الـ Native Driver عامل زي إنك تبني عمارة بطوب وأسمنت خام بإيدك — أسرع وأخف، بس أي غلطة في المقاسات على مسؤوليتك. Mongoose عامل زي مكتب استشارات هندسية بيراجع الرسومات (<bdi><code>Schema</code></bdi>) ويوقف أي خامة غلط (<bdi><code>Validation</code></bdi>) قبل ما تتصب."
+          },
+          "table": {
+            "headers": ["المقارنة", "Mongoose 8 ODM", "Native MongoDB Driver"],
+            "rows": [
+              ["التحقق من الشكل", "مدمج في التطبيق بـ <code>Schema</code>", "يدوي أو بـ MongoDB JSON Schema"],
+              ["الـ Middleware Hooks", "جاهزة (<code>pre</code> / <code>post</code>)", "غير متوفرة تلقائياً"],
+              ["السرعة واستهلاك RAM", "أعلى شوية (إلا مع <code>.lean()</code>)", "أقصى سرعة وأقل استهلاك RAM"],
+              ["الأنسب لـ", "معظم تطبيقات MERN و REST APIs", "ETL Pipelines و High-Throughput Microservices"]
+            ]
+          },
+          "filename": "model-setup.mjs",
+          "code": "import mongoose from 'mongoose';\n\nconst [[0|userSchema]] = new mongoose.Schema({\n  name: { type: String, required: true, trim: true },\n  email: { type: String, required: true, unique: true }\n});\n\nconst [[1|User]] = mongoose.model('User', userSchema);\nconst doc = new [[2|User]]({ name: '  Ali  ', email: 'ali@dev.io' });",
+          "spots": [
+            {
+              "title": "Schema (المخطط)",
+              "say": "ده الرسم الهندسي اللي بيحدد أسماء الحقول وأنواعها وقواعد التحقق والخيارات بتاعتها."
+            },
+            {
+              "title": "Model (الموديل)",
+              "say": "الكلاس المترجم من الـ Schema، وهو الواجهة اللي بتكلم بيها الـ collection (زي User.find و User.create)."
+            },
+            {
+              "title": "Document Instance",
+              "say": "نسخة مستند واحد في الذاكرة؛ تقدر تعدل عليه وتنادي doc.save() وتطبق عليه Document Hooks."
+            }
+          ],
+          "console": [
+            "Model collection name -> 'users' (auto-pluralized)",
+            "doc.name -> 'Ali' (trimmed automatically)"
+          ]
+        },
+        {
+          "tab": "تشريح الـ Schema",
+          "heading": "خيارات الإنتاج: strict و timestamps و select: false",
+          "body": [
+            "لما تبني <bdi><code>Schema</code></bdi> في الإنتاج، ما تكتفيش بكتابة الأنواع وخلاص. خيار <bdi><code>timestamps: true</code></bdi> بيضيف ويدير <bdi><code>createdAt</code></bdi> و <bdi><code>updatedAt</code></bdi> تلقائياً من غير ما تكتبهم بإيدك.",
+            "خيار <bdi><code>strict: true</code></bdi> (وده الافتراضي في Mongoose) بيحميك من هجمات الـ <bdi><code>Mass Assignment</code></bdi>: أي حقل غريب مش متعرف في الـ Schema (زي لو هاكر بعت <bdi><code>isAdmin: true</code></bdi> في الـ body) بيتشال بصمت قبل الحفظ. ولو خليته <bdi><code>strict: 'throw'</code></bdi> بيرمي خطأ فوراً بدل ما يشيله بصمت.",
+            "أما <bdi><code>select: false</code></bdi> على حقل زي <bdi><code>password</code></bdi> فبيمنعه يرجع في أي <bdi><code>find()</code></bdi> أو <bdi><code>findById()</code></bdi> افتراضياً، وعلشان تجيبه وقت تسجيل الدخول بس بتكتب <bdi><code>.select('+password')</code></bdi>."
+          ],
+          "cards": [
+            {
+              "title": "select: false",
+              "code": "password: { type: String, select: false }",
+              "desc": "يخفي الحقل من كل الاستعلامات افتراضياً عشان ما يتسربش في الـ API."
+            },
+            {
+              "title": "strict: true / 'throw'",
+              "code": "{ strict: 'throw' }",
+              "desc": "يمنع حفظ أي حقل مش موجود في الـ Schema ويحمي من حقن الحقول."
+            },
+            {
+              "title": "Custom Validator",
+              "code": "validate: { validator: fn, message: '...' }",
+              "desc": "منطق تحقق مخصص زي التأكد إن الباسورد قوي أو الإيميل تابع لشركة."
+            }
+          ],
+          "warning": "خلي بالك: <code>unique: true</code> في الـ Schema مش Validator! ده مجرد أمر لإنشاء Unique Index في MongoDB. لو الـ index ما اتبناش، التكرار هيعدّي عادي.",
+          "filename": "user.schema.mjs",
+          "code": "const userSchema = new mongoose.Schema(\n  {\n    email: {\n      type: String,\n      required: [true, 'الإيميل مطلوب'],\n      lowercase: true,\n      trim: true,\n      unique: true\n    },\n    password: {\n      type: String,\n      required: true,\n      minlength: 8,\n      [[0|select: false]]\n    },\n    role: { type: String, [[1|enum: ['user', 'admin']]], default: 'user' }\n  },\n  { [[2|timestamps: true]], [[3|strict: true]] }\n);",
+          "spots": [
+            {
+              "title": "select: false",
+              "say": "بيمنع رجوع الباسورد في User.find() افتراضياً. وقت الـ login بس بتكتب User.findOne({ email }).select('+password')."
+            },
+            {
+              "title": "enum Validator",
+              "say": "بيحصر القيمة المسموحة داخل القائمة دي فقط، وأي قيمة تانية تطلع ValidationError."
+            },
+            {
+              "title": "timestamps: true",
+              "say": "بيزود createdAt عند الإنشاء ويحدث updatedAt تلقائياً مع كل save أو update."
+            },
+            {
+              "title": "strict: true",
+              "say": "أي حقل زيادة مش متعرف في الـ Schema بيتجاهله Mongoose وما بيتحفظش في MongoDB."
+            }
+          ],
+          "console": [
+            "User.findById(id) -> { _id, email, role, createdAt, updatedAt }",
+            "Notice: password field is hidden by default!"
+          ]
+        },
+        {
+          "tab": "فخ التحديثات",
+          "heading": "ليه findOneAndUpdate بتطنش الـ Validators؟",
+          "body": [
+            "واحدة من أشهر الصدمات اللي بتقابل مطورين Mongoose: بتعرف <bdi><code>min: 0</code></bdi> أو <bdi><code>enum</code></bdi> في الـ Schema، وبعدين تنادي <bdi><code>User.findByIdAndUpdate(id, { role: 'hacker' })</code></bdi> وتلاقيها اتحفظت في الداتابيز من غير أي اعتراض!",
+            "السبب إن الـ <strong>Update Validators</strong> مقفولة افتراضياً (<bdi><code>runValidators: false</code></bdi>) في دوال التحديث المباشر زي <bdi><code>updateOne</code></bdi> و <bdi><code>findOneAndUpdate</code></bdi> و <bdi><code>findByIdAndUpdate</code></bdi> علشان التوافق القديم والأداء.",
+            "الحل الإجباري في الإنتاج إنك دايماً تمرر <bdi><code>{ runValidators: true, returnDocument: 'after' }</code></bdi> (أو <bdi><code>new: true</code></bdi>). وخد بالك إن في Update Validators المتغير <bdi><code>this</code></bdi> بيشير للـ Query مش للـ Document!"
+          ],
+          "tip": "في Mongoose 8 يفضل استخدام <code>returnDocument: 'after'</code> أو <code>new: true</code> مع <code>runValidators: true</code> عشان يرجعلك المستند بعد التعديل والتأكد من سلامة القيم.",
+          "filename": "safe-update.mjs",
+          "code": "const updated = await User.findByIdAndUpdate(\n  userId,\n  { $set: { role: req.body.role } },\n  {\n    [[0|runValidators: true]],\n    [[1|returnDocument: 'after']]\n  }\n);",
+          "spots": [
+            {
+              "title": "runValidators: true",
+              "say": "بيجبر Mongoose تشغّل قواعد الـ Schema (زي enum و min و maxlength) على الحقول اللي بتتعدل."
+            },
+            {
+              "title": "returnDocument: 'after'",
+              "say": "بيرجعلك المستند الجديد بعد التحديث بدل النسخة القديمة (مكافئ لـ new: true ومتوافق مع الـ Native Driver)."
+            }
+          ],
+          "console": [
+            "Invalid role 'hacker' -> ValidationError: `hacker` is not valid enum"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s1-1",
+          "type": "explore",
+          "prompt": "اضغط على الأجزاء المظللة في الـ Schema عشان تفهم دور كل خيار أمان وهيكلية.",
+          "coach": "ركّز على إزاي Mongoose بتحمي البيانات الحساسة وتمنع حقن حقول غريبة قبل ما توصل للداتابيز.",
+          "code": "const userSchema = new Schema({\n  email: { type: String, required: true, [[0|lowercase: true]] },\n  password: { type: String, required: true, [[1|select: false]] },\n  role: { type: String, enum: ['user', 'admin'] }\n}, { [[2|timestamps: true]], [[3|strict: 'throw']] });",
+          "spots": [
+            {
+              "title": "lowercase: true",
+              "say": "بيحوّل الإيميل لحروف صغيرة تلقائياً قبل الحفظ عشان Ali@Dev.io و ali@dev.io ما يتكرروش."
+            },
+            {
+              "title": "select: false",
+              "say": "بيخفي الباسورد من نواتج find() افتراضياً إلا لو طلبته صراحة بـ .select('+password')."
+            },
+            {
+              "title": "timestamps: true",
+              "say": "بيدير حقول createdAt و updatedAt تلقائياً في كل عملية إنشاء أو تعديل."
+            },
+            {
+              "title": "strict: 'throw'",
+              "say": "بيرمي StrictModeError فوراً لو حد بعت حقل مش متعرف في الـ Schema بدل ما يشيله بصمت."
+            }
+          ]
+        },
+        {
+          "id": "s1-2",
+          "type": "choice",
+          "prompt": "عرّفت enum: ['user', 'admin'] على حقل role، لكن لما ناديت User.findByIdAndUpdate(id, { role: 'boss' }) القيمة اتحفظت! إيه السبب؟",
+          "coach": "افتكر الفرق بين doc.save() ودوال التحديث المباشر في Mongoose.",
+          "options": [
+            {
+              "t": "دوال التحديث المباشر بتقفل الـ validators افتراضياً إلا لو مررت runValidators: true",
+              "why": "مظبوط! findByIdAndUpdate و updateOne ما بتشغّلش validators الـ Schema غير لما تمرر { runValidators: true }."
+            },
+            {
+              "t": "الـ enum ما بيشتغلش غير على الأرقام فقط في Mongoose 8",
+              "why": "لأ، الـ enum بيشتغل ممتاز على الـ String، بس دوال update بتتجاهله افتراضياً."
+            },
+            {
+              "t": "لازم تكتب strict: false عشان الـ enum يشتغل",
+              "why": "بالعكس! strict: false بتسمح بحقول عشوائية وما لهاش علاقة بتشغيل الـ enum."
+            },
+            {
+              "t": "MongoDB بتمسح الـ enum بعد أول مستند",
+              "why": "لأ خالص، القواعد محفوظة في الـ Schema في التطبيق، المشكلة بس إن التحديث المباشر مش بيشغّلها افتراضياً."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "s1-3",
+          "type": "slot",
+          "prompt": "كمّل كود تعريف الـ Schema والتحديث الآمن عشان تخفي الباسورد وتشغّل الـ validators.",
+          "coach": "اسحب أو اضغط على الكلمة الصح لكل فراغ، وخد بالك فيه كلمتين فخ!",
+          "code": "const s = new Schema({\n  password: { type: String, [[0]]: false }\n}, { [[1]]: true });\n\nawait User.findByIdAndUpdate(id, { role }, {\n  [[2]]: true,\n  returnDocument: 'after'\n});",
+          "tokens": [
+            "select",
+            "timestamps",
+            "runValidators",
+            "hidden",
+            "validateAll"
+          ],
+          "answer": [
+            "select",
+            "timestamps",
+            "runValidators"
+          ],
+          "hint": "الباسورد بيتخفى بـ select: false، والتواريخ بـ timestamps: true، وتحقق التحديث بـ runValidators: true.",
+          "why": "الثلاثي ده أساس أي Schema احترافي: إخفاء الحقول الحساسة، تتبع الوقت، وعدم السماح لأي تحديث يكسر القواعد."
+        }
+      ]
+    },
+    {
+      "id": "lvl-2",
+      "num": 2,
+      "title": "الـ Middleware Hooks",
+      "en": "Document, Query & Aggregate Middleware Hooks",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "Document Hooks",
+          "heading": "pre('save') وفخ إعادة تشفير الباسورد",
+          "body": [
+            "الـ <strong>Document Middleware</strong> بتشتغل على مستند واحد متحمّل في الذاكرة لما تنادي <bdi><code>doc.save()</code></bdi> أو <bdi><code>doc.validate()</code></bdi> أو <bdi><code>doc.deleteOne()</code></bdi>. جوه الـ hook ده، المتغير <bdi><code>this</code></bdi> بيشير للـ <strong>Document نفسه</strong> (علشان كده ممنوع تستخدم Arrow Function <bdi><code>() =&gt;</code></bdi> عشان ما تكسرش <bdi><code>this</code></bdi>!).",
+            "الفخ الكارثي اللي بيوقع فيه المطورين: يكتب <bdi><code>userSchema.pre('save')</code></bdi> يشفر الباسورد بـ <bdi><code>bcrypt</code></bdi> من غير ما يفحص <bdi><code>this.isModified('password')</code></bdi>. النتيجة؟ لما المستخدم يغيّر اسمه أو صورته ويعمل <bdi><code>save()</code></bdi>، الـ hook بيشفّر الـ hash المتشفّر أصلاً، والباسورد يبوظ للأبد!",
+            "في <strong>Mongoose 8</strong> لما تستخدم <bdi><code>async function()</code></bdi> مش محتاج تستدعي <bdi><code>next()</code></bdi> خالص — مجرد ما الـ Promise يخلص Mongoose بتكمل، ولو رميت <bdi><code>throw new Error()</code></bdi> العملية بتتوقف فوراً."
+          ],
+          "callout": {
+            "kind": "warn",
+            "title": "احذر Arrow Functions جوه الـ Hooks 🚨",
+            "text": "لو كتبت <bdi><code>schema.pre('save', async () =&gt; { this.password = ... })</code></bdi> قيمة <bdi><code>this</code></bdi> هتكون <bdi><code>undefined</code></bdi> لأن الـ Arrow Function مالهاش <bdi><code>this</code></bdi> خاص بيها. استخدم دايماً <bdi><code>async function()</code></bdi> العادية."
+          },
+          "filename": "password-hook.mjs",
+          "code": "userSchema.pre('save', [[0|async function ()]] {\n  if (![[1|this.isModified('password')]]) return;\n  this.password = await bcrypt.hash(this.password, 12);\n});\n\nuserSchema.post('save', function ([[2|doc]]) {\n  console.log('Saved user:', doc._id);\n});",
+          "spots": [
+            {
+              "title": "Regular async function",
+              "say": "لازم function عادية مش arrow عشان this يشاور على الـ Document، ومع async مش محتاج next()."
+            },
+            {
+              "title": "this.isModified('password')",
+              "say": "لو الباسورد ما اتغيرش (زي تعديل الاسم بس)، بنخرج فوراً عشان ما نشفّرش الـ hash مرتين."
+            },
+            {
+              "title": "post('save') hook",
+              "say": "بيشتغل بعد نجاح الحفظ في MongoDB وبيستقبل المستند المحفوظ كأول باراميتر (مفيد للـ audit logs)."
+            }
+          ],
+          "console": [
+            "Update name only -> isModified('password') is false -> skip hash",
+            "Change password  -> isModified('password') is true  -> hash once"
+          ]
+        },
+        {
+          "tab": "Query Hooks و Soft Delete",
+          "heading": "ليه findOneAndUpdate بتطنش pre('save')؟",
+          "body": [
+            "واحدة من أهم القواعد في Mongoose: دوال زي <bdi><code>findOneAndUpdate</code></bdi> و <bdi><code>findByIdAndUpdate</code></bdi> و <bdi><code>updateOne</code></bdi> ما بتحمّلش المستند في الذاكرة أصلاً — هي بتبعت أمر التحديث مباشرة لـ MongoDB. علشان كده <strong>ما بتشغّلش <bdi><code>pre('save')</code></bdi> نهائياً!</strong>",
+            "بدل كده بتشغّل <strong>Query Middleware</strong> زي <bdi><code>pre('findOneAndUpdate')</code></bdi> أو <bdi><code>pre(/^find/)</code></bdi>. وهنا <bdi><code>this</code></bdi> بيشير لكائن الـ <strong>Query</strong> نفسه (مش المستند)، فتقدر تعدّل الفلتر بـ <bdi><code>this.where(...)</code></bdi> أو تجيب التحديث بـ <bdi><code>this.getUpdate()</code></bdi>.",
+            "ده بيخلي نمط <strong>Soft Delete</strong> عبقري: بدل ما تمسح السجلات نهائياً وتضيع البيانات التاريخية، بتحط <bdi><code>isDeleted: true</code></bdi> وتعترض كل استعلامات البحث بـ <bdi><code>pre(/^find/)</code></bdi> عشان تخفي المحذوف تلقائياً من المشروع كله!"
+          ],
+          "tip": "الـ Regex <code>/^find/</code> بيعترض <code>find</code> و <code>findOne</code> و <code>findById</code> و <code>findOneAndUpdate</code> و <code>findOneAndDelete</code> كلهم بسطر واحد!",
+          "filename": "soft-delete-hook.mjs",
+          "code": "userSchema.pre([[0|/^find/]], function () {\n  [[1|this.where]]({ isDeleted: { $ne: true } });\n});\n\nuserSchema.pre('findOneAndUpdate', function () {\n  const update = [[2|this.getUpdate()]];\n  console.log('Updating fields:', Object.keys(update));\n});",
+          "spots": [
+            {
+              "title": "Regex /^find/",
+              "say": "بيغطي كل دوال الـ find مرة واحدة بدل ما تكرر نفس الـ hook 5 مرات."
+            },
+            {
+              "title": "this.where(...)",
+              "say": "لأن this هنا هو كائن الـ Query، بنحقن شرط إخفاء المحذوفين في كل استعلام تلقائياً."
+            },
+            {
+              "title": "this.getUpdate()",
+              "say": "في Query Hook للتحديث ما عندكش المستند، لكن تقدر تقرأ أو تعدل الـ update payload بـ getUpdate()."
+            }
+          ],
+          "console": [
+            "User.find() -> injected filter: { isDeleted: { $ne: true } }"
+          ]
+        },
+        {
+          "tab": "Aggregate Hooks",
+          "heading": "إزاي تحمي الـ Aggregation Pipeline؟",
+          "body": [
+            "خلي بالك من ثغرة خبيثة: لو عملت Soft Delete بـ <bdi><code>pre(/^find/)</code></bdi> بس، وبعدين عملت تقرير مبيعات بـ <bdi><code>User.aggregate([...])</code></bdi> — الـ <bdi><code>aggregate()</code></bdi> <strong>مش بتعدي على Query Hooks</strong> وهترجع السجلات المحذوفة عادي جداً!",
+            "الحل هو <strong>Aggregate Middleware</strong> بـ <bdi><code>schema.pre('aggregate', function() { ... })</code></bdi>. جوه الـ hook ده المتغير <bdi><code>this</code></bdi> بيشير لكائن الـ <strong>Aggregate</strong>، ودالة <bdi><code>this.pipeline()</code></bdi> بترجعلك مصفوفة المراحل فبتضيف <bdi><code>$match</code></bdi> في أولها بـ <bdi><code>unshift()</code></bdi>."
+          ],
+          "warning": "انتبه لو الـ pipeline بتبدأ بـ <code>$geoNear</code> أو <code>$search</code> — المرحلتين دول لازم يكونوا أول مرحلة في MongoDB، فافحص <code>this.pipeline()[0]</code> قبل ما تعمل <code>unshift</code>.",
+          "filename": "aggregate-hook.mjs",
+          "code": "userSchema.pre([[0|'aggregate']], function () {\n  const stages = [[1|this.pipeline()]];\n  const first = stages[0];\n  if (!first || !('$geoNear' in first)) {\n    stages.[[2|unshift]]({ $match: { isDeleted: { $ne: true } } });\n  }\n});",
+          "spots": [
+            {
+              "title": "'aggregate' Hook",
+              "say": "بيشتغل قبل تنفيذ أي Model.aggregate() على الموديل ده."
+            },
+            {
+              "title": "this.pipeline()",
+              "say": "بترجع Array مراحل الـ Aggregation اللي المستخدم بعتها عشان تقدر تعدل عليها."
+            },
+            {
+              "title": "unshift($match)",
+              "say": "بيحط الفلتر في أول الـ pipeline عشان يستبعد السجلات المحذوفة بدري ويستفيد من الـ Index."
+            }
+          ],
+          "console": [
+            "Pipeline[0] -> { $match: { isDeleted: { $ne: true } } }"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s2-1",
+          "type": "bughunt",
+          "prompt": "فيه غلطتين قاتلين في كود تشفير الباسورد ده — اصطادهم قبل ما يدمّروا حسابات المستخدمين!",
+          "coach": "دور على اللي بيكسر this واللي بيعيد تشفير الباسورد المتشفّر أصلاً.",
+          "code": "userSchema.pre('save', [[0|async () =>]] {\n  [[ok|const salt = await bcrypt.genSalt(12);]]\n  [[1|this.password = await bcrypt.hash(this.password, salt);]]\n});",
+          "bugs": [
+            {
+              "why": "الـ Arrow Function () => مالهاش this خاص بيها، فلازم تستخدم async function () العادية عشان this يشاور على الـ Document."
+            },
+            {
+              "why": "نسيان فحص if (!this.isModified('password')) return; هيخلي Mongoose تعيد تشفير الـ hash كل ما المستخدم يغيّر اسمه أو إيميله!"
+            }
+          ]
+        },
+        {
+          "id": "s2-2",
+          "type": "buckets",
+          "prompt": "صنّف كل عملية أو خاصية حسب نوع الـ Middleware اللي بتشتغل فيه.",
+          "coach": "اسأل نفسك: this هنا بيشاور على Document ولا Query ولا Aggregate؟",
+          "layout": "columns",
+          "buckets": [
+            {
+              "id": "doc",
+              "label": "Document Middleware"
+            },
+            {
+              "id": "query",
+              "label": "Query Middleware"
+            },
+            {
+              "id": "agg",
+              "label": "Aggregate Middleware"
+            }
+          ],
+          "items": [
+            {
+              "t": "this.isModified('password')",
+              "b": "doc",
+              "why": "isModified دالة على الـ Document نفسه جوه pre('save')."
+            },
+            {
+              "t": "pre(/^find/) + this.where(...)",
+              "b": "query",
+              "why": "الفلترة على استعلامات البحث بتتم على كائن الـ Query."
+            },
+            {
+              "t": "this.pipeline().unshift(...)",
+              "b": "agg",
+              "why": "pipeline() خاصة بكائن الـ Aggregate جوه pre('aggregate')."
+            },
+            {
+              "t": "doc.save() / doc.validate()",
+              "b": "doc",
+              "why": "دي العمليات اللي بتشغّل Document Hooks مباشرة."
+            },
+            {
+              "t": "findOneAndUpdate + this.getUpdate()",
+              "b": "query",
+              "why": "findOneAndUpdate عملية Query ومش بتشغّل pre('save')."
+            }
+          ]
+        },
+        {
+          "id": "s2-3",
+          "type": "patch",
+          "prompt": "صلّح الـ pre('save') عشان ما يعيدش تشفير الباسورد إلا لو اتعدل، وضيف pre(/^find/) للـ Soft Delete.",
+          "coach": "استخدم isModified('password') و function عادية و this.where({ isDeleted: { $ne: true } }).",
+          "start": "userSchema.pre('save', async function () {\n  this.password = await bcrypt.hash(this.password, 12);\n});\n\n// أضف Soft Delete Query Hook هنا\n",
+          "chips": [
+            "if (!this.isModified('password')) return;",
+            "userSchema.pre(/^find/, function () {",
+            "this.where({ isDeleted: { $ne: true } });",
+            "});"
+          ],
+          "checks": [
+            {
+              "regex": "isModified\\s*\\(\\s*['\"]password['\"]\\s*\\)",
+              "fail": "لازم تفحص this.isModified('password') قبل ما تشفّر الباسورد!"
+            },
+            {
+              "regex": "pre\\s*\\(\\s*/\\^find/",
+              "fail": "ضيف Query Hook بـ userSchema.pre(/^find/, function () { ... }) للـ Soft Delete."
+            },
+            {
+              "regex": "this\\.where\\s*\\(.*isDeleted",
+              "fail": "استخدم this.where({ isDeleted: { $ne: true } }) جوه الـ /^find/ hook."
+            }
+          ],
+          "solution": "userSchema.pre('save', async function () {\n  if (!this.isModified('password')) return;\n  this.password = await bcrypt.hash(this.password, 12);\n});\n\nuserSchema.pre(/^find/, function () {\n  this.where({ isDeleted: { $ne: true } });\n});"
+        }
+      ]
+    },
+    {
+      "id": "lvl-3",
+      "num": 3,
+      "title": "الـ Virtuals والتحويلات",
+      "en": "Virtuals, Virtual Populate & toJSON Transforms",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "Virtuals و toJSON",
+          "heading": "حقول محسوبة من غير تخزين + تنظيف الـ API Response",
+          "body": [
+            "الـ <strong>Virtual</strong> هو حقل بيتحسب لحظياً في كود الـ Node.js من حقول تانية موجودة في المستند — زي <bdi><code>fullName</code></bdi> اللي بيجمع <bdi><code>firstName + ' ' + lastName</code></bdi> — من غير ما يتخزن في MongoDB وياخد مساحة على الفاضي.",
+            "افتراضياً، الـ Virtuals <strong>مش بتظهر</strong> لما تبعت المستند في <bdi><code>res.json(user)</code></bdi> أو تحوّله بـ <bdi><code>user.toObject()</code></bdi>! علشان تظهر، لازم تفعّل <bdi><code>toJSON: { virtuals: true }</code></bdi> و <bdi><code>toObject: { virtuals: true }</code></bdi> في خيارات الـ Schema.",
+            "وكمان دالة <bdi><code>transform(doc, ret)</code></bdi> جوه <bdi><code>toJSON</code></bdi> كنز معماري: بتمسح <bdi><code>__v</code></bdi> و <bdi><code>password</code></bdi> وتوحّد <bdi><code>id</code></bdi> في كل الـ API responses من مكان واحد مركزي."
+          ],
+          "warning": "لأن الـ Virtual مش متخزن في MongoDB، ما تقدرش تعمل عليه Query زي <code>User.find({ fullName: 'Ali' })</code> أو تعمل عليه Index!",
+          "filename": "virtuals-transform.mjs",
+          "code": "const userSchema = new Schema(\n  { firstName: String, lastName: String, password: String },\n  {\n    [[0|toJSON]]: {\n      virtuals: true,\n      [[1|transform]](doc, ret) {\n        delete ret.password;\n        delete ret.__v;\n        return ret;\n      }\n    }\n  }\n);\n\nuserSchema.[[2|virtual('fullName')]].get(function () {\n  return `${this.firstName} ${this.lastName}`;\n});",
+          "spots": [
+            {
+              "title": "toJSON Options",
+              "say": "بتتحكم في شكل الكائن لما Express ينادي JSON.stringify() في res.json(user)."
+            },
+            {
+              "title": "transform(doc, ret)",
+              "say": "بتنظف النسخة النهائية (ret) قبل إرسالها للعميل: تشيل password و __v تلقائياً."
+            },
+            {
+              "title": "schema.virtual('fullName')",
+              "say": "بيحسب الاسم الكامل وقت القراءة بس من غير ما يتخزن كحقل مكرر في الداتابيز."
+            }
+          ],
+          "console": [
+            "res.json(user) -> { _id, id, firstName, lastName, fullName }",
+            "Removed automatically: password, __v"
+          ]
+        },
+        {
+          "tab": "Virtual Populate",
+          "heading": "ربط العلاقات بدون تضخم مصفوفة الـ 16MB",
+          "body": [
+            "تخيّل عندك <bdi><code>Author</code></bdi> كاتب 50,000 مقال في كوليكشن <bdi><code>Post</code></bdi>. لو خزّنت مصفوفة <bdi><code>posts: [ObjectId]</code></bdi> جوه مستند الـ Author، المصفوفة هتكبر بلا حدود وتدمر الأداء وتقرب من حد الـ <bdi><code>16MB</code></bdi>.",
+            "الحل النظيف هو <strong>Parent Referencing + Virtual Populate</strong>: كل <bdi><code>Post</code></bdi> بس هو اللي يخزن <bdi><code>authorId</code></bdi> (مع Index عليه)، وعلى <bdi><code>authorSchema</code></bdi> بنعرّف <bdi><code>virtual('posts')</code></bdi> يربط <bdi><code>localField: '_id'</code></bdi> بـ <bdi><code>foreignField: 'authorId'</code></bdi>.",
+            "بكده مستند الـ Author يفضل خفيف وصغير، ولما تحتاج مقالاته بس بتعمل <bdi><code>Author.findById(id).populate('posts')</code></bdi>!"
+          ],
+          "callout": {
+            "kind": "tip",
+            "title": "تقدر ترجع العدد بس بـ count: true 🎯",
+            "text": "لو ضفت <bdi><code>count: true</code></bdi> في تعريف الـ Virtual Populate، Mongoose هتجيب عدد المقالات بس بدل ما تسحب كل المستندات!"
+          },
+          "filename": "virtual-populate.mjs",
+          "code": "authorSchema.virtual('posts', {\n  [[0|ref: 'Post']],\n  [[1|localField: '_id']],\n  [[2|foreignField: 'authorId']]\n});\n\nconst author = await Author\n  .findById(authorId)\n  .populate({ path: 'posts', options: { limit: 5 } });",
+          "spots": [
+            {
+              "title": "ref: 'Post'",
+              "say": "اسم الموديل التاني اللي هنجيب منه المستندات المرتبطة."
+            },
+            {
+              "title": "localField: '_id'",
+              "say": "الحقل اللي موجود في المستند الحالي (Author) وهنقارنه بالـ foreignField."
+            },
+            {
+              "title": "foreignField: 'authorId'",
+              "say": "الحقل اللي موجود جوه كوليكشن Post وبيشاور على الـ Author (ولازم يكون عليه Index)."
+            }
+          ],
+          "console": [
+            "Author doc in DB -> NO posts[] array stored!",
+            "After populate   -> author.posts has latest 5 posts"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s3-1",
+          "type": "explore",
+          "prompt": "افحص كود الـ Virtual والـ toJSON transform عشان تعرف إزاي بننظف الـ API response.",
+          "coach": "دوس على كل علامة عشان تشوف دورها وقت تحويل المستند لـ JSON.",
+          "code": "userSchema.set('toJSON', {\n  [[0|virtuals: true]],\n  [[1|transform]]: (_doc, ret) => {\n    [[2|delete ret.__v]];\n    return ret;\n  }\n});",
+          "spots": [
+            {
+              "title": "virtuals: true",
+              "say": "من غيرها أي حقل virtual زي fullName أو posts هيختفي لما تعمل res.json(user)."
+            },
+            {
+              "title": "transform callback",
+              "say": "بتشتغل أوتوماتيك على الكائن الناتج قبل الإرسال عشان تنظفه أو تغيّر أسماء الحقول."
+            },
+            {
+              "title": "delete ret.__v",
+              "say": "بيشيل حقل النسخة الداخلي بتاع Mongoose من الـ JSON عشان الـ response يكون نضيف."
+            }
+          ]
+        },
+        {
+          "id": "s3-2",
+          "type": "slot",
+          "prompt": "كمّل إعداد Virtual Populate يربط الـ Course بالدروس بتاعته في موديل Lesson (حيث كل درس فيه courseId).",
+          "coach": "فرّق كويس بين localField (في الـ Course) و foreignField (في الـ Lesson).",
+          "code": "courseSchema.virtual('lessons', {\n  [[0]]: 'Lesson',\n  [[1]]: '_id',\n  [[2]]: 'courseId'\n});",
+          "tokens": [
+            "ref",
+            "localField",
+            "foreignField",
+            "from",
+            "joinKey"
+          ],
+          "answer": [
+            "ref",
+            "localField",
+            "foreignField"
+          ],
+          "hint": "الموديل التاني بيتحدد بـ ref، والحقل المحلي بـ localField، والخارجي بـ foreignField.",
+          "why": "الـ Virtual Populate بيديك مرونة العلاقات بدون ما تخزن Array ضخمة من الـ IDs جوه مستند الـ Course."
+        },
+        {
+          "id": "s3-3",
+          "type": "choice",
+          "prompt": "عملت virtual('fullName') على userSchema، وبعدين كتبت User.find({ fullName: 'Sara Ali' }) ورجعلك Array فاضية رغم إن المستخدم موجود! ليه؟",
+          "coach": "افتكر فين الـ Virtual بيتحسب وفين الـ find() بتتنفذ.",
+          "options": [
+            {
+              "t": "الـ Virtual بيتحسب في Node.js ومش متخزن في MongoDB أصلاً، فما ينفعش تعمل عليه Query",
+              "why": "بالظبط! MongoDB ما تعرفش حاجة عن الـ Virtual؛ الاستعلام لازم يكون على الحقول الحقيقية زي firstName و lastName."
+            },
+            {
+              "t": "نسيت تكتب toJSON: { virtuals: true }",
+              "why": "toJSON بتتحكم في شكل الـ output بس، مش في استعلامات MongoDB."
+            },
+            {
+              "t": "لازم تستخدم .lean() عشان الـ find تشوف الـ Virtual",
+              "why": "بالعكس! .lean() بتتجاهل الـ Virtuals أصلاً وما بتحلش مشكلة الاستعلام."
+            },
+            {
+              "t": "لازم تكتب runValidators: true مع find()",
+              "why": "runValidators خاصة بالتحديثات بس وما لهاش علاقة بالـ Virtuals."
+            }
+          ],
+          "answer": 0
+        }
+      ]
+    },
+    {
+      "id": "lvl-4",
+      "num": 4,
+      "title": "الأداء: .lean() و populate()",
+      "en": "Performance: .lean() POJOs vs populate() vs $lookup",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "سحر .lean()",
+          "heading": "إزاي .lean() بتوفر لحد 70% RAM وتسرّع الـ API 4 أضعاف؟",
+          "body": [
+            "لما تعمل <bdi><code>await Product.find()</code></bdi> العادية، Mongoose بتستلم مستندات BSON من MongoDB وبعدين تلف كل مستند في كائن ضخم اسمه <strong>Mongoose Document</strong> (عملية اسمها Hydration) محمّل بـ getters و setters و change tracking و internal state و validation methods — حتى لو إنت مجرد هتبعته للعميل في <bdi><code>res.json()</code></bdi> وترمي الكائن!",
+            "لما تزوّد <bdi><code>.lean()</code></bdi> في آخر الاستعلام، Mongoose بتتخطى عملية الـ Hydration تماماً وترجّعلك <strong>Plain JavaScript Objects (POJO)</strong> خام. في الـ GET endpoints اللي بتقرأ آلاف المستندات، ده بيوفر لحد 70% من الـ RAM ويقلل وقت الـ CPU بأكتر من 3-4 أضعاف!",
+            "المقابل؟ الكائن الراجع من <bdi><code>.lean()</code></bdi> مش عليه <bdi><code>.save()</code></bdi> ولا <bdi><code>virtuals</code></bdi> ولا <bdi><code>toJSON transform</code></bdi> — علشان كده بنستخدمه في استعلامات <strong>القراءة فقط (Read-Only)</strong>، ونحدد الحقول بـ <bdi><code>.select()</code></bdi> عشان ما نرجعش بيانات حساسة."
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "تشبيه الشنطة المسافرة 🧳",
+            "text": "الـ Mongoose Document عامل زي شنطة سفر كاملة فيها عدة تصليح وأدوات — ممتازة لو هتعدّل وتعمل <bdi><code>.save()</code></bdi>. بس لو مجرد بتقرأ قائمة منتجات للعرض، <bdi><code>.lean()</code></bdi> بتديك الورقة اللي فيها الأسعار بس من غير الشنطة التقيلة!"
+          },
+          "filename": "lean-query.mjs",
+          "code": "// ❌ بطيء وتقيل على الـ RAM لـ Read-Only GET\nconst slow = await Product.find({ inStock: true });\n\n// ✅ خفيف وسريع (POJO خام + حقول محددة)\nconst fast = await Product.find({ inStock: true })\n  .[[0|select('title price category')]]\n  .[[1|lean()]]\n  .limit(50);",
+          "spots": [
+            {
+              "title": ".select('title price category')",
+              "say": "بيعمل Projection على مستوى MongoDB عشان يقلل البيانات المنقولة عبر الشبكة والذاكرة."
+            },
+            {
+              "title": ".lean()",
+              "say": "بيوقف الـ Document Hydration ويرجّع Plain JS Objects خام — مثالي لـ GET APIs."
+            }
+          ],
+          "console": [
+            "Hydrated 5000 docs -> ~420ms | ~68 MB RAM",
+            ".lean()  5000 docs -> ~95ms  | ~18 MB RAM"
+          ]
+        },
+        {
+          "tab": "populate() وفخ N+1",
+          "heading": "إزاي populate() بتشتغل من جوه؟",
+          "body": [
+            "ناس كتير فاكرة إن <bdi><code>populate()</code></bdi> بتعمل SQL JOIN جوه MongoDB — الحقيقة لأ! Mongoose بتنفذ <strong>استعلامين منفصلين</strong>: الأول بيجيب المستندات الأساسية، وبعدين تجمّع الـ IDs وتبعت استعلام تاني بـ <bdi><code>{ _id: { $in: [...] } }</code></bdi> وتدمج النتايج في ذاكرة Node.js.",
+            "ده معناه إن <bdi><code>populate()</code></bdi> على قائمة واحدة بتعمل استعلامين بس (مش N+1). لكن فخ الـ <strong>N+1 الحقيقي</strong> بيحصل لما تعمل <bdi><code>for (const order of orders) { await order.populate('user'); }</code></bdi> جوه Loop — كده لو عندك 500 طلب هتبعت 501 استعلام للداتابيز!",
+            "وكمان دايماً حدد الحقول اللي محتاجها جوه <bdi><code>populate('author', 'name avatar')</code></bdi> عشان ما تسحبش مستند الـ User كله بحقوله التقيلة."
+          ],
+          "warning": "ما تعملش <code>await doc.populate(...)</code> جوه <code>for</code> loop أبداً! اعمل <code>populate()</code> مرة واحدة على الاستعلام الأساسي عشان Mongoose تجمّع كل الـ IDs في استعلام <code>$in</code> واحد.",
+          "filename": "populate-safe.mjs",
+          "code": "// ✅ استعلامين فقط بدل N+1 + تحديد حقول الـ author\nconst posts = await Post.find({ published: true })\n  .[[0|populate('author', 'name avatar')]]\n  .[[1|select('title createdAt author')]]\n  .lean();",
+          "spots": [
+            {
+              "title": "populate('author', 'name avatar')",
+              "say": "الباراميتر التاني بيحدد الحقول المطلوبة بس من الـ author عشان نقلل حجم الشبكة والذاكرة."
+            },
+            {
+              "title": "Chaining .lean()",
+              "say": "تقدر تدمج populate() مع .lean() عشان حتى المستندات المدموجة ترجع POJO خفيفة!"
+            }
+          ],
+          "console": [
+            "Query 1: db.posts.find({ published: true })",
+            "Query 2: db.users.find({ _id: { $in: [...] } }, { name: 1, avatar: 1 })"
+          ]
+        },
+        {
+          "tab": "populate() ولا $lookup؟",
+          "heading": "إمتى تسيب populate() وتروح لـ Aggregation $lookup؟",
+          "body": [
+            "لو كل اللي محتاجه إنك تعرض اسم الكاتب جنب المقال، <bdi><code>populate()</code></bdi> بسيطة وسريعة وكفاية جداً. لكن لو عايز <strong>تفلتر أو ترتّب أو تعمل pagination</strong> بناءً على حقل موجود جوه الكوليكشن التاني (مثلاً: هات الطلبات اللي العميل بتاعها من مصر ورتبهم باسم العميل)، <bdi><code>populate()</code></bdi> بتعجز هنا.",
+            "السبب إن <bdi><code>populate()</code></bdi> بتدمج البيانات <strong>بعد</strong> ما الاستعلام الأول يكون خلص في Node.js؛ ولو استخدمت <bdi><code>match</code></bdi> جواها، المستندات اللي ما طابقتش بترجع <bdi><code>author: null</code></bdi> والـ pagination بيبوظ!",
+            "في الحالات دي بنروح فوراً لـ <strong>Aggregation Pipeline مع <bdi><code>$lookup</code></bdi></strong> لأن الدمج والفلترة والترتيب بيحصلوا كلهم جوه محرك MongoDB في رحلة شبكية واحدة."
+          ],
+          "table": {
+            "headers": ["المعيار", "Mongoose populate()", "Aggregation $lookup"],
+            "rows": [
+              ["مكان التنفيذ", "استعلامين + دمج في Node.js", "دمج كامل جوه سيرفر MongoDB"],
+              ["الفلترة/الترتيب على الكوليكشن التاني", "صعب ويبوّظ الـ Pagination", "مدعوم بالكامل قبل الـ <code>$skip/$limit</code>"],
+              ["السهولة", "سطر واحد بسيط جداً", "محتاج كتابة Pipeline"],
+              ["أفضل استخدام", "عرض تفاصيل مرتبطة بالـ ID", "تقارير، فلترة متقاطعة، وإحصائيات"]
+            ]
+          },
+          "filename": "lookup-vs-populate.mjs",
+          "code": "const orders = await Order.aggregate([\n  {\n    [[0|$lookup]]: {\n      from: 'users',\n      localField: 'userId',\n      foreignField: '_id',\n      as: 'customer'\n    }\n  },\n  { $unwind: '$customer' },\n  { [[1|$match]]: { 'customer.country': 'EG' } },\n  { $limit: 20 }\n]);",
+          "spots": [
+            {
+              "title": "$lookup Stage",
+              "say": "بيعمل Left Outer Join جوه MongoDB نفسها بدون ما ينقل البيانات لـ Node.js الأول."
+            },
+            {
+              "title": "$match بعد الدمج",
+              "say": "تقدر تفلتر على حقل جوه الكوليكشن التاني (customer.country) قبل الـ $limit وتضمن pagination سليم."
+            }
+          ],
+          "console": [
+            "Single DB round-trip -> 20 exact matching orders from EG"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s4-1",
+          "type": "match",
+          "prompt": "وصّل كل أداة أو تقنية في Mongoose بالتأثير الفعلي بتاعها.",
+          "coach": "ركّز على فين العملية بتتم وإيه اللي بتوفره في الـ RAM أو الشبكة.",
+          "pairs": [
+            [
+              ".lean()",
+              "توقف الـ Document Hydration وترجع POJO خام أسرع وأخف للـ RAM"
+            ],
+            [
+              "populate('user', 'name')",
+              "تنفذ استعلام تاني بـ $in وتجيب حقل الاسم فقط من الـ user"
+            ],
+            [
+              "Aggregation $lookup",
+              "تدمج وتفلتر على الكوليكشن التاني جوه MongoDB في رحلة واحدة"
+            ],
+            [
+              "populate() جوه for loop",
+              "تسبب كارثة N+1 Queries وتبطّئ السيرفر مع زيادة الصفوف"
+            ]
+          ]
+        },
+        {
+          "id": "s4-2",
+          "type": "choice",
+          "prompt": "عندك endpoint من نوع GET /api/products بيرجع 3,000 منتج للعرض فقط ومش بيعدل عليهم، ولاحظت استهلاك RAM ضخم وبطء في الاستجابة. إيه أنسب تحسين فوري؟",
+          "coach": "فكّر في الحاجتين اللي بيقللوا حجم البيانات ويلغوا وزن الـ Mongoose Document.",
+          "options": [
+            {
+              "t": "استخدام .select() لتحديد الحقول المطلوبة + .lean() لإرجاع POJO خام",
+              "why": "ممتاز! .select() بتقلل حجم البيانات المنقولة من الداتابيز، و .lean() بتلغي تكلفة الـ Hydration وتوفر لحد 70% RAM."
+            },
+            {
+              "t": "تشغيل runValidators: true مع Product.find()",
+              "why": "runValidators للتحديثات بس وما لهاش أي علاقة بسرعة استعلامات القراءة."
+            },
+            {
+              "t": "إضافة pre('save') hook على Product",
+              "why": "pre('save') مش بتشتغل وقت القراءة أصلاً ومش هتحل مشكلة الذاكرة."
+            },
+            {
+              "t": "تحويل كل الحقول لـ Virtuals",
+              "why": "الـ Virtuals بتتطلب Hydration وبتزود شغل الـ CPU مش بتقلله."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "s4-3",
+          "type": "patch",
+          "prompt": "حسّن استعلام الـ GET ده: اعمل populate لـ author بحقل name بس، وحدد title و author بـ select، وفعّل lean().",
+          "coach": "سلسِل populate و select و lean على نفس الـ Query قبل ما يتنفذ.",
+          "start": "const posts = await Post.find({ published: true });\n",
+          "chips": [
+            ".populate('author', 'name')",
+            ".select('title author')",
+            ".lean()"
+          ],
+          "checks": [
+            {
+              "regex": "\\.populate\\s*\\(\\s*['\"]author['\"]\\s*,\\s*['\"]name['\"]\\s*\\)",
+              "fail": "اعمل populate('author', 'name') عشان تجيب الاسم بس من الكاتب."
+            },
+            {
+              "regex": "\\.select\\s*\\(",
+              "fail": "استخدم .select('title author') لتقليل الحقول المرجعة."
+            },
+            {
+              "regex": "\\.lean\\s*\\(\\s*\\)",
+              "fail": "أضف .lean() في آخر الاستعلام عشان يرجع POJO خفيف."
+            }
+          ],
+          "solution": "const posts = await Post.find({ published: true })\n  .populate('author', 'name')\n  .select('title author')\n  .lean();"
+        }
+      ]
+    },
+    {
+      "id": "lvl-5",
+      "num": 5,
+      "title": "الاتصال والإنتاج",
+      "en": "Connection Lifecycle, Pooling & autoIndex: false",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "دورة حياة الاتصال",
+          "heading": "Connection Pooling و Graceful Shutdown في الإنتاج",
+          "body": [
+            "في Node.js، ما تفتحش اتصال جديد لـ MongoDB مع كل HTTP Request! دالة <bdi><code>mongoose.connect()</code></bdi> بتفتح <strong>Connection Pool</strong> واحد مشترك (الافتراضي <bdi><code>maxPoolSize: 100</code></bdi>) بيتعاد استخدامه عبر التطبيق كله.",
+            "لازم تستنى <bdi><code>await mongoose.connect(uri, options)</code></bdi> يخلص <strong>قبل</strong> ما تشغّل <bdi><code>app.listen()</code></bdi>، وتسمع لأحداث <bdi><code>mongoose.connection</code></bdi> زي <bdi><code>error</code></bdi> و <bdi><code>disconnected</code></bdi> عشان تراقب صحة الاتصال في الـ logs.",
+            "وكمان وقت ما السيرفر يتقفل أو يحصل Deploy جديد (إشارة <bdi><code>SIGTERM</code></bdi> أو <bdi><code>SIGINT</code></bdi>)، لازم تعمل <strong>Graceful Shutdown</strong>: توقف استقبال طلبات جديدة وتقفل اتصال الداتابيز بـ <bdi><code>await mongoose.connection.close()</code></bdi> عشان ما تسيبش عمليات مقطوعة في النص."
+          ],
+          "filename": "db-lifecycle.mjs",
+          "code": "mongoose.connection.on('error', (err) => {\n  console.error('Mongo error:', err.message);\n});\n\nawait mongoose.connect(process.env.MONGO_URI, {\n  [[0|maxPoolSize: 20]],\n  [[1|serverSelectionTimeoutMS: 5000]],\n  [[2|autoIndex: false]]\n});\n\nprocess.on('SIGTERM', async () => {\n  await [[3|mongoose.connection.close()]];\n  process.exit(0);\n});",
+          "spots": [
+            {
+              "title": "maxPoolSize: 20",
+              "say": "بيحدد أقصى عدد اتصالات متزامنة في الـ Pool عشان ما تستهلكش اتصالات السيرفر كلها لو عندك عدة Instances."
+            },
+            {
+              "title": "serverSelectionTimeoutMS",
+              "say": "أقصى وقت يستناه Driver وهو بيدور على سيرفر MongoDB شغّال قبل ما يفشل بسرعة (Fail Fast)."
+            },
+            {
+              "title": "autoIndex: false",
+              "say": "بيمنع Mongoose تبني Indexes تلقائياً وقت تشغيل السيرفر في الإنتاج."
+            },
+            {
+              "title": "mongoose.connection.close()",
+              "say": "بيقفل الـ Pool بنضافة بعد ما العمليات الجارية تخلص عشان ما تضيعش بيانات وقت الـ Deploy."
+            }
+          ],
+          "console": [
+            "MongoDB connected (pool: 20, autoIndex: false)",
+            "SIGTERM received -> closing MongoDB pool cleanly..."
+          ]
+        },
+        {
+          "tab": "فخ autoIndex في الإنتاج",
+          "heading": "ليه autoIndex: false قاعدة ذهبية في Production؟",
+          "body": [
+            "افتراضياً، Mongoose بتخلي <bdi><code>autoIndex: true</code></bdi> — يعني أول ما السيرفر يشتغل، Mongoose بتبعت أوامر <bdi><code>createIndex</code></bdi> لكل حقل فيه <bdi><code>index: true</code></bdi> أو <bdi><code>unique: true</code></bdi> في كل الـ Schemas.",
+            "في جهازك المحلي ده مريح جداً، لكن في <strong>الإنتاج</strong> على Collection فيها 30 مليون مستند، بناء Index جديد فجأة لحظة تشغيل السيرفر بيستهلك CPU و Disk I/O بشكل جنوني وممكن يبطّئ أو يوقّع الـ API وقت الـ Deploy!",
+            "الحل الاحترافي: اقفلها بـ <bdi><code>autoIndex: false</code></bdi> في الإنتاج، ونفّذ بناء أو مزامنة الفهارس كخطوة Migration منفصلة ومدروسة (مثلاً بـ <bdi><code>Model.syncIndexes()</code></bdi> في سكريبت مخصص) قبل الترقية."
+          ],
+          "callout": {
+            "kind": "tip",
+            "title": "خليها ذكية حسب البيئة ⚙️",
+            "text": "تقدر تكتب <bdi><code>autoIndex: process.env.NODE_ENV !== 'production'</code></bdi> عشان تفضل شغالة في الـ dev ومقفولة أوتوماتيك في الـ production."
+          },
+          "filename": "index-migration.mjs",
+          "code": "// في app startup (الإنتاج):\nawait mongoose.connect(uri, { [[0|autoIndex: false]] });\n\n// في سكريبت Migration منفصل وقت الصيانة:\nawait User.[[1|syncIndexes()]];",
+          "spots": [
+            {
+              "title": "autoIndex: false",
+              "say": "يضمن إن تشغيل الـ API سريع وما يبدأش عمليات Index build تقيلة بشكل مفاجئ."
+            },
+            {
+              "title": "User.syncIndexes()",
+              "say": "بيطابق الـ Indexes في MongoDB مع الـ Schema (يبني الناقص ويمسح اللي اتشال من الـ Schema) تحت تحكمك."
+            }
+          ],
+          "console": [
+            "Migration: synced indexes for collection 'users'"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s5-1",
+          "type": "order",
+          "prompt": "رتّب خطوات دورة حياة اتصال Mongoose 8 في سيرفر Production من لحظة التشغيل لحد الإغلاق الآمن.",
+          "coach": "فكّر: إيه لازم يحصل قبل app.listen() وإيه بيحصل لما تيجي إشارة SIGTERM؟",
+          "items": [
+            "تسجيل listeners لأحداث mongoose.connection (error / disconnected)",
+            "استدعاء await mongoose.connect() مع autoIndex: false و maxPoolSize",
+            "تشغيل سيرفر Express عبر app.listen() لاستقبال الطلبات",
+            "عند SIGTERM: إغلاق السيرفر ثم await mongoose.connection.close()"
+          ],
+          "why": "الترتيب ده بيضمن إننا نرصد أي خطأ من أول لحظة، وما نستقبلش طلبات قبل ما الداتابيز تجهز، ونقفل الاتصال بنضافة وقت الـ Deploy."
+        },
+        {
+          "id": "s5-2",
+          "type": "bughunt",
+          "prompt": "في كود تهيئة الإنتاج ده غلطتين خطيرتين — اصطادهم!",
+          "coach": "بص على خيارات الـ connect وعلى إزاي بنقفل الاتصال وقت الـ SIGTERM.",
+          "code": "await mongoose.connect(process.env.MONGO_URI, {\n  [[ok|maxPoolSize: 25,]]\n  [[0|autoIndex: true]]\n});\n\nprocess.on('SIGTERM', () => {\n  [[1|process.exit(0);]]\n});",
+          "bugs": [
+            {
+              "why": "autoIndex: true في الإنتاج بتخلي Mongoose تبني فهارس تقيلة تلقائياً وقت التشغيل وممكن تبطّئ أو توقّع الداتابيز!"
+            },
+            {
+              "why": "استدعاء process.exit(0) فوراً من غير await mongoose.connection.close() بيقطع العمليات الجارية في النص من غير Graceful Shutdown."
+            }
+          ]
+        },
+        {
+          "id": "s5-3",
+          "type": "choice",
+          "prompt": "ليه بنقفل autoIndex في الإنتاج ونبني الفهارس في سكريبت Migration منفصل؟",
+          "coach": "تخيل Collection فيها 25 مليون مستند وسيرفرات كتير بتعمل Restart وقت Deploy.",
+          "options": [
+            {
+              "t": "عشان بناء Indexes تلقائياً وقت التشغيل بيستهلك CPU و Disk I/O وممكن يسبب بطء شديد وقت الـ Deploy",
+              "why": "صح جداً! في الإنتاج لازم تتحكم في توقيت بناء الـ Indexes وما تسيبهاش تحصل عشوائياً مع كل restart."
+            },
+            {
+              "t": "لأن MongoDB 8 منعت استخدام الـ Indexes مع Mongoose",
+              "why": "لأ طبعاً، الـ Indexes أساسية جداً، بس إدارتها في الإنتاج لازم تكون مقصودة ومخططة."
+            },
+            {
+              "t": "عشان autoIndex: false بتخلي الاستعلامات ترجع POJO زي lean()",
+              "why": "ما لهاش أي علاقة بالـ Hydration أو lean()، هي بتتحكم بس في بناء الفهارس التلقائي."
+            },
+            {
+              "t": "لأن unique: true بتشتغل أسرع من غير Indexes",
+              "why": "بالعكس، unique: true أصلاً معتمدة على وجود Unique Index في MongoDB."
+            }
+          ],
+          "answer": 0
+        }
+      ]
+    },
+    {
+      "id": "lvl-6",
+      "num": 6,
+      "title": "تحدي البوس",
+      "en": "Boss Exam: Production Mongoose 8 Architect",
+      "boss": true,
+      "stages": [
+        {
+          "id": "b6-1",
+          "type": "choice",
+          "prompt": "مستخدم اشتكى إن باسورده ما اتشفّرش بعد ما عمل Reset Password عبر User.findByIdAndUpdate(id, { password: newPass }). إيه السبب الجذري؟",
+          "coach": "افتكر الفرق بين Document Middleware و Query Middleware في Mongoose 8.",
+          "options": [
+            {
+              "t": "findByIdAndUpdate هي Query Middleware وما بتشغّلش pre('save') hook أصلاً",
+              "why": "ممتاز! لتشغيل pre('save') لازم تجيب المستند وتعدله وتنادي doc.save()، أو تشفّر الباسورد قبل التحديث المباشر."
+            },
+            {
+              "t": "لأن select: false بتمنع تعديل الباسورد",
+              "why": "select: false بتخفي الباسورد وقت القراءة بس، وما بتمنعش تعديله."
+            },
+            {
+              "t": "لأن timestamps: true بتمسح الباسورد",
+              "why": "timestamps بتدير createdAt و updatedAt بس ومالهاش علاقة بالباسورد."
+            },
+            {
+              "t": "لأن autoIndex: false أوقفت كل الـ Hooks",
+              "why": "autoIndex خاصة ببناء الفهارس فقط ومالهاش علاقة بالـ Middleware Hooks."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "b6-2",
+          "type": "bughunt",
+          "prompt": "كود الإنتاج ده فيه غلطتين هيضربوا في الـ Runtime أو يكسّروا قواعد الـ Schema — اصطادهم!",
+          "coach": "بص على الـ lean() مع .save()، وبص على خيارات findByIdAndUpdate.",
+          "code": "const user = await User.findById(id).[[0|lean()]];\nuser.name = 'Tarek';\n[[ok|if (user.name.length > 2) {]]\n  await user.save();\n}\n\nawait User.findByIdAndUpdate(id, { role: body.role }, [[1|{ new: true }]]);",
+          "bugs": [
+            {
+              "why": ".lean() بترجع Plain JS Object ما فيهوش دالة .save()، فالسطر user.save() هيرمي TypeError: user.save is not a function!"
+            },
+            {
+              "why": "ناقص runValidators: true في خيارات findByIdAndUpdate، فلو body.role قيمة بره الـ enum هتتحفظ عادي!"
+            }
+          ]
+        },
+        {
+          "id": "b6-3",
+          "type": "order",
+          "prompt": "رتّب دورة حياة تنفيذ user.save() جوه Mongoose 8 من البداية للنهاية.",
+          "coach": "الـ Validation بتحصل قبل pre('save')، والكتابة في MongoDB بتحصل قبل post('save').",
+          "items": [
+            "تطبيق الـ Defaults و Type Casting على حقول المستند",
+            "تشغيل pre('validate') ثم فحص قواعد الـ Schema Validators",
+            "تشغيل Document Middleware: pre('save') (زي تشفير الباسورد)",
+            "إرسال أمر الحفظ لـ MongoDB ثم تشغيل post('save')"
+          ],
+          "why": "فهم ترتيب دورة حياة save() بيحميك من أخطاء غريبة — مثلاً لو حطيت قيمة في pre('save') بتكون عدّت مرحلة الـ validate بالفعل!"
+        },
+        {
+          "id": "b6-4",
+          "type": "patch",
+          "prompt": "المهمة الأخيرة: اكتب تحديث آمن لـ User بـ findByIdAndUpdate (مع runValidators و returnDocument: 'after') واستعلام قراءة خفيف بـ select و lean.",
+          "coach": "الـ update لازم يفعّل runValidators و returnDocument، والـ GET لازم يستخدم select و lean.",
+          "start": "export async function updateRole(id, role) {\n  return User.findByIdAndUpdate(id, { $set: { role } });\n}\n\nexport async function listUsers() {\n  return User.find({ active: true });\n}\n",
+          "chips": [
+            "{ runValidators: true, returnDocument: 'after' }",
+            ".select('name email role')",
+            ".lean()"
+          ],
+          "checks": [
+            {
+              "regex": "runValidators\\s*:\\s*true",
+              "fail": "لازم تمرر runValidators: true في findByIdAndUpdate عشان تفحص الـ enum والـ validators."
+            },
+            {
+              "regex": "returnDocument\\s*:\\s*['\"]after['\"]|new\\s*:\\s*true",
+              "fail": "مرر returnDocument: 'after' (أو new: true) عشان ترجّع المستند بعد التعديل."
+            },
+            {
+              "regex": "\\.select\\s*\\(",
+              "fail": "حدد الحقول في listUsers باستخدام .select(...)."
+            },
+            {
+              "regex": "\\.lean\\s*\\(\\s*\\)",
+              "fail": "استخدم .lean() في listUsers عشان القراءة تكون سريعة وخفيفة على الـ RAM."
+            }
+          ],
+          "solution": "export async function updateRole(id, role) {\n  return User.findByIdAndUpdate(\n    id,\n    { $set: { role } },\n    { runValidators: true, returnDocument: 'after' }\n  );\n}\n\nexport async function listUsers() {\n  return User.find({ active: true })\n    .select('name email role')\n    .lean();\n}"
+        }
+      ]
+    }
+  ],
+  "recall": [
+    {
+      "q": "إيه الفرق الأساسي بين Mongoose 8 ODM و Native MongoDB Driver؟",
+      "a": "Mongoose بتضيف طبقة Schemas و Validation و Type Casting و Middleware و Virtuals فوق الـ Native Driver، بينما الـ Native Driver أخف وأسرع في الأنظمة اللي مش محتاجة ODM overhead."
+    },
+    {
+      "q": "ليه findOneAndUpdate مش بتشغّل pre('save') ولا الـ Validators افتراضياً؟",
+      "a": "لأنها Query بتتبعت مباشرة لـ MongoDB من غير تحميل المستند في الذاكرة. علشان تشغّل الـ Validators بتمرر runValidators: true، وعلشان تشغّل pre('save') لازم تستخدم findById ثم doc.save()."
+    },
+    {
+      "q": "ليه لازم نفحص this.isModified('password') جوه pre('save')؟",
+      "a": "عشان لو المستخدم عدّل أي حقل تاني زي اسمه وعمل save()، الـ hook ما يعيدش تشفير الـ hash المتشفّر أصلاً ويبوّظ كلمة المرور."
+    },
+    {
+      "q": "إزاي تعمل Soft Delete يغطي كل استعلامات البحث والـ Aggregation؟",
+      "a": "بتعمل Query Hook بـ schema.pre(/^find/, ...) يحقن this.where({ isDeleted: { $ne: true } })، وكمان Aggregate Hook بـ schema.pre('aggregate', ...) يعمل unshift لـ $match في أول الـ pipeline."
+    },
+    {
+      "q": "إزاي تخلي الـ Virtuals تظهر في res.json() وتنظف الـ response؟",
+      "a": "بتفعّل toJSON: { virtuals: true, transform(doc, ret) { delete ret.__v; delete ret.password; return ret; } } في خيارات الـ Schema."
+    },
+    {
+      "q": "إمتى تستخدم .lean() وإمتى ما تستخدمهاش؟",
+      "a": "استخدم .lean() في كل استعلامات القراءة فقط (GET APIs) لتوفير لحد 70% RAM وزيادة السرعة 3-4 أضعاف. ما تستخدمهاش لو هتعدّل المستند وتنادي .save() أو محتاج Document methods و Virtuals."
+    },
+    {
+      "q": "إيه الفرق بين populate() و Aggregation $lookup؟",
+      "a": "populate() بتنفذ استعلامين منفصلين بـ $in وتدمج النتايج في Node.js وهي أسهل للعرض البسيط، أما $lookup فبتعمل الدمج والفلترة والترتيب جوه MongoDB في رحلة واحدة ومناسبة للـ Pagination على حقول الكوليكشن التاني."
+    },
+    {
+      "q": "ليه لازم نضبط autoIndex: false في بيئة الإنتاج؟",
+      "a": "عشان Mongoose ما تبدأش تبني Indexes تقيلة تلقائياً لحظة تشغيل السيرفر على Collections ضخمة وتبطّئ أو توقّع الإنتاج؛ بدل كده بندير الـ Indexes في سكريبت Migration منفصل بـ syncIndexes()."
+    }
+  ]
+}

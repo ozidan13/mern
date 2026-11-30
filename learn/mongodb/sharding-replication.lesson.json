@@ -1,0 +1,1095 @@
+{
+  "id": "mongodb-sharding-replication",
+  "title": "قواعد MongoDB الموزعة: Replica Sets، إجماع Raft والـ Sharding",
+  "subtitle": "من التوافر العالي والانتخاب التلقائي لحد تقسيم 50 تيرابايت عبر Shards ومناطق جغرافية",
+  "accent": "#15808D",
+  "lang": "js",
+  "theme": "js",
+  "summary": [
+    "معمارية Replica Set (Primary + Secondaries + Oplog) وإزاي بتضمن High Availability وتكرار لحظي للبيانات.",
+    "بروتوكول الانتخاب التلقائي المبني على Raft وليه العدد الفردي (3 أو 5 عقد) ضروري لمنع الـ Split-Brain.",
+    "إدارة Read Preferences ومشاكل Replication Lag، والفرق بين Read/Write Concern majority و local.",
+    "معمارية Sharded Cluster (mongos + Config Server Replica Set + Shards) والفرق بين Targeted و Scatter-Gather queries.",
+    "اختيار Shard Key مثالي (High Cardinality, Low Frequency, Non-Monotonic) وتطبيق Hashed و Compound و Zone Sharding."
+  ],
+  "recall": [
+    {
+      "q": "إيه وظيفة الـ Oplog في MongoDB Replica Set؟",
+      "a": "ده Capped Collection اسمه local.oplog.rs موجود على الـ Primary بيسجل كل عملية كتابة بشكل Idempotent، والـ Secondaries بتقرأه باستمرار (Oplog Tailing) عشان تفضل متطابقة مع الـ Primary."
+    },
+    {
+      "q": "ليه لازم عدد العقد المصوتة في الـ Replica Set يكون فردي (زي 3 أو 5) مش زوجي (زي 4)؟",
+      "a": "عشان الانتخاب محتاج أغلبية (Majority = floor(N/2) + 1). في 3 عقد الأغلبية 2 (يستحمل سقوط عقدة)، وفي 4 عقد الأغلبية 3 (برضه يستحمل سقوط عقدة واحدة بس!) وكمان العدد الزوجي بيزود خطر التعادل أثناء انقسام الشبكة."
+    },
+    {
+      "q": "إيه الفرق بين Targeted Query و Scatter-Gather Query في Sharded Cluster؟",
+      "a": "الـ Targeted Query بيحتوي على الـ Shard Key فالـ mongos بيبعته للـ Shard المقصود بس بسرعة عالية. أما الـ Scatter-Gather فبيغيب فيه الـ Shard Key فالـ mongos بيبعته لكل الـ Shards ويجمع النتائج، وده بيبطئ الأداء."
+    },
+    {
+      "q": "ليه استخدام createdAt أو ObjectId كـ Shard Key في Ranged Sharding بيعتبر كارثة؟",
+      "a": "لأن قيمهم متزايدة باستمرار (Monotonically Increasing)، فكل عمليات الـ Insert الجديدة هتروح لآخر Chunk على Shard واحد بس (Write Hotspotting) وباقي السيرفرات هتفضل فاضية."
+    },
+    {
+      "q": "إيه المعايير التلاتة لاختيار Shard Key مثالي لجدول فيه 500 مليون مستند؟",
+      "a": "1) High Cardinality (ملايين القيم الفريدة)، 2) Low Frequency (قيمة واحدة متسيطرش على نسبة كبيرة عشان منع Jumbo Chunks)، 3) Non-Monotonic (قيم مش متزايدة رتيباً عشان منع Write Hotspotting)."
+    },
+    {
+      "q": "إيه الفرق الجوهري بين Ranged Sharding و Hashed Sharding؟",
+      "a": "الـ Hashed Sharding بيوزع الكتابات بالتساوي الرياضي على كل الـ Shards حتى لو المفتاح متزايد، بس استعلامات النطاق ($gte/$lte) بتتحول لـ Scatter-Gather. أما Ranged Sharding فممتاز لاستعلامات النطاق لكنه حساس جداً للـ Hotspotting."
+    },
+    {
+      "q": "إيه دور Config Server Replica Set (CSRS) وموجهات mongos؟",
+      "a": "الـ CSRS بتحفظ خريطة توزيع الـ Chunks وإعدادات الـ Cluster (Metadata)، والـ mongos هو موجه Stateless بيقرأ الخريطة دي في الكاش ويوجه طلبات التطبيق للـ Shard الصح."
+    },
+    {
+      "q": "إزاي بنطبق GDPR في MongoDB الموزع؟",
+      "a": "عن طريق Zone Sharding (Geo-partitioning): بنربط Shards أوروبا بـ Zone اسمها EU_ZONE ونربط نطاق الدول الأوروبية بالـ Zone دي، فالـ Balancer يضمن إن بيانات الأوروبيين متخرجش بره سيرفرات أوروبا."
+    }
+  ],
+  "levels": [
+    {
+      "id": "lvl-1",
+      "num": 1,
+      "title": "الـ Replica Sets والـ Oplog",
+      "en": "Replica Set Topology & Oplog Tailing",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "معمارية Replica Set",
+          "heading": "يعني إيه Replica Set وليه السيرفر الواحد مش كفاية؟",
+          "body": [
+            "تخيل تطبيقك شغال على سيرفر <bdi><code>MongoDB</code></bdi> واحد والهارد اتحرق أو الكهربا فصلت الساعة 3 الفجر — التطبيق كله هيقع! في بيئة الإنتاج مفيش حاجة اسمها سيرفر واحد (Single Point of Failure). هنا بييجي دور الـ <bdi><strong>Replica Set</strong></bdi>: مجموعة من خوادم <bdi><code>mongod</code></bdi> شايلة نفس النسخة من البيانات عشان تضمن التوافر العالي (<bdi><code>High Availability</code></bdi>).",
+            "المجموعة بتتكون من عقدة واحدة أساسية اسمها <bdi><strong>Primary</strong></bdi> بتستقبل كل عمليات الكتابة (<bdi><code>insert</code></bdi>, <bdi><code>update</code></bdi>, <bdi><code>delete</code></bdi>)، وعقدتين أو أكتر اسمهم <bdi><strong>Secondaries</strong></bdi> بينسخوا التغييرات أول بأول بشكل غير متزامن (<bdi><code>Asynchronous Replication</code></bdi>). لو الـ <bdi><code>Primary</code></bdi> وقع، واحدة من الـ <bdi><code>Secondaries</code></bdi> بتمسك القيادة تلقائياً في ثانية أو اتنين.",
+            "أحياناً بنشوف نوع تالت اسمه <bdi><strong>Arbiter</strong></bdi> — ده سيرفر خفيف مش بيشيل أي بيانات، وظيفته الوحيدة إنه يصوّت في الانتخابات عشان يكمل العدد الفردي. بس خد بالك: في الإنتاج الحديث يُفضل دايماً 3 عقد بيانات (<bdi><code>PSS</code></bdi>) بدل <bdi><code>PSA</code></bdi> لأن الـ <bdi><code>Arbiter</code></bdi> مش بيوفر نسخة احتياطية إضافية وبيعقد <bdi><code>writeConcern: \"majority\"</code></bdi> لو عقدة بيانات وقعت."
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "تشبيه مطعم بكابتن صالة ومساعدين 🍽️",
+            "text": "الـ <bdi><strong>Primary</strong></bdi> هو الشيف الرئيسي اللي بيكتب الأوردرات في دفتر المطبخ، والـ <bdi><strong>Secondaries</strong></bdi> هما المساعدين اللي بينقلوا كل سطر من الدفتر ده لحظة بلحظة. لو الشيف الرئيسي تعب فجأة، المساعد اللي نقل آخر سطر بيمسك المطبخ فوراً من غير ما الزباين تحس بوقوف."
+          },
+          "cards": [
+            {
+              "title": "Primary Node",
+              "code": "Reads + All Writes",
+              "desc": "العقدة الوحيدة اللي بتستقبل الكتابة وبتسجلها في الـ <bdi><code>oplog</code></bdi>."
+            },
+            {
+              "title": "Secondary Node",
+              "code": "Oplog Tailing",
+              "desc": "بتنسخ من الـ Primary ومؤهلة تبقى Primary لو حصل عطل، وممكن تخدم قراءات."
+            },
+            {
+              "title": "Hidden / Delayed",
+              "code": "priority: 0, hidden: true",
+              "desc": "عقد ثانوية مخفية عن التطبيق، ممتازة للـ Analytics أو الـ Backup أو حماية ضد الحذف الغلط."
+            }
+          ],
+          "filename": "rs-init.js",
+          "code": "// تهيئة Replica Set من 3 عقد بيانات (PSS)\n[[0|rs.initiate]]({\n  _id: [[1|\"rs0\"]],\n  members: [\n    { _id: 0, host: \"db1.internal:27017\", [[2|priority: 2]] },\n    { _id: 1, host: \"db2.internal:27017\", priority: 1 },\n    { _id: 2, host: \"db3.internal:27017\", [[3|hidden: true, priority: 0]] }\n  ]\n});",
+          "spots": [
+            {
+              "title": "rs.initiate()",
+              "say": "الأمر اللي بيحوّل العقد المنفصلة لـ Replica Set متصلة ببعض وبيبدأ أول انتخاب للـ Primary."
+            },
+            {
+              "title": "Replica Set Name",
+              "say": "اسم المجموعة (rs0) لازم يكون متطابق في ملف mongod.conf على كل السيرفرات التلاتة."
+            },
+            {
+              "title": "priority: 2",
+              "say": "أولوية أعلى عشان العقدة دي تبقى المرشح المفضل إنها تمسك Primary لما تكون شغالة."
+            },
+            {
+              "title": "Hidden Analytics Node",
+              "say": "priority: 0 مع hidden: true معناها مستحيل تبقى Primary والتطبيق مش بيشوفها، مثالية للتقارير والباك أب."
+            }
+          ],
+          "console": [
+            "{ ok: 1 }",
+            "rs0 [primary]> rs.status().members.map(m => m.stateStr)",
+            "[ 'PRIMARY', 'SECONDARY', 'SECONDARY' ]"
+          ]
+        },
+        {
+          "tab": "سحر الـ Oplog",
+          "heading": "إزاي الـ Secondaries بتتزامن؟ (Oplog Tailing)",
+          "body": [
+            "العمود الفقري للتكرار في <bdi><code>MongoDB</code></bdi> هو الـ <bdi><strong>Oplog (Operations Log)</strong></bdi>. ده <bdi><code>Capped Collection</code></bdi> خاص اسمه <bdi><code>local.oplog.rs</code></bdi> (يعني حجمه ثابت وبيلف على نفسه ويمسح الأقدم لما يتملي). كل عملية كتابة بتحصل على الـ <bdi><code>Primary</code></bdi> بتتسجل فيه كسجل مرتب بـ Timestamp.",
+            "أهم خاصية هندسية في الـ <bdi><code>Oplog</code></bdi> إن عملياته <bdi><strong>Idempotent</strong></bdi> — يعني لو طبقت نفس العملية مرة أو عشر مرات على نفس المستند هتديك نفس النتيجة بالظبط! مثلاً لو عملت <bdi><code>{ $inc: { balance: 50 } }</code></bdi> على رصيد 100، الـ <bdi><code>Oplog</code></bdi> مبيسجلش <bdi><code>$inc: 50</code></bdi>، بيسجل <bdi><code>{ $set: { balance: 150 } }</code></bdi> عشان لو اتعاد تطبيقه مرتين الرصيد ميبقاش 200!",
+            "لما عقدة <bdi><code>Secondary</code></bdi> جديدة تدخل المجموعة لأول مرة بتعمل <bdi><strong>Initial Sync</strong></bdi> (تنسخ كل الداتابيز) وبعدها تفضل فاتحة <bdi><code>Tailable Cursor</code></bdi> على الـ <bdi><code>Oplog</code></bdi> تسحب منه الجديد أول بأول. لو السيرفر الثانوي وقع لفترة أطول من عمر الـ <bdi><code>Oplog Window</code></bdi> (مثلاً 24 ساعة)، هيدخل حالة <bdi><code>RECOVERING</code></bdi> ويحتاج <bdi><code>Initial Sync</code></bdi> من الأول!"
+          ],
+          "callout": {
+            "kind": "tip",
+            "title": "نصيحة Production لحجم الـ Oplog 💡",
+            "text": "دايماً خلي الـ <bdi><code>Oplog Window</code></bdi> تكفي على الأقل 24 إلى 72 ساعة من عمليات الكتابة (<bdi><code>replication.oplogSizeMB</code></bdi> أو <bdi><code>minRetentionHours</code></bdi>) عشان لو عملت صيانة لسيرفر ثانوي ورجعته بعد يوم كامل، يلحق يكمل من الـ <bdi><code>Oplog</code></bdi> من غير ما يضطر ينسخ تيرابايتس من الصفر."
+          },
+          "warning": "لو الـ Oplog صغير جداً وجتلك موجة كتابة ضخمة (Bulk Import)، الـ Secondaries ممكن تقع ورا الـ Oplog Window (Stale Secondary) وتخرج من التزامن تماماً!",
+          "filename": "oplog-check.js",
+          "code": "// فحص نافذة الـ Oplog وفحص تأخر الـ Secondaries\nconst info = [[0|rs.printReplicationInfo()]];\nconst lag  = [[1|rs.printSecondaryReplicationInfo()]];\n\n// مثال على سجل جوه local.oplog.rs (Idempotent)\nconst entry = {\n  ts: Timestamp({ t: 1732800000, i: 1 }),\n  [[2|op: \"u\"]], // i=insert, u=update, d=delete\n  ns: \"shop.wallets\",\n  o: { $v: 2, diff: { u: { [[3|balance: 150]] } } }\n};",
+          "spots": [
+            {
+              "title": "rs.printReplicationInfo()",
+              "say": "بيعرض حجم الـ Oplog بالميجابايت والمدة الزمنية اللي بيغطيها (مثلاً 48 ساعة)."
+            },
+            {
+              "title": "rs.printSecondaryReplicationInfo()",
+              "say": "بيوريك كل Secondary متأخر قد إيه عن الـ Primary بالثواني (Replication Lag)."
+            },
+            {
+              "title": "Operation Type (op)",
+              "say": "نوع العملية: i للإضافة، u للتعديل، d للحذف، c لأوامر الـ DDL زي إنشاء Index."
+            },
+            {
+              "title": "Idempotent Final Value",
+              "say": "متسجل القيمة النهائية (150) مش ($inc: 50) عشان إعادة التطبيق متعملش تضاعف في الرصيد."
+            }
+          ],
+          "console": [
+            "configured oplog size:   10240MB",
+            "log length start to end: 172800secs (48hrs)",
+            "db2.internal:27017 syncedTo: 0 secs behind primary"
+          ]
+        },
+        {
+          "tab": "مقارنة العقد",
+          "heading": "دليل سريع لأنواع العقد في الـ Replica Set",
+          "body": [
+            "في <bdi><code>MongoDB</code></bdi> تقدر تخصص دور كل عقدة حسب احتياجك: هل هي للـ Failover السريع، ولا للتقارير التقيلة، ولا لحماية الداتابيز من أمر <bdi><code>dropDatabase()</code></bdi> اتنفذ بالغلط؟",
+            "الـ <bdi><strong>Delayed Secondary</strong></bdi> مثلاً (بتكون <bdi><code>hidden: true</code></bdi> و <bdi><code>priority: 0</code></bdi> و <bdi><code>secondaryDelaySecs: 3600</code></bdi>) بتتأخر ساعة كاملة عن الـ <bdi><code>Primary</code></bdi> عن قصد — لو مطور مسح Collection بالغلط، قدامك ساعة كاملة تسحبها سليمة من العقدة المؤجلة قبل ما أمر الحذف يوصلها!"
+          ],
+          "table": {
+            "headers": [
+              "نوع العقدة",
+              "تشيل بيانات؟",
+              "تصوّت؟",
+              "الاستخدام الأمثل"
+            ],
+            "rows": [
+              [
+                "<code>Primary</code>",
+                "نعم",
+                "نعم",
+                "استقبال كل الكتابات والقراءات الافتراضية"
+              ],
+              [
+                "<code>Secondary</code>",
+                "نعم",
+                "نعم",
+                "التوافر العالي (Failover) وتوزيع القراءات"
+              ],
+              [
+                "<code>Hidden</code>",
+                "نعم",
+                "اختياري",
+                "تقارير BI والـ Backup من غير ما تأثر على التطبيق"
+              ],
+              [
+                "<code>Delayed</code>",
+                "نعم",
+                "لا (عادة)",
+                "التعافي السريع من أخطاء الحذف البشرية (Rolling Backup)"
+              ],
+              [
+                "<code>Arbiter</code>",
+                "لا",
+                "نعم",
+                "كسر التعادل فقط (تجنبه في الإنتاج الحديث وفضّل PSS)"
+              ]
+            ]
+          },
+          "filename": "delayed-node.js",
+          "code": "// إضافة عقدة مؤجلة ساعة كاملة للحماية من الحذف الغلط\nconst cfg = rs.conf();\ncfg.members[2].[[0|priority]] = 0;\ncfg.members[2].[[1|hidden]] = true;\ncfg.members[2].[[2|secondaryDelaySecs]] = 3600;\n[[3|rs.reconfig]](cfg);",
+          "spots": [
+            {
+              "title": "priority: 0",
+              "say": "بيمنع العقدة المؤجلة إنها تترشح وتبقى Primary أبداً لأن بياناتها قديمة ساعة."
+            },
+            {
+              "title": "hidden: true",
+              "say": "بيخفيها عن الـ Driver عشان التطبيق ميروحش يقرأ منها بيانات قديمة بالغلط."
+            },
+            {
+              "title": "secondaryDelaySecs: 3600",
+              "say": "بيأخر تطبيق الـ Oplog عليها 3600 ثانية (ساعة كاملة) كشبكة أمان ضد الكوارث البشرية."
+            },
+            {
+              "title": "rs.reconfig(cfg)",
+              "say": "بيطبق التعديل الجديد على إعدادات الـ Replica Set ويزود رقم الـ version."
+            }
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s1-1",
+          "type": "explore",
+          "prompt": "افحص إعدادات الـ Replica Set دي واضغط على كل نقطة عشان تفهم دورها في التوافر العالي.",
+          "coach": "ركّز في الـ priority والـ hidden — هما اللي بيحددوا مين يمسك Primary ومين يشتغل في الخلفية.",
+          "code": "rs.initiate({\n  _id: [[0|\"prodRS\"]],\n  members: [\n    { _id: 0, host: \"n1:27017\", [[1|priority: 2]] },\n    { _id: 1, host: \"n2:27017\", priority: 1 },\n    { _id: 2, host: \"n3:27017\", [[2|hidden: true, priority: 0]] }\n  ]\n});",
+          "spots": [
+            {
+              "title": "اسم الـ Replica Set",
+              "say": "كل العقد لازم تتفق على نفس الاسم (prodRS) عشان تعرف تتواصل وتعمل Replication."
+            },
+            {
+              "title": "أولوية الترشح (Priority)",
+              "say": "العقدة n1 ليها أعلى أولوية (2) فهتبقى الـ Primary المفضل طول ما هي شغالة."
+            },
+            {
+              "title": "عقدة مخفية (Hidden)",
+              "say": "العقدة n3 مخفية ومش هتبقى Primary أبداً؛ مثالية لأخذ الـ Backup أو تشغيل تقارير تقيلة."
+            }
+          ]
+        },
+        {
+          "id": "s1-2",
+          "type": "buckets",
+          "prompt": "صنّف كل خاصية أو وظيفة في مكانها الصح بين Primary و Secondary و Arbiter.",
+          "coach": "افتكر مين بيستقبل الكتابة ومين بيقرأ الـ Oplog ومين بيصوّت من غير ما يشيل بيانات.",
+          "layout": "columns",
+          "buckets": [
+            {
+              "id": "pri",
+              "label": "Primary"
+            },
+            {
+              "id": "sec",
+              "label": "Secondary"
+            },
+            {
+              "id": "arb",
+              "label": "Arbiter"
+            }
+          ],
+          "items": [
+            {
+              "t": "يستقبل كل عمليات الكتابة (insert/update/delete)",
+              "b": "pri",
+              "why": "الـ Primary هو العقدة الوحيدة المسموح لها تستقبل الكتابات في الـ Replica Set."
+            },
+            {
+              "t": "يعمل Oplog Tailing عشان يتزامن بالبيانات",
+              "b": "sec",
+              "why": "الـ Secondary بيقرأ سجل local.oplog.rs باستمرار ويطبق العمليات عنده."
+            },
+            {
+              "t": "يصوّت في الانتخابات من غير ما يشيل أي نسخة بيانات",
+              "b": "arb",
+              "why": "الـ Arbiter مجرد صوت لكسر التعادل ومش بيخزن أي Documents."
+            },
+            {
+              "t": "ممكن يتظبط كـ Hidden أو Delayed للتقارير والأمان",
+              "b": "sec",
+              "why": "الـ Hidden والـ Delayed هما أنواع خاصة من الـ Secondary Nodes."
+            },
+            {
+              "t": "يكتب العمليات Idempotent جوه local.oplog.rs",
+              "b": "pri",
+              "why": "الـ Primary هو اللي بيولد سجلات الـ Oplog عشان باقي العقد تنسخ منها."
+            }
+          ]
+        },
+        {
+          "id": "s1-3",
+          "type": "choice",
+          "prompt": "ليه MongoDB بتسجل عملية { $inc: { balance: 50 } } جوه الـ Oplog كـ { $set: { balance: 150 } }؟",
+          "coach": "فكّر إيه اللي هيحصل لو Secondary أعاد تطبيق نفس السجل مرتين بعد انقطاع شبكة.",
+          "options": [
+            {
+              "t": "عشان العمليات تبقى Idempotent وتدي نفس النتيجة حتى لو اتعادت أكتر من مرة",
+              "why": "برافو! ده جوهر تصميم الـ Oplog: إعادة تطبيق $set: 150 عشر مرات بتخلي الرصيد 150، عكس $inc اللي كان هيبوّظ الرصيد."
+            },
+            {
+              "t": "عشان مشغل $inc مش مدعوم في Replica Sets",
+              "why": "لأ طبعاً، $inc مدعوم بالكامل على الـ Primary، لكنه بيتحول لقيمة نهائية وقت التسجيل في الـ Oplog."
+            },
+            {
+              "t": "عشان يضغط حجم الهارد بنسبة 90%",
+              "why": "السبب مش الضغط، السبب هو ضمان تناسق البيانات (Idempotency) عند إعادة التطبيق."
+            },
+            {
+              "t": "عشان يمنع الـ Secondaries من قراءة الأرقام",
+              "why": "الـ Secondaries بتقرأ وتخزن نفس الأرقام بالظبط، الهدف هو سلامة التزامن مش المنع."
+            }
+          ],
+          "answer": 0
+        }
+      ]
+    },
+    {
+      "id": "lvl-2",
+      "num": 2,
+      "title": "إجماع Raft والـ Read Preferences",
+      "en": "Raft Consensus, Elections & Read Preferences",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "انتخابات Raft",
+          "heading": "إزاي بيحصل Automatic Failover في أقل من ثانيتين؟",
+          "body": [
+            "كل عقد الـ <bdi><code>Replica Set</code></bdi> بتبعت لبعض إشارات نبض (<bdi><strong>Heartbeats</strong></bdi>) كل <bdi><code>2</code></bdi> ثانية عشان تتأكد إن الكل عايش. لو الـ <bdi><code>Primary</code></bdi> بطّل يرد لمدة <bdi><code>electionTimeoutMillis</code></bdi> (الافتراضي <bdi><code>10</code></bdi> ثواني، بس لو قفل بشياكة أو اتفصل بيبقى أسرع بكتير)، الـ <bdi><code>Secondaries</code></bdi> بتدخل فوراً في انتخابات مبنية على خوارزمية <bdi><strong>Raft Consensus</strong></bdi>.",
+            "العقدة المؤهلة بتزود رقم الدورة (<bdi><code>Term</code></bdi>) وتطلب أصوات باقي العقد. عشان تكسب وتبقى <bdi><code>Primary</code></bdi> لازم تجمع <bdi><strong>أغلبية صارمة (Strict Majority)</strong></bdi> من إجمالي العقد المصوتة (<bdi><code>floor(N/2) + 1</code></bdi>)، وبيتم تفضيل العقدة اللي عندها أحدث <bdi><code>Oplog Timestamp</code></bdi> وأعلى <bdi><code>priority</code></bdi>.",
+            "في نفس اللحظة، لو الـ <bdi><code>Primary</code></bdi> القديم كان لسه شغال بس معزول عن الشبكة (<bdi><code>Network Partition</code></bdi>) ومش شايف أغلبية العقد، بينزل نفسه تلقائياً لـ <bdi><code>Secondary</code></bdi> (<bdi><strong>Step Down</strong></bdi>) ويبطل يستقبل كتابة — وبكده مستحيل يبقى عندك اتنين Primary في نفس الوقت (<bdi><code>Split-Brain Prevention</code></bdi>)!"
+          ],
+          "callout": {
+            "kind": "warn",
+            "title": "ليه 3 عقد أحسن من 4 عقد؟ 🧮",
+            "text": "لو عندك <strong>3 عقد</strong>، الأغلبية هي <strong>2</strong> (تستحمل سقوط عقدة واحدة). لو دفعت فلوس أكتر وعملت <strong>4 عقد</strong>، الأغلبية بقت <strong>3</strong> — يعني برضه تستحمل سقوط عقدة واحدة بس! لو اتنين وقعوا المجموعة كلها هتتحول لـ Read-Only. عشان تستحمل سقوط عقدتين لازم تطلع لـ <strong>5 عقد</strong> (الأغلبية 3). عشان كده دايماً العدد الفردي (3 أو 5 أو 7) هو القاعدة الذهبية."
+          },
+          "table": {
+            "headers": [
+              "عدد العقد المصوتة (N)",
+              "الأغلبية المطلوبة",
+              "أقصى عدد أعطال مقبول",
+              "الحكم المعماري"
+            ],
+            "rows": [
+              [
+                "<code>3</code>",
+                "<code>2</code>",
+                "<code>1</code> عقدة",
+                "المعيار الذهبي لمعظم بيئات الإنتاج"
+              ],
+              [
+                "<code>4</code>",
+                "<code>3</code>",
+                "<code>1</code> عقدة",
+                "مضيعة موارد! نفس تحمل 3 عقد مع خطر انقسام 2-2"
+              ],
+              [
+                "<code>5</code>",
+                "<code>3</code>",
+                "<code>2</code> عقدة",
+                "مثالي للأنظمة الحرجة و Multi-AZ / Multi-Region"
+              ],
+              [
+                "<code>7</code>",
+                "<code>4</code>",
+                "<code>3</code> عقد",
+                "أقصى عدد مصوتين عملي (الحد الأقصى 7 من أصل 50 عقدة)"
+              ]
+            ]
+          },
+          "filename": "raft-quorum.js",
+          "code": "// حساب الأغلبية وتحمل الأعطال في إجماع Raft\nfunction raftStats(votingNodes) {\n  const [[0|majority]] = Math.floor(votingNodes / 2) + 1;\n  const [[1|faultTolerance]] = votingNodes - majority;\n  return { votingNodes, majority, faultTolerance };\n}\n\nconsole.log([[2|raftStats(3)]]);\nconsole.log([[3|raftStats(4)]]);\nconsole.log(raftStats(5));",
+          "spots": [
+            {
+              "title": "Majority Quorum",
+              "say": "أقل عدد أصوات لازم عشان تنتخب Primary جديد أو تأكد كتابة بـ w: 'majority'."
+            },
+            {
+              "title": "Fault Tolerance",
+              "say": "عدد العقد اللي لو وقعت في نفس اللحظة، الـ Replica Set هيفضل شغال ويكتب طبيعي."
+            },
+            {
+              "title": "3 Nodes (PSS)",
+              "say": "أغلبية 2، تحمل عطل 1 — توازن ممتاز بين التكلفة والتوافر العالي."
+            },
+            {
+              "title": "4 Nodes Anti-Pattern",
+              "say": "أغلبية 3، تحمل عطل 1 بس! يعني دفعت تمن سيرفر رابع من غير ما تكسب أي تحمل أعطال إضافي."
+            }
+          ],
+          "console": [
+            "{ votingNodes: 3, majority: 2, faultTolerance: 1 }",
+            "{ votingNodes: 4, majority: 3, faultTolerance: 1 }",
+            "{ votingNodes: 5, majority: 3, faultTolerance: 2 }"
+          ]
+        },
+        {
+          "tab": "Read Preferences",
+          "heading": "التحكم في القراءة والكتابة ومشكلة Replication Lag",
+          "body": [
+            "افتراضياً، كل تطبيقات <bdi><code>MongoDB</code></bdi> بتقرأ وتكتب من الـ <bdi><code>Primary</code></bdi> (<bdi><code>readPreference: \"primary\"</code></bdi>) عشان تضمن إنك بتقرأ أحدث بيانات اتكتبت (<bdi><code>Strong Consistency</code></bdi>). لكن لو عندك تقارير تحليلية تقيلة، تقدر توجه قراءتها للـ <bdi><code>Secondaries</code></bdi> عبر <bdi><code>secondary</code></bdi> أو <bdi><code>secondaryPreferred</code></bdi>.",
+            "المشكلة اللي لازم تاخد بالك منها هي <bdi><strong>Replication Lag</strong></bdi>: لأن النسخ بيتم بشكل غير متزامن، الـ <bdi><code>Secondary</code></bdi> ممكن يكون متأخر عن الـ <bdi><code>Primary</code></bdi> بكام ميلي ثانية أو كام ثانية. فلو مستخدم دفع فاتورة على الـ <bdi><code>Primary</code></bdi> وقرأ صفحته بعدها بـ 10ms من الـ <bdi><code>Secondary</code></bdi> ممكن يلاقي الفاتورة لسه «غير مدفوعة» (<bdi><code>Stale Read</code></bdi>)!",
+            "عشان تمنع فقدان البيانات لو الـ <bdi><code>Primary</code></bdi> وقع قبل ما ينسخ آخر كتابة (<bdi><code>Rollback</code></bdi>)، استخدم <bdi><code>writeConcern: { w: \"majority\" }</code></bdi> مع <bdi><code>readConcern: { level: \"majority\" }</code></bdi> — ده بيضمن إن الكتابة اتأكدت على أغلبية العقد وإن القراءة مبتشوفش غير البيانات المؤكدة اللي مستحيل يحصلها Rollback."
+          ],
+          "callout": {
+            "kind": "tip",
+            "title": "متى تقرأ من الـ Secondary؟ 📊",
+            "text": "اقرأ من الـ <bdi><code>Secondary</code></bdi> في التقارير الـ Analytics، لوحات المتابعة اللي متفرقش فيها ثانية تأخير، أو الـ <bdi><code>nearest</code></bdi> لقراءة محتوى ثابت قريب جغرافياً. أما أرصدة المحافظ وتسجيل الدخول والمدفوعات فخليها دايماً <bdi><code>primary</code></bdi>!"
+          },
+          "filename": "concerns.js",
+          "code": "// كتابة مضمونة على الأغلبية لمنع الـ Rollback\nawait db.collection(\"orders\").insertOne(\n  { orderId: \"ORD-91\", total: 450 },\n  { writeConcern: { [[0|w: \"majority\"]], [[1|j: true]] } }\n);\n\n// قراءة تقارير من Secondary بدون ضغط على الـ Primary\nconst stats = await db.collection(\"orders\")\n  .find({ status: \"paid\" })\n  .[[2|readPreference]](\"secondaryPreferred\")\n  .[[3|readConcern]](\"majority\")\n  .toArray();",
+          "spots": [
+            {
+              "title": "w: \"majority\"",
+              "say": "مش هيرجع OK للتطبيق غير لما أغلبية العقد المصوتة تأكد استلام العملية — حماية ضد الـ Rollback."
+            },
+            {
+              "title": "j: true (Journaled)",
+              "say": "بيضمن إن العملية اتكتبت في الـ Journal على الهارد مش بس في الـ RAM."
+            },
+            {
+              "title": "readPreference(\"secondaryPreferred\")",
+              "say": "بيقرأ من Secondary لو متاح، ولو كل الـ Secondaries واقعة بيرجع يقرأ من الـ Primary تلقائياً."
+            },
+            {
+              "title": "readConcern(\"majority\")",
+              "say": "بيضمن إنك تقرأ بيانات مؤكدة على الأغلبية فقط ومستحيل تتلغي لو حصل Failover."
+            }
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s2-1",
+          "type": "order",
+          "prompt": "رتّب خطوات الانتخاب التلقائي (Automatic Failover) في MongoDB Replica Set لما الـ Primary يقع.",
+          "coach": "ابدأ من إشارات النبض (Heartbeats) لحد ما الـ Primary الجديد يبدأ يستقبل كتابة.",
+          "items": [
+            "العقد تتبادل Heartbeats كل ثانيتين وتكتشف انقطاع رد الـ Primary",
+            "انتهاء مهلة electionTimeoutMillis وإعلان بدء جولة انتخاب بـ Term جديد",
+            "عقدة Secondary مؤهلة تطلب أصوات باقي العقد بأحدث Oplog وأعلى Priority",
+            "العقدة تجمع أغلبية صارمة (Majority) وتتحول لـ Primary وتستقبل الكتابة"
+          ],
+          "why": "ده بالظبط مسار إجماع Raft في MongoDB: اكتشاف الانقطاع -> انتهاء المهلة -> طلب الأصوات -> حصد الأغلبية وتولي القيادة في ثانية أو اتنين."
+        },
+        {
+          "id": "s2-2",
+          "type": "match",
+          "prompt": "وصّل كل Read Preference بالسيناريو الأنسب ليه في الإنتاج.",
+          "coach": "فرّق بين القراءة اللي محتاجة أحدث لحظة والقراءة اللي هدفها أقل Latency أو تخفيف الضغط.",
+          "pairs": [
+            [
+              "primary",
+              "أرصدة المحافظ والمدفوعات اللي ممنوع فيها أي Stale Read"
+            ],
+            [
+              "secondaryPreferred",
+              "تقارير Analytics تقيلة مع Fallback للـ Primary لو الـ Secondaries وقعت"
+            ],
+            [
+              "nearest",
+              "أقل زمن استجابة (Latency) للمستخدمين الموزعين جغرافياً"
+            ],
+            [
+              "secondary",
+              "فصل تام لقراءات الباك أب عن الـ Primary (تفشل لو مفيش Secondary متاح)"
+            ]
+          ]
+        },
+        {
+          "id": "s2-3",
+          "type": "slot",
+          "prompt": "كمّل إعدادات الحجز المالي ده عشان تضمن عدم ضياع العملية لو الـ Primary وقع فجأة، وتقرأ تقارير من الـ Secondary.",
+          "coach": "محتاجين أغلبية للكتابة مع تأكيد الـ Journal، و Read Preference يفضّل الـ Secondary.",
+          "code": "await orders.insertOne(doc, {\n  writeConcern: { w: [[0]], j: [[1]] }\n});\nconst report = await orders.find({})\n  .readPreference([[2]])\n  .toArray();",
+          "tokens": [
+            "\"majority\"",
+            "true",
+            "\"secondaryPreferred\"",
+            "0",
+            "\"primary\""
+          ],
+          "answer": [
+            "\"majority\"",
+            "true",
+            "\"secondaryPreferred\""
+          ],
+          "hint": "الكتابة المضمونة بتاخد w: \"majority\" و j: true، والتقارير بتستخدم \"secondaryPreferred\".",
+          "why": "w: 'majority' مع j: true بتحمي العملية من الـ Rollback، و secondaryPreferred بتخفف حمل التقارير عن الـ Primary."
+        }
+      ]
+    },
+    {
+      "id": "lvl-3",
+      "num": 3,
+      "title": "معمارية الـ Sharded Cluster",
+      "en": "Horizontal Sharding: mongos, CSRS & Shards",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "المكونات التلاتة",
+          "heading": "إزاي MongoDB بتقسم 50 تيرابايت على 20 سيرفر؟",
+          "body": [
+            "الـ <bdi><code>Replica Set</code></bdi> بتحل مشكلة التوافر العالي، لكن كل عقدة فيها لسه شايلة <strong>100% من البيانات</strong>! لما قاعدة البيانات توصل 20 أو 50 تيرابايت وتستقبل 200,000 استعلام في الثانية، مفيش سيرفر واحد في العالم هيشيلها (<bdi><code>Vertical Scaling Limit</code></bdi>). هنا بننتقل للـ <bdi><strong>Horizontal Sharding</strong></bdi>.",
+            "الـ <bdi><strong>Sharded Cluster</strong></bdi> في <bdi><code>MongoDB</code></bdi> بيتكون من 3 مكونات أساسية شغالة بتناغم تام: أولاً <bdi><strong>Shards</strong></bdi> — كل Shard شايل جزء (Subset) من البيانات، وفي الإنتاج كل Shard نفسه عبارة عن <bdi><code>Replica Set</code></bdi> كاملة عشان لو سيرفر وقع جوه الـ Shard متفقدش الجزء ده!",
+            "ثانياً <bdi><strong>Config Server Replica Set (CSRS)</strong></bdi> — ده عقل الـ Cluster؛ بيحفظ الـ Metadata وخريطة توزيع الـ <bdi><code>Chunks</code></bdi> (مين شايل نطاق من كام لكام). ثالثاً <bdi><strong>mongos Routers</strong></bdi> — موجهات خفيفة بدون حالة (<bdi><code>Stateless</code></bdi>) بيتصل بيها التطبيق مباشرة، فبتقرأ الخريطة من الـ <bdi><code>CSRS</code></bdi> في الكاش وتوجه كل استعلام للـ Shard الصح."
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "تشبيه مكتبة ضخمة بـ 10 قاعات 📚",
+            "text": "الـ <bdi><strong>Shards</strong></bdi> هي القاعات اللي فيها الكتب (قاعة أ-د، قاعة ذ-ص...)، الـ <bdi><strong>CSRS</strong></bdi> هو الفهرس الرئيسي اللي بيقول كل حرف في أنهي قاعة، والـ <bdi><strong>mongos</strong></bdi> هو أمين الاستقبال اللي بتسأله على الكتاب فيبص في نسخة الفهرس اللي معاه ويوديك للقاعة الصح فوراً!"
+          },
+          "cards": [
+            {
+              "title": "mongos Router",
+              "code": "Stateless Query Router",
+              "desc": "نقطة اتصال التطبيق؛ بيقرأ Routing Table من الـ CSRS ويوجه الاستعلامات ويدمج النتائج."
+            },
+            {
+              "title": "Config Servers (CSRS)",
+              "code": "3-Node Replica Set",
+              "desc": "بتخزن Metadata الـ Cluster وخريطة الـ Chunks والـ Zones ومش بتشيل بيانات التطبيق."
+            },
+            {
+              "title": "Shard (Replica Set)",
+              "code": "Subset of Data + HA",
+              "desc": "بيخزن جزء من الـ Collection مقسّم في Chunks، وكل Shard عبارة عن Replica Set مستقل."
+            }
+          ],
+          "filename": "cluster-setup.js",
+          "code": "// تشغيل أوامر الإعداد على موجه mongos مش على Shard مباشر!\n[[0|sh.addShard]](\"rsShard1/s1a:27017,s1b:27017,s1c:27017\");\nsh.addShard(\"rsShard2/s2a:27017,s2b:27017,s2c:27017\");\n\n// تفعيل التجزئة على الداتابيز ثم تحديد مفتاح الـ Collection\n[[1|sh.enableSharding]](\"ecommerce\");\n[[2|sh.shardCollection]](\"ecommerce.users\", { [[3|userId: \"hashed\"]] });",
+          "spots": [
+            {
+              "title": "sh.addShard()",
+              "say": "بيضم Replica Set كاملة كـ Shard جديد داخل الـ Cluster عشان تزيد سعة التخزين والكتابة."
+            },
+            {
+              "title": "sh.enableSharding()",
+              "say": "بيفعل إمكانية تجزئة الـ Collections جوه قاعدة البيانات ecommerce (اختياري في MongoDB 6+ عند استدعاء shardCollection)."
+            },
+            {
+              "title": "sh.shardCollection()",
+              "say": "الأمر الفعلي اللي بيبدأ تقسيم الـ Collection لـ Chunks بناءً على الـ Shard Key المختار."
+            },
+            {
+              "title": "Shard Key",
+              "say": "الحقل (أو مجموعة الحقول) اللي MongoDB بتقسم وتوزع وتوجه الاستعلامات بناءً عليه."
+            }
+          ],
+          "console": [
+            "{ shardAdded: 'rsShard1', ok: 1 }",
+            "{ collectionsharded: 'ecommerce.users', ok: 1 }"
+          ]
+        },
+        {
+          "tab": "Targeted vs Scatter-Gather",
+          "heading": "إزاي mongos بيوجه الاستعلام؟ (Targeted vs Scatter-Gather)",
+          "body": [
+            "جوه كل Collection مجزّأة، البيانات بتتقسم لوحدات منطقية اسمها <bdi><strong>Chunks</strong></bdi> (الحجم الافتراضي <bdi><code>128MB</code></bdi> في MongoDB 6.0 و 8.0). كل Chunk بيغطي نطاق من قيم الـ <bdi><code>Shard Key</code></bdi> وموجود على Shard واحد.",
+            "لما التطبيق يبعت استعلام فيه الـ <bdi><code>Shard Key</code></bdi> (مثلاً <bdi><code>find({ userId: \"U-901\" })</code></bdi>)، موجه الـ <bdi><code>mongos</code></bdi> بيبص في خريطة الـ Chunks ويعرف إن المستخدم ده موجود على <bdi><code>Shard-2</code></bdi> بس، فيبعت الاستعلام لـ <bdi><code>Shard-2</code></bdi> وحده. ده اسمه <bdi><strong>Targeted Query</strong></bdi> وده أسرع ما يمكن!",
+            "أما لو بعت استعلام <strong>من غير الـ Shard Key</strong> (مثلاً <bdi><code>find({ email: \"ali@ex.com\" })</code></bdi>)، فالـ <bdi><code>mongos</code></bdi> معندوش أي فكرة المستند ده فين! فبيضطر يبعت الاستعلام <strong>لكل الـ Shards</strong> (مثلاً 20 سيرفر) ويستنى أبطأ واحد يرد ويدمج النتائج (<bdi><code>Merge Sort</code></bdi>). ده اسمه <bdi><strong>Scatter-Gather Query</strong></bdi>، ولو حصل بكثرة في الإنتاج بيدمر ميزة الـ Sharding تماماً."
+          ],
+          "callout": {
+            "kind": "warn",
+            "title": "احذر الـ Scatter-Gather على الجداول الضخمة 🚨",
+            "text": "لو عندك 20 Shard وبتنفذ <bdi><code>Scatter-Gather Query</code></bdi> مع <bdi><code>sort()</code></bdi>، كل Shard هيعمل Query ويبعت بياناته للـ <bdi><code>mongos</code></bdi> عشان يدمجها ويرتبها. دايماً افحص خطة الاستعلام بـ <bdi><code>explain(\"executionStats\")</code></bdi> واتأكد إن <bdi><code>winningPlan.shards</code></bdi> بيستهدف Shard واحد فقط في استعلاماتك اليومية!"
+          },
+          "filename": "routing-demo.js",
+          "code": "// Collection مجزأة بمفتاح: { userId: \"hashed\" }\n\n// ✅ Targeted Query: يروح لـ Shard واحد بس!\ndb.users.find({ [[0|userId: \"USR_9921\"]] }).explain();\n\n// ❌ Scatter-Gather Query: يضرب كل الـ Shards في الـ Cluster!\ndb.users.find({ [[1|email: \"sara@shop.com\"]] }).explain();\n\n// محاكاة حساب الـ Shard المستهدف بالـ Hash\nfunction routeHashed(val, shards = 3) {\n  let h = 0;\n  for (const c of val) h = (h * 31 + c.charCodeAt(0)) | 0;\n  return `Shard-${[[2|Math.abs(h) % shards]] + 1}`;\n}",
+          "spots": [
+            {
+              "title": "Targeted Query",
+              "say": "وجود userId في الفلتر بيخلي mongos يحسب الـ Hash ويبعت الطلب لـ Shard واحد مباشرة."
+            },
+            {
+              "title": "Scatter-Gather Query",
+              "say": "غياب userId يجبر mongos على إرسال الاستعلام لجميع الـ Shards وتجميع النتائج."
+            },
+            {
+              "title": "Modulo Routing",
+              "say": "فكرة الـ Hashed Sharding ببساطة: تحويل أي مفتاح لرقم شبه عشوائي وتوزيعه بالتساوي على الـ Shards."
+            }
+          ],
+          "console": [
+            "Targeted -> shards queried: ['rsShard2']",
+            "Scatter-Gather -> shards queried: ['rsShard1','rsShard2','rsShard3']"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s3-1",
+          "type": "explore",
+          "prompt": "افحص أوامر بناء الـ Sharded Cluster واضغط على كل جزء عشان تعرف وظيفته.",
+          "coach": "كل الأوامر دي بتتنفذ وأنت متصل بـ mongos Router مش بـ mongod منفرد.",
+          "code": "[[0|sh.addShard]](\"rs1/s1a:27017,s1b:27017,s1c:27017\");\n[[1|sh.enableSharding]](\"ordersDB\");\n[[2|sh.shardCollection]](\"ordersDB.invoices\", { tenantId: 1, invoiceId: 1 });",
+          "spots": [
+            {
+              "title": "ضم Shard جديد",
+              "say": "بيسجل Replica Set كاملة كـ Shard داخل الـ Cluster ويحدث Metadata الـ CSRS."
+            },
+            {
+              "title": "تفعيل التجزئة على الداتابيز",
+              "say": "بيجهز قاعدة البيانات ordersDB لاستقبال Collections مجزأة عبر أكتر من Shard."
+            },
+            {
+              "title": "تجزئة الـ Collection",
+              "say": "بيقسم جدول invoices لـ Chunks باستخدام المفتاح المركب { tenantId: 1, invoiceId: 1 }."
+            }
+          ]
+        },
+        {
+          "id": "s3-2",
+          "type": "choice",
+          "prompt": "إيه اللي هيحصل لو التطبيق اتصل بـ mongos ونفّذ استعلام على Collection مجزّأة بدون ما يكتب الـ Shard Key في الفلتر؟",
+          "coach": "فكّر هل الـ mongos يقدر يعرف البيانات دي على أنهي Shard من غير المفتاح؟",
+          "options": [
+            {
+              "t": "هينفذ Scatter-Gather Query: يبعت الاستعلام لكل الـ Shards ويدمج النتائج",
+              "why": "مظبوط! غياب الـ Shard Key بيضطر mongos يبعت للكل، وده بيزود استهلاك الـ CPU والـ Latency."
+            },
+            {
+              "t": "MongoDB هترفض الاستعلام وترجع SyntaxError",
+              "why": "لأ، الاستعلام هينجح عادي ويرجع النتيجة الصح، بس بتكلفة أداء عالية (Scatter-Gather)."
+            },
+            {
+              "t": "الـ Config Server هيرجع البيانات من نفسه بدل الـ Shards",
+              "why": "الـ CSRS بيحفظ خريطة الـ Metadata بس، مفيش عنده بيانات التطبيق."
+            },
+            {
+              "t": "الـ mongos هيقرأ من Shard-1 فقط ويسيب الباقي",
+              "why": "لو عمل كده هتفقد بيانات موجودة على باقي الـ Shards! عشان كده لازم يبعت للكل."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "s3-3",
+          "type": "bughunt",
+          "prompt": "في الكود المعماري ده غلطتين قاتلتين في توصيل وإعداد الـ Sharded Cluster — اصطادهم!",
+          "coach": "افتكر التطبيق بيتصل بمين، والـ Shard الواحد في الإنتاج لازم يبقى إيه؟",
+          "code": "// إعداد اتصال وتوسيع Cluster في الإنتاج\nconst cfg = {\n  [[ok|configServers: \"csrs/c1:27019,c2:27019,c3:27019\"]],\n  [[0|appConnectsTo: \"mongodb://shard1-primary:27017\"]],\n  [[1|shard2Topology: \"standalone-single-mongod\"]],\n  [[ok|chunkSizeMB: 128]]\n};",
+          "bugs": [
+            {
+              "why": "التطبيق في Sharded Cluster لازم يتصل بموجهات mongos مش بسيرفر Shard مباشر! الاتصال المباشر بيكسر التوجيه والتوازن."
+            },
+            {
+              "why": "في الإنتاج كل Shard لازم يكون Replica Set كاملة (3 عقد)، مش سيرفر Standalone، وإلا سقوطه يضيع جزء من بياناتك!"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "lvl-4",
+      "num": 4,
+      "title": "اختيار الـ Shard Key المثالي",
+      "en": "Shard Key Selection: Cardinality, Frequency & Hotspots",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "المعايير التلاتة",
+          "heading": "أخطر قرار معماري: إزاي تختار Shard Key؟",
+          "body": [
+            "اختيار الـ <bdi><strong>Shard Key</strong></bdi> هو القرار اللي يا إما يخلي الـ Cluster بتاعك يطير على 20 سيرفر، يا إما يخليه أبطأ من سيرفر واحد! عشان تختار مفتاح مثالي لجدول فيه 500 مليون مستند لازم يحقق <strong>3 معايير هندسية صارمة</strong>:",
+            "1. <bdi><strong>High Cardinality (تنوع عالي)</strong></bdi>: لازم الحقل يكون فيه ملايين القيم المختلفة (زي <bdi><code>userId</code></bdi> أو <bdi><code>orderId</code></bdi>). لو اخترت حقل فيه قيمتين أو تلاتة بس (زي <bdi><code>gender</code></bdi> أو <bdi><code>status</code></bdi>)، أقصى عدد Chunks تقدر تعمله هو 3 فقط، وبكده باقي السيرفرات هتفضل فاضية!",
+            "2. <bdi><strong>Low Frequency (تكرار منخفض)</strong></bdi>: مينفعش قيمة واحدة تستحوذ على 40% من البيانات (مثلاً عميل ضخم جداً في نظام SaaS لو الـ Key هو <bdi><code>tenantId</code></bdi> وحده)، لأن كل مستندات القيمة دي هتتحبس في Chunk واحد ضخم غير قابل للتقسيم اسمه <bdi><strong>Jumbo Chunk</strong></bdi>!",
+            "3. <bdi><strong>Non-Monotonic (غير متزايد رتيباً)</strong></bdi>: لو القيم بتزيد باستمرار مع الوقت (زي <bdi><code>createdAt</code></bdi> أو <bdi><code>ObjectId</code></bdi> أو Auto-Increment)، في الـ Ranged Sharding كل الكتابات الجديدة (<bdi><code>100%</code></bdi> من الـ Inserts) هتضرب آخر Shard واحد بس (<bdi><strong>Write Hotspotting</strong></bdi>) بينما باقي الـ Shards نايمة!"
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "تشبيه شبابيك التذاكر في الاستاد 🏟️",
+            "text": "تخيل عندك 10 شبابيك تذاكر (Shards)، لكنك قسمت الناس حسب «الساعة اللي وصلوا فيها» (createdAt): من 6 لـ 7 على شباك 1، ومن 7 لـ 8 على شباك 2... النتيجة إن في أي لحظة كل الجماهير واقفة في طابور واحد على شباك واحد و9 شبابيك فاضيين! ده بالظبط الـ <bdi><strong>Write Hotspotting</strong></bdi>."
+          },
+          "filename": "shard-key-audit.js",
+          "code": "// ❌ كارثة 1: Low Cardinality (أقصى حاجة 3 Chunks)\n// sh.shardCollection(\"app.orders\", { status: 1 });\n\n// ❌ كارثة 2: Monotonic Key (Write Hotspotting على آخر Shard)\n// sh.shardCollection(\"logs.events\", { createdAt: 1 });\n\n// ✅ ممتاز: Compound Key يجمع التوزيع مع استعلامات النطاق\n[[0|sh.shardCollection]](\"logs.events\", {\n  [[1|deviceId: 1]],  // High Cardinality & Low Frequency\n  [[2|timestamp: 1]]  // Range queries سريعة لنفس الجهاز\n});",
+          "spots": [
+            {
+              "title": "sh.shardCollection()",
+              "say": "بيبني الفهرس المطلوب تلقائياً (لو مش موجود) ويبدأ تجزئة الـ Collection على أساسه."
+            },
+            {
+              "title": "Coarse Prefix (deviceId)",
+              "say": "بيوزع الأجهزة المختلفة عبر كل الـ Shards ويمنع تجمع الكتابات في سيرفر واحد."
+            },
+            {
+              "title": "Range Suffix (timestamp)",
+              "say": "بيخلي كل استعلامات (هات سجلات الجهاز X خلال آخر 24 ساعة) Targeted وسريعة جداً!"
+            }
+          ]
+        },
+        {
+          "tab": "Ranged vs Hashed vs Compound",
+          "heading": "إمتى أستخدم Hashed وإمتى Ranged وإمتى Compound؟",
+          "body": [
+            "في <bdi><strong>Ranged Sharding</strong></bdi>، <bdi><code>MongoDB</code></bdi> بتقسم القيم لنطاقات متجاورة (مثلاً <bdi><code>A-F</code></bdi> على Shard 1 و <bdi><code>G-M</code></bdi> على Shard 2). ميزتها الجبارة إن استعلامات النطاق (<bdi><code>$gte</code></bdi>, <bdi><code>$lte</code></bdi>) بتبقى <bdi><code>Targeted</code></bdi> لأن القيم القريبة من بعض قاعدة على نفس الـ Shard. عيبها الوحيد إن لو المفتاح متزايد رتيباً هيعمل <bdi><code>Write Hotspot</code></bdi>.",
+            "في <bdi><strong>Hashed Sharding</strong></bdi> (<bdi><code>{ _id: \"hashed\" }</code></bdi>)، المحرك بيحسب Hash للمفتاح ويوزعه عشوائياً بالتساوي الرياضي على كل الـ Shards. ده بيقضي تماماً على الـ <bdi><code>Write Hotspotting</code></bdi> حتى مع <bdi><code>ObjectId</code></bdi>! لكن عيبه إن القيم المتجاورة بتتبعتر، فاستعلامات النطاق بتتحول لـ <bdi><code>Scatter-Gather</code></bdi>.",
+            "الحل الاحترافي اللي بيجمع الحسنيين هو <bdi><strong>Compound Shard Key</strong></bdi> (زي <bdi><code>{ tenantId: 1, userId: 1 }</code></bdi> أو <bdi><code>{ deviceId: 1, timestamp: 1 }</code></bdi>) أو <bdi><strong>Compound Hashed Shard Key</strong></bdi> (زي <bdi><code>{ tenantId: 1, userId: \"hashed\" }</code></bdi>) في MongoDB الحديثة. وكمان في MongoDB 5.0+ و 8.0 لو اكتشفت إن اختيارك القديم كان غلط، مش لازم توقف النظام — تقدر تستخدم <bdi><code>reshardCollection</code></bdi> أو <bdi><code>refineCollectionShardKey</code></bdi> أونلاين!"
+          ],
+          "table": {
+            "headers": [
+              "الاستراتيجية",
+              "توزيع الكتابة",
+              "استعلامات النطاق ($gte/$lte)",
+              "أشهر استخدام"
+            ],
+            "rows": [
+              [
+                "<code>Ranged</code>",
+                "ممتاز لو غير متزايد",
+                "سريعة جداً (Targeted)",
+                "التقارير الزمنية مع Prefix أو Zone Sharding"
+              ],
+              [
+                "<code>Hashed</code>",
+                "متساوي 100% دايماً",
+                "بطيئة (Scatter-Gather)",
+                "مفاتيح متزايدة زي ObjectId واستعلامات Equality"
+              ],
+              [
+                "<code>Compound</code>",
+                "متوازن ومرن",
+                "Targeted على الـ Suffix",
+                "تطبيقات SaaS و IoT (tenantId + id/timestamp)"
+              ]
+            ]
+          },
+          "tip": "عشان تقدر تعدل مفتاح قديم بإضافة حقل جديد (Suffix) من غير ما تنقل البيانات كلها، استخدم db.adminCommand({ refineCollectionShardKey: ... }) — أسرع بكتير من إعادة الـ Sharding الكاملة!",
+          "filename": "reshard-and-refine.js",
+          "code": "// 1. Hashed Sharding للقضاء على Hotspot الـ ObjectId\nsh.shardCollection(\"shop.sessions\", { [[0|_id: \"hashed\"]] });\n\n// 2. تحسين Shard Key موجود بإضافة Suffix لمنع Jumbo Chunks\ndb.adminCommand({\n  [[1|refineCollectionShardKey]]: \"saas.invoices\",\n  key: { tenantId: 1, [[2|invoiceId: 1]] }\n});\n\n// 3. تغيير المفتاح بالكامل أونلاين (MongoDB 5.0+ / 8.0)\ndb.adminCommand({\n  [[3|reshardCollection]]: \"logs.events\",\n  key: { deviceId: 1, timestamp: 1 }\n});",
+          "spots": [
+            {
+              "title": "Hashed _id",
+              "say": "رغم إن _id (ObjectId) متزايد مع الوقت، الـ Hash بيكسر الترتيب ويوزع الكتابات بالتساوي."
+            },
+            {
+              "title": "refineCollectionShardKey",
+              "say": "بيضيف حقل جديد لنهاية الـ Shard Key الحالي فوراً (محتاج Index مطابق موجود مسبقاً)."
+            },
+            {
+              "title": "Suffix Field",
+              "say": "إضافة invoiceId بتكسر الـ Jumbo Chunks اللي كانت متجمعة تحت tenantId واحد ضخم."
+            },
+            {
+              "title": "reshardCollection",
+              "say": "إعادة بناء الـ Shard Key بالكامل في الخلفية بدون Downtime لو الاختيار الأصلي كان غلط."
+            }
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s4-1",
+          "type": "buckets",
+          "prompt": "صنّف كل مرشح لـ Shard Key هل هو «اختيار ممتاز» ولا «كارثة إنتاج»؟",
+          "coach": "راجع المعايير التلاتة: High Cardinality و Low Frequency و Non-Monotonic.",
+          "layout": "columns",
+          "buckets": [
+            {
+              "id": "good",
+              "label": "اختيار ممتاز ✅"
+            },
+            {
+              "id": "bad",
+              "label": "كارثة إنتاج 🚨"
+            }
+          ],
+          "items": [
+            {
+              "t": "{ createdAt: 1 } بنظام Ranged لجدول Logs",
+              "b": "bad",
+              "why": "متزايد رتيباً (Monotonic) — هيحصر 100% من الكتابات في آخر Shard (Write Hotspotting)."
+            },
+            {
+              "t": "{ userId: \"hashed\" } لاستعلامات بـ userId",
+              "b": "good",
+              "why": "Cardinality عالية وتوزيع كتابات متساوي 100% واستعلامات Equality بتبقى Targeted."
+            },
+            {
+              "t": "{ isActive: 1 } (true / false فقط)",
+              "b": "bad",
+              "why": "Low Cardinality (قيمتين بس!) — مستحيل يتوزع على أكتر من 2 Chunks."
+            },
+            {
+              "t": "{ deviceId: 1, timestamp: 1 } لبيانات IoT",
+              "b": "good",
+              "why": "مفتاح مركب ممتاز: deviceId يوزع الحمل و timestamp يسرّع استعلامات النطاق لكل جهاز."
+            },
+            {
+              "t": "{ country: 1 } لمتجر 95% من عملائه في مصر",
+              "b": "bad",
+              "why": "High Frequency لقيمة واحدة (مصر) — هيعمل Jumbo Chunk ضخم غير قابل للتقسيم."
+            }
+          ]
+        },
+        {
+          "id": "s4-2",
+          "type": "bughunt",
+          "prompt": "المطور كتب أوامر Sharding لـ 3 جداول في الإنتاج؛ اصطاد الأمرين اللي هيسببوا Hotspotting أو Jumbo Chunks!",
+          "coach": "ركز على الـ Monotonic key في Ranged sharding وعلى الـ Low Cardinality.",
+          "code": "sh.enableSharding(\"prod\");\n[[ok|sh.shardCollection(\"prod.users\", { userId: \"hashed\" });]]\n[[0|sh.shardCollection(\"prod.events\", { timestamp: 1 });]]\n[[1|sh.shardCollection(\"prod.tickets\", { status: 1 });]]\n[[ok|sh.shardCollection(\"prod.iot\", { sensorId: 1, ts: 1 });]]",
+          "bugs": [
+            {
+              "why": "استخدام timestamp: 1 لوحده في Ranged Sharding بيخلي كل الكتابات الجديدة تضرب آخر Shard (Write Hotspotting)."
+            },
+            {
+              "why": "حقل status فيه قيم محدودة جداً (Low Cardinality) فهيعمل Jumbo Chunks ومش هيتوزع على باقي الـ Shards."
+            }
+          ]
+        },
+        {
+          "id": "s4-3",
+          "type": "patch",
+          "prompt": "صلّح أمر الـ Sharding لجدول logs.events عشان يمنع Write Hotspotting ويسمح باستعلامات سريعة لكل جهاز (deviceId + timestamp).",
+          "coach": "بدّل المفتاح المفرد timestamp بمفتاح مركب يبدأ بـ deviceId ثم timestamp.",
+          "start": "sh.shardCollection(\"logs.events\", { timestamp: 1 });",
+          "chips": [
+            "deviceId: 1,",
+            "timestamp: 1"
+          ],
+          "checks": [
+            {
+              "regex": "sh\\.shardCollection\\(\\s*[\"']logs\\.events[\"']",
+              "fail": "حافظ على استدعاء sh.shardCollection لـ \"logs.events\"."
+            },
+            {
+              "regex": "\\{\\s*deviceId\\s*:\\s*1\\s*,\\s*timestamp\\s*:\\s*1\\s*\\}",
+              "fail": "استخدم مفتاح مركب { deviceId: 1, timestamp: 1 } عشان deviceId يوزع الحمل الأول."
+            }
+          ],
+          "solution": "sh.shardCollection(\"logs.events\", { deviceId: 1, timestamp: 1 });"
+        }
+      ]
+    },
+    {
+      "id": "lvl-5",
+      "num": 5,
+      "title": "الـ Balancer والـ Zone Sharding",
+      "en": "Cluster Balancer, Migrations & Geo-Partitioning",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "موازن الـ Cluster",
+          "heading": "إزاي الـ Balancer بيوزع الـ Chunks من غير ما يوقف الشغل؟",
+          "body": [
+            "مع مرور الوقت وإضافة Shards جديدة، ممكن Shard 1 يبقى شايل <bdi><code>400</code></bdi> Chunk و Shard 2 شايل <bdi><code>50</code></bdi> Chunk بس. هنا بيشتغل الـ <bdi><strong>Cluster Balancer</strong></bdi> — عملية خلفية بتشتغل تلقائياً على الـ <bdi><code>Primary</code></bdi> بتاع الـ <bdi><code>Config Server Replica Set</code></bdi> وتراقب توزيع البيانات بين الـ Shards.",
+            "لما الفرق يتخطى الحد المسموح، الـ <bdi><code>Balancer</code></bdi> بيبدأ عملية <bdi><strong>Chunk Migration</strong></bdi>: ينقل Chunk من الـ Shard المزدحم (Donor) للـ Shard الفاضي (Recipient) في الخلفية، ويسجل التعديلات اللي حصلت أثناء النقل عشان مفيش ولا عملية كتابة تضيع، وفي الآخر يحدث الـ Metadata على الـ <bdi><code>CSRS</code></bdi>.",
+            "خد بالك من نقطتين مهمين في الإنتاج: أولاً نقل الـ Chunks بيستهلك Network و Disk I/O، عشان كده الشركات بتحدد للـ <bdi><code>Balancer</code></bdi> نافذة زمنية (<bdi><strong>Active Window</strong></bdi>) يشتغل فيها بالليل وقت قلة الضغط (مثلاً من 2 الفجر لـ 6 الصبح). ثانياً لو ظهر <bdi><strong>Jumbo Chunk</strong></bdi> (أكبر من الحجم الأقصى ومش قابل للتقسيم)، الـ <bdi><code>Balancer</code></bdi> بيتخطاه ومينقلهوش، وده بيسبب خلل دائم في التوازن!"
+          ],
+          "callout": {
+            "kind": "tip",
+            "title": "تحديد نافذة تشغيل الـ Balancer 🌙",
+            "text": "في الأنظمة ذات الضغط العالي بالنهار، تقدر تضبط <bdi><code>activeWindow</code></bdi> جوه <bdi><code>config.settings</code></bdi> عشان الـ Balancer ينقل الـ Chunks في ساعات الهدوء فقط وما ينافسش استعلامات المستخدمين على الـ Disk I/O."
+          },
+          "filename": "balancer-window.js",
+          "code": "// فحص حالة الـ Balancer وهل بينقل Chunks دلوقتي\n[[0|sh.getBalancerState()]];\n[[1|sh.isBalancerRunning()]];\n\n// قصر شغل الـ Balancer على ساعات الفجر (2:00 - 6:00)\ndb.getSiblingDB(\"config\").settings.updateOne(\n  { _id: \"balancer\" },\n  { $set: { [[2|activeWindow]]: { start: \"02:00\", stop: \"06:00\" } } },\n  { [[3|upsert: true]] }\n);",
+          "spots": [
+            {
+              "title": "sh.getBalancerState()",
+              "say": "بيرجع true لو الـ Balancer متفعّل على الـ Cluster، أو false لو موقوف يدوياً."
+            },
+            {
+              "title": "sh.isBalancerRunning()",
+              "say": "بيعرفك هل في جولة Migration شغالة فعلياً في اللحظة دي ولا لأ."
+            },
+            {
+              "title": "activeWindow",
+              "say": "نافذة زمنية بتخلي نقل الـ Chunks يحصل في أوقات الذروة المنخفضة فقط."
+            },
+            {
+              "title": "upsert: true",
+              "say": "بينشئ مستند الإعدادات لو مش موجود مسبقاً جوه config.settings."
+            }
+          ]
+        },
+        {
+          "tab": "Zone Sharding و GDPR",
+          "heading": "التوجيه الجغرافي (Geo-Partitioning) للامتثال لقوانين الخصوصية",
+          "body": [
+            "تخيل عندك تطبيق عالمي فيه مستخدمين في ألمانيا وفرنسا (أوروبا) ومستخدمين في سنغافورة (آسيا). قانون <bdi><strong>GDPR</strong></bdi> الأوروبي بيلزمك إن بيانات المواطنين الأوروبيين متتخزنش غير على سيرفرات داخل أوروبا — وفي نفس الوقت عايز المستخدم في آسيا يقرأ من سيرفر قريب منه عشان الـ <bdi><code>Latency</code></bdi> يبقى <bdi><code>15ms</code></bdi> بدل <bdi><code>250ms</code></bdi>!",
+            "هنا بتتألق ميزة <bdi><strong>Zone Sharding</strong></bdi> في <bdi><code>MongoDB</code></bdi>. الفكرة من خطوتين بسيطتين: أولاً بنربط كل Shard في داتا سنتر معين بـ <bdi><code>Zone</code></bdi> (زي <bdi><code>EU_ZONE</code></bdi> لسيرفرات فرانكفورت، و <bdi><code>APAC_ZONE</code></bdi> لسيرفرات سنغافورة) باستخدام <bdi><code>sh.addShardToZone()</code></bdi>.",
+            "ثانياً بنحدد نطاقات الـ <bdi><code>Shard Key</code></bdi> اللي تروح لكل Zone باستخدام <bdi><code>sh.updateZoneKeyRange()</code></bdi> (مثلاً كل العملاء اللي <bdi><code>country</code></bdi> بتاعهم بين <bdi><code>DE</code></bdi> و <bdi><code>FR</code></bdi> يروحوا <bdi><code>EU_ZONE</code></bdi>). بعدها الـ <bdi><code>Balancer</code></bdi> بيحترم القواعد دي تلقائياً ويضمن إن ولا مستند أوروبي يتنقل بره سيرفرات أوروبا!"
+          ],
+          "callout": {
+            "kind": "warn",
+            "title": "شرط أساسي لـ Zone Sharding ⚠️",
+            "text": "الـ <bdi><code>Zone Sharding</code></bdi> بيشتغل مع <strong>Ranged Sharding</strong> (أو Compound Key بيبدأ بـ <bdi><code>region</code></bdi> أو <bdi><code>country</code></bdi> بشكل Ranged زي <bdi><code>{ region: 1, userId: 1 }</code></bdi>). مينفعش تعمله على حقل معمول له <bdi><code>hashed</code></bdi> لأن الـ Hash بيبعتر القيم!"
+          },
+          "filename": "zone-sharding.js",
+          "code": "// 1. تجزئة الجدول بمفتاح مركب يبدأ بالمنطقة الجغرافية\nsh.shardCollection(\"app.customers\", { [[0|region: 1, userId: 1]] });\n\n// 2. ربط سيرفرات فرانكفورت وسنغافورة بالـ Zones\n[[1|sh.addShardToZone]](\"shard-eu-1\", \"EU_ZONE\");\nsh.addShardToZone(\"shard-asia-1\", \"APAC_ZONE\");\n\n// 3. حصر نطاق بيانات أوروبا داخل EU_ZONE للامتثال لـ GDPR\n[[2|sh.updateZoneKeyRange]](\n  \"app.customers\",\n  { region: \"EU\", userId: [[3|MinKey]] },\n  { region: \"EU\", userId: MaxKey },\n  \"EU_ZONE\"\n);",
+          "spots": [
+            {
+              "title": "Compound Key للـ Geo",
+              "say": "region: 1 في البداية عشان الـ Zone، و userId: 1 بعده عشان High Cardinality وتقسيم الـ Chunks."
+            },
+            {
+              "title": "sh.addShardToZone()",
+              "say": "بيوسم الـ Shard باسم Zone جغرافية (كان اسمها القديم sh.addShardTag)."
+            },
+            {
+              "title": "sh.updateZoneKeyRange()",
+              "say": "بيربط نطاق قيم معين من الـ Shard Key بـ Zone محددة (الاسم القديم sh.addTagRange)."
+            },
+            {
+              "title": "MinKey .. MaxKey",
+              "say": "بيغطي كل الـ userIds اللي جوه region: 'EU' مهما كان عددهم، عشان الكل يفضل في أوروبا."
+            }
+          ],
+          "console": [
+            "{ ok: 1 } // shard-eu-1 -> EU_ZONE",
+            "{ ok: 1 } // range [EU, MinKey]..[EU, MaxKey] -> EU_ZONE"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s5-1",
+          "type": "slot",
+          "prompt": "كمّل أوامر Zone Sharding عشان تحصر بيانات عملاء أوروبا (EU) على سيرفر فرانكفورت.",
+          "coach": "الأول بنربط الـ Shard بالـ Zone، وبعدها نربط نطاق الـ Key من MinKey لـ MaxKey بنفس الـ Zone.",
+          "code": "sh.[[0]](\"shard-eu-1\", \"EU_ZONE\");\nsh.[[1]](\n  \"app.customers\",\n  { region: \"EU\", userId: [[2]] },\n  { region: \"EU\", userId: MaxKey },\n  \"EU_ZONE\"\n);",
+          "tokens": [
+            "addShardToZone",
+            "updateZoneKeyRange",
+            "MinKey",
+            "removeShard",
+            "0"
+          ],
+          "answer": [
+            "addShardToZone",
+            "updateZoneKeyRange",
+            "MinKey"
+          ],
+          "hint": "بنستخدم addShardToZone لوسم السيرفر، و updateZoneKeyRange لتحديد النطاق بدايةً من MinKey.",
+          "why": "كده أي عميل region بتاعه 'EU' هيتخزن ويتقرأ من shard-eu-1 في فرانكفورت تلقائياً!"
+        },
+        {
+          "id": "s5-2",
+          "type": "order",
+          "prompt": "رتّب خطوات تطبيق Zone Sharding للامتثال لقانون GDPR من البداية للنهاية.",
+          "coach": "مينفعش تحدد Zone Key Range قبل ما تكون جزّأت الـ Collection وربطت الـ Shards بالـ Zones.",
+          "items": [
+            "تجزئة الـ Collection بمفتاح مركب يبدأ بالحقل الجغرافي { region: 1, userId: 1 }",
+            "ربط كل Shard في داتا سنتر معين بـ Zone باستخدام sh.addShardToZone()",
+            "تعيين نطاقات القيم لكل Zone باستخدام sh.updateZoneKeyRange()",
+            "الـ Balancer ينقل الـ Chunks تلقائياً عشان كل منطقة تفضل في سيرفراتها"
+          ],
+          "why": "الترتيب ده بيضمن إن الـ Metadata جاهزة والـ Balancer يوجه كل البيانات الجديدة والقديمة للـ Zone الصح."
+        },
+        {
+          "id": "s5-3",
+          "type": "patch",
+          "prompt": "اضبط نافذة تشغيل الـ Balancer (activeWindow) عشان يشتغل بس من الساعة 02:00 لحد 06:00 الفجر.",
+          "coach": "أضف حقل activeWindow جوه $set وفيه start و stop بالقيم المطلوبة.",
+          "start": "db.getSiblingDB(\"config\").settings.updateOne(\n  { _id: \"balancer\" },\n  { $set: { /* أضف activeWindow هنا */ } },\n  { upsert: true }\n);",
+          "chips": [
+            "activeWindow: { start: \"02:00\", stop: \"06:00\" }"
+          ],
+          "checks": [
+            {
+              "regex": "activeWindow\\s*:\\s*\\{",
+              "fail": "لازم تضيف الخاصية activeWindow جوه $set."
+            },
+            {
+              "regex": "start\\s*:\\s*[\"']02:00[\"']",
+              "fail": "حدد وقت البداية start: \"02:00\"."
+            },
+            {
+              "regex": "stop\\s*:\\s*[\"']06:00[\"']",
+              "fail": "حدد وقت النهاية stop: \"06:00\"."
+            }
+          ],
+          "solution": "db.getSiblingDB(\"config\").settings.updateOne(\n  { _id: \"balancer\" },\n  { $set: { activeWindow: { start: \"02:00\", stop: \"06:00\" } } },\n  { upsert: true }\n);"
+        }
+      ]
+    },
+    {
+      "id": "lvl-6",
+      "num": 6,
+      "title": "اختبار البوس: مهندس MongoDB الموزع",
+      "en": "Boss Exam: Distributed Architecture Mastery",
+      "boss": true,
+      "stages": [
+        {
+          "id": "b6-1",
+          "type": "choice",
+          "prompt": "شركة شغّالة بـ Replica Set فيه 4 عقد مصوتة، وسيرفرين وقعوا في نفس الوقت بسبب عطل كهرباء. إيه حالة الـ Replica Set دلوقتي؟",
+          "coach": "احسب أغلبية الـ 4 عقد بـ floor(4/2) + 1 وشوف العقدتين الباقيين يكفوا ولا لأ.",
+          "options": [
+            {
+              "t": "الـ Replica Set هيتحول لـ Read-Only ومش هينتخب Primary لأن الأغلبية المطلوبة 3 عقد",
+              "why": "ممتاز! أغلبية 4 هي 3. بقى عندك 2 بس، فمفيش أغلبية عشان يمنع Split-Brain، وده سبب إن 4 عقد اختيار سيئ مقارنة بـ 5."
+            },
+            {
+              "t": "واحدة من العقدتين الباقيين هتبقى Primary عادي وتستقبل كتابة",
+              "why": "غلط! لو سمح لـ 2 من 4 ينتخبوا Primary، العقدتين التانيين لو في Partition كانوا هينتخبوا Primary تاني ويحصل Split-Brain."
+            },
+            {
+              "t": "MongoDB هتمسح الداتابيز وتبدأ من الأول",
+              "why": "لأ طبعاً، البيانات محفوظة وتقدر تقرأ منها من الـ Secondaries، بس الكتابة متوقفة لحد ما يرجعوا 3 عقد."
+            },
+            {
+              "t": "الـ Oplog هيتحول تلقائياً لـ Arbiter",
+              "why": "الـ Oplog ده سجل عمليات مش عقدة تصويت."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "b6-2",
+          "type": "bughunt",
+          "prompt": "فريق البنية التحتية جهّز إعدادات Cluster عالمي بس فيها خطأين معماريين؛ اصطادهم قبل الـ Production Deploy!",
+          "coach": "بص على نوع الـ Shard Key مع الـ Zone Sharding وعلى طريقة الـ Write Concern للعمليات المالية.",
+          "code": "// إعدادات نظام مدفوعات عالمي (EU + US)\n[[0|sh.shardCollection(\"pay.tx\", { region: \"hashed\" });]]\n[[ok|sh.addShardToZone(\"shard-eu\", \"EU\");]]\n[[ok|sh.updateZoneKeyRange(\"pay.tx\", { region: \"EU\" }, { region: \"EU\" }, \"EU\");]]\n// حفظ عملية دفع مالية حرجة\ndb.tx.insertOne(tx, { [[1|writeConcern: { w: 0 }]] });",
+          "bugs": [
+            {
+              "why": "Zone Sharding مينفعش يشتغل مع Hashed Sharding! لازم Ranged Key (ويفضّل Compound زي { region: 1, txId: 1 }) عشان النطاقات تشتغل."
+            },
+            {
+              "why": "w: 0 (Fire-and-forget) كارثة في المدفوعات! العملية ممكن تضيع قبل ما توصل حتى للـ Primary؛ لازم w: 'majority' مع j: true."
+            }
+          ]
+        },
+        {
+          "id": "b6-3",
+          "type": "match",
+          "prompt": "وصّل كل مصطلح في MongoDB الموزعة بتعريفه الدقيق.",
+          "coach": "اربط كل مكون أو مشكلة بالأثر الحقيقي بتاعها في الـ Cluster.",
+          "pairs": [
+            [
+              "Jumbo Chunk",
+              "Chunk ضخم غير قابل للتقسيم بسبب قيمة متكررة جداً في الـ Shard Key"
+            ],
+            [
+              "Write Hotspotting",
+              "تجمع 100% من الكتابات الجديدة على Shard واحد بسبب مفتاح متزايد رتيباً"
+            ],
+            [
+              "CSRS",
+              "Replica Set بتخزن Metadata الـ Cluster وخريطة توزيع الـ Chunks"
+            ],
+            [
+              "Oplog Tailing",
+              "سحب الـ Secondaries لعمليات local.oplog.rs لحظة بلحظة للتزامن"
+            ]
+          ]
+        },
+        {
+          "id": "b6-4",
+          "type": "slot",
+          "prompt": "كمّل أوامر تحسين الـ Shard Key في نظام SaaS عشان نكسر الـ Jumbo Chunks ونضمن عدم ضياع الكتابات.",
+          "coach": "استخدم refineCollectionShardKey لإضافة حقل userId بعد tenantId، واضبط writeConcern على الأغلبية.",
+          "code": "db.adminCommand({\n  [[0]]: \"saas.orders\",\n  key: { tenantId: 1, [[1]] }\n});\nawait orders.insertOne(doc, { writeConcern: { w: [[2]] } });",
+          "tokens": [
+            "refineCollectionShardKey",
+            "userId: 1",
+            "\"majority\"",
+            "dropDatabase",
+            "0"
+          ],
+          "answer": [
+            "refineCollectionShardKey",
+            "userId: 1",
+            "\"majority\""
+          ],
+          "hint": "نضيف suffix للـ Shard Key بـ refineCollectionShardKey مع userId: 1، والكتابة المضمونة w: \"majority\".",
+          "why": "إضافة userId بتدي Cardinality عالية وتكسر الـ Jumbo Chunks، و w: 'majority' بتحمي البيانات من الـ Rollback."
+        },
+        {
+          "id": "b6-5",
+          "type": "patch",
+          "prompt": "عدّل الكود عشان تجزّأ جدول ecommerce.sessions بنظام Hashed Sharding على حقل _id وتمنع Write Hotspotting.",
+          "coach": "غيّر قيمة _id من 1 إلى \"hashed\" جوه sh.shardCollection.",
+          "start": "sh.shardCollection(\"ecommerce.sessions\", { _id: 1 });",
+          "chips": [
+            "\"hashed\""
+          ],
+          "checks": [
+            {
+              "regex": "sh\\.shardCollection\\(\\s*[\"']ecommerce\\.sessions[\"']",
+              "fail": "حافظ على استدعاء sh.shardCollection على \"ecommerce.sessions\"."
+            },
+            {
+              "regex": "_id\\s*:\\s*[\"']hashed[\"']",
+              "fail": "لازم تستخدم { _id: \"hashed\" } عشان الـ ObjectId يتوزع بالتساوي ويمنع الـ Hotspotting."
+            }
+          ],
+          "solution": "sh.shardCollection(\"ecommerce.sessions\", { _id: \"hashed\" });"
+        }
+      ]
+    }
+  ]
+}

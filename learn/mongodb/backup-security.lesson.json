@@ -1,0 +1,983 @@
+{
+  "id": "mongodb-backup-security",
+  "title": "أمان قواعد MongoDB: RBAC، التشفير بـ TLS والنسخ الاحتياطي المؤتمت",
+  "subtitle": "حماية الإنتاج من هجمات الفدية وحقن NoSQL، مع Encryption at Rest/CSFLE واسترجاع PITR",
+  "accent": "#15808D",
+  "lang": "js",
+  "theme": "js",
+  "summary": [
+    "تفعيل المصادقة SCRAM-SHA-256 و X.509 وبناء صلاحيات RBAC ومبدأ أقل صلاحية (Least Privilege) والأدوار المخصصة.",
+    "تحصين الشبكة بعزل bindIp و VPC Peering و IP Allowlist مع إجبار تشفير الاتصالات بـ requireTLS.",
+    "الفرق بين Encryption at Rest (WiredTiger AES-256 + KMS) وتشفير الحقول من جهة العميل CSFLE و Queryable Encryption.",
+    "إغلاق ثغرات NoSQL Injection ($ne, $regex, $where) بالتحقق الصارم من الأنواع وتعطيل JavaScript على السيرفر.",
+    "تصميم خطط النسخ الاحتياطي (mongodump --oplog مقابل Snapshots) والوصول لـ RPO/RTO صارم مع PITR واختبارات الاسترجاع."
+  ],
+  "recall": [
+    {
+      "q": "ليه لازم تفعّل security.authorization: enabled في mongod.conf قبل إطلاق أي سيرفر إنتاج؟",
+      "a": "لأنها بتجبر كل اتصال إنه يعدي بمصادقة SCRAM-SHA-256 أو X.509 وتحقق من صلاحيات RBAC، وبتمنع أي دخول مجهول على منفذ 27017 زي اللي تسبب في هجمات الفدية الشهيرة."
+    },
+    {
+      "q": "إيه تطبيق مبدأ Least Privilege عند إنشاء مستخدم لتطبيق الـ API في MongoDB؟",
+      "a": "إنك تدّي مستخدم التطبيق صلاحية readWrite على قاعدة بيانات التطبيق بس (أو Custom Role على Collections محددة)، وتمنع عنه تماماً أدوار root أو dbAdminAnyDatabase أو clusterAdmin."
+    },
+    {
+      "q": "إيه الفرق بين Encryption at Rest و Client-Side Field Level Encryption (CSFLE)؟",
+      "a": "Encryption at Rest بيشفر الملفات على الهارد (يحمي لو الهارد أو الـ Snapshot اتسرق)، لكن الأدمن والـ DBA بيشوفوا البيانات عادي. أما CSFLE فبيشفر الحقول الحساسة في التطبيق قبل ما توصل لـ MongoDB أصلاً، فحتى الـ DBA ميعرفش يقرأها."
+    },
+    {
+      "q": "إزاي بتحصل ثغرة NoSQL Injection عبر $ne وإزاي نمنعها؟",
+      "a": "المهاجم بيبعت JSON زي { password: { \"$ne\": \"\" } } بدل نص، فلو التطبيق مرّر req.body مباشرة لـ findOne بيعدّي تسجيل الدخول! المنع يكون بالتحقق الصارم من النوع (String validation بـ Zod/Joi)، تنظيف المفاتيح اللي تبدأ بـ $، وتعطيل javascriptEnabled."
+    },
+    {
+      "q": "ليه خيار --oplog إلزامي عند تشغيل mongodump على Replica Set شغال في الإنتاج؟",
+      "a": "لأن عملية الـ Dump ممكن تاخد 30 دقيقة والناس لسه بتكتب وتعدل؛ --oplog بيسجل التعديلات اللي حصلت أثناء النسخ عشان لما تسترجع بـ --oplogReplay تحصل على نسخة متناسقة ذرياً كأنها اتاخدت في لحظة واحدة."
+    },
+    {
+      "q": "إمتى نستخدم Filesystem/Cloud Snapshots بدل mongodump؟",
+      "a": "لما حجم الداتابيز يكبر (فوق 100GB أو بالتيرابايتس): mongodump بيقرأ كل المستندات ويضغطها فبيستهلك CPU/RAM وياخد ساعات، أما لقطات الأقراص (EBS/LVM Snapshots) فبتتم في ثواني بـ Copy-on-Write وتسترجع بسرعة ضخمة."
+    },
+    {
+      "q": "إيه الفرق بين RPO و RTO في خطة التعافي من الكوارث (Disaster Recovery)؟",
+      "a": "RPO (Recovery Point Objective) هو أقصى قدر بيانات مسموح نفقده (مثلاً < 1 دقيقة عبر Continuous Oplog Archiving). أما RTO (Recovery Time Objective) فهو أقصى وقت توقف مسموح لحد ما النظام يرجع يشتغل (مثلاً < 15 دقيقة عبر Fast Snapshot Clones)."
+    },
+    {
+      "q": "ليه لازم نعمل تعطيل لـ security.javascriptEnabled: false في mongod.conf؟",
+      "a": "عشان نمنع تنفيذ أي كود JavaScript عشوائي جوه السيرفر عبر مشغلات زي $where و $function و mapReduce، وده بيقفل باب خطير لهجمات حقن الكود واستهلاك موارد السيرفر."
+    }
+  ],
+  "levels": [
+    {
+      "id": "lvl-1",
+      "num": 1,
+      "title": "المصادقة وصلاحيات RBAC",
+      "en": "Authentication (SCRAM-SHA-256, X.509) & RBAC",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "المصادقة SCRAM و X.509",
+          "heading": "أول خط دفاع: إزاي MongoDB بتتأكد من هويتك؟",
+          "body": [
+            "من أشهر الكوارث الأمنية في تاريخ الـ NoSQL كانت فضيحة آلاف سيرفرات <bdi><code>MongoDB</code></bdi> اللي اتربطت على الإنترنت من غير تفعيل المصادقة — عصابات الـ <bdi><strong>Ransomware</strong></bdi> مسحت قواعد البيانات بالكامل وسابت رسالة طلب فدية بيتكوين! عشان كده أول خطوة إجبارية هي تفعيل <bdi><code>security.authorization: enabled</code></bdi> في ملف <bdi><code>mongod.conf</code></bdi>.",
+            "آلية المصادقة الافتراضية والأقوى بكلمات المرور في <bdi><code>MongoDB</code></bdi> هي <bdi><strong>SCRAM-SHA-256</strong></bdi> (Salted Challenge Response Authentication Mechanism). ميزتها إنها <strong>عمرها ما بتبعت الباسورد نفسه على الشبكة</strong>؛ السيرفر بيبعت تحدي عشوائي (Nonce) والعميل بيرد ببرهان رياضي مشفّر بالـ Salt و SHA-256.",
+            "أما في أنظمة الشركات الكبرى و الـ Microservices، بنستخدم <bdi><strong>X.509 Certificates</strong></bdi>: بدل الباسوردات اللي ممكن تتسرب في ملفات <bdi><code>.env</code></bdi>، كل خدمة بتتصل بشهادة TLS موثّقة من نفس الـ CA، وكمان العقد جوه الـ Replica Set بتتوثق ببعض عبر <bdi><code>clusterAuthMode: x509</code></bdi> (أو <bdi><code>keyFile</code></bdi> كخيار أبسط)."
+          ],
+          "callout": {
+            "kind": "warn",
+            "title": "لا تكتب الباسورد نصاً في الـ Shell أبداً! 🚨",
+            "text": "لو كتبت <bdi><code>pwd: \"MySecret123\"</code></bdi> في <bdi><code>mongosh</code></bdi>، الباسورد هيتحفظ كنص مكشوف في ملف <bdi><code>.mongosh_repl_history</code></bdi>! استخدم دايماً <bdi><code>pwd: passwordPrompt()</code></bdi> عشان تدخله بشكل مخفي وآمن."
+          },
+          "filename": "create-app-user.js",
+          "code": "// التبديل لقاعدة بيانات المصادقة وإنشاء مستخدم مقيد للتطبيق\n[[0|use admin]];\n\n[[1|db.createUser]]({\n  user: \"ecommerce_api\",\n  pwd: [[2|passwordPrompt()]], // إدخال مخفي لا يسجل في التاريخ\n  mechanisms: [\"SCRAM-SHA-256\"],\n  roles: [\n    { role: [[3|\"readWrite\"]], db: \"ecommerce_prod\" }\n  ]\n});",
+          "spots": [
+            {
+              "title": "Authentication Database (admin)",
+              "say": "يفضل إنشاء المستخدمين في admin (أو قاعدة بيانات التطبيق) وتحديدها في authSource داخل رابط الاتصال."
+            },
+            {
+              "title": "db.createUser()",
+              "say": "ينشئ المستخدم ويخزن نسخة مشفّرة ومملّحة (Salted Hash) من كلمة المرور بـ SCRAM-SHA-256."
+            },
+            {
+              "title": "passwordPrompt()",
+              "say": "يطلب الباسورد بشكل تفاعلي مخفي عشان ما يتسربش في سجلات الأوامر أو الشاشة."
+            },
+            {
+              "title": "Least Privilege Role",
+              "say": "المستخدم ده يقدر يقرأ ويكتب في ecommerce_prod بس، وممنوع يقرب من admin أو أي داتابيز تانية!"
+            }
+          ],
+          "console": [
+            "Enter password: ********",
+            "{ ok: 1 }"
+          ]
+        },
+        {
+          "tab": "RBAC والأدوار المخصصة",
+          "heading": "مبدأ أقل الصلاحيات (Least Privilege) و Custom Roles",
+          "body": [
+            "الـ <bdi><strong>RBAC (Role-Based Access Control)</strong></bdi> في <bdi><code>MongoDB</code></bdi> بيمنحك تحكم دقيق جداً في مين يعمل إيه على أنهي قاعدة بيانات. الغلطة القاتلة اللي بيعملها المبتدئين هي ربط تطبيق الـ Node.js بمستخدم واخد دور <bdi><code>root</code></bdi> — لو حصل تسريب لرابط الاتصال (<bdi><code>MONGO_URI</code></bdi>)، المهاجم هيقدر يمسح كل قواعد البيانات وينشئ أدمن لنفسه!",
+            "تطبيق <bdi><strong>Least Privilege</strong></bdi> معناه: خدمة التقارير تاخد <bdi><code>read</code></bdi> بس، تطبيق الـ API ياخد <bdi><code>readWrite</code></bdi> على داتابيزه بس، وفريق الـ DevOps ياخد <bdi><code>backup</code></bdi> أو <bdi><code>dbAdmin</code></bdi> حسب الحاجة.",
+            "وكمان لو عايز تقييد أدق — مثلاً خدمة تحصيل فواتير مسموح لها تعمل <bdi><code>find</code></bdi> و <bdi><code>insert</code></bdi> فقط على جدول <bdi><code>invoices</code></bdi> وممنوع تماماً تمسح (<bdi><code>remove</code></bdi>) أو تعمل <bdi><code>dropCollection</code></bdi> — بتبني <bdi><strong>Custom Role</strong></bdi> باستخدام <bdi><code>db.createRole()</code></bdi>."
+          ],
+          "table": {
+            "headers": [
+              "الدور الجاهز (Built-in Role)",
+              "النطاق",
+              "الصلاحيات الفعلية"
+            ],
+            "rows": [
+              [
+                "<code>read</code>",
+                "داتابيز محددة",
+                "قراءة البيانات فقط (مثالي لخدمات التقارير و BI)"
+              ],
+              [
+                "<code>readWrite</code>",
+                "داتابيز محددة",
+                "قراءة وكتابة وتعديل البيانات (مثالي لتطبيقات الـ API)"
+              ],
+              [
+                "<code>dbAdmin</code>",
+                "داتابيز محددة",
+                "إدارة الفهارس والـ Schema والإحصائيات (بدون قراءة المستندات)"
+              ],
+              [
+                "<code>userAdmin</code>",
+                "داتابيز محددة",
+                "إنشاء وتعديل المستخدمين والأدوار على الداتابيز دي فقط"
+              ],
+              [
+                "<code>root</code>",
+                "السيرفر بالكامل",
+                "صلاحيات مطلقة (للطوارئ والإدارة العليا فقط — ممنوع للتطبيقات!)"
+              ]
+            ]
+          },
+          "filename": "custom-role.js",
+          "code": "// دور مخصص لخدمة الفواتير: قراءة وإضافة فقط بدون حذف!\ndb.getSiblingDB(\"billing\").[[0|createRole]]({\n  role: \"invoiceAppendOnly\",\n  privileges: [\n    {\n      resource: { db: \"billing\", [[1|collection: \"invoices\"]] },\n      actions: [ [[2|\"find\", \"insert\"]] ]\n    }\n  ],\n  roles: []\n});",
+          "spots": [
+            {
+              "title": "createRole()",
+              "say": "ينشئ دور مخصص بدقة على مستوى الـ Collection والعمليات المسموحة فقط."
+            },
+            {
+              "title": "Collection-Level Scope",
+              "say": "تقييد الصلاحية على جدول invoices وحده؛ المستخدم ميشوفش باقي الجداول حتى في نفس الداتابيز."
+            },
+            {
+              "title": "Append-Only Actions",
+              "say": "السماح بـ find و insert ومنع update و remove و dropCollection لحماية السجلات المالية من التلاعب."
+            }
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s1-1",
+          "type": "explore",
+          "prompt": "افحص كود إنشاء مستخدم التطبيق واضغط على كل نقطة عشان تتأكد إنه مطبّق للأمان صح.",
+          "coach": "ركّز على طريقة إدخال الباسورد ونوع الـ Mechanism وصلاحية الـ Role.",
+          "code": "db.getSiblingDB(\"admin\").createUser({\n  user: \"shop_backend\",\n  pwd: [[0|passwordPrompt()]],\n  mechanisms: [ [[1|\"SCRAM-SHA-256\"]] ],\n  roles: [{ role: [[2|\"readWrite\"]], db: \"shop_prod\" }]\n});",
+          "spots": [
+            {
+              "title": "إدخال آمن للباسورد",
+              "say": "passwordPrompt() بيمنع حفظ كلمة المرور كنص صريح في سجل أوامر الـ Shell."
+            },
+            {
+              "title": "مصادقة SCRAM-SHA-256",
+              "say": "آلية التحدي والاستجابة المشفرة اللي بتثبت الهوية من غير ما تبعت الباسورد على الشبكة."
+            },
+            {
+              "title": "مبدأ أقل الصلاحيات",
+              "say": "حصر المستخدم في readWrite على shop_prod فقط، بدون أي صلاحيات على admin أو باقي قواعد البيانات."
+            }
+          ]
+        },
+        {
+          "id": "s1-2",
+          "type": "buckets",
+          "prompt": "وزّع كل مهمة أو خدمة على دور الـ RBAC المناسب ليها حسب مبدأ Least Privilege.",
+          "coach": "ادّي كل خدمة أقل صلاحية تكفي شغلها بالظبط — بلاش توزّع root يمين وشمال!",
+          "layout": "columns",
+          "buckets": [
+            {
+              "id": "read",
+              "label": "read"
+            },
+            {
+              "id": "rw",
+              "label": "readWrite"
+            },
+            {
+              "id": "admin",
+              "label": "dbAdmin / Custom"
+            }
+          ],
+          "items": [
+            {
+              "t": "لوحة تقارير Analytics بتعرض المبيعات فقط",
+              "b": "read",
+              "why": "لوحة التقارير بتقرأ بس، فـ read بيمنع أي تعديل أو حذف عرضي."
+            },
+            {
+              "t": "سيرفر Express API لمتجر إلكتروني",
+              "b": "rw",
+              "why": "التطبيق محتاج readWrite على قاعدة بيانات المتجر بس، مش أكتر."
+            },
+            {
+              "t": "سكربت CI/CD بيبني Indexes جديدة بدون قراءة بيانات العملاء",
+              "b": "admin",
+              "why": "دور dbAdmin يسمح بإدارة الفهارس والـ Schema من غير ما يقرأ مستندات العملاء!"
+            },
+            {
+              "t": "خدمة Audit Logs مسموح لها insert فقط وممنوع عليها remove",
+              "b": "admin",
+              "why": "هنا بنعمل Custom Role بـ actions: ['insert'] فقط عشان سجلات التدقيق متتمسحش أبداً."
+            },
+            {
+              "t": "خدمة تصدير تقارير شهرية للـ CSV",
+              "b": "read",
+              "why": "محتاجة قراءة فقط، فأقل صلاحية هي read."
+            }
+          ]
+        },
+        {
+          "id": "s1-3",
+          "type": "choice",
+          "prompt": "ليه ربط تطبيق Node.js بمستخدم واخد دور root بيعتبر كارثة أمنية في الإنتاج؟",
+          "coach": "فكّر في الـ Blast Radius (حجم الضرر) لو حصل تسريب لملف .env أو رابط MONGO_URI.",
+          "options": [
+            {
+              "t": "لو اتسرب رابط الاتصال، المهاجم هيملك السيرفر كله ويقدر يمسح كل قواعد البيانات وينشئ مستخدمين",
+              "why": "بالظبط! مبدأ Least Privilege بيقلل الـ Blast Radius لأضيق نطاق ممكن لو حصل أي اختراق."
+            },
+            {
+              "t": "لأن مستخدم root مينفعش يعمل استعلامات find() على Collections عادية",
+              "why": "بالعكس، root يقدر يعمل كل حاجة في السيرفر وده بالظبط سبب خطورته!"
+            },
+            {
+              "t": "لأن دور root بيبطئ استعلامات MongoDB بنسبة 50%",
+              "why": "الأداء مش المشكلة، المشكلة أمنية بحتة تتعلق بتجاوز الصلاحيات."
+            },
+            {
+              "t": "لأن Mongoose بيرفض الاتصال بمستخدم root",
+              "why": "Mongoose بيتصل بأي مستخدم صحيح، المسؤولية الأمنية عليك أنت كمهندس."
+            }
+          ],
+          "answer": 0
+        }
+      ]
+    },
+    {
+      "id": "lvl-2",
+      "num": 2,
+      "title": "تحصين الشبكة وتشفير النقل TLS",
+      "en": "Network Hardening, VPC Isolation & TLS/SSL",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "عزل الشبكة (bindIp و VPC)",
+          "heading": "اقفل باب السيرفر قبل ما تحط قفل عليه!",
+          "body": [
+            "القاعدة الذهبية في أمن قواعد البيانات: <strong>سيرفر الداتابيز مكانه مش على الإنترنت العام أبداً!</strong> حتى لو عامل باسورد من 50 حرف، فتح منفذ <bdi><code>27017</code></bdi> للعالم بيخلي سيرفرك عرضة لمحاولات التخمين (<bdi><code>Brute Force</code></bdi>) وهجمات حجب الخدمة (<bdi><code>DoS</code></bdi>) وثغرات الـ Zero-Day.",
+            "في ملف <bdi><code>/etc/mongod.conf</code></bdi> لازم تضبط <bdi><code>net.bindIp</code></bdi> على الـ Loopback (<bdi><code>127.0.0.1</code></bdi>) والـ Private IP بتاع الشبكة الداخلية فقط (مثلاً <bdi><code>10.0.1.5</code></bdi>) — وإياك تكتب <bdi><code>bindIp: 0.0.0.0</code></bdi> أو <bdi><code>bindIpAll: true</code></bdi> على سيرفر ليه Public IP!",
+            "على الكلاود (زي AWS أو MongoDB Atlas)، بنضيف طبقتين تانيين: <bdi><strong>VPC Peering / PrivateLink</strong></bdi> عشان الترافيك بين تطبيقك والداتابيز يمشي في شبكة خاصة معزولة تماماً عن الإنترنت، زائد <bdi><strong>Security Groups / IP Allowlist</strong></bdi> تسمح فقط لـ IP سيرفرات الـ Backend بالوصول لمنفذ 27017."
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "تشبيه خزنة البنك 🏦",
+            "text": "الـ <bdi><code>VPC</code></bdi> و <bdi><code>bindIp</code></bdi> هما سور البنك والأمن على البوابة اللي مش بيدخل غير الموظفين، والـ <bdi><code>RBAC</code></bdi> هو رقم الخزنة السري. عمرك شفت بنك حاطط الخزنة في الشارع ومعتمد على إن رقمها السري صعب؟"
+          },
+          "filename": "mongod-hardened.conf",
+          "code": "# /etc/mongod.conf — إعدادات أمان الإنتاج المعتمدة\nnet:\n  port: 27017\n  [[0|bindIp: 127.0.0.1,10.0.1.5]]\n  tls:\n    [[1|mode: requireTLS]]\n    certificateKeyFile: /etc/ssl/mongodb.pem\n    CAFile: /etc/ssl/ca.pem\n\nsecurity:\n  [[2|authorization: enabled]]\n  [[3|javascriptEnabled: false]]\n  keyFile: /var/lib/mongodb/rs.key",
+          "spots": [
+            {
+              "title": "Network Isolation (bindIp)",
+              "say": "بيحصر الاستماع على localhost والشبكة الخاصة (Private VPC) فقط ويمنع أي اتصال من الإنترنت العام."
+            },
+            {
+              "title": "requireTLS",
+              "say": "يرفض تماماً أي اتصال غير مشفّر ويجبر كل العملاء والعقد على التحدث بـ TLS 1.2/1.3."
+            },
+            {
+              "title": "authorization: enabled",
+              "say": "يفعّل المصادقة الإجبارية وصلاحيات RBAC على كل طلب داخل السيرفر."
+            },
+            {
+              "title": "javascriptEnabled: false",
+              "say": "يعطل تشغيل كود JS على السيرفر ($where و $function) لسد باب خطير من هجمات الحقن."
+            }
+          ]
+        },
+        {
+          "tab": "تشفير النقل (TLS/SSL)",
+          "heading": "حماية البيانات في السلك: Encryption in Transit",
+          "body": [
+            "تخيل بيانات العملاء وأرقام التليفونات والـ Tokens ماشية بين سيرفر Node.js وسيرفر <bdi><code>MongoDB</code></bdi> كنص مكشوف (<bdi><code>Plaintext</code></bdi>)! أي شخص يقدر يعمل تنصّت على الشبكة (<bdi><strong>Man-in-the-Middle / Packet Sniffing</strong></bdi>) هيقرأ كل حاجة في ثواني.",
+            "الحل هو <bdi><strong>TLS (Transport Layer Security)</strong></bdi> بوضع <bdi><code>net.tls.mode: requireTLS</code></bdi>. ده بيشفر كل بايت رايح وجاي بين العميل والسيرفر، وكمان بين عقد الـ Replica Set وبعضها. وفي تطبيق Node.js بتمرر <bdi><code>tls=true</code></bdi> في رابط الاتصال (أو بتكون مفعّلة تلقائياً مع <bdi><code>mongodb+srv://</code></bdi>).",
+            "لأعلى مستوى أمان (زي البنوك والـ Fintech)، بنفعّل <bdi><strong>Mutual TLS (mTLS)</strong></bdi>: مش بس التطبيق بيتأكد من شهادة سيرفر MongoDB عبر <bdi><code>CAFile</code></bdi>، لأ ده كمان سيرفر MongoDB بيتأكد من شهادة العميل (<bdi><code>tlsCertificateKeyFile</code></bdi>) قبل ما يقبل الاتصال!"
+          ],
+          "tip": "تأكد إن صلاحيات ملف keyFile (في Replica Set) على لينكس مضبوطة بـ chmod 400 mongodb-keyfile وإلا MongoDB هيرفض يشتغل كإجراء أمني تلقائي!",
+          "filename": "tls-connect.js",
+          "code": "// اتصال Node.js آمن بـ MongoDB عبر TLS 1.3 مع التحقق من الـ CA\nimport { MongoClient } from \"mongodb\";\n\nconst uri = \"mongodb://app_user:PASS@10.0.1.5:27017/shop\"\n  + \"?[[0|authSource=admin]]&[[1|tls=true]]\";\n\nconst client = new MongoClient(uri, {\n  [[2|tlsCAFile]]: \"/etc/ssl/ca.pem\",\n  [[3|tlsAllowInvalidCertificates]]: false\n});\nawait client.connect();",
+          "spots": [
+            {
+              "title": "authSource=admin",
+              "say": "بيحدد قاعدة البيانات اللي متسجل فيها بيانات مصادقة المستخدم."
+            },
+            {
+              "title": "tls=true",
+              "say": "بيجبر الـ Driver على فتح قناة مشفّرة بـ TLS مع السيرفر."
+            },
+            {
+              "title": "tlsCAFile",
+              "say": "شهادة الـ Certificate Authority للتحقق إننا بنتصل بسيرفر MongoDB الحقيقي مش بسيرفر مزيف (MITM)."
+            },
+            {
+              "title": "tlsAllowInvalidCertificates: false",
+              "say": "لازم تفضل false في الإنتاج أبداً! تفعيلها بيكسر فائدة التحقق من الشهادة ويعرضك لـ MITM."
+            }
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s2-1",
+          "type": "explore",
+          "prompt": "افحص ملف mongod.conf المحصّن ده واضغط على كل إعداد عشان تفهم الطبقة الأمنية اللي بيوفرها.",
+          "coach": "كل سطر هنا بيقفل ثغرة مختلفة: الشبكة، النقل، المصادقة، وتنفيذ السكربتات.",
+          "code": "net:\n  bindIp: [[0|127.0.0.1,10.0.2.10]]\n  tls:\n    mode: [[1|requireTLS]]\nsecurity:\n  authorization: [[2|enabled]]",
+          "spots": [
+            {
+              "title": "عزل الشبكة الداخلية",
+              "say": "السيرفر مش بيسمع غير على localhost و IP الشبكة الخاصة (VPC) ومقفول تماماً عن الإنترنت."
+            },
+            {
+              "title": "تشفير إجباري للنقل",
+              "say": "أي اتصال يحاول يدخل بدون TLS بيترفض فوراً لحماية البيانات من التنصت."
+            },
+            {
+              "title": "تفعيل RBAC",
+              "say": "ممنوع تنفيذ أي أمر قبل تسجيل الدخول والتحقق من صلاحيات المستخدم."
+            }
+          ]
+        },
+        {
+          "id": "s2-2",
+          "type": "bughunt",
+          "prompt": "المطور جهّز إعدادات اتصال وسيرفر للإنتاج، لكن ساب فيها ثغرتين خطيرتين — اصطادهم!",
+          "coach": "بص كويس على bindIp وعلى خيار التحقق من شهادات الـ TLS.",
+          "code": "// إعدادات السيرفر والاتصال قبل الإطلاق\nconst prodSetup = {\n  [[0|bindIp: \"0.0.0.0\"]],\n  [[ok|tlsMode: \"requireTLS\"]],\n  [[ok|authorization: \"enabled\"]],\n  [[1|tlsAllowInvalidCertificates: true]]\n};",
+          "bugs": [
+            {
+              "why": "bindIp: '0.0.0.0' بيفتح منفذ 27017 على كل واجهات الشبكة بما فيها الإنترنت العام! لازم تحصره على 127.0.0.1 و IP الـ Private VPC."
+            },
+            {
+              "why": "tlsAllowInvalidCertificates: true بيعطل التحقق من شهادة السيرفر وبيخليك عرضة لهجمات Man-in-the-Middle!"
+            }
+          ]
+        },
+        {
+          "id": "s2-3",
+          "type": "slot",
+          "prompt": "كمّل إعدادات ملف mongod.conf عشان تقفل الوصول على الشبكة الداخلية وتجبر التشفير والمصادقة.",
+          "coach": "اختار الـ Private IP ووضع الـ TLS الإجباري وتفعيل الـ authorization.",
+          "code": "net:\n  bindIp: [[0]]\n  tls:\n    mode: [[1]]\nsecurity:\n  authorization: [[2]]",
+          "tokens": [
+            "127.0.0.1,10.0.1.5",
+            "requireTLS",
+            "enabled",
+            "0.0.0.0",
+            "disabled"
+          ],
+          "answer": [
+            "127.0.0.1,10.0.1.5",
+            "requireTLS",
+            "enabled"
+          ],
+          "hint": "احصر bindIp على 127.0.0.1,10.0.1.5، وخلّي وضع الـ TLS هو requireTLS، و authorization هو enabled.",
+          "why": "الثلاثي ده (Private bindIp + requireTLS + authorization: enabled) هو الأساس الإلزامي لأي سيرفر MongoDB في الإنتاج."
+        }
+      ]
+    },
+    {
+      "id": "lvl-3",
+      "num": 3,
+      "title": "التشفير أثناء السكون و CSFLE",
+      "en": "Encryption at Rest, KMS, CSFLE & Queryable Encryption",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "Encryption at Rest + KMS",
+          "heading": "إيه اللي يحصل لو الهارد أو الـ Snapshot اتسرق؟",
+          "body": [
+            "التشفير بـ <bdi><code>TLS</code></bdi> بيحمي البيانات وهي ماشية في السلك (<bdi><code>In Transit</code></bdi>)، لكن بمجرد ما توصل سيرفر <bdi><code>MongoDB</code></bdi> وتتكتب في ملفات <bdi><code>WiredTiger</code></bdi> والـ <bdi><code>Journal</code></bdi> على الهارد، إيه اللي يحميها لو حد سرق القرص الصلب أو أخد نسخة غير مصرح بيها من الـ EBS Snapshot؟",
+            "هنا بييجي دور <bdi><strong>Encryption at Rest</strong></bdi>: محرك <bdi><code>WiredTiger</code></bdi> بيشفر ملفات البيانات والفهارس والـ Journals على القرص باستخدام <bdi><code>AES-256-CBC</code></bdi> أو <bdi><code>AES-256-GCM</code></bdi>. التشفير بيشتغل بنظام <bdi><strong>Envelope Encryption</strong></bdi>: كل داتابيز ليها مفتاح بيانات (<bdi><code>DEK</code></bdi>)، ومفتاح البيانات نفسه متشفّر بمفتاح رئيسي (<bdi><code>Master Key / CMK</code></bdi>) محفوظ بره السيرفر في <bdi><strong>KMS</strong></bdi> (زي AWS KMS أو Azure Key Vault أو KMIP).",
+            "خد بالك من نقطة أمنية مهمة جداً: لو سبت المفتاح الرئيسي (Keyfile) مرمي على نفس السيرفر جنب ملفات الداتابيز، فكأنك قفلت الشقة وسبت المفتاح تحت الدواسة! في الإنتاج لازم دايماً تدير المفاتيح عبر <bdi><strong>External KMS</strong></bdi> وتعمل لها <bdi><code>Key Rotation</code></bdi> دوري."
+          ],
+          "callout": {
+            "kind": "tip",
+            "title": "طب لو شغال Community Edition؟ 💡",
+            "text": "تشفير <bdi><code>WiredTiger</code></bdi> المدمج متاح في <bdi><code>MongoDB Enterprise</code></bdi> ومفعّل تلقائياً في <bdi><code>MongoDB Atlas</code></bdi>. لو مستضيف <bdi><code>Community Edition</code></bdi> بنفسك، استخدم تشفير القرص على مستوى نظام التشغيل/الكلاود (زي <bdi><code>AWS EBS Encryption with KMS</code></bdi> أو <bdi><code>Linux LUKS</code></bdi>) عشان تحقق نفس الحماية!"
+          },
+          "filename": "encryption-at-rest.conf",
+          "code": "# تفعيل Encryption at Rest في MongoDB Enterprise + KMIP\nsecurity:\n  [[0|enableEncryption: true]]\n  [[1|encryptionCipherMode: AES256-GCM]]\n  kmip:\n    [[2|serverName: kms.internal.bank.com]]\n    port: 5696\n    clientCertificateFile: /etc/ssl/kmip-client.pem\n    serverCAFile: /etc/ssl/kmip-ca.pem",
+          "spots": [
+            {
+              "title": "enableEncryption: true",
+              "say": "بيشغّل تشفير محرك WiredTiger لكل ملفات البيانات والفهارس والـ Journals على القرص."
+            },
+            {
+              "title": "AES256-GCM",
+              "say": "خوارزمية تشفير مصادق عليه (Authenticated Encryption) بتحمي من القراءة والتلاعب معاً."
+            },
+            {
+              "title": "External KMS / KMIP",
+              "say": "فصل المفتاح الرئيسي عن سيرفر الداتابيز عشان لو السيرفر أو الـ Disk اتسرقوا يبقوا مجرد حروف عشوائية."
+            }
+          ]
+        },
+        {
+          "tab": "CSFLE و Queryable Encryption",
+          "heading": "التشفير من جهة العميل: حماية حتى من الـ DBA!",
+          "body": [
+            "سؤال إنترفيو ذكي جداً: لو مفعّل <bdi><code>TLS</code></bdi> و <bdi><code>Encryption at Rest</code></bdi>، هل الـ DBA أو مخترق قدر يدخل على السيرفر بصلاحية Admin يقدر يشوف أرقام البطاقات القومية أو الـ SSN بتاعة العملاء؟ الإجابة: <strong>آه!</strong> لأن <bdi><code>WiredTiger</code></bdi> بيفك التشفير تلقائياً في الـ RAM لأي مستخدم مصادق عليه!",
+            "الحل الخارق هو <bdi><strong>Client-Side Field Level Encryption (CSFLE)</strong></bdi>: مكتبة الـ Driver جوه تطبيقك بتشفّر الحقول الحساسة فقط (زي <bdi><code>nationalId</code></bdi> و <bdi><code>cardNumber</code></bdi>) <strong>قبل ما المستند يسيب تطبيقك أصلاً</strong>! سيرفر <bdi><code>MongoDB</code></bdi> بيستقبل ويخزن البيانات دي كـ <bdi><code>BinData</code></bdi> مشفّرة وممعهوش مفتاح فكها أبداً.",
+            "والنسخة الأحدث في MongoDB 7.0 و 8.0 هي <bdi><strong>Queryable Encryption</strong></bdi>: بتخليك تشفر الحقول بتشفير عشوائي قوي (<bdi><code>Randomized Encryption</code></bdi> — يعني نفس القيمة بتطلع نص مشفّر مختلف كل مرة!) ومع ذلك تقدر تعمل عليها استعلامات <bdi><code>Equality</code></bdi> و <bdi><code>Range ($gt/$lt)</code></bdi> من غير ما السيرفر يشوف القيمة الأصلية أبداً!"
+          ],
+          "table": {
+            "headers": [
+              "طبقة التشفير",
+              "بتحمي من إيه؟",
+              "هل الـ DBA بيشوف البيانات؟"
+            ],
+            "rows": [
+              [
+                "<code>TLS (In Transit)</code>",
+                "التنصت على الشبكة (MITM / Sniffing)",
+                "نعم (البيانات بتتفك على السيرفر)"
+              ],
+              [
+                "<code>Encryption at Rest</code>",
+                "سرقة الهارد ديسك أو الـ EBS Snapshots",
+                "نعم (WiredTiger بيفكها للمصرح لهم)"
+              ],
+              [
+                "<code>CSFLE / Queryable</code>",
+                "تسريب السيرفر، الـ DBA، الـ Logs، والـ Backups",
+                "لا! السيرفر بيشوف BinData مشفّرة بس"
+              ]
+            ]
+          },
+          "filename": "csfle-app.js",
+          "code": "// تشفير حقل الرقم القومي من جهة العميل قبل وصوله لـ MongoDB\nconst client = new MongoClient(uri, {\n  [[0|autoEncryption]]: {\n    keyVaultNamespace: \"encryption.__keyVault\",\n    [[1|kmsProviders]]: { aws: { accessKeyId, secretAccessKey } },\n    schemaMap: {\n      \"bank.customers\": {\n        bsonType: \"object\",\n        properties: {\n          [[2|nationalId]]: {\n            encrypt: {\n              bsonType: \"string\",\n              algorithm: [[3|\"AEAD_AES_256_CBC_HMAC_SHA_512-Deterministic\"]]\n            }\n          }\n        }\n      }\n    }\n  }\n});",
+          "spots": [
+            {
+              "title": "autoEncryption",
+              "say": "بيخلي الـ Driver يشفّر ويفك التشفير تلقائياً بشفافية تامة من غير ما تغير كود الاستعلامات."
+            },
+            {
+              "title": "kmsProviders",
+              "say": "التطبيق بيكلم AWS KMS مباشرة لجلب مفتاح التشفير — سيرفر MongoDB مش بياخد المفتاح أبداً."
+            },
+            {
+              "title": "Field-Level Encryption",
+              "say": "حقل nationalId بس هو اللي بيتشفّر، بينما باقي الحقول العادية زي city تفضل عادية وسريعة."
+            },
+            {
+              "title": "Encryption Algorithm",
+              "say": "Deterministic يسمح بالبحث بالمساواة (Equality)، بينما Queryable Encryption بيدعم Randomized مع البحث."
+            }
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s3-1",
+          "type": "choice",
+          "prompt": "شركة FinTech عايزة تضمن إن أرقام بطاقات الائتمان تفضل مشفّرة حتى لو حد اخترق سيرفر MongoDB أو كان عنده صلاحية DBA. إيه الحل الصح؟",
+          "coach": "افتكر مين الطبقة الوحيدة اللي سيرفر MongoDB نفسه ممعهوش مفتاح فكها.",
+          "options": [
+            {
+              "t": "Client-Side Field Level Encryption (CSFLE) أو Queryable Encryption",
+              "why": "صح 100%! لأن التشفير وفك التشفير بيتموا جوه تطبيق العميل بمفاتيح الـ KMS، فسيرفر الداتابيز مش بيشوف غير BinData مشفرة."
+            },
+            {
+              "t": "تفعيل TLS 1.3 فقط على منفذ 27017",
+              "why": "TLS بيحمي البيانات في السلك بس؛ أول ما توصل السيرفر الـ DBA هيشوفها مكشوفة."
+            },
+            {
+              "t": "تفعيل Encryption at Rest فقط في WiredTiger",
+              "why": "Encryption at Rest بيحمي القرص المسروق، لكن WiredTiger بيفك التشفير تلقائياً للـ DBA والمستخدمين المصادق عليهم."
+            },
+            {
+              "t": "تغيير منفذ MongoDB من 27017 لـ 28000",
+              "why": "تغيير المنفذ مش تشفير ولا أمان حقيقي (Security by Obscurity)."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "s3-2",
+          "type": "match",
+          "prompt": "وصّل كل تقنية تشفير بالتهديد الأساسي اللي بتحمي منه.",
+          "coach": "فرّق بين التهديد على الشبكة، والتهديد على الهارد، والتهديد من داخل السيرفر نفسه.",
+          "pairs": [
+            [
+              "TLS (requireTLS)",
+              "التنصت على الشبكة وهجمات Man-in-the-Middle أثناء النقل"
+            ],
+            [
+              "WiredTiger Encryption at Rest",
+              "سرقة الأقراص الصلبة أو نسخ EBS Snapshots غير المصرح بها"
+            ],
+            [
+              "CSFLE / Queryable Encryption",
+              "اطلاع الـ DBA أو مخترق السيرفر على الحقول الحساسة (SSN/Cards)"
+            ],
+            [
+              "External KMS (AWS KMS / KMIP)",
+              "فصل المفتاح الرئيسي عن سيرفر الداتابيز وإدارة تدوير المفاتيح"
+            ]
+          ]
+        },
+        {
+          "id": "s3-3",
+          "type": "buckets",
+          "prompt": "صنّف كل وصف: هل ده تبع «Encryption at Rest» ولا «CSFLE / Queryable»؟",
+          "coach": "اسأل نفسك: التشفير بيحصل فين؟ على السيرفر (WiredTiger) ولا في الـ App Driver؟",
+          "layout": "columns",
+          "buckets": [
+            {
+              "id": "rest",
+              "label": "Encryption at Rest"
+            },
+            {
+              "id": "csfle",
+              "label": "CSFLE / Queryable"
+            }
+          ],
+          "items": [
+            {
+              "t": "بيشفر ملفات البيانات والـ Journals بالكامل على القرص الصلب",
+              "b": "rest",
+              "why": "ده دور محرك WiredTiger (أو تشفير القرص EBS/LUKS) لحماية الملفات الساكنة."
+            },
+            {
+              "t": "التطبيق بيشفر الحقل الحساس قبل ما يبعته على الشبكة لـ MongoDB",
+              "b": "csfle",
+              "why": "التشفير من جهة العميل بيخلي البيانات توصل السيرفر مشفرة أصلاً."
+            },
+            {
+              "t": "الـ DBA بصلاحية read يقدر يشوف الحقول واضحة بعد ما يسجل دخول",
+              "b": "rest",
+              "why": "Encryption at Rest بيفك التشفير تلقائياً لأي مستخدم ليه صلاحية قراءة."
+            },
+            {
+              "t": "يسمح باستعلامات Equality و Range على حقول مشفّرة بدون فكها على السيرفر",
+              "b": "csfle",
+              "why": "دي ميزة Queryable Encryption في MongoDB 7.0 و 8.0!"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "lvl-4",
+      "num": 4,
+      "title": "الحماية من حقن NoSQL Injection",
+      "en": "Preventing NoSQL Injection & Disabling Server-Side JS",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "تشريح هجمات NoSQL Injection",
+          "heading": "يعني إيه NoSQL Injection وإزاي الـ $ne بيكسر تسجيل الدخول؟",
+          "body": [
+            "ناس كتير فاكرة إن عشان <bdi><code>MongoDB</code></bdi> مش بتستخدم SQL، فمفيش فيها Injection! دي أسطورة خطيرة جداً. في <bdi><code>MongoDB</code></bdi> الاستعلامات عبارة عن JSON Objects فيها مشغلات بتبدأ بعلامة <bdi><code>$</code></bdi> (زي <bdi><code>$ne</code></bdi> و <bdi><code>$gt</code></bdi> و <bdi><code>$regex</code></bdi> و <bdi><code>$where</code></bdi>).",
+            "تخيل Endpoint تسجيل دخول في Express بياخد <bdi><code>req.body.email</code></bdi> و <bdi><code>req.body.password</code></bdi> ويبعتهم مباشرة لـ <bdi><code>db.users.findOne({ email, password })</code></bdi>. بدل ما المهاجم يبعت نص، هيبعت JSON فيه: <bdi><code>{ \"email\": \"admin@site.com\", \"password\": { \"$ne\": \"\" } }</code></bdi>! الاستعلام هيبقى معناه: «هات الأدمن اللي باسور ده <strong>لا يساوي</strong> نص فاضي» — وبوم! دخل حساب الأدمن من غير ما يعرف الباسورد!",
+            "الأخطر كمان: مشغل <bdi><code>$regex</code></bdi> ممكن يتستغل في سحب الباسورد أو التوكن حرف بحرف (<bdi><code>Blind Extraction</code></bdi>) أو تجميد السيرفر بـ <bdi><strong>ReDoS</strong></bdi>، ومشغل <bdi><code>$where</code></bdi> بيشغّل كود JavaScript مباشرة جوه سيرفر الداتابيز!"
+          ],
+          "callout": {
+            "kind": "warn",
+            "title": "خطر Express json() مع req.body / req.query 🚨",
+            "text": "في Express، الـ middleware بتاع <bdi><code>express.json()</code></bdi> و الـ query parser بيحولوا <bdi><code>?password[$ne]=1</code></bdi> لكائن JavaScript جاهز <bdi><code>{ $ne: \"1\" }</code></bdi>! لو مفيش Validation صارم على النوع، أي فلتر مباشر في <bdi><code>findOne()</code></bdi> بيبقى ثغرة اختراق فورية."
+          },
+          "filename": "nosqli-attack.js",
+          "code": "// ❌ كود مصاب بـ NoSQL Injection في Express\napp.post(\"/login\", async (req, res) => {\n  const { email, password } = req.body;\n  // المهاجم يبعت: { email: \"admin@x.com\", password: { $ne: \"\" } }\n  const user = await db.collection(\"users\").[[0|findOne]]({\n    email: [[1|email]],\n    password: [[2|password]] // بتتنفذ كـ Operator مش String!\n  });\n  if (user) return res.json({ token: signJwt(user) });\n  res.status(401).end();\n});",
+          "spots": [
+            {
+              "title": "Unvalidated findOne()",
+              "say": "تمرير مدخلات المستخدم الخام لـ findOne بيخلي MongoDB يفسّر أي Object فيه $ كـ Query Operator!"
+            },
+            {
+              "title": "Injected Email",
+              "say": "حتى الإيميل ممكن يتبعت كـ { $regex: \"^admin\" } لتخمين حسابات الإدارة."
+            },
+            {
+              "title": "Authentication Bypass ($ne)",
+              "say": "{ $ne: '' } بتتحقق مع أي مستخدم باسور ده غير فاضي، فتفتح الحساب فوراً! (وطبعاً الباسوردات أصلاً لازم تتحفظ بـ bcrypt/argon2 مش نص)."
+            }
+          ]
+        },
+        {
+          "tab": "الدفاع المتعدد الطبقات",
+          "heading": "4 خطوات تقفل بيها NoSQL Injection للأبد",
+          "body": [
+            "الحماية الحقيقية مش خطوة واحدة، دي <strong>4 طبقات دفاعية</strong> بتشتغل مع بعض:",
+            "1. <bdi><strong>Strict Schema Validation</strong></bdi>: استخدم <bdi><code>Zod</code></bdi> أو <bdi><code>Joi</code></bdi> على كل <bdi><code>req.body</code></bdi> و <bdi><code>req.query</code></bdi> عشان تضمن إن <bdi><code>email</code></bdi> و <bdi><code>password</code></bdi> هما <bdi><code>string</code></bdi> فعلاً مش Objects. لو جالك <bdi><code>{ $ne: \"\" }</code></bdi> بيترفض بـ <bdi><code>400 Bad Request</code></bdi> قبل ما يقرب من الداتابيز!",
+            "2. <bdi><strong>Input Sanitization & Mongoose sanitizeFilter</strong></bdi>: نظّف أي مفتاح بيبدأ بـ <bdi><code>$</code></bdi> أو فيه <bdi><code>.</code></bdi> (زي <bdi><code>express-mongo-sanitize</code></bdi>) وفعّل <bdi><code>mongoose.set(\"sanitizeFilter\", true)</code></bdi> اللي بيغلف القيم تلقائياً بـ <bdi><code>$eq</code></bdi>.",
+            "3. <bdi><strong>Password Hashing (bcrypt/argon2)</strong></bdi>: عمرك ما تدور بالباسورد جوه استعلام <bdi><code>findOne()</code></bdi>! هات المستخدم بالـ <bdi><code>email</code></bdi> بس (بعد التحقق إنه String) وقارن الهاش في التطبيق بـ <bdi><code>bcrypt.compare()</code></bdi>.",
+            "4. <bdi><strong>Disable Server-Side JS</strong></bdi>: في <bdi><code>mongod.conf</code></bdi> حط <bdi><code>security.javascriptEnabled: false</code></bdi> عشان تعطل <bdi><code>$where</code></bdi> و <bdi><code>$function</code></bdi> تماماً على مستوى المحرك."
+          ],
+          "filename": "nosqli-defense.js",
+          "code": "// ✅ كود محصّن ضد NoSQL Injection بـ Zod + bcrypt + $eq\nimport { z } from \"zod\";\nimport bcrypt from \"bcrypt\";\n\nconst loginSchema = z.object({\n  email: [[0|z.string().email()]],\n  password: z.string().min(8)\n});\n\napp.post(\"/login\", async (req, res) => {\n  const parsed = [[1|loginSchema.safeParse]](req.body);\n  if (!parsed.success) return res.status(400).end();\n\n  const user = await db.collection(\"users\").findOne({\n    email: { [[2|$eq]]: parsed.data.email }\n  });\n  const ok = user && await [[3|bcrypt.compare]](parsed.data.password, user.hash);\n  if (!ok) return res.status(401).end();\n  res.json({ token: signJwt(user) });\n});",
+          "spots": [
+            {
+              "title": "Strict Type Enforcement",
+              "say": "z.string().email() بيرفض أي Object زي { $ne: '' } فوراً قبل ما يوصل لـ MongoDB."
+            },
+            {
+              "title": "Validation Gate",
+              "say": "أي مدخلات مش مطابقة للـ Schema بترجع 400 Bad Request في لحظتها."
+            },
+            {
+              "title": "Explicit $eq Operator",
+              "say": "تغليف القيمة جوه { $eq: value } يضمن إن MongoDB يعاملها كقيمة حرفية مش كـ Operator أبداً."
+            },
+            {
+              "title": "bcrypt.compare()",
+              "say": "مقارنة هاش الباسورد في التطبيق بدل تمريره لـ MongoDB بتقفل ثغرة تجاوز تسجيل الدخول تماماً."
+            }
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s4-1",
+          "type": "bughunt",
+          "prompt": "في كود الـ API وإعدادات السيرفر دول ثغرتين خطيرتين لـ NoSQL Injection؛ اصطادهم!",
+          "coach": "بص على تمرير req.body.email مباشرة من غير Validation، وعلى إعداد JavaScript في السيرفر.",
+          "code": "// 1. إعدادات السيرفر\nconst mongodSecurity = {\n  [[ok|authorization: \"enabled\"]],\n  [[0|javascriptEnabled: true]]\n};\n// 2. مسار البحث في Express\napp.post(\"/find\", async (req, res) => {\n  [[ok|const limit = Math.min(Number(req.body.limit) || 10, 50);]]\n  const doc = await users.findOne({ [[1|email: req.body.email]] });\n  res.json(doc);\n});",
+          "bugs": [
+            {
+              "why": "تفعيل javascriptEnabled: true بيسمح بتنفيذ كود JS عبر $where و $function على السيرفر! لازم تبقى false في الإنتاج."
+            },
+            {
+              "why": "تمرير req.body.email مباشرة لـ findOne بدون التحقق إنه String (أو تغليفه بـ $eq) يفتح ثغرة NoSQL Injection عبر { $ne: '' } أو $regex!"
+            }
+          ]
+        },
+        {
+          "id": "s4-2",
+          "type": "order",
+          "prompt": "رتّب خطوات معالجة طلب تسجيل الدخول (POST /login) بأمان تام ضد NoSQL Injection.",
+          "coach": "ابدأ بالتحقق من النوع قبل ما تلمس الداتابيز، واختم بمقارنة الهاش في التطبيق.",
+          "items": [
+            "التحقق من req.body بـ Zod/Joi للتأكد إن email و password نصوص (Strings) فعلاً",
+            "الاستعلام عن المستخدم بـ email فقط مع { $eq: email } بدون تمرير الباسورد للفلتر",
+            "مقارنة الباسورد المُدخل بالهاش المحفوظ باستخدام bcrypt.compare() داخل التطبيق",
+            "إصدار JWT Token أو إرجاع 401 Unauthorized بدون كشف سبب الفشل"
+          ],
+          "why": "المسار ده بيقفل حقن الـ Operators تماماً وبيفصل التحقق من كلمة المرور عن استعلام قاعدة البيانات."
+        },
+        {
+          "id": "s4-3",
+          "type": "patch",
+          "prompt": "حصّن استعلام البحث عن المستخدم ده عشان يرفض أي Object غير String ويستخدم $eq بشكل صريح.",
+          "coach": "تحقق بـ typeof email !== \"string\" الأول، وغلّف الإيميل جوه { $eq: email }.",
+          "start": "async function findByEmail(email) {\n  return db.collection(\"users\").findOne({ email: email });\n}",
+          "chips": [
+            "if (typeof email !== \"string\") throw new Error(\"Invalid\");",
+            "{ $eq: email }"
+          ],
+          "checks": [
+            {
+              "regex": "typeof\\s+email\\s*!==\\s*[\"']string[\"']",
+              "fail": "لازم تتحقق الأول إن typeof email !== \"string\" وترفض أي نوع تاني."
+            },
+            {
+              "regex": "\\$eq\\s*:\\s*email",
+              "fail": "غلّف القيمة جوه { $eq: email } في استعلام findOne."
+            }
+          ],
+          "solution": "async function findByEmail(email) {\n  if (typeof email !== \"string\") throw new Error(\"Invalid\");\n  return db.collection(\"users\").findOne({ email: { $eq: email } });\n}"
+        }
+      ]
+    },
+    {
+      "id": "lvl-5",
+      "num": 5,
+      "title": "النسخ الاحتياطي و PITR",
+      "en": "Automated Backups, --oplog, Snapshots & Disaster Recovery",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "mongodump و --oplog",
+          "heading": "النسخ المنطقي بـ mongodump: وليه --oplog حياة أو موت؟",
+          "body": [
+            "أداة <bdi><code>mongodump</code></bdi> بتاخد نسخة منطقية (<bdi><code>Logical Backup</code></bdi>) من الداتابيز على شكل ملفات BSON، ولما تضيف لها <bdi><code>--gzip</code></bdi> بتضغطها وتوفر 70%-80% من المساحة. مثالية لقواعد البيانات الصغيرة والمتوسطة (أقل من ~100GB) أو لنقل Collection معينة بين البيئات.",
+            "بس استنى! تخيل بتاخد <bdi><code>mongodump</code></bdi> لداتابيز حجمها 50GB، والعملية خدت 30 دقيقة بينما المستخدمين شغالين بيشتروا ويعدلوا! جدول <bdi><code>orders</code></bdi> اتنسخ في الدقيقة 1، وجدول <bdi><code>wallets</code></bdi> اتنسخ في الدقيقة 30 — كده النسخة الاحتياطية غير متناسقة (<bdi><strong>Point-in-Time Inconsistency</strong></bdi>) وفيها أوردرات مدفوعة بدون خصم من المحفظة!",
+            "الحل الإلزامي على أي Replica Set هو خيار <bdi><strong>--oplog</strong></bdi>: بيسجل كل عملية كتابة حصلت أثناء الـ 30 دقيقة جوه ملف <bdi><code>oplog.bson</code></bdi>. وعند الاسترجاع بتشغّل <bdi><code>mongorestore --oplogReplay</code></bdi> عشان يعيد تطبيق الـ Oplog ويطلعلك نسخة متناسقة 100% كأنها اتصورت في لحظة ذرية واحدة!"
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "تشبيه جرد مخزن شغال 24 ساعة 📦",
+            "text": "لو بتجرد مخزن شغال من 9 الصبح لـ 10 الصبح من غير ما تسجل البضاعة اللي دخلت وخرجت في الساعة دي، الحسابات هتطلع بايظة! خيار <bdi><code>--oplog</code></bdi> هو الدفتر اللي بيسجل كل حركة حصلت أثناء الجرد عشان في الآخر تظبط الرصيد بدقة لحظة الساعة 10."
+          },
+          "filename": "backup-oplog.sh",
+          "code": "# 1. أخذ نسخة مضغوطة ومتناسقة نقطياً من Secondary Node\n[[0|mongodump]] --uri=\"mongodb://backup_usr@sec1:27017/?authSource=admin\" \\\n  [[1|--oplog]] [[2|--gzip]] --out=/backups/2026-11-28\n\n# 2. الاسترجاع الكامل مع إعادة تشغيل سجل الـ Oplog\n[[3|mongorestore]] --uri=\"mongodb://restore_usr@target:27017/?authSource=admin\" \\\n  --oplogReplay --gzip /backups/2026-11-28",
+          "spots": [
+            {
+              "title": "النسخ من Secondary",
+              "say": "يفضل توجيه mongodump لـ Hidden Secondary عشان ميضغطش على الـ Primary اللي بيخدم المستخدمين."
+            },
+            {
+              "title": "--oplog Flag",
+              "say": "يسجل كل التعديلات المتزامنة أثناء الـ Dump لضمان Point-in-Time Consistency."
+            },
+            {
+              "title": "--gzip Flag",
+              "say": "يضغط ملفات الـ BSON على الطاير لتقليل مساحة التخزين وسرعة النقل لـ S3."
+            },
+            {
+              "title": "mongorestore --oplogReplay",
+              "say": "يسترجع الملفات ثم يعيد تشغيل oplog.bson عشان الداتابيز ترجع لحالة ذرية متناسقة تماماً."
+            }
+          ]
+        },
+        {
+          "tab": "Snapshots و PITR",
+          "heading": "التعافي لقواعد 10TB: لقطات الأقراص و Continuous PITR",
+          "body": [
+            "لما قاعدة بياناتك تكبر وتوصل 1TB أو 10TB، استخدام <bdi><code>mongodump</code></bdi> بيبقى غير عملي بالمرة: قراءة وتصدير كل المستندات هياخد ساعات وهيحرق الـ WiredTiger Cache، والاسترجاع وبناء الـ Indexes من الأول ممكن ياخد يوم كامل!",
+            "في قواعد البيانات الضخمة بنعتمد على <bdi><strong>Filesystem / Cloud Volume Snapshots</strong></bdi> (زي AWS EBS Snapshots أو LVM Snapshots أو MongoDB Atlas Cloud Backup). اللقطة بتاخد صورة فيزيائية للقرص في ثواني معدودة بـ <bdi><code>Copy-on-Write</code></bdi>، ولما تسترجعها بتشغل الداتابيز والفهارس جاهزة في دقايق!",
+            "ولو عايز <bdi><strong>Point-in-Time Recovery (PITR)</strong></bdi> (الرجوع لأي ثانية بالظبط قبل ما مطور ينفذ <bdi><code>dropCollection()</code></bdi> الساعة 4:12:05)، بتدمج اللقطات اليومية مع <bdi><strong>Continuous Oplog Archiving</strong></bdi> (دفق الـ Oplog كل ثواني لـ S3 زي Atlas Continuous Backup أو Percona Backup for MongoDB) — فتسترجع آخر Snapshot وتطبق عليه الـ Oplog لحد الساعة 4:12:04 بالظبط!"
+          ],
+          "table": {
+            "headers": [
+              "الاستراتيجية",
+              "الحجم المناسب",
+              "سرعة الاسترجاع (RTO)",
+              "يدعم PITR لأي ثانية؟"
+            ],
+            "rows": [
+              [
+                "<code>mongodump --oplog</code>",
+                "أقل من ~100GB",
+                "بطيء (يعيد بناء الـ Indexes)",
+                "للحظة نهاية الـ Dump فقط"
+              ],
+              [
+                "<code>Volume Snapshots</code>",
+                "100GB لـ 50TB+",
+                "سريع جداً (دقائق)",
+                "فقط لو اتدمج مع Oplog Archiving"
+              ],
+              [
+                "<code>Snapshots + Continuous Oplog</code>",
+                "أي حجم إنتاجي حرج",
+                "سريع جداً (< 15 دقيقة)",
+                "نعم! استرجاع لأي ثانية (RPO < 1m)"
+              ]
+            ]
+          },
+          "filename": "pitr-restore.sh",
+          "code": "# استرجاع PITR حتى الثانية اللي سبقت الحذف الغلط (Timestamp)\n# 1. استرجاع أحدث Snapshot للقرص (EBS/Atlas)\n# 2. تطبيق الـ Oplog المؤرشف حتى اللحظة المحددة بدقة:\n[[0|mongorestore]] --oplogReplay \\\n  [[1|--oplogLimit=\"1732810324:1\"]] \\\n  --dir=/s3-archived-oplogs/",
+          "spots": [
+            {
+              "title": "mongorestore --oplogReplay",
+              "say": "يعيد تشغيل العمليات المسجلة في الـ Oplog فوق نسخة الـ Snapshot."
+            },
+            {
+              "title": "--oplogLimit",
+              "say": "يوقف إعادة التشغيل قبل ثانية واحدة من أمر dropCollection الغلط! ده سحر الـ PITR."
+            }
+          ]
+        },
+        {
+          "tab": "RPO و RTO واختبار الاسترجاع",
+          "heading": "القاعدة الذهبية: النسخة اللي متجربتش استرجاعها مش Backup!",
+          "body": [
+            "أي خطة تعافي من الكوارث (<bdi><strong>Disaster Recovery</strong></bdi>) بتتقاس برقمين أساسيين: <bdi><strong>RPO (Recovery Point Objective)</strong></bdi> يعني «أقصى مدة بيانات مستعدين نخسرها؟» (مثلاً <bdi><code>RPO < 1 min</code></bdi> بتتحقق بـ Continuous Oplog Archiving)، و <bdi><strong>RTO (Recovery Time Objective)</strong></bdi> يعني «النظام يرجع يشتغل خلال قد إيه؟» (مثلاً <bdi><code>RTO < 15 min</code></bdi> بتتحقق بـ Multi-Region Replica Sets و Fast Snapshot Clones).",
+            "أكبر فخ بتقع فيه الشركات: بتشغل Cron Job للباك أب كل ليلة ومحدش بيجرب يعمل <bdi><code>Restore</code></bdi> طول السنة! ولما تحصل كارثة حقيقية يكتشفوا إن ملف الباك أب فاضي أو بايظ أو مفتاح التشفير ضاع! عشان كده لازم تعمل <bdi><strong>Automated Restore Drills</strong></bdi> بشكل دوري (شهرياً أو أسبوعياً) على بيئة Staging معزولة وتتحقق من عدد المستندات وسلامة البيانات."
+          ],
+          "callout": {
+            "kind": "tip",
+            "title": "قاعدة 3-2-1 للنسخ الاحتياطي 🛡️",
+            "text": "احتفظ دايماً بـ <strong>3 نسخ</strong> من بياناتك، على <strong>وسيلتين مختلفتين</strong>، ومنهم نسخة واحدة على الأقل <strong>Off-Site / Cross-Region</strong> (في Region تانية وبصلاحية <code>Object Lock / Immutable</code> عشان لو هجوم Ransomware وصل حسابك ميعرفش يمسح الباك أب!)."
+          },
+          "filename": "verify-restore.js",
+          "code": "// سكربت أتمتة اختبار الاسترجاع (Restore Drill) على Staging\nasync function verifyRestore(stagingDb, expectedMinOrders) {\n  const [[0|count]] = await stagingDb.collection(\"orders\").countDocuments();\n  const [[1|latest]] = await stagingDb.collection(\"orders\")\n    .find().sort({ createdAt: -1 }).limit(1).toArray();\n\n  if (count < expectedMinOrders || !latest.length) {\n    throw new Error(\"🚨 Restore Drill Failed: missing data!\");\n  }\n  console.log(`✅ Verified ${count} orders, latest: ${latest[0].createdAt}`);\n}",
+          "spots": [
+            {
+              "title": "Document Count Check",
+              "say": "التحقق إن النسخة المسترجعة مش فاضية وإن عدد المستندات متطابق مع المتوقع."
+            },
+            {
+              "title": "Recency Verification",
+              "say": "التأكد من تاريخ أحدث مستند للتحقق إننا محققين هدف الـ RPO المطلوب فعلياً."
+            }
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s5-1",
+          "type": "slot",
+          "prompt": "كمّل أمر mongodump عشان ياخد نسخة احتياطية مضغوطة ومتناسقة نقطياً، وأمر الاسترجاع المطابق ليه.",
+          "coach": "محتاجين خيار تسجيل التعديلات المتزامنة، وخيار الضغط، وخيار إعادة تشغيل الـ Oplog عند الاسترجاع.",
+          "code": "mongodump --uri=\"$URI\" [[0]] [[1]] --out=/bak\nmongorestore --uri=\"$TARGET\" [[2]] --gzip /bak",
+          "tokens": [
+            "--oplog",
+            "--gzip",
+            "--oplogReplay",
+            "--dropAll",
+            "--noIndexRestore"
+          ],
+          "answer": [
+            "--oplog",
+            "--gzip",
+            "--oplogReplay"
+          ],
+          "hint": "مع mongodump نستخدم --oplog و --gzip، ومع mongorestore نستخدم --oplogReplay.",
+          "why": "التركيبة دي بتضمن نسخة متناسقة ذرياً (Point-in-Time Consistent) وبمساحة تخزين أقل بنسبة كبيرة."
+        },
+        {
+          "id": "s5-2",
+          "type": "order",
+          "prompt": "مطور مسح جدول users بالغلط الساعة 14:30:10 على داتابيز حجمها 5TB! رتّب خطوات الاسترجاع بـ PITR.",
+          "coach": "فكّر بنرجع لآخر لقطة الأول ولا بنطبق الـ Oplog الأول، وإمتى نوقف الـ Oplog؟",
+          "items": [
+            "تحديد الـ Timestamp الدقيق للحظة اللي سبقت أمر الحذف (14:30:09)",
+            "استرجاع أحدث Volume Snapshot سليم على بيئة استرجاع مؤقتة",
+            "تشغيل mongorestore --oplogReplay مع --oplogLimit حتى 14:30:09",
+            "التحقق من سلامة جدول users ثم إعادته لبيئة الإنتاج بأمان"
+          ],
+          "why": "الـ Snapshot بيرجعلك 99.9% من البيانات في دقايق، والـ Oplog مع --oplogLimit بيكمّل التعديلات لحد الثانية اللي قبل الكارثة مباشرة!"
+        },
+        {
+          "id": "s5-3",
+          "type": "patch",
+          "prompt": "أضف خيار --oplogLimit لأمر الاسترجاع ده عشان يوقف تطبيق الـ Oplog عند الـ Timestamp 1732810324:1 قبل الحذف الغلط.",
+          "coach": "أضف --oplogLimit=\"1732810324:1\" مع --oplogReplay.",
+          "start": "mongorestore --oplogReplay --dir=/s3-oplogs/",
+          "chips": [
+            "--oplogLimit=\"1732810324:1\""
+          ],
+          "checks": [
+            {
+              "regex": "--oplogReplay",
+              "fail": "لازم تحتفظ بخيار --oplogReplay عشان يعيد تشغيل الـ Oplog."
+            },
+            {
+              "regex": "--oplogLimit=[\"']?1732810324:1[\"']?",
+              "fail": "أضف --oplogLimit=\"1732810324:1\" عشان يقف قبل لحظة الحذف الغلط."
+            }
+          ],
+          "solution": "mongorestore --oplogReplay --oplogLimit=\"1732810324:1\" --dir=/s3-oplogs/"
+        }
+      ]
+    },
+    {
+      "id": "lvl-6",
+      "num": 6,
+      "title": "اختبار البوس: مهندس أمان وتعافي MongoDB",
+      "en": "Boss Exam: Security & Disaster Recovery Mastery",
+      "boss": true,
+      "stages": [
+        {
+          "id": "b6-1",
+          "type": "choice",
+          "prompt": "إيه الاستراتيجية الصح لتحقيق RPO < 1 minute و RTO < 15 minutes لقاعدة بيانات MongoDB حجمها 10TB؟",
+          "coach": "فكّر هل mongodump يقدر ينزّل ويرجّع 10TB في ربع ساعة؟",
+          "options": [
+            {
+              "t": "Continuous Oplog Archiving لـ S3 مع Fast Volume Snapshot Clones و Multi-Region Replica Sets",
+              "why": "ممتاز! الـ Continuous Oplog بيحقق RPO أقل من دقيقة، والـ Fast Snapshots + Multi-Region بتحقق RTO أقل من ربع ساعة حتى على 10TB."
+            },
+            {
+              "t": "تشغيل mongodump يومياً الساعة 12 بالليل وتنزيله من الإنترنت وقت الكارثة",
+              "why": "غلط! ده بيديك RPO يصل لـ 24 ساعة، وتنزيل واسترجاع 10TB عبر mongorestore هياخد ساعات طويلة!"
+            },
+            {
+              "t": "الاعتماد على Replica Set من 3 عقد في نفس السيرفر بس بدون Backups",
+              "why": "الـ Replication مش Backup! لو حد نفذ dropDatabase() الأمر بيتنسخ لكل الـ Secondaries في نفس اللحظة."
+            },
+            {
+              "t": "تصدير البيانات لملفات CSV باستخدام mongoexport كل أسبوع",
+              "why": "mongoexport بيفقد أنواع BSON (زي ObjectId و Decimal128) وبطيء جداً و RPO بتاعه أسبوع كامل."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "b6-2",
+          "type": "bughunt",
+          "prompt": "مراجعة أمنية قبل الإطلاق: اصطاد الثغرتين الخطيرتين في إعدادات المستخدم والاتصال دول!",
+          "coach": "بص على صلاحية مستخدم تطبيق الـ API وعلى طريقة كتابة الباسورد في الـ Shell.",
+          "code": "// إنشاء مستخدم لتطبيق المتجر الإلكتروني\ndb.getSiblingDB(\"admin\").createUser({\n  user: \"store_api\",\n  [[0|pwd: \"StorePass2026!\"]],\n  [[ok|mechanisms: [\"SCRAM-SHA-256\"]]],\n  roles: [ [[1|{ role: \"root\", db: \"admin\" }]] ]\n});",
+          "bugs": [
+            {
+              "why": "كتابة الباسورد كنص مكشوف في الأمر بتحفظه في سجل الـ Shell! لازم تستخدم passwordPrompt() أو Secret Manager."
+            },
+            {
+              "why": "منح دور root لتطبيق API بيخالف مبدأ Least Privilege! لازم ياخد { role: 'readWrite', db: 'store_db' } فقط."
+            }
+          ]
+        },
+        {
+          "id": "b6-3",
+          "type": "match",
+          "prompt": "وصّل كل مصطلح أمان أو نسخ احتياطي بمعناه الدقيق.",
+          "coach": "اربط كل أداة أو مقياس بدوره الحقيقي في حماية وتشغيل الإنتاج.",
+          "pairs": [
+            [
+              "RPO",
+              "أقصى قدر من البيانات مسموح نفقده عند وقوع كارثة (بالدقائق/الثواني)"
+            ],
+            [
+              "RTO",
+              "أقصى زمن توقف مسموح لحد ما الداتابيز ترجع تشتغل وتخدم المستخدمين"
+            ],
+            [
+              "SCRAM-SHA-256",
+              "آلية مصادقة مشفرة بتحدي واستجابة دون إرسال الباسورد نصاً على الشبكة"
+            ],
+            [
+              "Queryable Encryption",
+              "تشفير عشوائي للحقول من جهة العميل مع دعم البحث بالمساواة والنطاق"
+            ]
+          ]
+        },
+        {
+          "id": "b6-4",
+          "type": "slot",
+          "prompt": "كمّل ملف mongod.conf عشان تقفل تنفيذ الـ JS على السيرفر وتجبر TLS وتفعّل تشفير WiredTiger.",
+          "coach": "محتاجين وضع TLS الإجباري، وتعطيل javascriptEnabled، وتفعيل enableEncryption.",
+          "code": "net:\n  tls:\n    mode: [[0]]\nsecurity:\n  authorization: enabled\n  javascriptEnabled: [[1]]\n  enableEncryption: [[2]]",
+          "tokens": [
+            "requireTLS",
+            "false",
+            "true",
+            "allowTLS",
+            "disabled"
+          ],
+          "answer": [
+            "requireTLS",
+            "false",
+            "true"
+          ],
+          "hint": "الـ TLS الإجباري هو requireTLS، و javascriptEnabled لازم false، و enableEncryption تبقى true.",
+          "why": "الإعدادات دي بتجمع حماية النقل (TLS) ومنع حقن الـ JS (javascriptEnabled: false) والتشفير على القرص (enableEncryption: true)."
+        },
+        {
+          "id": "b6-5",
+          "type": "patch",
+          "prompt": "عدّل صلاحيات المستخدم store_api عشان تطبق مبدأ Least Privilege (readWrite على قاعدة بيانات store_prod فقط).",
+          "coach": "بدّل role: \"root\" و db: \"admin\" بـ readWrite و store_prod.",
+          "start": "db.createUser({\n  user: \"store_api\",\n  pwd: passwordPrompt(),\n  roles: [{ role: \"root\", db: \"admin\" }]\n});",
+          "chips": [
+            "\"readWrite\"",
+            "\"store_prod\""
+          ],
+          "checks": [
+            {
+              "notRegex": "role\\s*:\\s*[\"']root[\"']",
+              "fail": "امسح دور root فوراً — ممنوع لتطبيقات الـ API!"
+            },
+            {
+              "regex": "role\\s*:\\s*[\"']readWrite[\"']",
+              "fail": "استخدم دور \"readWrite\" لتطبيق مبدأ أقل الصلاحيات."
+            },
+            {
+              "regex": "db\\s*:\\s*[\"']store_prod[\"']",
+              "fail": "احصر الصلاحية على قاعدة بيانات \"store_prod\" فقط."
+            }
+          ],
+          "solution": "db.createUser({\n  user: \"store_api\",\n  pwd: passwordPrompt(),\n  roles: [{ role: \"readWrite\", db: \"store_prod\" }]\n});"
+        }
+      ]
+    }
+  ]
+}

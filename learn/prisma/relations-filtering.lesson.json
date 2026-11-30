@@ -1,0 +1,649 @@
+{
+  "id": "prisma-relations-filtering",
+  "title": "العلاقات المتداخلة والاستعلام العميق في Prisma: include و select و Fluent API",
+  "subtitle": "من Nested Writes و Relation Filters لـ _count و DataLoader Batching و GetPayload",
+  "accent": "#15808D",
+  "lang": "js",
+  "theme": "js",
+  "summary": [
+    "استخدم include و select باحتراف وافهم ليه ممنوع خلطهم في نفس المستوى وازاي تعمل Nested Select.",
+    "نفّذ عمليات كتابة متداخلة ذرية (Nested Writes) بـ create و connect و connectOrCreate و set و disconnect.",
+    "ابني فلاتر علائقية عميقة بـ some و every و none (للقوائم) و is و isNot (للعلاقات المفردة).",
+    "رتّب وفلتر القوائم المتداخلة واحسب الإجماليات بـ _count المشروط بدون سحب صفوف غير لازمة.",
+    "استغل Fluent API مع DataLoader Auto-Batching لحل N+1 واستخرج أنواع TypeScript نظيفة بـ GetPayload و satisfies."
+  ],
+  "levels": [
+    {
+      "id": "lvl-1",
+      "num": 1,
+      "title": "جلب العلاقات بدقة: include مقابل select",
+      "en": "include vs select & Many-to-Many Architecture",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "include vs select",
+          "heading": "إمتى تستخدم include وإمتى select؟",
+          "body": [
+            "افتراضياً في Prisma، الاستعلام بيرجع الأعمدة العادية (Scalar fields) للجدول الرئيسي بس ومبيجيبش أي علاقات. علشان تجيب العلاقات المربوطة بيه، قدامك طريقين: <bdi><code>include</code></bdi> أو <bdi><code>select</code></bdi>.",
+            "<bdi><code>include</code></bdi> بتجيب <strong>كل أعمدة الجدول الرئيسي</strong> + العلاقات اللي اخترتها. سريعة في الكتابة ومريحة في الكود الداخلي، لكنها في الـ APIs العامة ممكن تسرب أعمدة حساسة زي <bdi><code>passwordHash</code></bdi> أو تسحب بيانات زيادة ملهاش لازمة.",
+            "أما <bdi><code>select</code></bdi> فهي <strong>Explicit Projection</strong>: بتجيب الأعمدة والعلاقات اللي طلبتها بالاسم بس، وبتضيّق نوع TypeScript الراجع عليهم بالظبط!"
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "بوفيه مفتوح vs طلب محدد 🍽️",
+            "text": "<bdi><code>include</code></bdi> زي إنك تاخد الوجبة الرئيسية كلها وتزود عليها طبق جانبي. أما <bdi><code>select</code></bdi> فإنت بتختار كل صنف في طبقك بالواحد عشان متسحبش زيادة."
+          },
+          "filename": "include-vs-select.js",
+          "code": "// 1) include: كل أعمدة User + كل أعمدة posts\nconst u1 = await prisma.user.findUnique({\n  where: { id },\n  [[0|include]]: { posts: true }\n});\n\n// 2) select: أعمدة محددة من User + أعمدة محددة من posts\nconst u2 = await prisma.user.findUnique({\n  where: { id },\n  [[1|select]]: {\n    id: true,\n    name: true,\n    posts: { [[2|select]]: { id: true, title: true } }\n  }\n});",
+          "spots": [
+            { "title": "include", "say": "بيجيب كل حقول User (حتى passwordHash!) ومعاها كل حقول posts." },
+            { "title": "select", "say": "آمن وأخف على الشبكة لأنه بيجيب id و name بس من جدول users." },
+            { "title": "Nested select", "say": "جوه علاقة posts تقدر تحدد select تاني عشان تجيب id و title بس." }
+          ]
+        },
+        {
+          "tab": "ممنوع خلطهم في نفس المستوى",
+          "heading": "ليه Prisma بتمنع include و select مع بعض في نفس الكائن؟",
+          "body": [
+            "من أشهر أخطاء المبتدئين في Prisma كتابة <bdi><code>select</code></bdi> و <bdi><code>include</code></bdi> جنب بعض في نفس مستوى الاستعلام. Prisma و TypeScript بيرفضوا ده فوراً برسالة: <bdi><code>Please either use include or select, but not both at the same time</code></bdi>.",
+            "السبب منطقي جداً: <bdi><code>select</code></bdi> معناها 'رجّعلي الحقول دي بس'، بينما <bdi><code>include</code></bdi> معناها 'رجّعلي كل الحقول الأساسية + العلاقة دي'. الجمع بينهم في نفس المستوى تناقض صريح!",
+            "<strong>الحل النظيف:</strong> لو عايز حقول محددة من الأب + علاقة فرعية، حط العلاقة جوه <bdi><code>select</code></bdi> نفسها. ومسموح طبعاً تستخدم <bdi><code>select</code></bdi> جوه <bdi><code>include</code></bdi> لأنهم في <strong>مستويين مختلفين</strong>!"
+          ],
+          "warning": "في نفس المستوى: يا <bdi><code>select</code></bdi> يا <bdi><code>include</code></bdi>. لكن بين مستويين مختلفين (مثلاً <bdi><code>include: { author: { select: { name: true } } }</code></bdi>) مسموح وممتاز!",
+          "filename": "no-mix.js",
+          "code": "// ✅ صحيح: select جوه include (مستويين مختلفين)\nconst post = await prisma.post.findUnique({\n  where: { id: postId },\n  [[0|include]]: {\n    author: { [[1|select]]: { id: true, name: true } }\n  }\n});",
+          "spots": [
+            { "title": "Level 1: include", "say": "في مستوى الـ Post هيرجع كل أعمدة المقال + علاقة author." },
+            { "title": "Level 2: select", "say": "في مستوى الـ author هيرجع id و name فقط بدون email أو password." }
+          ]
+        },
+        {
+          "tab": "Implicit vs Explicit M-to-N",
+          "heading": "إمتى تسيب Prisma تدير جدول الربط، وإمتى تبنيه بإيدك؟",
+          "body": [
+            "في علاقات Many-to-Many (زي <bdi><code>Post</code></bdi> و <bdi><code>Tag</code></bdi>)، Prisma بتدعم أسلوبين: <strong>Implicit Many-to-Many</strong> حيث تكتب <bdi><code>tags Tag[]</code></bdi> هنا و <bdi><code>posts Post[]</code></bdi> هناك، و Prisma بتنشئ جدول ربط خفي <bdi><code>_PostToTag</code></bdi> وتديره بالكامل.",
+            "أما لو محتاج تخزن <strong>بيانات وصفية على العلاقة نفسها</strong> (زي <bdi><code>role</code></bdi> العضو في المجموعة أو <bdi><code>joinedAt</code></bdi> أو <bdi><code>assignedBy</code></bdi>)، لازم تتحول لـ <strong>Explicit Many-to-Many</strong> وتعرف Join Model صريح زي <bdi><code>Membership</code></bdi> بمفتاح مركب <bdi><code>@@id([userId, teamId])</code></bdi>."
+          ],
+          "table": {
+            "headers": ["المقارنة", "Implicit M-to-N", "Explicit M-to-N"],
+            "rows": [
+              ["جدول الربط", "تلقائي (<code>_PostToTag</code>)", "Model صريح بتعرفه بنفسك"],
+              ["حقول إضافية (metadata)", "غير ممكنة", "ممكنة (role, joinedAt, ...)"],
+              ["سهولة الاستعلام", "مباشر <code>post.tags</code>", "يمر عبر الجدول الوسيط"]
+            ]
+          },
+          "filename": "m2m-query.js",
+          "code": "// Implicit M-to-N: وصول مباشر للوسوم\nconst post = await prisma.post.findUnique({\n  where: { id },\n  include: { [[0|tags]]: { select: { name: true } } }\n});\n\n// Explicit M-to-N: عبر جدول Membership لحفظ role\nconst team = await prisma.team.findUnique({\n  where: { id: teamId },\n  include: {\n    [[1|memberships]]: { select: { role: true, user: { select: { name: true } } } }\n  }\n});",
+          "spots": [
+            { "title": "Implicit Relation", "say": "مفيش جدول وسيط ظاهر في الاستعلام؛ Prisma بتعمل الـ JOIN خلف الكواليس." },
+            { "title": "Explicit Join Model", "say": "بيسمحلك تقرأ role و joinedAt المتخزنين على العلاقة نفسها." }
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s1-1",
+          "type": "explore",
+          "prompt": "افحص الاستعلام المتداخل ده واضغط على العلامات لتفهم الفرق بين المستويات.",
+          "coach": "لاحظ إزاي بنجيب كل أعمدة الفاتورة لكن أعمدة محددة بس من العميل والمنتجات.",
+          "code": "const order = await prisma.order.findUnique({\n  where: { id: orderId },\n  [[0|include]]: {\n    customer: { [[1|select]]: { id: true, name: true } },\n    items: { [[2|select]]: { qty: true, price: true } }\n  }\n});",
+          "spots": [
+            { "title": "include في المستوى الأول", "say": "بيرجع كل أعمدة Order الأساسية ومعاها العلاقات المحددة." },
+            { "title": "select للعميل", "say": "بيحمي بيانات العميل الحساسة ويرجع id و name فقط." },
+            { "title": "select لبنود الطلب", "say": "بيقلل حجم البيانات الراجعة لكل عنصر في الفاتورة." }
+          ]
+        },
+        {
+          "id": "s1-2",
+          "type": "bughunt",
+          "prompt": "الاستعلام ده فيه غلطتين في Prisma (واحدة بتمنع التشغيل وواحدة بتسرب بيانات حساسة) — اصطادهم!",
+          "coach": "بص على مستوى user الأول وعلى الـ include بتاع author.",
+          "code": "const user = await prisma.user.findUnique({\n  [[ok|where: { id: userId }]],\n  [[0|select: { id: true, email: true }]],\n  [[1|include: { posts: true }]]\n});",
+          "bugs": [
+            { "why": "مينفعش تكتب select و include مع بعض في نفس المستوى! حط posts جوه select." },
+            { "why": "include هنا متعارض مع select في نفس الكائن؛ لازم تحذف include وتنقل posts جوه select." }
+          ]
+        },
+        {
+          "id": "s1-3",
+          "type": "choice",
+          "prompt": "عايز تربط Users و Projects، وكل مستخدم ليه role مختلف في كل مشروع (OWNER / EDITOR) وتاريخ انضمام joinedAt. أنهي تصميم صح؟",
+          "coach": "اسأل نفسك: هل محتاج تخزن أعمدة إضافية على العلاقة نفسها؟",
+          "options": [
+            {
+              "t": "Explicit Many-to-Many مع Model وسيط ProjectMember فيه role و joinedAt",
+              "why": "بالظبط! أي بيانات وصفية على العلاقة نفسها بتفرض وجود Join Model صريح."
+            },
+            {
+              "t": "Implicit Many-to-Many بـ projects Project[] و users User[]",
+              "why": "الجدول الخفي في Implicit M-to-N فيه العمودين A و B فقط ومبيقبلش أعمدة إضافية."
+            },
+            {
+              "t": "تخزين role جوه جدول User مباشرة",
+              "why": "غلط! كده المستخدم هيبقى ليه role واحد ثابت في كل المشاريع مش مختلف لكل مشروع."
+            },
+            {
+              "t": "تخزين أسماء الأعضاء كـ JSON string في Project",
+              "why": "ده بيكسر الـ Foreign Keys والـ Integrity ويصعّب الفلترة والبحث."
+            }
+          ],
+          "answer": 0
+        }
+      ]
+    },
+    {
+      "id": "lvl-2",
+      "num": 2,
+      "title": "الكتابة المتداخلة الذرية (Nested Writes)",
+      "en": "create, connect, connectOrCreate, set & disconnect",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "Nested Writes الذرية",
+          "heading": "إنشاء أكتر من جدول في معاملة ACID واحدة تلقائياً",
+          "body": [
+            "في قواعد البيانات التقليدية، لو عايز تنشئ <bdi><code>User</code></bdi> وتنشئله <bdi><code>Profile</code></bdi> وأول <bdi><code>Post</code></bdi>، كنت بتكتب 3 استعلامات وتفتح Transaction بإيدك. في Prisma، <strong>Nested Writes</strong> بتعمل ده في استدعاء واحد، وبتغلفه تلقائياً جوه <strong>Implicit ACID Transaction</strong>!",
+            "يعني لو إنشاء البروفايل نجح لكن إنشاء المقال فشل بسبب قيد معين، Prisma بتعمل <strong>Rollback</strong> كامل للمستخدم والبروفايل تلقائياً — مفيش أي بيانات يتيمة (Orphaned Records) أبداً!"
+          ],
+          "callout": {
+            "kind": "tip",
+            "title": "ميزة مجانية للـ Atomicity 🔒",
+            "text": "أي عملية <bdi><code>create</code></bdi> أو <bdi><code>update</code></bdi> فيها كتابة متداخلة بتتنفذ كلها كـ Transaction واحدة من غير ما تحتاج تكتب <bdi><code>prisma.$transaction</code></bdi>."
+          },
+          "filename": "nested-create.js",
+          "code": "const user = await prisma.user.create({\n  data: {\n    email: 'mona@codehub.dev',\n    profile: { [[0|create]]: { bio: 'Backend Engineer' } },\n    posts: {\n      [[1|create]]: [\n        { title: 'Prisma Deep Dive', isPublished: true }\n      ]\n    }\n  },\n  include: { profile: true, posts: true }\n});",
+          "spots": [
+            { "title": "1-to-1 Nested create", "say": "بينشئ الـ Profile ويربطه بـ userId تلقائياً في نفس المعاملة." },
+            { "title": "1-to-Many Nested create", "say": "بينشئ مقال أو أكتر مربوطين بالمستخدم الجديد ذرياً." }
+          ],
+          "console": [
+            "BEGIN -> INSERT users -> INSERT profiles -> INSERT posts -> COMMIT"
+          ]
+        },
+        {
+          "tab": "connect و connectOrCreate",
+          "heading": "الربط الذكي بسجلات موجودة أو إنشاؤها تلقائياً",
+          "body": [
+            "لو عندك مقال جديد وعايز تربطه بوسم (Tag) موجود فعلاً في الداتابيز، استخدم <bdi><code>connect: { slug: 'prisma' }</code></bdi>. لو الوسم مش موجود، <bdi><code>connect</code></bdi> هترمي خطأ <bdi><code>P2025</code></bdi>.",
+            "أما لو مش عارف هل الوسم موجود ولا لأ (وده الطبيعي في الـ Tags والتصنيفات)، استخدم <bdi><code>connectOrCreate</code></bdi>: بتديله <bdi><code>where</code></bdi> (مفتاح فريد) و <bdi><code>create</code></bdi> — لو لقاه يربطه، ولو ملقاهوش ينشئه ويربطه في خطوة واحدة!"
+          ],
+          "filename": "connect-or-create.js",
+          "code": "const post = await prisma.post.create({\n  data: {\n    title: 'Mastering Relations',\n    author: { [[0|connect]]: { id: authorId } },\n    tags: {\n      [[1|connectOrCreate]]: [\n        {\n          where: { slug: 'prisma' },\n          create: { slug: 'prisma', name: 'Prisma' }\n        }\n      ]\n    }\n  }\n});",
+          "spots": [
+            { "title": "connect", "say": "يربط المقال بمؤلف موجود فعلاً عبر مفتاحه الفريد (id أو email)." },
+            { "title": "connectOrCreate", "say": "يبحث عن وسم prisma؛ لو موجود يربطه، ولو مش موجود ينشئه ويربطه فوراً." }
+          ]
+        },
+        {
+          "tab": "set و disconnect و delete",
+          "heading": "الفرق المصيري بين فك الربط (disconnect) والحذف (delete)",
+          "body": [
+            "لما تعدل علاقات مقال موجود (في <bdi><code>update</code></bdi>)، عندك 3 أدوات لازم تفرق بينهم بدقة:",
+            "1) <bdi><code>disconnect</code></bdi>: بيفك الربط بين المقال والوسم بس — الوسم نفسه <strong>بيفضل موجود</strong> في جدول <bdi><code>tags</code></bdi>!",
+            "2) <bdi><code>set</code></bdi>: بيستبدل القائمة كلها بالقائمة الجديدة (بيفك كل الوسوم القديمة ويربط الجديدة بس، ولو بعت <bdi><code>set: []</code></bdi> بيفك كل الوسوم).",
+            "3) <bdi><code>delete</code></bdi> / <bdi><code>deleteMany</code></bdi>: بيمسح السجلات الفرعية نفسها نهائياً من جدولها!"
+          ],
+          "warning": "أوعى تستخدم <bdi><code>delete</code></bdi> على وسم مشترك في علاقة Many-to-Many وأنت تقصد <bdi><code>disconnect</code></bdi> — لأن <bdi><code>delete</code></bdi> هيمسح الوسم من النظام كله!",
+          "filename": "update-relations.js",
+          "code": "await prisma.post.update({\n  where: { id: postId },\n  data: {\n    tags: {\n      [[0|disconnect]]: [{ slug: 'draft' }],\n      connect: [{ slug: 'featured' }]\n    }\n  }\n});\n\n// استبدال كل الوسوم بقائمة جديدة تماماً\nawait prisma.post.update({\n  where: { id: postId },\n  data: { tags: { [[1|set]]: [{ slug: 'node' }, { slug: 'sql' }] } }\n});",
+          "spots": [
+            { "title": "disconnect", "say": "بيشيل العلاقة بين المقال والوسم لكن بيسيب الوسم في جدول tags." },
+            { "title": "set", "say": "بيمسح كل الروابط القديمة للمقال ويربطه بالوسمين دول فقط." }
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s2-1",
+          "type": "explore",
+          "prompt": "استكشف عملية Nested Write المتكاملة واضغط على كل مشغّل عشان تعرف دوره.",
+          "coach": "العملية دي كلها بتتنفذ داخل ACID Transaction واحدة تلقائياً.",
+          "code": "await prisma.post.create({\n  data: {\n    title: 'API Security',\n    author: { [[0|connect]]: { email: 'omar@codehub.dev' } },\n    tags: {\n      [[1|connectOrCreate]]: {\n        where: { slug: 'security' },\n        create: { slug: 'security', name: 'Security' }\n      }\n    }\n  }\n});",
+          "spots": [
+            { "title": "connect", "say": "يربط المقال بمستخدم موجود فعلاً عن طريق الإيميل الفريد." },
+            { "title": "connectOrCreate", "say": "يربط بالوسم لو موجود أو ينشئه ويربطه لو جديد بدون أخطاء تكرار." }
+          ]
+        },
+        {
+          "id": "s2-2",
+          "type": "buckets",
+          "prompt": "وزّع كل مهمة تعديل علاقة على المشغّل الصحيح جوه Nested Write.",
+          "coach": "فرق كويس بين فك الربط، الاستبدال الكامل، والربط أو الإنشاء.",
+          "layout": "columns",
+          "buckets": [
+            { "id": "corc", "label": "connectOrCreate" },
+            { "id": "disc", "label": "disconnect" },
+            { "id": "set", "label": "set" }
+          ],
+          "items": [
+            { "t": "إزالة وسم من مقال مع بقاء الوسم في جدول tags", "b": "disc", "why": "disconnect بيفك الرابط فقط بدون حذف الوسم من قاعدة البيانات." },
+            { "t": "ربط مقال بوسم جديد قد يكون موجوداً مسبقاً أو غير موجود", "b": "corc", "why": "connectOrCreate بيتحقق بالـ where الفريد ويربط أو ينشئ تلقائياً." },
+            { "t": "استبدال كل وسوم المقال القديمة بقائمة الوسوم اللي المستخدم اختارها في الفورم", "b": "set", "why": "set بيمسح الروابط القديمة ويحط القائمة الجديدة بدالها في خطوة واحدة." },
+            { "t": "فك ارتباط كل الوسوم عن المقال بتمرير مصفوفة فاضية []", "b": "set", "why": "set: [] هي الطريقة القياسية لفك كل الروابط عن علاقة قائمة." }
+          ]
+        },
+        {
+          "id": "s2-3",
+          "type": "slot",
+          "prompt": "كمّل كود تحديث المقال عشان يفك ربط وسم old ويربط وسم new (وينشئه لو مش موجود).",
+          "coach": "اختار المشغلين المناسبين جوه tags.",
+          "code": "await prisma.post.update({\n  where: { id: postId },\n  data: {\n    tags: {\n      [[0]]: { slug: 'old' },\n      [[1]]: { where: { slug: 'new' }, create: { slug: 'new' } }\n    }\n  }\n});",
+          "tokens": ["disconnect", "connectOrCreate", "delete", "upsert", "set"],
+          "answer": ["disconnect", "connectOrCreate"],
+          "hint": "الأول بيفك الرابط بدون حذف، والتاني بيربط أو ينشئ حسب الـ where.",
+          "why": "disconnect بيفك وسم old بأمان، و connectOrCreate بيربط أو ينشئ وسم new ذرياً."
+        }
+      ]
+    },
+    {
+      "id": "lvl-3",
+      "num": 3,
+      "title": "الفلاتر العلائقية العميقة",
+      "en": "Relation Filters: some, every, none, is & isNot",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "some, every, none (للقوائم)",
+          "heading": "إزاي تفلتر الآباء بناءً على حالة الأبناء؟",
+          "body": [
+            "لما يكون عندك علاقة <strong>to-Many</strong> (زي <bdi><code>User</code></bdi> عنده <bdi><code>posts[]</code></bdi>)، Prisma بتديك 3 محددات كمية (Quantifiers) بتترجم لاستعلامات SQL <bdi><code>EXISTS / NOT EXISTS</code></bdi> فائقة القوة:",
+            "- <bdi><code>some</code></bdi>: يرجّع المستخدم لو عنده <strong>على الأقل مقال واحد</strong> يحقق الشرط (ولو مررت <bdi><code>some: {}</code></bdi> معناها عنده أي مقال واحد على الأقل).",
+            "- <bdi><code>none</code></bdi>: يرجّع المستخدم لو <strong>ولا مقال واحد</strong> عنده يحقق الشرط (مثلاً مفيش ولا مقال محظور).",
+            "- <bdi><code>every</code></bdi>: يرجّع المستخدم لو <strong>كل مقالاته</strong> تحقق الشرط. <strong>خلي بالك من مطب Vacuous Truth:</strong> لو مستخدم معندوش ولا مقال (قائمة فاضية)، <bdi><code>every</code></bdi> بترجّعه هو كمان! فلو عايز مستخدمين عندهم مقالات وكلها منشورة، اجمع <bdi><code>some: {}</code></bdi> مع <bdi><code>every: { isPublished: true }</code></bdi>."
+          ],
+          "warning": "مطب <bdi><code>every</code></bdi> الشهير: في المنطق الرياضي و SQL، الشرط <bdi><code>every</code></bdi> بيتحقق تلقائياً على القوائم الفاضية! دايماً ضيف معاه <bdi><code>some: {}</code></bdi> لو عايز تستبعد السجلات اللي ملهاش أبناء.",
+          "filename": "list-filters.js",
+          "code": "// هات المستخدمين اللي عندهم مقالات وكلها منشورة ومفيش ولا واحد محظور\nconst cleanAuthors = await prisma.user.findMany({\n  where: {\n    posts: {\n      [[0|some]]: {},\n      [[1|every]]: { isPublished: true },\n      [[2|none]]: { isFlagged: true }\n    }\n  }\n});",
+          "spots": [
+            { "title": "some: {}", "say": "يضمن إن المستخدم عنده مقال واحد على الأقل (يمنع Vacuous Truth)." },
+            { "title": "every", "say": "يضمن إن كل مقالات المستخدم منشورة." },
+            { "title": "none", "say": "يستبعد أي مستخدم عنده ولو مقال واحد flagged." }
+          ]
+        },
+        {
+          "tab": "is و isNot (للعلاقات المفردة)",
+          "heading": "فلترة علاقات 1-to-1 و Many-to-1 بـ is و isNot",
+          "body": [
+            "لو العلاقة <strong>مفردة (to-One)</strong> — زي <bdi><code>Post</code></bdi> ليه <bdi><code>author</code></bdi> واحد أو <bdi><code>User</code></bdi> ليه <bdi><code>profile?</code></bdi> اختياري — مينفعش تستخدم <bdi><code>some/every/none</code></bdi>، بتستخدم <bdi><code>is</code></bdi> و <bdi><code>isNot</code></bdi>.",
+            "ميزة <bdi><code>is</code></bdi> و <bdi><code>isNot</code></bdi> إنهم كمان بيشتغلوا مع <bdi><code>null</code></bdi> للعلاقات الاختيارية: مثلاً <bdi><code>where: { profile: { is: null } }</code></bdi> تجيب كل المستخدمين اللي مكملوش البروفايل بتاعهم، و <bdi><code>profile: { isNot: null }</code></bdi> تجيب اللي عندهم بروفايل!"
+          ],
+          "filename": "to-one-filters.js",
+          "code": "// مقالات لكُتّاب مفعلين ومش محظورين\nconst posts = await prisma.post.findMany({\n  where: {\n    author: {\n      [[0|is]]: { isVerified: true },\n      [[1|isNot]]: { role: 'BANNED' }\n    }\n  }\n});\n\n// مستخدمين بدون Profile\nconst noProfile = await prisma.user.findMany({\n  where: { profile: { [[2|is: null]] } }\n});",
+          "spots": [
+            { "title": "is", "say": "يطابق العلاقة المفردة لما تحقق الشروط المحددة." },
+            { "title": "isNot", "say": "يستبعد السجلات اللي علاقتها المفردة تحقق الشرط ده." },
+            { "title": "is: null", "say": "الطريقة النظيفة للبحث عن علاقة 1-to-1 اختيارية غير موجودة." }
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s3-1",
+          "type": "match",
+          "prompt": "وصّل كل مشغّل فلتر علائقي بالوظيفة الصح بتاعته.",
+          "coach": "فرق بين فلاتر القوائم (to-Many) وفلاتر العلاقات المفردة (to-One).",
+          "pairs": [
+            ["some", "قائمة بها عنصر واحد على الأقل يحقق الشرط"],
+            ["every", "كل عناصر القائمة تحقق الشرط (ويشمل القوائم الفاضية!)"],
+            ["none", "لا يوجد أي عنصر في القائمة يحقق الشرط"],
+            ["is: null", "علاقة مفردة اختيارية غير موجودة (مثل مستخدم بلا بروفايل)"]
+          ]
+        },
+        {
+          "id": "s3-2",
+          "type": "choice",
+          "prompt": "كتبت prisma.user.findMany({ where: { orders: { every: { status: 'PAID' } } } }) فظهرلك مستخدم جديد معندوش ولا طلب! ليه؟",
+          "coach": "افتكر قاعدة Vacuous Truth في مشغّل every.",
+          "options": [
+            {
+              "t": "لأن every بتتحقق تلقائياً على القوائم الفاضية؛ لازم تضيف some: {} معاها",
+              "why": "برافو! القائمة الفاضية مفيهاش عنصر مخالف، فـ every بترجعها إلا لو اشترطت some: {}."
+            },
+            {
+              "t": "لأن every بتشتغل بس على علاقات 1-to-1",
+              "why": "العكس! every مخصصة لعلاقات to-Many."
+            },
+            {
+              "t": "لأن status لازم يكون @unique",
+              "why": "الفلاتر العلائقية بتشتغل على أي حقل عادي مش بس @unique."
+            },
+            {
+              "t": "دي Bug في Prisma ومحتاجة raw SQL",
+              "why": "مش Bug، ده سلوك منطقي قياسي في SQL وبتحله ببساطة بإضافة some: {}."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "s3-3",
+          "type": "patch",
+          "prompt": "كمّل الفلتر عشان يجيب المستخدمين اللي عندهم على الأقل طلب واحد PAID ومفيش ولا طلب REFUNDED، وعندهم بروفايل (مش null).",
+          "coach": "استخدم some و none على orders و isNot: null على profile.",
+          "start": "const users = await prisma.user.findMany({\n  where: {\n    orders: {\n      // TODO: some PAID & none REFUNDED\n    },\n    profile: {\n      // TODO: not null\n    }\n  }\n});",
+          "chips": [
+            "some: { status: 'PAID' }",
+            "none: { status: 'REFUNDED' }",
+            "isNot: null"
+          ],
+          "checks": [
+            { "regex": "some\\s*:\\s*\\{\\s*status\\s*:\\s*['\"]PAID['\"]\\s*\\}", "fail": "ضيف some: { status: 'PAID' } جوه orders." },
+            { "regex": "none\\s*:\\s*\\{\\s*status\\s*:\\s*['\"]REFUNDED['\"]\\s*\\}", "fail": "ضيف none: { status: 'REFUNDED' } جوه orders." },
+            { "regex": "isNot\\s*:\\s*null", "fail": "ضيف isNot: null جوه profile." }
+          ],
+          "solution": "const users = await prisma.user.findMany({\n  where: {\n    orders: {\n      some: { status: 'PAID' },\n      none: { status: 'REFUNDED' }\n    },\n    profile: {\n      isNot: null\n    }\n  }\n});"
+        }
+      ]
+    },
+    {
+      "id": "lvl-4",
+      "num": 4,
+      "title": "فلترة القوائم المتداخلة وعدّاد _count",
+      "en": "Nested List Filtering, Sorting & Filtered _count",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "فلترة وترتيب القوائم المتداخلة",
+          "heading": "رجّع آخر 5 تعليقات معتمدة بس مش 10,000 تعليق!",
+          "body": [
+            "لما تعمل <bdi><code>include: { comments: true }</code></bdi> على مقال مشهور، ممكن تسحب 10,000 تعليق مرة واحدة! الصح إنك تمرر كائن إعدادات جوه العلاقة نفسها فيه <bdi><code>where</code></bdi> و <bdi><code>orderBy</code></bdi> و <bdi><code>take</code></bdi> و <bdi><code>select</code></bdi>.",
+            "<strong>انتبه للفرق المهم:</strong> الفلتر اللي في الـ <bdi><code>where</code></bdi> الخارجي بيحدد <strong>أنهي آباء يرجعوا</strong>، بينما الفلتر اللي جوه <bdi><code>include / select</code></bdi> بيحدد <strong>أنهي أبناء يرجعوا</strong> مع كل أب!"
+          ],
+          "callout": {
+            "kind": "tip",
+            "title": "قاعدة الأداء في العلاقات ⚡",
+            "text": "أوعى تعمل <bdi><code>include: { comments: true }</code></bdi> بدون <bdi><code>take</code></bdi> على أي علاقة 1-to-Many ممكن تكبر مع الوقت!"
+          },
+          "filename": "nested-sort.js",
+          "code": "const post = await prisma.post.findUnique({\n  where: { id: postId },\n  include: {\n    comments: {\n      [[0|where]]: { isApproved: true },\n      [[1|orderBy]]: { createdAt: 'desc' },\n      [[2|take]]: 5,\n      select: { id: true, body: true }\n    }\n  }\n});",
+          "spots": [
+            { "title": "Nested where", "say": "يرجع التعليقات المعتمدة بس مع المقال." },
+            { "title": "Nested orderBy", "say": "يرتب التعليقات من الأحدث للأقدم." },
+            { "title": "Nested take", "say": "يحمي الاستعلام ويرجع أحدث 5 تعليقات فقط." }
+          ]
+        },
+        {
+          "tab": "عدّاد _count والعدّ المشروط",
+          "heading": "احسب عدد العلاقات بـ _count من غير ما تسحب الصفوف!",
+          "body": [
+            "لو عايز تعرض جنب كل مستخدم في القائمة 'عنده 42 مقال منشور'، أسوأ حاجة تعملها هي <bdi><code>include: { posts: true }</code></bdi> وبعدين تحسب <bdi><code>user.posts.length</code></bdi> في JavaScript — لأنك كده سحبت نصوص المقالات كلها لمجرد إنك تعدّها!",
+            "الحل هو <bdi><code>_count</code></bdi>: بتعمل <bdi><code>SELECT COUNT(*)</code></bdi> سريعة جوه الداتابيز وترجعلك رقم بس في <bdi><code>user._count.posts</code></bdi>. والأروع إن Prisma بتدعم <strong>Filtered _count</strong>: تقدر تمرر <bdi><code>where</code></bdi> جوه <bdi><code>_count</code></bdi> عشان تعدّ المقالات المنشورة فقط، وكمان تقدر ترتب الآباء حسب عدد أبنائهم بـ <bdi><code>orderBy: { posts: { _count: 'desc' } }</code></bdi>!"
+          ],
+          "filename": "relation-count.js",
+          "code": "const topAuthors = await prisma.user.findMany({\n  take: 10,\n  [[0|orderBy]]: { posts: { _count: 'desc' } },\n  select: {\n    id: true,\n    name: true,\n    [[1|_count]]: {\n      select: {\n        posts: { [[2|where]]: { isPublished: true } }\n      }\n    }\n  }\n});",
+          "spots": [
+            { "title": "Order by _count", "say": "يرتب المستخدمين حسب الأكثر نشراً مباشرة في SQL." },
+            { "title": "_count Aggregation", "say": "يحسب العدد في الداتابيز بدون نقل صفوف المقالات للذاكرة." },
+            { "title": "Filtered _count", "say": "يعدّ المقالات المنشورة فقط (isPublished: true)." }
+          ],
+          "console": [
+            "{ id: 'u_1', name: 'Sara', _count: { posts: 42 } }"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s4-1",
+          "type": "slot",
+          "prompt": "كمّل الاستعلام عشان يجيب أشهر 10 مستخدمين حسب عدد المقالات ويرجع عدد المقالات المنشورة بس في _count.",
+          "coach": "استخدم _count في الترتيب وفي select.",
+          "code": "const authors = await prisma.user.findMany({\n  take: 10,\n  orderBy: { posts: { [[0]]: 'desc' } },\n  select: {\n    name: true,\n    [[1]]: { select: { posts: { [[2]]: { isPublished: true } } } }\n  }\n});",
+          "tokens": ["_count", "_count", "where", "count", "filter", "length"],
+          "answer": ["_count", "_count", "where"],
+          "hint": "اسم الخاصية دايماً _count، والفلتر جوه select هو where.",
+          "why": "Prisma بتستخدم _count للترتيب وللعدّ المشروط جوه الداتابيز بدون سحب صفوف المقالات."
+        },
+        {
+          "id": "s4-2",
+          "type": "bughunt",
+          "prompt": "المطور عايز يعرض عدد التعليقات لكل مقال في الصفحة الرئيسية، لكن الكود ده فيه غلطتين أداء فادحتين! اصطادهم.",
+          "coach": "فكر: ليه سحبنا كل التعليقات كلها لمجرد إننا نحسب طول المصفوفة؟",
+          "code": "const posts = await prisma.post.findMany({\n  [[ok|take: 20]],\n  [[0|include: { comments: true }]]\n});\nconst result = posts.map(p => ({\n  title: p.title,\n  count: [[1|p.comments.length]]\n}));",
+          "bugs": [
+            { "why": "include: { comments: true } بيسحب آلاف التعليقات للذاكرة! استخدم _count: { select: { comments: true } }." },
+            { "why": "حساب p.comments.length في JS معناه نقلت البيانات كلها عالفاضي؛ مع _count هتقرا p._count.comments مباشرة." }
+          ]
+        },
+        {
+          "id": "s4-3",
+          "type": "patch",
+          "prompt": "عدّل الاستعلام عشان يرجّع مع المقال أحدث 3 تعليقات معتمدة فقط (isApproved: true) مرتبة تنازلياً بـ createdAt.",
+          "coach": "بدّل comments: true بكائن فيه where و orderBy و take.",
+          "start": "const post = await prisma.post.findUnique({\n  where: { id: postId },\n  include: {\n    comments: true\n  }\n});",
+          "chips": [
+            "where: { isApproved: true }",
+            "orderBy: { createdAt: 'desc' }",
+            "take: 3"
+          ],
+          "checks": [
+            { "regex": "where\\s*:\\s*\\{\\s*isApproved\\s*:\\s*true\\s*\\}", "fail": "ضيف where: { isApproved: true } جوه comments." },
+            { "regex": "orderBy\\s*:\\s*\\{\\s*createdAt\\s*:\\s*['\"]desc['\"]\\s*\\}", "fail": "ضيف orderBy: { createdAt: 'desc' }." },
+            { "regex": "take\\s*:\\s*3", "fail": "ضيف take: 3 عشان ترجع أحدث 3 تعليقات فقط." }
+          ],
+          "solution": "const post = await prisma.post.findUnique({\n  where: { id: postId },\n  include: {\n    comments: {\n      where: { isApproved: true },\n      orderBy: { createdAt: 'desc' },\n      take: 3\n    }\n  }\n});"
+        }
+      ]
+    },
+    {
+      "id": "lvl-5",
+      "num": 5,
+      "title": "الـ Fluent API، تجميع DataLoader و GetPayload",
+      "en": "Fluent API, DataLoader Batching & Type-Safe Payloads",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "Fluent API & DataLoader",
+          "heading": "إزاي Fluent API بتحل مشكلة N+1 في GraphQL تلقائياً؟",
+          "body": [
+            "الـ <strong>Fluent API</strong> بتسمحلك تمشي على العلاقات بسلسلة دوال مباشرة بدءاً من <bdi><code>findUnique</code></bdi>، زي: <bdi><code>prisma.user.findUnique({ where: { id } }).posts()</code></bdi>. الميزة إن النتيجة بترجع <strong>مصفوفة المقالات مباشرة</strong> (أو <bdi><code>null</code></bdi> لو المستخدم مش موجود) من غير ما ترجع كائن الـ User نفسه!",
+            "<strong>السر الخارق تحت الغطاء:</strong> محرك Prisma Client فيه <strong>DataLoader Auto-Batching</strong> مدمج! لما 50 GraphQL Resolver ينفذوا <bdi><code>prisma.user.findUnique({ where: { id: u.id } }).posts()</code></bdi> في نفس الـ Event Loop tick (مثلاً عبر <bdi><code>Promise.all</code></bdi>)، Prisma بتجمعهم تلقائياً في استعلام SQL واحد بـ <bdi><code>WHERE author_id IN ($1, $2, ..., $50)</code></bdi> وتقضي على مشكلة <strong>N+1 Queries</strong>!",
+            "<strong>شرط مهم للتجميع:</strong> لازم كل الاستعلامات المتوازية تستخدم <bdi><code>findUnique</code></bdi> بنفس شكل الـ <bdi><code>where</code></bdi> ونفس الـ <bdi><code>select/include</code></bdi> — لو استخدمت <bdi><code>findFirst</code></bdi> أو <bdi><code>findMany</code></bdi> التجميع التلقائي مش هيشتغل!"
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "أتوبيس التوصيل الجماعي 🚌",
+            "text": "بدل ما 50 موظف يطلبوا 50 أوبر في نفس الثانية (N+1)، Prisma بتستنى لآخر الـ tick وتلمهم كلهم في أتوبيس SQL واحد بـ <bdi><code>WHERE id IN (...)</code></bdi>!"
+          },
+          "filename": "fluent-batching.js",
+          "code": "// 50 استدعاء متوازي في نفس الـ tick\nconst results = await Promise.all(\n  userIds.map((id) =>\n    prisma.user.[[0|findUnique]]({ where: { id } }).[[1|posts]]({\n      where: { isPublished: true }\n    })\n  )\n);\n// Prisma بتحولهم خلف الكواليس لاستعلام واحد: WHERE author_id IN (...)",
+          "spots": [
+            { "title": "findUnique شرط أساسي", "say": "الـ DataLoader Batching بيشتغل فقط مع findUnique (مش findFirst)." },
+            { "title": "Fluent Chaining .posts()", "say": "يرجع المقالات مباشرة ويستفيد من تجميع الاستعلامات المتوازية." }
+          ],
+          "console": [
+            "Batched 50 calls -> 1 SQL query: SELECT * FROM posts WHERE author_id IN ($1..$50)"
+          ]
+        },
+        {
+          "tab": "GetPayload و satisfies",
+          "heading": "إزاي تكتب أنواع TypeScript نظيفة للاستعلامات المتداخلة؟",
+          "body": [
+            "لما تجيب <bdi><code>User</code></bdi> مع <bdi><code>posts</code></bdi> وتبعته لدالة مساعدة زي <bdi><code>formatUserCard(user)</code></bdi>، النوع الافتراضي <bdi><code>User</code></bdi> من <bdi><code>@prisma/client</code></bdi> مفيهوش <bdi><code>posts</code></bdi>! لو كتبت النوع بإيدك هيتكسر أول ما تغير الـ <bdi><code>select</code></bdi>.",
+            "الحل الرسمي النظيف هو تعريف كائن الـ <bdi><code>select</code></bdi> أو الـ <bdi><code>include</code></bdi> مرة واحدة باستخدام <bdi><code>satisfies Prisma.UserSelect</code></bdi> (أو <bdi><code>Prisma.validator</code></bdi> في النسخ الأقدم)، ثم توليد النوع تلقائياً بـ <bdi><code>Prisma.UserGetPayload&lt;{ select: typeof userCardSelect }&gt;</code></bdi>!",
+            "بالطريقة دي عندك <strong>Single Source of Truth</strong>: أي حقل تزوده أو تشيله في <bdi><code>userCardSelect</code></bdi>، نوع الدالة <bdi><code>UserCard</code></bdi> بيتحدث تلقائياً في المشروع كله!"
+          ],
+          "filename": "get-payload.ts",
+          "code": "import { Prisma } from '@prisma/client';\n\nconst userCardSelect = {\n  id: true,\n  name: true,\n  posts: { select: { title: true } }\n} [[0|satisfies Prisma.UserSelect]];\n\ntype UserCard = [[1|Prisma.UserGetPayload]]<{ select: typeof userCardSelect }>;\n\nfunction formatCard(u: [[2|UserCard]]) {\n  return `${u.name} (${u.posts.length})`;\n}",
+          "spots": [
+            { "title": "satisfies", "say": "يضمن صحة أسماء الحقول مع الاحتفاظ بالنوع الحرفي الدقيق (literal types)." },
+            { "title": "UserGetPayload", "say": "يولّد نوع TypeScript مطابق 100% للـ select أو include اللي عرفته." },
+            { "title": "Reusable Type", "say": "تقدر تمرره لأي دالة أو React Component بأمان كامل بدون كتابة types يدوياً." }
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s5-1",
+          "type": "order",
+          "prompt": "رتّب خطوات إنشاء نوع TypeScript قابل لإعادة الاستخدام لاستعلام متداخل باستخدام satisfies و GetPayload.",
+          "coach": "ابدأ بتعريف شكل الـ select، وبعدين اشتق النوع، وبعدين استخدمه.",
+          "items": [
+            "تعريف كائن userSelect مع satisfies Prisma.UserSelect",
+            "توليد النوع بـ type UserCard = Prisma.UserGetPayload<{ select: typeof userSelect }>",
+            "تمرير userSelect مباشرة لـ prisma.user.findUnique({ where, select: userSelect })",
+            "استخدام نوع UserCard كـ parameter في دوال التنسيق بدون أي تكرار يدوي"
+          ],
+          "why": "الترتيب ده بيخلي userSelect هو المصدر الوحيد للحقيقة للاستعلام ولنوع TypeScript في نفس الوقت."
+        },
+        {
+          "id": "s5-2",
+          "type": "choice",
+          "prompt": "في GraphQL Field Resolver لـ User.posts، عايز تستفيد من DataLoader Auto-Batching في Prisma عشان تمنع N+1. أنهي كود صح؟",
+          "coach": "افتكر الشرط الذهبي لتفعيل التجميع التلقائي في Prisma Client.",
+          "options": [
+            {
+              "t": "prisma.user.findUnique({ where: { id: parent.id } }).posts()",
+              "why": "ممتاز! استخدام findUnique + Fluent API في نفس الـ tick بيخلي Prisma تجمع كل الاستعلامات في IN (...) واحد."
+            },
+            {
+              "t": "prisma.post.findMany({ where: { authorId: parent.id } })",
+              "why": "findMany مش بتتجمع تلقائياً بالـ DataLoader، فلو عندك 50 مستخدم هتنفذ 50 استعلام SQL (N+1)!"
+            },
+            {
+              "t": "prisma.user.findFirst({ where: { id: parent.id } }).posts()",
+              "why": "findFirst مبتدعمش DataLoader Auto-Batching، وكمان Fluent API معتمدة على findUnique."
+            },
+            {
+              "t": "await prisma.$queryRaw`SELECT * FROM posts WHERE author_id = ${parent.id}`",
+              "why": "الـ Raw SQL مفيهوش Auto-Batching وهينفذ N استعلام منفصل."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "s5-3",
+          "type": "patch",
+          "prompt": "حوّل الاستعلام ده لـ Fluent API عشان يرجّع مصفوفة مقالات المستخدم المنشورة مباشرة ويستفيد من Auto-Batching.",
+          "coach": "ابدأ من prisma.user.findUnique وكمّل بـ .posts({ where: ... }).",
+          "start": "const posts = await prisma.post.findMany({\n  where: { authorId: userId, isPublished: true }\n});",
+          "chips": [
+            "prisma.user.findUnique({ where: { id: userId } })",
+            ".posts({ where: { isPublished: true } })"
+          ],
+          "checks": [
+            { "regex": "prisma\\.user\\s*\\.findUnique\\s*\\(", "fail": "ابدأ بـ prisma.user.findUnique({ where: { id: userId } })." },
+            { "regex": "\\.posts\\s*\\(", "fail": "استخدم Fluent API chaining بـ .posts(...)." },
+            { "regex": "isPublished\\s*:\\s*true", "fail": "حافظ على فلتر isPublished: true جوه .posts()." }
+          ],
+          "solution": "const posts = await prisma.user\n  .findUnique({ where: { id: userId } })\n  .posts({ where: { isPublished: true } });"
+        }
+      ]
+    },
+    {
+      "id": "lvl-6",
+      "num": 6,
+      "title": "تحدي الـ Boss: مهندس الاستعلامات العلائقية",
+      "en": "Boss Exam: Deep Relations & Batching",
+      "boss": true,
+      "docs": [],
+      "stages": [
+        {
+          "id": "b6-1",
+          "type": "bughunt",
+          "prompt": "الكود ده فيه غلطتين خطيرتين (واحدة بتمسح بيانات مشتركة وواحدة بتسحب صفوف غير محدودة) — اصطادهم!",
+          "coach": "بص على طريقة إزالة الوسم وعلى جلب التعليقات في include.",
+          "code": "const post = await prisma.post.update({\n  [[ok|where: { id: postId }]],\n  data: {\n    tags: { [[0|delete: { slug: 'news' }]] }\n  },\n  include: { [[1|comments: true]] }\n});",
+          "bugs": [
+            { "why": "delete بتمسح وسم 'news' من جدول tags بالكامل! استخدم disconnect عشان تفك ربطه بالمقال بس." },
+            { "why": "include: { comments: true } بدون take ممكن تسحب آلاف التعليقات! حدد take و select." }
+          ]
+        },
+        {
+          "id": "b6-2",
+          "type": "match",
+          "prompt": "وصّل كل سيناريو بالحل المعماري الأدق في Prisma.",
+          "coach": "اربط كل مشكلة بأداتها المناسبة من الدروس اللي فاتت.",
+          "pairs": [
+            ["حساب عدد المقالات المنشورة بدون سحبها", "_count مع where جوه select"],
+            ["منع N+1 في GraphQL Field Resolvers", "findUnique + Fluent API Auto-Batching"],
+            ["مشاركة نوع TypeScript لاستعلام فيه select", "satisfies + Prisma.ModelGetPayload"],
+            ["ربط وسم موجود أو إنشاؤه ذرياً لو غائب", "connectOrCreate"]
+          ]
+        },
+        {
+          "id": "b6-3",
+          "type": "slot",
+          "prompt": "كمّل استعلام البحث عن الكُتّاب اللي عندهم مقالات وكلها منشورة، مع إرجاع عدد المقالات فقط.",
+          "coach": "افتكر إزاي تمنع Vacuous Truth مع every وإزاي تجيب العدد.",
+          "code": "const authors = await prisma.user.findMany({\n  where: { posts: { [[0]]: {}, [[1]]: { isPublished: true } } },\n  select: { name: true, [[2]]: { select: { posts: true } } }\n});",
+          "tokens": ["some", "every", "_count", "none", "is", "count"],
+          "answer": ["some", "every", "_count"],
+          "hint": "نحتاج إثبات وجود مقال واحد على الأقل + كلهم منشورين + خاصية العدّ.",
+          "why": "some: {} بتضمن إن القائمة مش فاضية، every بتضمن إن الكل منشور، و _count بترجع العدد بدون سحب المقالات."
+        },
+        {
+          "id": "b6-4",
+          "type": "buckets",
+          "prompt": "صنّف كل مشغّل علائقي: هل ينفع لعلاقات to-Many (قوائم) ولا to-One (مفردة)؟",
+          "coach": "ركز: some/every/none للقوائم، و is/isNot للمفردة.",
+          "layout": "columns",
+          "buckets": [
+            { "id": "many", "label": "علاقات القوائم (to-Many)" },
+            { "id": "one", "label": "علاقات مفردة (to-One)" }
+          ],
+          "items": [
+            { "t": "some: { isPublished: true }", "b": "many", "why": "some بتفحص وجود عنصر واحد على الأقل في علاقة قائمة." },
+            { "t": "every: { isApproved: true }", "b": "many", "why": "every بتفحص انطباق الشرط على كل عناصر القائمة." },
+            { "t": "none: { isBanned: true }", "b": "many", "why": "none بتضمن عدم وجود أي عنصر مخالف في القائمة." },
+            { "t": "is: { role: 'ADMIN' }", "b": "one", "why": "is بتفلتر علاقة مفردة (1-to-1 أو Many-to-1)." },
+            { "t": "isNot: null", "b": "one", "why": "isNot: null بتفحص وجود علاقة مفردة اختيارية." }
+          ]
+        },
+        {
+          "id": "b6-5",
+          "type": "patch",
+          "prompt": "صلّح الاستعلام ده عشان يرجّع id و name للمستخدم ومعاه عناوين آخر 5 مقالات منشورة بدون خلط select و include.",
+          "coach": "انقل posts جوه select وحط جواها where و take و select.",
+          "start": "const user = await prisma.user.findUnique({\n  where: { id: userId },\n  select: { id: true, name: true },\n  include: { posts: true }\n});",
+          "chips": [
+            "posts: {",
+            "where: { isPublished: true },",
+            "take: 5,",
+            "select: { title: true }"
+          ],
+          "checks": [
+            { "notRegex": "\\binclude\\s*:", "fail": "شيل include لأنها متعارضة مع select في نفس المستوى." },
+            { "regex": "posts\\s*:\\s*\\{", "fail": "حط posts كخاصية جوه select." },
+            { "regex": "isPublished\\s*:\\s*true", "fail": "ضيف where: { isPublished: true } جوه posts." },
+            { "regex": "take\\s*:\\s*5", "fail": "ضيف take: 5 عشان متسحبش كل المقالات." },
+            { "regex": "title\\s*:\\s*true", "fail": "استخدم select: { title: true } جوه posts." }
+          ],
+          "solution": "const user = await prisma.user.findUnique({\n  where: { id: userId },\n  select: {\n    id: true,\n    name: true,\n    posts: {\n      where: { isPublished: true },\n      take: 5,\n      select: { title: true }\n    }\n  }\n});"
+        }
+      ]
+    }
+  ],
+  "recall": [
+    {
+      "q": "ليه مينفعش نستخدم include و select مع بعض في نفس مستوى الاستعلام؟",
+      "a": "لأن select معناها هات الأعمدة دي بس، بينما include معناها هات كل أعمدة الجدول + العلاقة؛ الحل هو وضع العلاقة جوه select نفسها."
+    },
+    {
+      "q": "إيه السلوك الذري لـ Prisma Nested Writes؟",
+      "a": "Prisma بتغلف كل عمليات الإنشاء والربط المتداخلة تلقائياً جوه ACID Transaction واحدة: يا الكل ينجح يا يحصل Rollback كامل."
+    },
+    {
+      "q": "إيه الفرق بين disconnect و delete و set في تعديل العلاقات؟",
+      "a": "disconnect بيفك الرابط ويسيب السجل، delete بيمسح السجل نهائياً من جدوله، و set بيستبدل القائمة كلها بقائمة جديدة."
+    },
+    {
+      "q": "إيه مطب Vacuous Truth في فلتر every وإزاي تتجنبه؟",
+      "a": "every بترجّع السجلات اللي قائمتها فاضية لأن مفيهاش عنصر مخالف؛ لتجنبه اجمع some: {} مع every."
+    },
+    {
+      "q": "إمتى نستخدم _count بدل include مع .length؟",
+      "a": "دايماً لما تحتاج العدد بس، لأن _count بتنفذ COUNT في SQL بدون نقل آلاف الصفوف للذاكرة، وكمان بتدعم where للعدّ المشروط."
+    },
+    {
+      "q": "إزاي Fluent API بتحل مشكلة N+1 في GraphQL؟",
+      "a": "لما تستخدم prisma.user.findUnique({ where: { id } }).posts() بالتوازي في نفس الـ tick، Prisma بتجمعهم تلقائياً بـ DataLoader في استعلام IN (...) واحد."
+    },
+    {
+      "q": "إمتى تتحول من Implicit Many-to-Many لـ Explicit Many-to-Many؟",
+      "a": "أول ما تحتاج تخزن أي حقول إضافية على العلاقة نفسها زي role أو joinedAt، فتعمل Join Model صريح."
+    },
+    {
+      "q": "إزاي تولّد نوع TypeScript مطابق لاستعلام فيه select بدون ما تكتبه يدوي؟",
+      "a": "تعرف كائن select مع satisfies Prisma.ModelSelect ثم تستخدم Prisma.ModelGetPayload<{ select: typeof mySelect }>."
+    }
+  ]
+}

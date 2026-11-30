@@ -1,0 +1,893 @@
+{
+  "id": "mongodb-aggregation-pipeline",
+  "title": "إتقان Aggregation Pipeline: $match و $group و $lookup و $facet و Window Fields",
+  "subtitle": "المستوى التاني — بناء تحليلات وتقارير احترافية جوا محرك MongoDB C++ بسرعة فائقة",
+  "accent": "#15808D",
+  "lang": "js",
+  "theme": "js",
+  "summary": [
+    "تبني Pipelines احترافية جوا محرك MongoDB C++ وتستفيد من الفهارس بوضع $match و $sort في بداية الخط.",
+    "تفرّق بدقة بين $project و $set/$addFields وتتقن $group مع كل الـ Accumulators ($sum, $avg, $push, $addToSet, $first, $last) وتفكيك المصفوفات بـ $unwind مع preserveNullAndEmptyArrays.",
+    "تنفذ عمليات دمج آمنة بـ $lookup الأساسي والـ Pipeline-Based Lookup (let + $expr) من غير ما توقّع السيرفر أو تفجّر حد الـ 16MB.",
+    "تبني شاشات Pagination + Analytics في رحلة شبكية واحدة بـ $facet وتحسب الـ Running Totals والترتيب بـ $setWindowFields.",
+    "تتجنب خطأ سقف الـ 100MB RAM للمراحل الثقيلة باستخدام الفهارس وتفعيل allowDiskUse وتقليل حجم البيانات مبكراً."
+  ],
+  "recall": [
+    {
+      "q": "ليه لازم تحط مرحلة $match (و $sort) في أول الـ Aggregation Pipeline دايماً؟",
+      "a": "عشان محرك MongoDB يقدر يستخدم الـ B-Tree Indexes (IXSCAN) مباشرة على الـ Collection ويقلص عدد المستندات اللي هتدخل المراحل الثقيلة بعد كده زي $group و $lookup."
+    },
+    {
+      "q": "إيه الفرق العملي بين $project و $set (أو $addFields)؟",
+      "a": "$project بيعيد تشكيل المستند بالكامل وبيشيل أي حقل ما ذكرتوش (ما عدا _id). أما $set / $addFields فبيضيف حقول جديدة محسوبة أو يعدّل حقول معينة مع الحفاظ على باقي حقول المستند زي ما هي."
+    },
+    {
+      "q": "إيه الفرق بين $push و $addToSet جوا مرحلة $group؟",
+      "a": "$push بيجمع كل القيم في مصفوفة حتى لو مكررة. أما $addToSet فبيعاملها كمجموعة رياضية (Set) ويخزّن القيم الفريدة بس من غير تكرار."
+    },
+    {
+      "q": "إيه الفخ المشهور في مرحلة $unwind وإزاي نحله؟",
+      "a": "افتراضياً لو المستند فيه المصفوفة فاضية [] أو null أو مش موجودة أصلاً، $unwind بيحذف المستند ده تماماً من النتيجة! الحل إنك تستخدم { path: '$items', preserveNullAndEmptyArrays: true }."
+    },
+    {
+      "q": "إيه الشرط الأهم عشان $lookup ما يدمّرش أداء الداتابيز؟",
+      "a": "أولاً: لازم يكون فيه Index على الـ foreignField في الـ Collection التانية وإلا هيحصل COLLSCAN لكل مستند (O(n×m)). ثانياً: صفّي بـ $match قبل $lookup، واستخدم Pipeline-Based $lookup (let + pipeline) عشان تجلب الحقول والصفوف اللي محتاجها بس."
+    },
+    {
+      "q": "إمتى نستخدم $facet وإيه حدودها؟",
+      "a": "بنستخدم $facet لما نحتاج نشغّل كذا Pipeline فرعي بالتوازي على نفس الداتا في استعلام واحد (زي جلب صفحة منتجات + العدد الإجمالي + إحصائيات الفئات). حدودها إن الناتج كله بيرجع في مستند واحد فلازم ما يعدّيش سقف الـ 16MB BSON Limit."
+    },
+    {
+      "q": "إيه وظيفة مرحلة $setWindowFields في MongoDB؟",
+      "a": "هي المقابل للـ SQL Window Functions (OVER / PARTITION BY). بتسمحلك تحسب قيم تراكمية زي Running Total أو Moving Average أو Rank على نافذة من المستندات من غير ما تدمج المستندات في صف واحد زي $group."
+    },
+    {
+      "q": "إيه هو حد الـ 100MB في الـ Aggregation Pipeline وإزاي بنتعامل معاه؟",
+      "a": "كل مرحلة Blocking زي $group أو $sort أو $setWindowFields ليها سقف 100MB RAM افتراضياً. عشان تتفادى الخطأ: صغّر الداتا بـ $match مبكر، استخدم فهرس يغطي الـ $sort، وعند الضرورة فعّل { allowDiskUse: true } للكتابة المؤقتة على القرص."
+    }
+  ],
+  "levels": [
+    {
+      "id": "lvl-1",
+      "num": 1,
+      "title": "عقلية خط الأنابيب والتصفية المبكرة",
+      "en": "Pipeline Mental Model, Early $match & $project vs $set",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "عقلية الـ Pipeline",
+          "heading": "خط إنتاج C++ بدل حرق RAM الـ Node.js",
+          "body": [
+            "لو المدير طلب تقرير «إجمالي مبيعات الشهر لكل فئة وأعلى 5 منتجات»، المبرمج المبتدئ بيجيب 100,000 طلب بـ <bdi><code>find()</code></bdi> لخادم Node.js ويعمل <bdi><code>for</code></bdi> و <bdi><code>reduce()</code></bdi> في جافاسكريبت. النتيجة؟ الشبكة بتتخنق والـ RAM بتنفجر!",
+            "الحل الاحترافي هو <strong>Aggregation Pipeline</strong>: خط إنتاج شغال مباشرة جوا محرك <strong>MongoDB C++</strong>. بتمرّر مصفوفة مراحل (<bdi><code>stages</code></bdi>) لـ <bdi><code>collection.aggregate([...])</code></bdi>؛ كل مرحلة تستلم مستندات من المرحلة اللي قبلها، تصفّيها أو تحوّلها أو تجمّعها، وتسلّمها للمرحلة اللي بعدها.",
+            "بما إن المعالجة بتحصل جنب الداتا نفسها، الشبكة مش بتنقل غير النتيجة النهائية (مثلاً 5 مستندات ملخصة بدل 100,000 مستند خام)!"
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "فكّر فيها زي خط تجميع مصنع عصير 🍊",
+            "text": "أول محطة تفرز البرتقال السليم وترمي البايظ (<code>$match</code>)، تاني محطة تقشّره وتحسب وزنه (<code>$set</code>)، تالت محطة تعصر كل نوع في تانك واحد (<code>$group</code>)، وآخر محطة ترتبهم للتسليم (<code>$sort</code>)."
+          },
+          "filename": "pipeline-intro.js",
+          "code": "// خط أنابيب من 3 مراحل لحساب مبيعات الفئات\nconst report = await db.orders.[[0|aggregate]]([\n  { [[1|$match]]: { status: 'paid' } },\n  { [[2|$group]]: { _id: '$category', total: { $sum: '$amount' } } },\n  { $sort: { total: -1 } }\n]).toArray();",
+          "spots": [
+            {
+              "title": "aggregate([...])",
+              "say": "بيستقبل Array من المراحل (Stages) تتنفذ بالتتابع جوا محرك C++ وترجّع Cursor تقراه بـ toArray()."
+            },
+            {
+              "title": "المرحلة الأولى: $match",
+              "say": "فلتر مبدئي بيقلص المستندات من أول ثانية ويقدر يستخدم الفهارس الموجودة على حقل status."
+            },
+            {
+              "title": "المرحلة التانية: $group",
+              "say": "بتجمع المستندات المتشابهة حسب الفئة '$category' وتجمع قيمة '$amount' لكل فئة."
+            }
+          ],
+          "console": [
+            "[{ _id: 'Electronics', total: 145000 }, { _id: 'Books', total: 32000 }]"
+          ]
+        },
+        {
+          "tab": "التصفية المبكرة ($match)",
+          "heading": "استغلال الفهارس: ليه الترتيب بيصنع فرق 100x؟",
+          "body": [
+            "أهم قاعدة أداء في الـ Aggregation Pipeline: <strong>حط <bdi><code>$match</code></bdi> و <bdi><code>$sort</code></bdi> في أول الخط قدر الإمكان!</strong>",
+            "السبب المعماري: MongoDB بيقدر يستخدم الـ <strong>B-Tree Indexes</strong> بس في بداية الـ Pipeline قبل ما المستندات تتغيّر هيكلياً. بمجرد ما تمر البيانات على مرحلة زي <bdi><code>$group</code></bdi> أو <bdi><code>$unwind</code></bdi> أو <bdi><code>$project</code></bdi> بتغيّر الحقول، الفهرس الأصلي مش هينفع يستخدم بعديها.",
+            "كمان لو عندك <bdi><code>$sort</code></bdi> وبعديها <bdi><code>$limit</code></bdi> مباشرة، الـ Query Optimizer بتاع MongoDB بيعمل دمج ذكي اسمه <strong>Top-K Sort</strong>: بيحتفظ في الذاكرة بأعلى K مستند بس (مثلاً 10 مستندات) بدل ما يفرز مليون مستند في الـ RAM!"
+          ],
+          "warning": "لو حطيت <code>$project</code> بتحسب حقل جديد وبعدين عملت <code>$match</code> عليه، المحرك هيضطر يعمل <code>COLLSCAN</code> على الجدول كله. صفّي دايماً بالحقول الأصلية المفهرسة الأول!",
+          "filename": "early-match.js",
+          "code": "// ✅ صح: $match ثم $sort في البداية لاستخدام فهرس { status: 1, createdAt: -1 }\nconst recentPaid = await db.orders.aggregate([\n  { [[0|$match]]: { status: 'paid', createdAt: { $gte: startDate } } },\n  { [[1|$sort]]: { createdAt: -1 } },\n  { [[2|$limit]]: 10 }\n]).toArray();",
+          "spots": [
+            {
+              "title": "Early $match",
+              "say": "بيستخدم IXSCAN على الفهرس المركب ويستبعد الطلبات غير المدفوعة والقديمة قبل ما تدخل الخط."
+            },
+            {
+              "title": "Early $sort",
+              "say": "بيقرأ النتائج مرتبة جاهزة من نفس الفهرس من غير Blocking Sort في الذاكرة."
+            },
+            {
+              "title": "$limit بعد $sort",
+              "say": "بيوقف المسح فور ما يلاقي أول 10 مستندات، أو يفعّل Top-K optimization لو مفيش فهرس."
+            }
+          ]
+        },
+        {
+          "tab": "$project مقابل $set",
+          "heading": "إعادة التشكيل مقابل إضافة الحقول المحسوبة",
+          "body": [
+            "كتير من المطورين بيتلخبطوا بين <bdi><code>$project</code></bdi> و <bdi><code>$set</code></bdi> (الاسم الأحدث لـ <bdi><code>$addFields</code></bdi>). الفرق بينهم بسيط بس حاسم:",
+            "مرحلة <bdi><code>$project</code></bdi> بتعمل <strong>تشكيل كامل</strong> للمستند: أي حقل مش هتكتبه جواها (ما عدا <bdi><code>_id</code></bdi>) هيتمسح من المستندات الخارجة. دي ممتازة في آخر الـ Pipeline لتقليل حجم البيانات المرسلة عبر الشبكة أو إخفاء حقول حساسة.",
+            "أما مرحلة <bdi><code>$set</code></bdi> (أو <bdi><code>$addFields</code></bdi>) فبتسيب كل حقول المستند الأصلية زي ما هي، وبتضيف عليها حقول جديدة محسوبة (زي <bdi><code>lineTotal</code></bdi>) أو تعدّل حقل موجود. ولو عايز تشيل حقل واحد بس (زي <bdi><code>passwordHash</code></bdi>) من غير ما تكتب باقي الـ 20 حقل، استخدم <bdi><code>$unset</code></bdi>!"
+          ],
+          "cards": [
+            {
+              "title": "$project",
+              "code": "{ $project: { name: 1, total: 1, _id: 0 } }",
+              "desc": "تحديد دقيق للحقول الخارجة فقط (إسقاط الباقي). مثالية لنهاية الـ Pipeline."
+            },
+            {
+              "title": "$set / $addFields",
+              "code": "{ $set: { total: { $multiply: ['$p', '$q'] } } }",
+              "desc": "إضافة أو تعديل حقول مع الإبقاء على كل حقول المستند الأخرى سليمة."
+            },
+            {
+              "title": "$unset",
+              "code": "{ $unset: ['passwordHash', 'internalNotes'] }",
+              "desc": "حذف حقول معينة فقط بسرعة ونظافة بدل كتابة $project طويلة."
+            }
+          ],
+          "filename": "project-vs-set.js",
+          "code": "const pipeline = [\n  // إضافة حقل محسوب مع الإبقاء على باقي حقول الطلب\n  { [[0|$set]]: {\n      lineTotal: { [[1|$multiply]]: ['$price', '$qty'] }\n  } },\n  // في النهاية: إخراج الحقول المطلوبة للواجهة فقط\n  { [[2|$project]]: { _id: 0, item: 1, lineTotal: 1 } }\n];",
+          "spots": [
+            {
+              "title": "$set (مرادف $addFields)",
+              "say": "بيضيف lineTotal للمستند وبيسيب item و price و qty موجودين زي ما هما."
+            },
+            {
+              "title": "$multiply و علامة $",
+              "say": "علامة $ قبل اسم الحقل ('$price') معناها هات قيمة الحقل ده من المستند الحالي."
+            },
+            {
+              "title": "$project",
+              "say": "بيصفّي شكل الرد النهائي عشان يرجّع item و lineTotal بس ويشيل _id وباقي الحقول."
+            }
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s1-1",
+          "type": "explore",
+          "prompt": "افحص خط الأنابيب ده واعرف وظيفة كل مرحلة وتأثيرها على شكل المستند.",
+          "coach": "دوس على الأجزاء المتعلّمة عشان تثبّت دور كل مرحلة.",
+          "code": "const res = await db.sales.aggregate([\n  { [[0|$match]]: { region: 'Cairo' } },\n  { [[1|$set]]: { revenue: { $multiply: ['$price', '$qty'] } } },\n  { [[2|$unset]]: ['internalCost'] }\n]).toArray();",
+          "spots": [
+            {
+              "title": "$match مبكر",
+              "say": "بيفلتر مبيعات القاهرة الأول باستخدام الفهرس عشان يقلل المستندات اللي هتتحسب."
+            },
+            {
+              "title": "$set",
+              "say": "بيضيف حقل revenue المحسوب وبيحافظ على باقي حقول المستند زي ما هي."
+            },
+            {
+              "title": "$unset",
+              "say": "بيشيل حقل internalCost بس من الناتج من غير ما يضطر يكتب قائمة بكل الحقول الباقية."
+            }
+          ]
+        },
+        {
+          "id": "s1-2",
+          "type": "order",
+          "prompt": "رتّب مراحل الـ Pipeline دي بالترتيب الصح عشان تحقق أعلى أداء وتستفيد من الفهرس وتقلل البيانات المرسلة للـ Frontend.",
+          "coach": "ابدأ بالفلترة اللي بتضرب الفهرس، وانتهي بتشكيل الرد النهائي.",
+          "items": [
+            "{ $match: { status: 'completed', year: 2026 } }",
+            "{ $sort: { createdAt: -1 } }",
+            "{ $limit: 20 }",
+            "{ $project: { _id: 0, orderNo: 1, total: 1 } }"
+          ],
+          "why": "بنصفّي بـ $match الأول، بعدين نرتّب بـ $sort ونقف عند أول 20 بـ $limit، وفي الآخر نعمل $project على الـ 20 مستند بس بدل الجدول كله."
+        },
+        {
+          "id": "s1-3",
+          "type": "choice",
+          "prompt": "عندك مستند فيه 15 حقل، وعايز تضيف عليه حقل واحد جديد اسمه fullName من غير ما تخسر ولا حقل من الـ 15. أي مرحلة أنسب وأنظف؟",
+          "coach": "افتكر الفرق بين إعادة التشكيل الكامل وإضافة حقل.",
+          "options": [
+            {
+              "t": "$project: { fullName: { $concat: ['$first', ' ', '$last'] } }",
+              "why": "غلط! $project هتمسح كل الـ 15 حقل التانيين ومش هتسيب غير _id و fullName."
+            },
+            {
+              "t": "$set: { fullName: { $concat: ['$first', ' ', '$last'] } }",
+              "why": "ممتاز! $set (أو $addFields) بيضيف fullName وبيسيب كل الـ 15 حقل الأصليين زي ما هما."
+            },
+            {
+              "t": "$group: { _id: '$fullName' }",
+              "why": "$group بيدمج المستندات في مجموعات، مش بيضيف حقل على كل مستند."
+            },
+            {
+              "t": "$unwind: '$first'",
+              "why": "$unwind لتفكيك المصفوفات مش لدمج نصوص."
+            }
+          ],
+          "answer": 1
+        }
+      ]
+    },
+    {
+      "id": "lvl-2",
+      "num": 2,
+      "title": "التجميع والحسابات بـ $group و $unwind",
+      "en": "$group Accumulators & $unwind Array Deconstruction",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "مرحلة $group",
+          "heading": "تجميع البيانات وحساب الإحصائيات بـ Accumulators",
+          "body": [
+            "مرحلة <bdi><code>$group</code></bdi> هي قلب التحليلات في MongoDB (زي <bdi><code>GROUP BY</code></bdi> في SQL). بتحدد مفتاح التجميع في حقل <bdi><code>_id</code></bdi>: ممكن يكون حقل واحد (<bdi><code>_id: '$category'</code></bdi>)، أو مفتاح مركب (<bdi><code>_id: { city: '$city', status: '$status' }</code></bdi>)، أو <bdi><code>_id: null</code></bdi> لو عايز تجمع الجدول كله في ملخص واحد!",
+            "مع كل مجموعة، بتحسب القيم باستخدام <strong>Accumulators</strong>: <bdi><code>$sum: 1</code></bdi> لعدّ المستندات، <bdi><code>$sum: '$amount'</code></bdi> لجمع الأرقام، <bdi><code>$avg</code></bdi> للمتوسط، و <bdi><code>$min</code></bdi> / <bdi><code>$max</code></bdi> لأصغر وأكبر قيمة.",
+            "خلي بالك: <bdi><code>$group</code></bdi> <strong>لا تحافظ على ترتيب المستندات</strong>! لو عايز النتائج المجمّعة تطلع مرتبة (مثلاً حسب أعلى مبيعات)، لازم تحط مرحلة <bdi><code>$sort</code></bdi> بعد <bdi><code>$group</code></bdi>."
+          ],
+          "filename": "group-accumulators.js",
+          "code": "const byCategory = await db.orders.aggregate([\n  { $match: { status: 'paid' } },\n  { $group: {\n      [[0|_id: '$category']],\n      revenue: { [[1|$sum: '$total']] },\n      avgOrder: { $avg: '$total' },\n      ordersCount: { [[2|$sum: 1]] }\n  } },\n  { $sort: { revenue: -1 } }\n]).toArray();",
+          "spots": [
+            {
+              "title": "_id: '$category'",
+              "say": "مفتاح التجميع الإجباري. كل المستندات اللي ليها نفس قيمة category بتتجمع في مستند واحد."
+            },
+            {
+              "title": "$sum: '$total'",
+              "say": "بيجمع قيمة حقل total لكل المستندات داخل نفس المجموعة."
+            },
+            {
+              "title": "$sum: 1",
+              "say": "بيضيف 1 عن كل مستند في المجموعة — وده المعادل المباشر لـ COUNT(*) في SQL."
+            }
+          ],
+          "console": [
+            "{ _id: 'Laptops', revenue: 84000, avgOrder: 1200, ordersCount: 70 }"
+          ]
+        },
+        {
+          "tab": "$push و $addToSet و $first",
+          "heading": "تجميع القوائم وأحدث سجل لكل مجموعة",
+          "body": [
+            "غير الحسابات الرقمية، <bdi><code>$group</code></bdi> فيها Accumulators جبارة لبناء مصفوفات أو التقاط أول/آخر عنصر:",
+            "- <bdi><code>$push: '$product'</code></bdi>: بيجمع كل القيم في مصفوفة (بالتكرار). أما <bdi><code>$addToSet: '$product'</code></bdi>: بيجمع القيم <strong>الفريدة بس</strong> (من غير تكرار، وترتيب العناصر غير مضمون).",
+            "- <bdi><code>$first</code></bdi> و <bdi><code>$last</code></bdi>: بيجيبوا أول أو آخر قيمة قابلتهم المرحلة جوا كل مجموعة. عشان يبقى ليهم معنى حقيقي (مثلاً: «آخر طلب لكل عميل»)، لازم تحط <bdi><code>$sort: { createdAt: -1 }</code></bdi> <strong>قبل</strong> <bdi><code>$group</code></bdi> وتستخدم <bdi><code>$first</code></bdi>!"
+          ],
+          "callout": {
+            "kind": "tip",
+            "title": "نمط «أحدث سجل لكل عميل» ($sort → $group + $first) ⚡",
+            "text": "لو عايز أحدث طلب لكل عميل، اعمل <code>$sort: { customerId: 1, createdAt: -1 }</code> الأول، وبعدين <code>$group</code> بـ <code>_id: '$customerId'</code> وهات <code>latestOrder: { $first: '$$ROOT' }</code>!"
+          },
+          "filename": "group-arrays.js",
+          "code": "const customerSummary = await db.orders.aggregate([\n  // الترتيب قبل التجميع عشان $first يجيب أحدث طلب فعلاً\n  { [[0|$sort]]: { createdAt: -1 } },\n  { $group: {\n      _id: '$customerId',\n      lastOrderDate: { [[1|$first: '$createdAt']] },\n      uniqueCities: { [[2|$addToSet: '$shipCity']] },\n      allOrderIds: { $push: '$_id' }\n  } }\n]).toArray();",
+          "spots": [
+            {
+              "title": "$sort قبل $group",
+              "say": "من غير الترتيب ده، $first هيجيب أي مستند عشوائي مش الأحدث!"
+            },
+            {
+              "title": "$first: '$createdAt'",
+              "say": "بيلتقط تاريخ أول مستند وصل للمجموعة (واللي هو الأحدث بفضل الـ $sort اللي قبله)."
+            },
+            {
+              "title": "$addToSet",
+              "say": "بيرجّع مصفوفة بالمدن الفريدة اللي شحن لها العميل من غير ما يكرر نفس المدينة مرتين."
+            }
+          ]
+        },
+        {
+          "tab": "تفكيك المصفوفات ($unwind)",
+          "heading": "$unwind وفخ المستندات اللي بتختفي في صمت!",
+          "body": [
+            "لو مستند الطلب فيه مصفوفة <bdi><code>items: [{ sku: 'A', qty: 2 }, { sku: 'B', qty: 1 }]</code></bdi> وعايز تجمع المبيعات حسب كل <bdi><code>sku</code></bdi>، مش هينفع تعمل <bdi><code>$group</code></bdi> مباشر على المصفوفة! لازم تفكّها الأول بمرحلة <bdi><code>$unwind: '$items'</code></bdi>.",
+            "مرحلة <bdi><code>$unwind</code></bdi> بتاخد كل عنصر جوا المصفوفة وتطلّعه كمستند مستقل! يعني طلب فيه 3 منتجات هيطلع منه 3 مستندات، كل واحد فيه منتج واحد جوا <bdi><code>items</code></bdi>، وبعدين تعمل عليه <bdi><code>$group</code></bdi> بسهولة.",
+            "<strong>الفخ القاتل:</strong> افتراضياً، لو فيه مستند المصفوفة بتاعته فاضية <bdi><code>[]</code></bdi> أو <bdi><code>null</code></bdi> أو الحقل مش موجود أصلاً، <bdi><code>$unwind</code></bdi> <strong>بيمسح المستند ده تماماً من الناتج</strong>! عشان تحافظ عليه، لازم تمرّر كائن فيه <bdi><code>preserveNullAndEmptyArrays: true</code></bdi>."
+          ],
+          "filename": "unwind-stage.js",
+          "code": "// حساب إجمالي الكمية المباعة لكل منتج من داخل مصفوفة items\nconst topProducts = await db.orders.aggregate([\n  { [[0|$unwind]]: {\n      path: '$items',\n      [[1|preserveNullAndEmptyArrays: true]]\n  } },\n  { $group: {\n      _id: '$items.sku',\n      unitsSold: { [[2|$sum: '$items.qty']] }\n  } }\n]).toArray();",
+          "spots": [
+            {
+              "title": "$unwind",
+              "say": "بيفك مصفوفة items ويطلع مستند منفصل لكل عنصر جواها عشان نقدر نجمع على items.sku."
+            },
+            {
+              "title": "preserveNullAndEmptyArrays: true",
+              "say": "بيحمي المستندات اللي فيها items فاضية أو null من إنها تختفي في صمت."
+            },
+            {
+              "title": "الوصول بـ Dot Notation",
+              "say": "بعد الـ $unwind، حقل items بقى كائن مفرد مش Array، فنقدر نقرأ '$items.sku' و '$items.qty'."
+            }
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s2-1",
+          "type": "slot",
+          "prompt": "كمّل مرحلة $group عشان تحسب لكل مستخدم عدد طلباته، إجمالي مدفوعاته، وقائمة الكوبونات الفريدة اللي استخدمها.",
+          "coach": "اختار المفتاح الصح والـ Accumulators المظبوطين.",
+          "code": "{ $group: {\n    [[0]]: '$userId',\n    ordersCount: { [[1]]: 1 },\n    totalSpent: { $sum: '$amount' },\n    usedCoupons: { [[2]]: '$couponCode' }\n} }",
+          "tokens": [
+            "_id",
+            "$sum",
+            "$addToSet",
+            "$push",
+            "$avg"
+          ],
+          "answer": [
+            "_id",
+            "$sum",
+            "$addToSet"
+          ],
+          "hint": "مفتاح التجميع دايماً _id، العدّ بـ $sum: 1، والقائمة الفريدة بـ $addToSet.",
+          "why": "_id يحدد مفتاح التجميع، $sum: 1 يعدّ المستندات، و $addToSet يجمع الكوبونات الفريدة من غير تكرار."
+        },
+        {
+          "id": "s2-2",
+          "type": "buckets",
+          "layout": "columns",
+          "prompt": "وزّع كل Accumulator أو مرحلة على الوظيفة اللي بيعملها بالظبط.",
+          "coach": "اسحب كل أداة للعمود الصح بتاعها.",
+          "buckets": [
+            { "id": "math", "label": "حسابات رقمية" },
+            { "id": "arr", "label": "تجميع/تفكيك مصفوفات" },
+            { "id": "pos", "label": "موضعي (بعد $sort)" }
+          ],
+          "items": [
+            { "t": "$sum", "b": "math", "why": "$sum بيجمع قيم رقمية أو يعدّ مستندات بـ 1." },
+            { "t": "$avg", "b": "math", "why": "$avg بيحسب المتوسط الحسابي داخل المجموعة." },
+            { "t": "$push", "b": "arr", "why": "$push بيجمع كل القيم في مصفوفة مع السماح بالتكرار." },
+            { "t": "$addToSet", "b": "arr", "why": "$addToSet بيجمع القيم الفريدة في مصفوفة بدون تكرار." },
+            { "t": "$unwind", "b": "arr", "why": "$unwind بيفك عناصر المصفوفة لمستندات مستقلة." },
+            { "t": "$first", "b": "pos", "why": "$first بيجيب أول قيمة في المجموعة (لازم $sort قبله)." }
+          ]
+        },
+        {
+          "id": "s2-3",
+          "type": "bughunt",
+          "prompt": "التقرير ده المفروض يجيب كل المستخدمين (حتى اللي معندهمش tags) ويحسب أحدث تسجيل دخول لكل دولة. فيه غلطتين! اصطادهم.",
+          "coach": "بص على $unwind وعلى ترتيب استخدام $first.",
+          "code": "const stats = await db.users.aggregate([\n  { [[0|$unwind: '$tags']] },\n  { [[ok|$match: { active: true }]] },\n  { $group: {\n      _id: '$country',\n      latestLogin: { [[1|$first: '$lastLogin']] }\n  } }\n]).toArray();",
+          "bugs": [
+            {
+              "why": "$unwind بالصيغة المختصرة بتمسح أي مستخدم عنده tags فاضية أو مش موجودة! لازم { path: '$tags', preserveNullAndEmptyArrays: true }."
+            },
+            {
+              "why": "استخدم $first: '$lastLogin' من غير مرحلة $sort: { lastLogin: -1 } قبل الـ $group! كده القيمة مش مضمون تكون الأحدث."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "lvl-3",
+      "num": 3,
+      "title": "الدمج المتقدم بـ $lookup بدون بطء",
+      "en": "Basic & Pipeline-Based $lookup Joins",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "$lookup الأساسي",
+          "heading": "Left Outer Join بين اتنين Collections",
+          "body": [
+            "رغم إن MongoDB بتشجّع التضمين (<bdi><code>Embedding</code></bdi>) للبيانات اللي بتتقرأ مع بعض، أحياناً بتحتاج تربط اتنين Collections ببعض زي <bdi><code>orders</code></bdi> مع <bdi><code>users</code></bdi>. هنا بتستخدم مرحلة <bdi><code>$lookup</code></bdi> اللي بتعمل <strong>Left Outer Join</strong>.",
+            "الصيغة الأساسية بتاخد 4 مفاتيح: <bdi><code>from</code></bdi> (اسم الـ Collection التانية)، <bdi><code>localField</code></bdi> (الحقل في المستند الحالي)، <bdi><code>foreignField</code></bdi> (الحقل المقابل هناك)، و <bdi><code>as</code></bdi> (اسم المصفوفة اللي هترجع فيها النتائج المدمجة).",
+            "انتبه لثلاث حاجات: 1) الناتج في <bdi><code>as</code></bdi> دايماً <strong>Array</strong> حتى لو فيه نتيجة واحدة بس (ولو عايزه كائن مفرد استخدم بعده <bdi><code>$unwind</code></bdi> مع <bdi><code>preserveNullAndEmptyArrays: true</code></bdi>). 2) لازم نوع الحقلين يتطابق (مثلاً الاتنين <bdi><code>ObjectId</code></bdi> مش واحد String والتاني ObjectId). 3) <strong>لازم يكون فيه Index على <bdi><code>foreignField</code></bdi></strong>!"
+          ],
+          "filename": "basic-lookup.js",
+          "code": "// ربط الطلبات ببيانات العميل (Left Outer Join)\nconst orders = await db.orders.aggregate([\n  { $match: { status: 'pending' } },\n  { [[0|$lookup]]: {\n      from: 'users',\n      [[1|localField: 'userId']],\n      [[2|foreignField: '_id']],\n      as: 'customer'\n  } }\n]).toArray();",
+          "spots": [
+            {
+              "title": "$lookup",
+              "say": "بيعمل Left Outer Join: كل الطلبات هترجع حتى لو مفيش عميل مطابق (ساعتها customer هتبقى [])."
+            },
+            {
+              "title": "localField: 'userId'",
+              "say": "الحقل اللي في مستند orders الحالي. لازم يكون بنفس نوع _id (ObjectId)."
+            },
+            {
+              "title": "foreignField: '_id'",
+              "say": "بما إن _id مفهرس تلقائياً في users، كل عملية بحث هتتم بـ IXSCAN سريع جداً."
+            }
+          ]
+        },
+        {
+          "tab": "Pipeline-Based $lookup",
+          "heading": "الدمج الذكي بـ let + pipeline عشان الذاكرة ما تنفجرش",
+          "body": [
+            "تخيّل بتعمل <bdi><code>$lookup</code></bdi> من <bdi><code>users</code></bdi> على <bdi><code>orders</code></bdi>، وفيه عميل عنده 50,000 طلب! لو استخدمت الـ <bdi><code>$lookup</code></bdi> الأساسي، هيجيب الـ 50,000 طلب كلهم ويحشرهم جوا مستند المستخدم — فينفجر <strong>حد الـ 16MB BSON</strong> والـ RAM تتجمّد!",
+            "الحل الاحترافي هو <strong>Pipeline-Based $lookup</strong>: بتمرر متغيرات من المستند الأب باستخدام <bdi><code>let</code></bdi>، وتكتب <bdi><code>pipeline</code></bdi> فرعي جوا الـ <bdi><code>$lookup</code></bdi> يعمل <bdi><code>$match</code></bdi> (بـ <bdi><code>$expr</code></bdi>) و <bdi><code>$sort</code></bdi> و <bdi><code>$limit</code></bdi> و <bdi><code>$project</code></bdi> عشان ترجّع مثلاً <strong>آخر 3 طلبات مدفوعة بس</strong> وبحقلين بس!",
+            "خد بالك من علامات الدولار: الحقول جوا الـ Collection الأجنبية بتاخد <bdi><code>$</code></bdi> واحدة (زي <bdi><code>'$userId'</code></bdi>)، لكن المتغيرات اللي جاية من <bdi><code>let</code></bdi> بتاخد <bdi><code>$$</code></bdi> اتنين (زي <bdi><code>'$$uid'</code></bdi>)."
+          ],
+          "callout": {
+            "kind": "warn",
+            "title": "احذر من O(n × m) COLLSCAN في $lookup 🚨",
+            "text": "لو عندك 10,000 مستخدم و 100,000 طلب ومن غير Index على <code>orders.userId</code>، الـ <code>$lookup</code> هيفحص <strong>مليار مستند</strong>! تأكد دايماً إن الـ <code>foreignField</code> (أو حقول الـ <code>$match</code> جوا الـ Lookup Pipeline) عليها Compound Index مناسب."
+          },
+          "filename": "pipeline-lookup.js",
+          "code": "// جلب آخر 3 طلبات مدفوعة فقط لكل مستخدم نشط\nconst users = await db.users.aggregate([\n  { $match: { active: true } },\n  { $lookup: {\n      from: 'orders',\n      [[0|let: { uid: '$_id' }]],\n      pipeline: [\n        { $match: { [[1|$expr]]: { $eq: ['$userId', '$$uid'] }, status: 'paid' } },\n        { $sort: { createdAt: -1 } },\n        { [[2|$limit: 3]] },\n        { $project: { _id: 0, total: 1, createdAt: 1 } }\n      ],\n      as: 'recentOrders'\n  } }\n]).toArray();",
+          "spots": [
+            {
+              "title": "let: { uid: '$_id' }",
+              "say": "بيمرّر _id بتاع المستخدم الحالي كمتغير اسمه uid عشان نقدر نقرأه جوا الـ pipeline الفرعي بـ '$$uid'."
+            },
+            {
+              "title": "$expr مع $$uid",
+              "say": "لازم نستخدم $expr جوا $match عشان نقارن حقل '$userId' بمتغير '$$uid'. وبما إننا عاملين فهرس على { userId: 1, status: 1, createdAt: -1 } هيشتغل IXSCAN."
+            },
+            {
+              "title": "$limit: 3 + $project",
+              "say": "بدل ما ندمج آلاف الطلبات ونفجّر الـ 16MB، بنرجّع أحدث 3 طلبات بس وبحقلين خفاف."
+            }
+          ]
+        },
+        {
+          "tab": "إمتى ندمج وإمتى نضمّن؟",
+          "heading": "معادلة الأداء: $lookup مقابل Extended Reference",
+          "body": [
+            "حتى لو <bdi><code>$lookup</code></bdi> مفهرس كويس، بيظل Join بين مجموعتين وبيكلف رحلات قراءة إضافية مقارنة بقراءة مستند واحد. لو لقيت نفسك بتعمل <bdi><code>$lookup</code></bdi> على نفس الحقل (مثلاً اسم المؤلف أو اسم العميل) في 90% من طلبات التطبيق، اسأل نفسك: هل محتاج فعلاً Join؟",
+            "في الحالة دي، نمط <strong>Extended Reference Pattern</strong> (إنك تخزّن <bdi><code>author: { _id, name }</code></bdi> جوا المقال) بيلغي الحاجة لـ <bdi><code>$lookup</code></bdi> في قراءة المقالات تماماً، وبيسيب <bdi><code>$lookup</code></bdi> للتقارير التحليلية ولوحات التحكم بس."
+          ],
+          "table": {
+            "headers": ["السيناريو", "الحل الأنسب", "السبب"],
+            "rows": [
+              ["عرض اسم العميل في قائمة الطلبات (عالي التكرار)", "Extended Reference (تضمين الاسم)", "يُلغي الـ Join نهائياً ويسرّع الـ API"],
+              ["تقرير شهري يربط الطلبات ببيانات الفواتير", "Pipeline-Based <code>$lookup</code> + Index", "تقرير قليل التكرار والبيانات متغيرة ومستقلة"],
+              ["جلب آخر 5 تعليقات لكل مقال", "Subset Pattern أو <code>$lookup</code> مع <code>$limit: 5</code>", "يمنع تضخم المستند فوق 16MB"]
+            ]
+          },
+          "filename": "lookup-tuning.js",
+          "code": "// فهرس ESR يدعم الـ Pipeline-Based $lookup بسرعة صاروخية\nawait db.orders.createIndex(\n  { [[0|userId: 1]], [[1|status: 1]], [[2|createdAt: -1]] }\n);",
+          "spots": [
+            {
+              "title": "userId: 1 (Foreign Key)",
+              "say": "أهم مفتاح في الفهرس عشان كل lookup يقفز مباشرة لطلبات المستخدم ده."
+            },
+            {
+              "title": "status: 1 (Equality)",
+              "say": "بيصفّي الطلبات المدفوعة فقط جوا نفس شجرة الفهرس."
+            },
+            {
+              "title": "createdAt: -1 (Sort)",
+              "say": "بيجيب أحدث 3 طلبات بالترتيب من غير Blocking Sort!"
+            }
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s3-1",
+          "type": "explore",
+          "prompt": "افحص الـ Pipeline-Based $lookup ده واعرف إزاي المتغيرات بتتنقل للـ Sub-pipeline.",
+          "coach": "دوس على الأجزاء المتعلّمة وركز في الفرق بين $ و $$.",
+          "code": "{\n  $lookup: {\n    from: 'reviews',\n    [[0|let: { pid: '$_id' }]],\n    pipeline: [\n      { $match: { [[1|$expr]]: { $eq: ['$productId', '$$pid'] } } },\n      { [[2|$limit: 5]] }\n    ],\n    as: 'topReviews'\n  }\n}",
+          "spots": [
+            {
+              "title": "let: { pid: '$_id' }",
+              "say": "تصدير قيمة _id من مستند المنتج الحالي عشان تكون متاحة جوا الـ pipeline الفرعي."
+            },
+            {
+              "title": "$expr + $$pid",
+              "say": "حقل '$productId' من جدول reviews (دولار واحد) بيتقارن بالمتغير '$$pid' اللي جاي من let (دولارين)."
+            },
+            {
+              "title": "$limit: 5",
+              "say": "بيمنع سحب آلاف التقييمات ويحمي المستند من تخطي حد الـ 16MB BSON."
+            }
+          ]
+        },
+        {
+          "id": "s3-2",
+          "type": "choice",
+          "prompt": "عملت $lookup من collection اسمها invoices (فيها 20,000 فاتورة) على collection اسمها payments (فيها 500,000 دفعة) عن طريق foreignField: 'invoiceId'، والـ Pipeline أخد 45 ثانية! إيه أول حاجة تتأكد منها؟",
+          "coach": "فكّر في تعقيد البحث لو مفيش فهرس على الجدول التاني.",
+          "options": [
+            {
+              "t": "إن فيه Index على حقل invoiceId في collection الـ payments",
+              "why": "بالظبط! من غير فهرس على foreignField، كل فاتورة بتعمل COLLSCAN على 500,000 دفعة!"
+            },
+            {
+              "t": "إنك حطيت $unwind قبل $lookup",
+              "why": "ملوش علاقة ببطء الـ $lookup نفسه إلا لو الحقل مصفوفة."
+            },
+            {
+              "t": "إنك سمّيت حقل as باسم قصير حرفين بس",
+              "why": "اسم حقل as مالوش أي تأثير على زمن التنفيذ 45 ثانية."
+            },
+            {
+              "t": "إنك حولت $lookup لـ for loop في Node.js",
+              "why": "ده هيعمل N+1 queries على الشبكة وهيبقى أسوأ وأبطأ بكتير!"
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "s3-3",
+          "type": "patch",
+          "prompt": "حسّن الـ $lookup ده عشان يرجّع آخر 5 طلبات بس لكل مستخدم بدل ما يسحب تاريخه كله: أضف مرحلة $sort على createdAt تنازلي ومرحلة $limit لـ 5.",
+          "coach": "أضف الـ $sort والـ $limit جوا مصفوفة الـ pipeline بتاعة $lookup.",
+          "start": "{\n  $lookup: {\n    from: 'orders',\n    let: { uid: '$_id' },\n    pipeline: [\n      { $match: { $expr: { $eq: ['$userId', '$$uid'] } } }\n    ],\n    as: 'latestOrders'\n  }\n}",
+          "chips": [
+            "{ $sort: { createdAt: -1 } }",
+            "{ $limit: 5 }"
+          ],
+          "checks": [
+            {
+              "regex": "\\$sort\\s*:\\s*\\{\\s*createdAt\\s*:\\s*-1\\s*\\}",
+              "fail": "لازم تضيف { $sort: { createdAt: -1 } } عشان تجيب أحدث الطلبات الأول."
+            },
+            {
+              "regex": "\\$limit\\s*:\\s*5",
+              "fail": "لازم تضيف { $limit: 5 } عشان تحد النتيجة بآخر 5 طلبات بس."
+            }
+          ],
+          "solution": "{\n  $lookup: {\n    from: 'orders',\n    let: { uid: '$_id' },\n    pipeline: [\n      { $match: { $expr: { $eq: ['$userId', '$$uid'] } } },\n      { $sort: { createdAt: -1 } },\n      { $limit: 5 }\n    ],\n    as: 'latestOrders'\n  }\n}"
+        }
+      ]
+    },
+    {
+      "id": "lvl-4",
+      "num": 4,
+      "title": "التحليلات المتوازية بـ $facet و $setWindowFields",
+      "en": "$facet Multi-Pipeline & $setWindowFields",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "مرحلة $facet",
+          "heading": "Pagination + إحصائيات متعددة في استعلام واحد!",
+          "body": [
+            "في أي صفحة متجر إلكتروني، الـ Frontend بيحتاج حاجتين في نفس اللحظة: 1) منتجات الصفحة الحالية (مثلاً 20 منتج بـ <bdi><code>$skip</code></bdi> و <bdi><code>$limit</code></bdi>)، و 2) العدد الإجمالي للمنتجات المطابقة (<bdi><code>totalCount</code></bdi>) عشان يرسم أرقام الصفحات + عدد المنتجات في كل فئة!",
+            "بدل ما تبعت استعلامين منفصلين للداتابيز، مرحلة <bdi><code>$facet</code></bdi> بتشغّل <strong>عدة خطوط أنابيب فرعية بالتوازي</strong> على نفس الداتا اللي خارجة من الـ <bdi><code>$match</code></bdi> اللي قبلها، وترجّعهم كلهم في مستند واحد!",
+            "بس افتكر قيدين مهمين في <bdi><code>$facet</code></bdi>: 1) الفروع الفرعية جوا <bdi><code>$facet</code></bdi> مش بتقدر تستخدم فهارس، فعشان كده حط <bdi><code>$match</code></bdi> الأساسي <strong>قبل</strong> <bdi><code>$facet</code></bdi>. 2) الناتج كله بيتجمع في مستند BSON واحد، فلازم حجمه يفضل أقل من <strong>16MB</strong>."
+          ],
+          "filename": "facet-pagination.js",
+          "code": "const [result] = await db.products.aggregate([\n  { $match: { inStock: true } }, // يستخدم الفهرس قبل $facet\n  { [[0|$facet]]: {\n      [[1|items]]: [\n        { $sort: { price: 1 } },\n        { $skip: 20 },\n        { $limit: 10 }\n      ],\n      [[2|totalCount]]: [\n        { $count: 'count' }\n      ]\n  } }\n]).toArray();",
+          "spots": [
+            {
+              "title": "$facet",
+              "say": "بياخد نفس مجموعة المستندات المفلترة ويدخّلها في فرعين (أو أكتر) بالتوازي في رحلة شبكية واحدة."
+            },
+            {
+              "title": "فرع items",
+              "say": "بيرتّب ويقص الصفحة التالتة (skip 20, limit 10) للعرض في الجدول."
+            },
+            {
+              "title": "فرع totalCount",
+              "say": "بيعد كل المستندات المطابقة للـ $match عشان الـ Frontend يحسب عدد الصفحات الإجمالي."
+            }
+          ],
+          "console": [
+            "{ items: [ ...10 products ], totalCount: [{ count: 342 }] }"
+          ]
+        },
+        {
+          "tab": "$setWindowFields",
+          "heading": "الرصيد التراكمي (Running Total) والترتيب (Rank)",
+          "body": [
+            "مرحلة <bdi><code>$group</code></bdi> بتدمج كل صفوف المجموعة في صف واحد وتضيع التفاصيل الفردية. طب لو عايز تحافظ على كل معاملة بنكية لوحدها، وفي نفس الوقت تضيف جنب كل معاملة <strong>الرصيد التراكمي (Running Total)</strong> أو <strong>المتوسط المتحرك (Moving Average)</strong> أو <strong>الترتيب (<bdi><code>$rank</code></bdi>)</strong>؟",
+            "هنا بتيجي المرحلة الجبارة <bdi><code>$setWindowFields</code></bdi> (نظير <bdi><code>OVER (PARTITION BY ... ORDER BY ...)</code></bdi> في SQL)! بتحدد 3 حاجات: <bdi><code>partitionBy</code></bdi> (تقسيم البيانات زي كل حساب بنكي لوحده)، <bdi><code>sortBy</code></bdi> (ترتيب المستندات جوا كل قسم)، و <bdi><code>output</code></bdi> (الحقل الجديد + نافذة الحساب <bdi><code>window</code></bdi>).",
+            "النافذة <bdi><code>documents: ['unbounded', 'current']</code></bdi> معناها: اجمع من أول مستند في القسم لحد المستند الحالي — وده بيديك الـ <strong>Running Total</strong> بدقة 100% جوا محرك C++!"
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "شباك بيتحرك على كشف حسابك البنكي 🏦",
+            "text": "تخيّل كشف حساب فيه 10 معاملات. <code>$group</code> هيديك رقم واحد بس (الرصيد النهائي). أما <code>$setWindowFields</code> هيسيبلك الـ 10 معاملات كاملين ويكتبلك جنب كل سطر رصيدك لحظة بلحظة!"
+          },
+          "filename": "window-fields.js",
+          "code": "// حساب الرصيد التراكمي لكل حساب بنكي مع كل معاملة\nconst ledger = await db.transactions.aggregate([\n  { [[0|$setWindowFields]]: {\n      [[1|partitionBy: '$accountId']],\n      sortBy: { createdAt: 1 },\n      output: {\n        runningBalance: {\n          $sum: '$amount',\n          [[2|window]]: { documents: ['unbounded', 'current'] }\n        }\n      }\n  } }\n]).toArray();",
+          "spots": [
+            {
+              "title": "$setWindowFields",
+              "say": "بيحسب قيم على نافذة من المستندات من غير ما يختصر المستندات في صف واحد زي $group."
+            },
+            {
+              "title": "partitionBy: '$accountId'",
+              "say": "بيفصل حسابات كل عميل لوحدها عشان رصيد عميل ما يدخلش على عميل تاني."
+            },
+            {
+              "title": "window: ['unbounded', 'current']",
+              "say": "معناها اجمع من بداية القسم (unbounded) لحد المستند الحالي (current) — ده تعريف الـ Running Total."
+            }
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s4-1",
+          "type": "explore",
+          "prompt": "افحص مرحلة $setWindowFields دي وشوف إزاي بتحسب الرصيد التراكمي والترتيب لكل فرع.",
+          "coach": "دوس على التلات أجزاء المتعلّمة لفهم الـ Window Function.",
+          "code": "{\n  [[0|$setWindowFields]]: {\n    [[1|partitionBy: '$branchId']],\n    sortBy: { day: 1 },\n    output: {\n      cumulativeSales: {\n        $sum: '$sales',\n        [[2|window]]: { documents: ['unbounded', 'current'] }\n      }\n    }\n  }\n}",
+          "spots": [
+            {
+              "title": "$setWindowFields",
+              "say": "بيضيف حقل cumulativeSales على كل مستند يومي من غير ما يدمج الأيام في مستند واحد."
+            },
+            {
+              "title": "partitionBy: '$branchId'",
+              "say": "بيحسب المجموع التراكمي لكل فرع بشكل مستقل تماماً عن باقي الفروع."
+            },
+            {
+              "title": "window: ['unbounded', 'current']",
+              "say": "بيجمع المبيعات من أول يوم في الفرع لحد اليوم الحالي في الترتيب."
+            }
+          ]
+        },
+        {
+          "id": "s4-2",
+          "type": "match",
+          "prompt": "وصّل كل مرحلة أو خيار بالسيناريو الأنسب ليه.",
+          "coach": "اربط كل مفهوم بالوصف الدقيق بتاعه.",
+          "pairs": [
+            ["$facet", "جلب صفحة بيانات + العدد الإجمالي + إحصائيات بالتوازي في استعلام واحد"],
+            ["$setWindowFields", "حساب Running Total أو Moving Average مع الاحتفاظ بكل مستند"],
+            ["partitionBy", "تقسيم المستندات لمجموعات مستقلة داخل نافذة الحساب"],
+            ["documents: ['unbounded', 'current']", "نافذة تبدأ من أول مستند في القسم حتى المستند الحالي"]
+          ]
+        },
+        {
+          "id": "s4-3",
+          "type": "slot",
+          "prompt": "كمّل مرحلة $facet عشان ترجّع في نفس الاستعلام أول 10 منتجات (data) وعدد المنتجات الإجمالي (meta).",
+          "coach": "اختار أسماء المراحل الصح في أماكنها.",
+          "code": "{\n  [[0]]: {\n    data: [{ $sort: { price: 1 } }, { [[1]]: 10 }],\n    meta: [{ [[2]]: 'total' }]\n  }\n}",
+          "tokens": [
+            "$facet",
+            "$limit",
+            "$count",
+            "$group",
+            "$unwind"
+          ],
+          "answer": [
+            "$facet",
+            "$limit",
+            "$count"
+          ],
+          "hint": "$facet للفرعين المتوازيين، $limit لـ 10 منتجات، و $count لحساب العدد الإجمالي.",
+          "why": "$facet بتشغّل الفرعين على نفس الداتا، $limit بتحدد 10 نتائج، و $count بترجع إجمالي المستندات."
+        }
+      ]
+    },
+    {
+      "id": "lvl-5",
+      "num": 5,
+      "title": "حدود الذاكرة 100MB و allowDiskUse",
+      "en": "Memory Limits, allowDiskUse & Pipeline Optimization",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "حد الـ 100MB و allowDiskUse",
+          "heading": "ليه الـ Pipeline بيضرب Memory Limit وإزاي تحميه؟",
+          "body": [
+            "في MongoDB، المراحل اللي بتحتاج تحتفظ ببيانات كتير في الذاكرة عشان تخلص شغلها (Blocking Stages زي <bdi><code>$group</code></bdi> و <bdi><code>$sort</code></bdi> و <bdi><code>$setWindowFields</code></bdi>) عليها سقف صارم: <strong>100MB RAM لكل مرحلة</strong>!",
+            "لو شغّلت <bdi><code>$group</code></bdi> أو <bdi><code>$sort</code></bdi> على ملايين المستندات من غير فهرس وعدّت الـ 100MB، الاستعلام هينهار فوراً بخطأ <bdi><code>Exceeded memory limit for $group</code></bdi> (أو <bdi><code>$sort</code></bdi>).",
+            "خيار <bdi><code>{ allowDiskUse: true }</code></bdi> في تاني باراميتر لـ <bdi><code>aggregate(pipeline, { allowDiskUse: true })</code></bdi> بيسمح لـ MongoDB يكتب ملفات مؤقتة على القرص (Disk Spill) لما الذاكرة تعدي 100MB بدل ما يضرب Error! (في MongoDB 6.0+ بقى <bdi><code>allowDiskUse</code></bdi> مفعّل افتراضياً لبعض العمليات، لكن الكتابة على القرص <strong>أبطأ بكتير</strong> — فدايماً حسّن بالفهارس والـ Early <bdi><code>$match</code></bdi> الأول)."
+          ],
+          "callout": {
+            "kind": "tip",
+            "title": "ترتيب الحلول لما توصل للـ 100MB 🛠️",
+            "text": "1) ضيّق الداتا بـ <code>$match</code> مبكر. 2) اعمل Index يغطي الـ <code>$sort</code>. 3) اعمل <code>$project</code> تشيل الحقول الضخمة قبل <code>$group</code>. 4) لو التقرير فعلاً ضخم وموسمي، فعّل <code>allowDiskUse: true</code>."
+          },
+          "filename": "disk-use.js",
+          "code": "// تقرير سنوي ضخم مع تفعيل الكتابة المؤقتة على القرص بأمان\nconst annualReport = await db.events.aggregate(\n  [\n    { [[0|$match]]: { year: 2026 } },\n    { $group: { _id: '$userId', events: { $sum: 1 } } },\n    { $sort: { events: -1 } }\n  ],\n  { [[1|allowDiskUse: true]], [[2|maxTimeMS: 15000]] }\n).toArray();",
+          "spots": [
+            {
+              "title": "تقليص الداتا قبل $group",
+              "say": "فلترة سنة 2026 بس بتمنع تحميل سنين فاتت في الـ RAM وتوفر مئات الميجابايت."
+            },
+            {
+              "title": "allowDiskUse: true",
+              "say": "بيسمح للمراحل الثقيلة تكتب ملفات مؤقتة على القرص لو عدّت 100MB RAM بدل ما الاستعلام ينهار."
+            },
+            {
+              "title": "maxTimeMS: 15000",
+              "say": "حماية ممتازة في الإنتاج: لو الاستعلام طول أكتر من 15 ثانية يتلغي أوتوماتيك عشان ما يخنقش السيرفر."
+            }
+          ]
+        },
+        {
+          "tab": "تحسين وفحص بـ explain()",
+          "heading": "إزاي تتأكد إن الـ Pipeline بتستخدم الفهرس؟",
+          "body": [
+            "زي <bdi><code>find()</code></bdi> بالظبط، تقدر تفحص أي Aggregation Pipeline بـ <bdi><code>db.orders.aggregate([...]).explain('executionStats')</code></bdi> عشان تشوف هل أول مرحلة (<bdi><code>$cursor</code></bdi>) عملت <bdi><code>IXSCAN</code></bdi> ولا <bdi><code>COLLSCAN</code></bdi>!",
+            "كمان MongoDB عنده <strong>Pipeline Optimizer</strong> ذكي بيعمل تحسينات تلقائية قبل التنفيذ، زي: دمج <bdi><code>$sort</code></bdi> + <bdi><code>$limit</code></bdi> في Top-K، وتقديم <bdi><code>$match</code></bdi> لو أمكن قبل <bdi><code>$project</code></bdi> (بشرط الشرط ما يعتمدش على حقل محسوب جديد). لكنك كمهندس شاطر ما تعتمدش على الحظ — اكتب الـ Pipeline مرتب صح من الأول وافحصه بـ <bdi><code>explain()</code></bdi>!"
+          ],
+          "filename": "explain-agg.js",
+          "code": "// فحص خطة تنفيذ الـ Aggregation Pipeline\nconst plan = await db.orders.aggregate([\n  { $match: { tenantId: 't1', status: 'paid' } },\n  { $group: { _id: '$plan', revenue: { $sum: '$amount' } } }\n]).[[0|explain('executionStats')]];\n\n// بص على stages[0].$cursor.executionStats\nconsole.log(plan.[[1|stages]][0].[[2|$cursor]].executionStats);",
+          "spots": [
+            {
+              "title": "explain('executionStats')",
+              "say": "بيكشفلك بالظبط هل الـ Pipeline استخدمت الفهرس وكم مستند اتفحص وكم مللي ثانية استغرقت."
+            },
+            {
+              "title": "plan.stages",
+              "say": "بيعرضلك كل مرحلة بعد ما الـ Optimizer عدّلها ودمجها، والوقت اللي أخدته كل مرحلة."
+            },
+            {
+              "title": "$cursor",
+              "say": "أول مرحلة اللي بتجيب البيانات من الـ Collection — هنا بتتأكد إنها IXSCAN مش COLLSCAN."
+            }
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s5-1",
+          "type": "choice",
+          "prompt": "مرحلة $group في تقرير سنوي ضربت خطأ Exceeded memory limit (100MB). أي حل من دول هو الأفضل مبدئياً قبل الاعتماد على الكتابة على القرص؟",
+          "coach": "فكّر في تقليل حجم البيانات اللي بتدخل مرحلة $group نفسها.",
+          "options": [
+            {
+              "t": "نضيف $match مبكر + $project يشيل الحقول الضخمة قبل $group، ونفعّل allowDiskUse: true كحماية إضافية",
+              "why": "ممتاز! تقليص المستندات والحقول قبل $group بيحل أصل المشكلة، و allowDiskUse: true بيحمي التقرير من الانهيار."
+            },
+            {
+              "t": "ننقل الـ $group لـ JavaScript reduce() في Node.js",
+              "why": "أسوأ! كده هتسحب ملايين المستندات عبر الشبكة وتضرب Out Of Memory في Node.js."
+            },
+            {
+              "t": "نغيّر نوع الـ Collection لـ Capped Collection",
+              "why": "مالهاش علاقة بسقف ذاكرة مرحلة الـ $group."
+            },
+            {
+              "t": "نقسّم الـ $group لـ 10 مراحل $unwind",
+              "why": "$unwind بيزود عدد المستندات وبيزود استهلاك الذاكرة أكتر!"
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "s5-2",
+          "type": "bughunt",
+          "prompt": "الـ Pipeline ده بطيء جداً وبيعمل COLLSCAN وبيهدد بانهيار الذاكرة! اصطاد الغلطتين اللي فيه.",
+          "coach": "بص على مكان $match مقارنة بـ $project وعلى خيارات aggregate.",
+          "code": "const res = await db.orders.aggregate(\n  [\n    { [[0|$project]]: { status: 1, total: 1, tax: { $multiply: ['$total', 0.14] } } },\n    { [[ok|$match: { tax: { $gt: 50 } }]] },\n    { $group: { _id: '$status', sum: { $sum: '$total' } } }\n  ],\n  { [[1|allowDiskUse: false]] }\n).toArray();",
+          "bugs": [
+            {
+              "why": "عمل $project لحساب حقل tax وبعدين عمل $match على tax المحسوب! ده بيكسر استخدام الفهرس. الأفضل يحسب الشرط على الحقل الأصلي المفهرس (total > 50/0.14) في $match أول مرحلة."
+            },
+            {
+              "why": "تعيين allowDiskUse: false بيمنع الكتابة المؤقتة على القرص لو مرحلة $group عدّت 100MB RAM ويخلي التقرير يضرب Error!"
+            }
+          ]
+        },
+        {
+          "id": "s5-3",
+          "type": "patch",
+          "prompt": "فعّل allowDiskUse: true وحدد مهلة maxTimeMS: 10000 على استعلام التجميع ده عشان يشتغل بأمان في الإنتاج.",
+          "coach": "مرّر كائن الخيارات كتاني باراميتر لدالة aggregate().",
+          "start": "const data = await db.logs.aggregate(\n  [\n    { $match: { level: 'error' } },\n    { $group: { _id: '$service', count: { $sum: 1 } } }\n  ]\n).toArray();",
+          "chips": [
+            "{ allowDiskUse: true, maxTimeMS: 10000 }"
+          ],
+          "checks": [
+            {
+              "regex": "allowDiskUse\\s*:\\s*true",
+              "fail": "لازم تفعّل allowDiskUse: true في خيارات aggregate."
+            },
+            {
+              "regex": "maxTimeMS\\s*:\\s*10000",
+              "fail": "لازم تحدد maxTimeMS: 10000 لحماية السيرفر من الاستعلامات الطويلة."
+            }
+          ],
+          "solution": "const data = await db.logs.aggregate(\n  [\n    { $match: { level: 'error' } },\n    { $group: { _id: '$service', count: { $sum: 1 } } }\n  ],\n  { allowDiskUse: true, maxTimeMS: 10000 }\n).toArray();"
+        }
+      ]
+    },
+    {
+      "id": "lvl-6",
+      "num": 6,
+      "title": "اختبار البوس: مهندس تحليلات MongoDB",
+      "en": "Boss Exam: Production Aggregation Mastery",
+      "boss": true,
+      "stages": [
+        {
+          "id": "b6-1",
+          "type": "order",
+          "prompt": "رتّب مراحل Pipeline لحساب أعلى 5 منتجات مبيعاً في 2026 من مصفوفة items جوا جدول orders.",
+          "coach": "صفّي السنة الأول، فك المصفوفة، جمّع، رتّب، واقطع أول 5.",
+          "items": [
+            "{ $match: { status: 'paid', year: 2026 } }",
+            "{ $unwind: '$items' }",
+            "{ $group: { _id: '$items.sku', qty: { $sum: '$items.qty' } } }",
+            "{ $sort: { qty: -1 } }",
+            "{ $limit: 5 }"
+          ],
+          "why": "$match المبكر يقلل الطلبات، $unwind يفك المنتجات، $group يجمع الكميات لكل sku، و $sort + $limit يجيبوا أعلى 5."
+        },
+        {
+          "id": "b6-2",
+          "type": "choice",
+          "prompt": "ليه مرحلة $facet ممكن ترمي خطأ لو حاولت ترجّع فيها 50,000 مستند خام من غير $limit؟",
+          "coach": "افتكر شكل المخرج اللي بترجعه مرحلة $facet وحدود مستند BSON.",
+          "options": [
+            {
+              "t": "لأن $facet بتجمع مخرجات كل الفروع جوا مستند BSON واحد، والحد الأقصى لأي مستند هو 16MB",
+              "why": "بالظبط! كل فروع $facet بتتجمع في document واحد، فلو كبر عن 16MB الاستعلام بيفشل فوراً."
+            },
+            {
+              "t": "لأن $facet بتقبل فرع واحد بس مش أكتر",
+              "why": "غلط، $facet معمولة أصلاً لتشغيل عدة فروع متوازية."
+            },
+            {
+              "t": "لأن $facet مش بتشتغل غير على Capped Collections",
+              "why": "لا، بتشتغل على أي Collection عادية."
+            },
+            {
+              "t": "لأن MongoDB بيمنع $limit جوا $facet",
+              "why": "بالعكس، $limit جوا $facet أساسي جداً عشان نمنع تخطي الـ 16MB."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "b6-3",
+          "type": "bughunt",
+          "prompt": "راجع الـ Pipeline-Based $lookup ده قبل الدبلوي! فيه غلطتين في الصيغة هيخلوه يفشل أو يرجّع فاضي. اصطادهم.",
+          "coach": "بص على عدد علامات الدولار ومقارنة المتغير جوا $match.",
+          "code": "{\n  $lookup: {\n    from: 'orders',\n    [[ok|let: { uid: '$_id' }]],\n    pipeline: [\n      { $match: { [[0|userId: '$$uid']] } },\n      { [[1|$project: { _id: 0, total: '$total', uid: '$uid' }]] }\n    ],\n    as: 'orders'\n  }\n}",
+          "bugs": [
+            {
+              "why": "مينفعش تقارن متغير let مباشرة بـ { userId: '$$uid' }! لازم تستخدم $expr: { $eq: ['$userId', '$$uid'] }."
+            },
+            {
+              "why": "متغير let اسمه uid بيتقري بدولارين '$$uid' مش بدولار واحد '$uid' (دولار واحد معناها حقل في orders)."
+            }
+          ]
+        },
+        {
+          "id": "b6-4",
+          "type": "slot",
+          "prompt": "كمّل مرحلة $setWindowFields عشان تحسب الرصيد التراكمي لكل محفظة (walletId) مرتبة بالوقت.",
+          "coach": "املأ اسم المرحلة ومفتاح التقسيم ونوع النافذة.",
+          "code": "{\n  [[0]]: {\n    [[1]]: '$walletId',\n    sortBy: { ts: 1 },\n    output: {\n      balance: {\n        $sum: '$delta',\n        window: { documents: [[[2]], 'current'] }\n      }\n    }\n  }\n}",
+          "tokens": [
+            "$setWindowFields",
+            "partitionBy",
+            "'unbounded'",
+            "$group",
+            "groupBy"
+          ],
+          "answer": [
+            "$setWindowFields",
+            "partitionBy",
+            "'unbounded'"
+          ],
+          "hint": "$setWindowFields للمرحلة، partitionBy للتقسيم، و 'unbounded' لبداية النافذة.",
+          "why": "partitionBy بيفصل كل محفظة لوحدها، و window: ['unbounded', 'current'] بتجمع من أول معاملة لحد المعاملة الحالية."
+        },
+        {
+          "id": "b6-5",
+          "type": "patch",
+          "prompt": "المهمة الأخيرة: عدّل الـ $unwind عشان ما يمسحش المستندات اللي مصفوفة tags فيها فاضية، وبعدين اعمل $group يحسب عدد المستندات في كل tag.",
+          "coach": "استخدم preserveNullAndEmptyArrays: true و $sum: 1.",
+          "start": "const tagsReport = await db.posts.aggregate([\n  { $unwind: '$tags' },\n  { $group: { _id: '$tags', total: { $avg: 1 } } }\n]).toArray();",
+          "chips": [
+            "{ path: '$tags', preserveNullAndEmptyArrays: true }",
+            "$sum: 1"
+          ],
+          "checks": [
+            {
+              "regex": "preserveNullAndEmptyArrays\\s*:\\s*true",
+              "fail": "حوّل $unwind لصيغة الكائن وأضف preserveNullAndEmptyArrays: true."
+            },
+            {
+              "regex": "\\$sum\\s*:\\s*1",
+              "fail": "استخدم $sum: 1 بدل $avg: 1 عشان تعدّ المستندات في كل tag."
+            }
+          ],
+          "solution": "const tagsReport = await db.posts.aggregate([\n  { $unwind: { path: '$tags', preserveNullAndEmptyArrays: true } },\n  { $group: { _id: '$tags', total: { $sum: 1 } } }\n]).toArray();"
+        }
+      ]
+    }
+  ]
+}

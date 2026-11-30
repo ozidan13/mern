@@ -1,0 +1,941 @@
+{
+  "id": "prisma-performance-optimization",
+  "title": "تحسين أداء Prisma — حل N+1 و Select Projection والفهارس",
+  "subtitle": "من كشف الاستعلامات البطيئة و N+1 لحد relationLoadStrategy و Cursor Pagination وفهارس EXPLAIN ANALYZE",
+  "accent": "#15808D",
+  "theme": "js",
+  "lang": "js",
+  "summary": [
+    "كشفنا مشكلة N+1 Queries ومراقبة زمن الاستعلامات باستخدام $on('query') و OpenTelemetry Tracing واختبارات عدّ الاستعلامات في CI.",
+    "قضينا على N+1 عبر include و relationLoadStrategy ('join' مقابل 'query') والتجميع التلقائي بـ Fluent API و Promise.all.",
+    "منعنا الـ Over-fetching بتضييق الحقول بـ select و omit وتجنّب سحب أعمدة JSONB و Blobs الضخمة من TOAST.",
+    "استبدلنا Offset Pagination البطيء بـ Cursor-based Pagination السريع، وحوّلنا حلقات الكتابة لعمليات جماعية createMany و updateMany.",
+    "صممنا فهارس مركبة @@index بقاعدة Leftmost Prefix وفهارس مغطية Covering Indexes وتحققنا منها عبر EXPLAIN (ANALYZE, BUFFERS)."
+  ],
+  "levels": [
+    {
+      "id": "lvl-1",
+      "num": 1,
+      "title": "كشف الـ N+1 ومراقبة الاستعلامات",
+      "en": "Spotting N+1 Queries, Query Event Logging & OpenTelemetry",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "كارثة الـ N+1",
+          "heading": "إزاي استعلام واحد بريء بيتحوّل لـ 51 استعلام؟",
+          "body": [
+            "مشكلة <bdi><code>N+1 Query Problem</code></bdi> هي أشهر قاتل صامت لأداء أي تطبيق بيستخدم ORM. الفكرة ببساطة: بتعمل استعلام أولاني (<bdi><code>1</code></bdi>) عشان تجيب 50 مقال بـ <bdi><code>findMany()</code></bdi>، وبعدين تلف عليهم بـ <bdi><code>for...of</code></bdi> ومع كل مقال تعمل <bdi><code>await prisma.user.findUnique()</code></bdi> عشان تجيب الكاتب (<bdi><code>N</code></bdi> استعلام).",
+            "النتيجة؟ صفحة واحدة بتضرب قاعدة البيانات بـ <strong>51 استعلام SQL منفصل</strong> بدل استعلام واحد أو اتنين! على جهازك الدنيا بتبان سريعة لأن فيه مستخدم واحد و Latency صفر، لكن في الـ Production مع 500 مستخدم متزامن، السيرفر بيغرق في 25,500 استعلام في الثانية و الـ <bdi><code>Connection Pool</code></bdi> بيقفل في وش الكل.",
+            "الأخطر إن الـ <bdi><code>await</code></bdi> جوا <bdi><code>for...of</code></bdi> بيجبر Node.js يستنى كل استعلام يخلص قبل ما يبعت اللي بعده، فبيكسر تماماً آلية التجميع التلقائي (<bdi><code>Automatic Batching</code></bdi>) في Prisma وبيعمل شلال انتظار (<bdi><code>Sequential Waterfall</code></bdi>)."
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "فكّر فيها زي مشاوير السوبر ماركت 🛒",
+            "text": "تخيّل معاك ورقة فيها 50 طلب، فبدل ما تجيبهم في مشوار واحد، تنزل تشتري كيس السكر وترجع البيت، وبعدين تنزل تشتري الشاي وترجع، 50 مشوار رايح جاي! تكلفة المشوار (<bdi><code>Network Round-Trip</code></bdi>) أكبر بكتير من وقت الشراء نفسه."
+          },
+          "warning": "إوعى تعتمد على الإحساس في الأداء على <bdi><code>localhost</code></bdi> — الـ Latency المحلي 0.2ms، لكن في الـ Cloud بين السيرفر والداتابيز ممكن يوصل 3ms، يعني 50 استعلام متسلسل يضيعوا 150ms شبكات بس!",
+          "filename": "n-plus-one-trap.js",
+          "code": "// ❌ فخ N+1 الكلاسيكي\nconst posts = await [[0|prisma.post.findMany({ take: 50 })]];\n\nfor (const post of posts) {\n  // 50 استعلام منفصل واحد ورا التاني!\n  post.author = await [[1|prisma.user.findUnique]](\n    { where: { id: post.authorId } }\n  );\n}",
+          "spots": [
+            {
+              "title": "الاستعلام الأول (1)",
+              "say": "بيجيب 50 مقال في استعلام SQL واحد بدون بيانات الكتّاب."
+            },
+            {
+              "title": "الاستعلامات المتكررة (N)",
+              "say": "مع كل لفة، await بيوقف التنفيذ ويبعت استعلام جديد للكاتب في Event Loop Tick منفصل."
+            }
+          ],
+          "console": [
+            "SQL #1:  SELECT * FROM posts LIMIT 50 (2ms)",
+            "SQL #2:  SELECT * FROM users WHERE id = 'u1' (3ms)",
+            "SQL #51: SELECT * FROM users WHERE id = 'u50' (3ms)",
+            "Total: 51 queries | 164ms (N+1 detected!)"
+          ]
+        },
+        {
+          "tab": "Query Event Logging",
+          "heading": "كشف الاستعلامات البطيئة بـ $on('query') واختبارات CI",
+          "body": [
+            "أول قاعدة في هندسة الأداء: <strong>ما تقدرش تحسّن حاجة إنت مش بتقيسها</strong>. في <bdi><code>PrismaClient</code></bdi>، تقدر تفعّل <bdi><code>log: [{ emit: 'event', level: 'query' }]</code></bdi> وتسمع لحدث <bdi><code>$on('query')</code></bdi> عشان تشوف نص الـ SQL الفعلي، الـ <bdi><code>params</code></bdi>، وزمن التنفيذ <bdi><code>duration</code></bdi> بالمللي ثانية.",
+            "في بيئة التطوير بنطبع كل الاستعلامات ونعدّها، لكن في الـ Production <strong>ممنوع</strong> تطبع كل استعلام لأن ده بيخنق الـ I/O وبيملا الـ Logs بضوضاء ضخمة؛ الصح إنك تسجّل فقط الاستعلامات البطيئة اللي تتعدى حد معين زي <bdi><code>e.duration > 100</code></bdi> مع حجب البيانات الحساسة.",
+            "الحيلة الاحترافية في الفرق الكبيرة هي <strong>Query Count Assertions</strong> جوا اختبارات الـ Integration: نعدّ الاستعلامات لكل Endpoint، ولو زاد العدد عن الحد المتوقع (مثلاً <bdi><code>expect(count).toBeLessThanOrEqual(2)</code></bdi>) يفشل الـ CI فوراً ويمنع دمج كود فيه N+1!"
+          ],
+          "callout": {
+            "kind": "tip",
+            "title": "نصيحة كابتن كود للـ Production 🛡️",
+            "text": "لو محتاج تحسب عدد الاستعلامات في كل HTTP Request، استخدم <bdi><code>AsyncLocalStorage</code></bdi> مع <bdi><code>$on('query')</code></bdi> عشان تربط كل استعلام بالـ <bdi><code>requestId</code></bdi> بتاعه وتطلع إنذار لو طلب واحد ضرب أكتر من 10 استعلامات."
+          },
+          "filename": "query-logger.js",
+          "code": "const prisma = new PrismaClient({\n  log: [{ [[0|emit: 'event']], level: 'query' }]\n});\n\nprisma.$on('query', (e) => {\n  if ([[1|e.duration > 100]]) {\n    logger.warn({\n      ms: e.duration,\n      sql: e.query.slice(0, 140)\n    }, 'Slow Prisma query');\n  }\n});",
+          "spots": [
+            {
+              "title": "emit: 'event'",
+              "say": "بيخلي Prisma يبعتلك تفاصيل الاستعلام كأوبجكت تتحكم فيه بدل ما يرميه مباشرة على stdout."
+            },
+            {
+              "title": "Slow Query Threshold",
+              "say": "بنفلتر الاستعلامات البطيئة فقط (> 100ms) عشان ما نرهقش نظام الـ Logging في الإنتاج."
+            }
+          ],
+          "console": [
+            "WARN Slow Prisma query { ms: 245, sql: 'SELECT ...' }"
+          ]
+        },
+        {
+          "tab": "OpenTelemetry & Metrics",
+          "heading": "التتبع الموزّع بـ OpenTelemetry ومقاييس Prometheus",
+          "body": [
+            "لما التطبيق يكبر ويدخل فيه عدة خدمات و Middleware، مجرد <bdi><code>$on('query')</code></bdi> مش كفاية؛ محتاج تشوف الشجرة الكاملة لكل طلب (<bdi><code>Distributed Trace</code></bdi>) عشان تعرف فين بالظبط الوقت راح: هل في الـ Serialization ولا في استعلام معين ولا في انتظار الـ Connection Pool؟",
+            "مكتبة <bdi><code>@prisma/instrumentation</code></bdi> بتربط Prisma مباشرة بـ <bdi><code>OpenTelemetry</code></bdi>، فتطلعلك Spans تفصيلية زي <bdi><code>prisma:client:operation</code></bdi> و <bdi><code>prisma:engine:db_query</code></bdi> جوة أدوات زي Jaeger أو Datadog أو Grafana Tempo، وساعتها هتشوف نمط أسنان المشط (50 Span صغيرة ورا بعض) وتلقط N+1 بالعين في ثانية!",
+            "كمان تقدر تعرض مقاييس حية عبر <bdi><code>prisma.$metrics.prometheus()</code></bdi> لمراقبة عدد الاتصالات المشغولة (<bdi><code>prisma_pool_connections_busy</code></bdi>) وتوزيع زمن الاستعلامات."
+          ],
+          "cards": [
+            {
+              "title": "prisma:client:operation",
+              "code": "findMany / create",
+              "desc": "الزمن الكلي للعملية من أول ما الكود نادى Prisma لحد ما رجعت النتيجة."
+            },
+            {
+              "title": "prisma:engine:db_query",
+              "code": "SQL Execution",
+              "desc": "الزمن الفعلي لتنفيذ كل استعلام SQL جوا الداتابيز — هنا بتكشف N+1 فوراً."
+            },
+            {
+              "title": "prisma:engine:serialize",
+              "code": "Response Mapping",
+              "desc": "زمن تحويل الصفوف لأوبجكتس JS؛ لو عالي يبقى عندك Over-fetching ضخم."
+            }
+          ],
+          "filename": "otel-prisma.js",
+          "code": "import { registerInstrumentations } from '@opentelemetry/instrumentation';\nimport { [[0|PrismaInstrumentation]] } from '@prisma/instrumentation';\n\nregisterInstrumentations({\n  instrumentations: [new PrismaInstrumentation()]\n});\n\n// نقطة مراقبة Prometheus لمجمع الاتصالات\napp.get('/metrics', async (_req, res) => {\n  const out = await [[1|prisma.$metrics.prometheus()]];\n  res.type('text/plain').send(out);\n});",
+          "spots": [
+            {
+              "title": "PrismaInstrumentation",
+              "say": "بيسجل تلقائياً Spans لكل استعلام SQL وعملية Prisma جوا شجرة الـ Trace بتاعة OpenTelemetry."
+            },
+            {
+              "title": "$metrics.prometheus()",
+              "say": "بيصدّر عدّادات حية للـ Connection Pool وزمن الاستعلامات عشان Prometheus و Grafana يراقبوها."
+            }
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s1-1",
+          "type": "explore",
+          "prompt": "اضغط على الأجزاء المظللة في كود مراقبة الاستعلامات عشان تفهم إزاي Prisma بيكشف الـ Slow Queries بدون ما يغرق الـ Logs.",
+          "coach": "دوس على كل علامة متخططة في الكود عشان تشوف دورها الحقيقي في الـ Production.",
+          "code": "const prisma = new PrismaClient({\n  log: [{ [[0|emit: 'event']], level: 'query' }]\n});\n\nprisma.$on('query', (e) => {\n  if ([[1|e.duration > 100]]) {\n    warn({ ms: e.duration, sql: [[2|e.query]] });\n  }\n});",
+          "spots": [
+            {
+              "title": "emit: 'event'",
+              "say": "بيحول السجلات لحدث برمجي تقدر تفلتره وتبعته لـ Logger احترافي بدل الطباعة العشوائية."
+            },
+            {
+              "title": "حد البطء (100ms)",
+              "say": "بيحمي السيرفر من ضغط الـ I/O لأنه بيسجّل الاستعلامات البطيئة فقط."
+            },
+            {
+              "title": "e.query",
+              "say": "نص الـ SQL المتولّد بالـ placeholders زي $1 و $2 من غير تسريب قيم حساسة في النص."
+            }
+          ]
+        },
+        {
+          "id": "s1-2",
+          "type": "choice",
+          "prompt": "ليه استخدام await داخل حلقة for...of لجلب الكاتب لكل مقال بيسبب كارثة N+1 حتى مع وجود Automatic Batching في Prisma؟",
+          "coach": "فكّر في دورة الـ Event Loop: إمتى Prisma بيقدر يجمع الاستعلامات سوا؟",
+          "options": [
+            {
+              "t": "لأن await المتسلسل بيوقف الحلقة لحد ما كل استعلام يخلص، فبتتوزع الاستعلامات على Ticks مختلفة وما تتجمعش.",
+              "why": "برافو! التجميع التلقائي محتاج الاستعلامات تتجدول في نفس الـ Tick، لكن await جوا for...of بيعمل شلال متسلسل."
+            },
+            {
+              "t": "لأن Prisma ما بيدعمش findUnique أصلاً داخل أي دالة async.",
+              "why": "لأ، findUnique شغالة عادي جوا async، المشكلة في التسلسل الزمني مش في async نفسها."
+            },
+            {
+              "t": "لأن PostgreSQL بترفض تنفيذ أكتر من استعلام واحد على جدول users.",
+              "why": "غلط، PostgreSQL بتنفذ آلاف الاستعلامات، لكن المشكلة إنك بعتلها 50 رحلة شبكة منفصلة بدل واحدة."
+            },
+            {
+              "t": "لأن for...of بتمسح الـ Connection Pool بعد كل لفة.",
+              "why": "لأ، الـ Connection Pool بيفضل مفتوح، لكن كل لفة بتحجزه وتستنى الرد قبل اللي بعدها."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "s1-3",
+          "type": "bughunt",
+          "prompt": "صيد الغلطتين في الكود ده: واحدة بتسبب كارثة N+1، والتانية بتغرق logs الإنتاج بكل استعلام.",
+          "coach": "دور على الأسطر اللي هتتعب السيرفر تحت ضغط حقيقي، وسيب الأسطر السليمة.",
+          "code": "const prisma = new PrismaClient({\n  log: [ [[0|'query']] ]\n});\n\nconst orders = await [[ok|prisma.order.findMany({ take: 40 })]];\nfor (const o of orders) {\n  o.user = await [[1|prisma.user.findUnique({ where: { id: o.userId } })]];\n}\n[[ok|return orders;]]",
+          "bugs": [
+            {
+              "why": "كتابة log: ['query'] في الإنتاج بتطبع كل استعلام على stdout وتخنق الـ I/O! الصح استخدام emit: 'event' وتسجيل الاستعلامات البطيئة فقط."
+            },
+            {
+              "why": "ده فخ N+1 صريح: 40 استعلام منفصل جوا for...of! الصح جلب user بـ include أو select في الاستعلام الأصلي."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "lvl-2",
+      "num": 2,
+      "title": "القضاء على N+1 و relationLoadStrategy",
+      "en": "Solving N+1: include, relationLoadStrategy & Fluent API Batching",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "include و select",
+          "heading": "الحل الأول: Eager Loading بـ include أو select العلائقي",
+          "body": [
+            "أبسط وأقوى طريقة تقضي بيها على N+1 في REST APIs هي إنك تطلب العلاقات من الأول جوا نفس استعلام <bdi><code>findMany()</code></bdi> باستخدام <bdi><code>include</code></bdi> أو <bdi><code>select</code></bdi>.",
+            "بشكل افتراضي (<bdi><code>relationLoadStrategy: 'query'</code></bdi>)، Prisma بينفذ استعلامين فقط مهما كان عدد المقالات: الأول يجيب الـ 50 مقال، والتاني يجمع كل الـ <bdi><code>authorId</code></bdi> الفريدة ويبعت استعلام واحد <bdi><code>WHERE id IN ($1, $2, ...)</code></bdi> وبعدين يربطهم ببعض في الذاكرة.",
+            "الأفضل دايماً إنك ما تكتبش <bdi><code>author: true</code></bdi> وتسيبها مفتوحة، لكن تستخدم <bdi><code>select</code></bdi> جوا الـ <bdi><code>include</code></bdi> عشان تجيب بس <bdi><code>id</code></bdi> و <bdi><code>name</code></bdi> وما تسحبش الباسورد أو بيانات مالهاش لازمة."
+          ],
+          "callout": {
+            "kind": "tip",
+            "title": "نفس الاستعلامين لـ 10 أو 1000 مقال ⚡",
+            "text": "سواء عندك 10 مقالات أو 500 مقال، <bdi><code>include</code></bdi> بينفذ <strong>استعلامين ثابتين (O(1) queries)</strong> بدل 501 استعلام!"
+          },
+          "filename": "eager-include.js",
+          "code": "// ✅ القضاء على N+1 باستعلامين مجمعين فقط\nconst posts = await prisma.post.findMany({\n  take: 50,\n  [[0|include]]: {\n    author: {\n      [[1|select]]: { id: true, name: true }\n    }\n  }\n});",
+          "spots": [
+            {
+              "title": "Eager Loading بـ include",
+              "say": "بيقول لـ Prisma هات العلاقة مع المقالات بدل ما تلف عليها بعدين."
+            },
+            {
+              "title": "Nested select",
+              "say": "بيضيق الأعمدة الراجعة من جدول users لـ id و name فقط."
+            }
+          ],
+          "console": [
+            "SQL #1: SELECT id, title, authorId FROM posts LIMIT 50",
+            "SQL #2: SELECT id, name FROM users WHERE id IN ('u1','u2',...)",
+            "Total: 2 queries | 6ms"
+          ]
+        },
+        {
+          "tab": "join مقابل query",
+          "heading": "إمتى تختار relationLoadStrategy: 'join' وإمتى 'query'؟",
+          "body": [
+            "في الإصدارات الحديثة من Prisma، تقدر تتحكم في طريقة تحميل العلاقات لكل استعلام عبر <bdi><code>relationLoadStrategy</code></bdi> اللي بتاخد قيمتين: <bdi><code>'join'</code></bdi> (الافتراضي حالياً في PostgreSQL مع تفعيل الميزة) أو <bdi><code>'query'</code></bdi>.",
+            "وضع <bdi><code>'join'</code></bdi> بيولّد <strong>استعلام SQL واحد بس</strong> باستخدام <bdi><code>LATERAL JOIN</code></bdi> وتجميع JSON داخل PostgreSQL (<bdi><code>json_agg</code></bdi>)، فبيوفّر رحلات الشبكة وبيكون أسرع بكتير في العلاقات الـ 1-to-1 أو الـ 1-to-Many المحدودة.",
+            "لكن وضع <bdi><code>'query'</code></bdi> لسه مهم جداً! لو عندك علاقات متداخلة عميقة أو <bdi><code>Many-to-Many</code></bdi> بترجع آلاف الصفوف، الـ JOIN ممكن يستهلك CPU و RAM عالي على سيرفر PostgreSQL نفسه، بينما <bdi><code>'query'</code></bdi> بيوزّع شغل الربط على سيرفرات Node.js اللي أسهل تعملها Horizontal Scaling."
+          ],
+          "table": {
+            "headers": ["الاستراتيجية", "عدد استعلامات SQL", "أفضل استخدام"],
+            "rows": [
+              ["<code>'join'</code>", "1 (LATERAL JOIN)", "معظم APIs العادية، Latency شبكة عالي، علاقات محدودة"],
+              ["<code>'query'</code>", "1 لكل علاقة (WHERE IN)", "جداول ضخمة جداً لتخفيف CPU على قاعدة البيانات"]
+            ]
+          },
+          "filename": "load-strategy.js",
+          "code": "const posts = await prisma.post.findMany({\n  [[0|relationLoadStrategy: 'join']],\n  take: 20,\n  select: {\n    id: true,\n    title: true,\n    author: { select: { name: true } },\n    comments: {\n      [[1|take: 5]],\n      select: { body: true }\n    }\n  }\n});",
+          "spots": [
+            {
+              "title": "relationLoadStrategy: 'join'",
+              "say": "بيدمج المقالات والكاتب وأحدث 5 تعليقات في استعلام SQL واحد بـ LATERAL JOIN."
+            },
+            {
+              "title": "take: 5 على العلاقة",
+              "say": "بيمنع انفجار حجم النتيجة لو مقال واحد عليه 10 آلاف تعليق!"
+            }
+          ],
+          "console": [
+            "SQL #1: SELECT ... LEFT JOIN LATERAL (...) LIMIT 20",
+            "Total: 1 query | 3.4ms"
+          ]
+        },
+        {
+          "tab": "Fluent API & Batching",
+          "heading": "التجميع التلقائي بـ Promise.all و Fluent API و DataLoader",
+          "body": [
+            "طب إيه الحل في <bdi><code>GraphQL Resolvers</code></bdi> أو كود متقسم في دوال منفصلة ومش قادر تحط <bdi><code>include</code></bdi> من فوق؟ هنا بتيجي عبقرية <strong>Automatic Query Batching</strong> في Prisma!",
+            "لو استدعيت <bdi><code>findUnique()</code></bdi> أو <bdi><code>Fluent API</code></bdi> زي <bdi><code>prisma.user.findUnique({ where: { id } }).posts()</code></bdi> بشكل متزامن داخل نفس الـ Event Loop Tick (عن طريق <bdi><code>Promise.all()</code></bdi> أو GraphQL resolvers)، محرك Prisma بيجمعهم تلقائياً في استعلام واحد <bdi><code>WHERE id IN (...)</code></bdi>!",
+            "شرط التجميع التلقائي إن كل استدعاءات <bdi><code>findUnique</code></bdi> يكون ليها نفس الـ <bdi><code>select/include</code></bdi> وتُستدعى في نفس الـ Tick. ولو محتاج كمان Per-Request Caching عشان لو نفس الـ ID اتطلب مرتين ما يتكررش، بيدخل نمط <bdi><code>DataLoader</code></bdi> يكمل الصورة."
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "فكّر فيها زي الأسانسير 🛗",
+            "text": "الأسانسير بيستنى ثانية (<bdi><code>Event Loop Tick</code></bdi>) عشان كل اللي واقفين قدام الباب يركبوا سوا ويطلع بيهم في طلعة واحدة (<bdi><code>WHERE id IN (...)</code></bdi>) بدل ما يطلع بكل واحد لوحده."
+          },
+          "filename": "fluent-batch.js",
+          "code": "// ✅ Promise.all + Fluent API = تجميع تلقائي في استعلام واحد\nconst userIds = ['u1', 'u2', 'u3', 'u4'];\n\nconst allPosts = await [[0|Promise.all]](\n  userIds.map((id) =>\n    prisma.user\n      .findUnique({ where: { id } })\n      .[[1|posts({ take: 5 })]]\n  )\n);",
+          "spots": [
+            {
+              "title": "Promise.all",
+              "say": "بيشغّل كل الاستعلامات في نفس الـ Tick عشان Prisma يلحق يجمعها قبل ما يبعتها للـ DB."
+            },
+            {
+              "title": "Fluent API .posts()",
+              "say": "بيدي Prisma إشارة إنه يدمج جلب بوستات كل المستخدمين في استعلام مجمع واحد."
+            }
+          ],
+          "console": [
+            "BATCHED SQL: SELECT ... FROM posts WHERE authorId IN ('u1','u2','u3','u4')"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s2-1",
+          "type": "slot",
+          "prompt": "كمّل استعلام Prisma عشان يجيب المقالات مع اسم الكاتب في استعلام SQL واحد بس باستخدام LATERAL JOIN.",
+          "coach": "اختار الاستراتيجية الصح والـ clause اللي بتحدد الحقول من العلاقة.",
+          "code": "const posts = await prisma.post.findMany({\n  [[0]]: [[1]],\n  take: 20,\n  [[2]]: {\n    id: true,\n    title: true,\n    author: { select: { name: true } }\n  }\n});",
+          "tokens": [
+            "relationLoadStrategy",
+            "'join'",
+            "select",
+            "'loop'",
+            "groupBy"
+          ],
+          "answer": [
+            "relationLoadStrategy",
+            "'join'",
+            "select"
+          ],
+          "hint": "المفتاح اسمه relationLoadStrategy وقيمته للـ SQL JOIN هي 'join'، وتحديد الحقول بـ select.",
+          "why": "استخدام relationLoadStrategy: 'join' مع select بيدمج الاستعلام كله في SQL JOIN واحد وبيجيب الأعمدة المطلوبة بس."
+        },
+        {
+          "id": "s2-2",
+          "type": "buckets",
+          "layout": "columns",
+          "prompt": "صنّف كل سيناريو حسب الحل الأنسب لمنع N+1 في Prisma.",
+          "coach": "اسحب كل حالة للعمود الصح حسب نوع الـ API وضغط قاعدة البيانات.",
+          "buckets": [
+            { "id": "join", "label": "relationLoadStrategy: 'join'" },
+            { "id": "query", "label": "relationLoadStrategy: 'query'" },
+            { "id": "fluent", "label": "Fluent API + Promise.all" }
+          ],
+          "items": [
+            {
+              "t": "REST endpoint بيجيب 20 مقال مع اسم الكاتب في استعلام SQL واحد بأقل Latency",
+              "b": "join",
+              "why": "LATERAL JOIN بيجيبهم في رحلة شبكة واحدة وسريعة جداً."
+            },
+            {
+              "t": "GraphQL field resolver بيتنادى لكل User منفصل داخل نفس الطلب",
+              "b": "fluent",
+              "why": "الـ Fluent API مع Automatic Batching بيجمع كل الـ resolvers في استعلام IN واحد."
+            },
+            {
+              "t": "علاقات متداخلة ضخمة ومحتاج تخفف حمل الـ CPU عن سيرفر PostgreSQL",
+              "b": "query",
+              "why": "وضع 'query' بيفصل الاستعلامات ويخلي Node.js يعمل الربط بدل إرهاق الداتابيز بـ JOIN تقيل."
+            },
+            {
+              "t": "دالة بتستقبل مصفوفة IDs وتنادي findUnique لكل ID في نفس الـ Tick",
+              "b": "fluent",
+              "why": "Promise.all بيخلي Prisma يجمع كل findUnique المتشابهة تلقائياً."
+            }
+          ]
+        },
+        {
+          "id": "s2-3",
+          "type": "patch",
+          "prompt": "أصلح الكود ده عشان تقضي على N+1: شيل حلقة الـ for وهات author بـ include وحدد name فقط بـ select.",
+          "coach": "استخدم include جوا findMany وجواه author مع select لـ name.",
+          "start": "const posts = await prisma.post.findMany({ take: 20 });\nfor (const p of posts) {\n  p.author = await prisma.user.findUnique({ where: { id: p.authorId } });\n}",
+          "chips": [
+            "include: {",
+            "author: { select: { name: true } }",
+            "}"
+          ],
+          "checks": [
+            {
+              "notRegex": "for\\s*\\(",
+              "fail": "لسه فيه حلقة for بتعمل استعلامات N+1! امسحها وهات العلاقة جوا findMany."
+            },
+            {
+              "regex": "include\\s*:\\s*\\{",
+              "fail": "ضيف include جوا findMany عشان تجيب الكاتب مع المقالات."
+            },
+            {
+              "regex": "author\\s*:\\s*\\{\\s*select\\s*:\\s*\\{\\s*name\\s*:\\s*true\\s*\\}\\s*\\}",
+              "fail": "حدد حقل name فقط جوا author باستخدام select: { name: true }."
+            }
+          ],
+          "solution": "const posts = await prisma.post.findMany({\n  take: 20,\n  include: {\n    author: { select: { name: true } }\n  }\n});"
+        }
+      ]
+    },
+    {
+      "id": "lvl-3",
+      "num": 3,
+      "title": "Select Projection ومنع الـ Over-fetching",
+      "en": "Narrow Select Projections, Omit & Avoiding Large Blobs/JSONB",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "Over-fetching و select",
+          "heading": "ليه سحب كل الأعمدة بيبطّأ الـ API وبيكسر الأمان؟",
+          "body": [
+            "لما تكتب <bdi><code>prisma.user.findMany()</code></bdi> من غير <bdi><code>select</code></bdi>، Prisma بيولّد SQL بيسحب <strong>كل أعمدة الجدول</strong>. تخيّل جدول مقالات فيه 25 عمود منهم نص المقال الكامل (<bdi><code>body</code></bdi> حجمه 50KB) وإعدادات SEO وبيانات داخلية، وإنت في صفحة القائمة محتاج بس <bdi><code>id</code></bdi> و <bdi><code>title</code></bdi> و <bdi><code>createdAt</code></bdi>!",
+            "الـ <bdi><code>Over-fetching</code></bdi> بيضرب 4 أماكن سوا: قراءة غير ضرورية من ديسك الداتابيز، حجم شبكة (<bdi><code>Network Payload</code></bdi>) أضخم 20 مرة، استهلاك RAM أعلى في Node.js أثناء الـ Serialization، وخطر أمني إنك تسرّب حقول حساسة زي <bdi><code>passwordHash</code></bdi> للـ Client بالغلط!",
+            "استخدام <bdi><code>select</code></bdi> بيحل المشكلتين سوا، وكمان بيضيّق نوع الـ <bdi><code>TypeScript</code></bdi> الراجع تلقائياً. ولو عندك جدول فيه 20 عمود وعايز تستبعد حقل واحد بس زي الباسورد، Prisma 6 وفّر <bdi><code>omit: { passwordHash: true }</code></bdi> بشكل عالمي أو لكل استعلام."
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "فكّر فيها زي شنطة السفر 🧳",
+            "text": "لو مسافر يومين الشغل، بتاخد شنطة ضهر فيها اللابتوب وقميصين (<bdi><code>select</code></bdi>)، مش بتشحن الدولاب كله في المطار (<bdi><code>SELECT *</code></bdi>)!"
+          },
+          "filename": "narrow-projection.js",
+          "code": "// ✅ Narrow Select Projection لقائمة المقالات\nconst feed = await prisma.article.findMany({\n  where: { published: true },\n  take: 20,\n  [[0|select]]: {\n    id: true,\n    title: true,\n    slug: true,\n    createdAt: true\n  }\n});\n\n// ✅ استبعاد حقل حساس بـ omit في Prisma 6\nconst safeUser = await prisma.user.findUnique({\n  where: { id },\n  [[1|omit]]: { passwordHash: true }\n});",
+          "spots": [
+            {
+              "title": "select المحدد",
+              "say": "بيسحب 4 أعمدة خفيفة فقط وبيخلي حجم الاستجابة 3KB بدل 1.2MB."
+            },
+            {
+              "title": "omit في Prisma 6",
+              "say": "بيستبعد الحقول الحساسة أو الضخمة بسهولة بدل كتابة 20 حقل في select."
+            }
+          ],
+          "console": [
+            "Without select: 20 rows -> 1.18 MB | 68ms",
+            "With select:    20 rows -> 3.4 KB  | 2.1ms"
+          ]
+        },
+        {
+          "tab": "فخ الـ Blobs و JSONB",
+          "heading": "إزاي أعمدة TOAST و JSONB بتدمّر الـ Disk I/O؟",
+          "body": [
+            "في PostgreSQL، أي قيمة عمود تتعدى ~2KB (زي عمود <bdi><code>TEXT</code></bdi> لمقال طويل أو <bdi><code>JSONB</code></bdi> فيه مصفوفة ضخمة أو <bdi><code>BYTEA</code></bdi> لملف) بتتخزن في جدول خارجي مضغوط اسمه <bdi><code>TOAST</code></bdi> (The Oversized-Attribute Storage Technique).",
+            "المفاجأة: لو استعلامك ما طلبش العمود الضخم ده (باستخدام <bdi><code>select</code></bdi> ضيّق)، PostgreSQL <strong>ما بيلمسش جدول الـ TOAST أصلاً</strong> وبيقرأ الصف بسرعة الصاروخ! لكن بمجرد ما تنسى الـ <bdi><code>select</code></bdi>، الداتابيز بتضطر تعمل عمليات قراءة وفك ضغط إضافية لكل صف في النتيجة.",
+            "كمان لو عندك حقل <bdi><code>JSONB</code></bdi> كبير بتعرض منه قيمة واحدة بس، أو عندك ملفات وصور، الحل المعماري الصح هو: <strong>ما تخزّنش ملفات Binary في الداتابيز</strong> (ارفعها على S3/R2 واحفظ الرابط بس)، ولو عندك عمود نصي أو JSON ضخم نادر الاستخدام، افصله في جدول فرعي (<bdi><code>Vertical Partitioning</code></bdi>) أو استبعده دايماً من قوائم الـ <bdi><code>findMany</code></bdi>."
+          ],
+          "warning": "سحب عمود <bdi><code>JSONB</code></bdi> حجمه 200KB في <bdi><code>findMany({ take: 100 })</code></bdi> معناه 20MB بيانات بتتحول لـ JS Objects في طلب واحد — كفيل يرفع الـ GC Pauses ويهنّج السيرفر!",
+          "filename": "avoid-toast.js",
+          "code": "// ✅ فصل الـ Payload الثقيل (Vertical Partitioning)\n// model Article { id, title, summary, bodyRecord ArticleBody? }\n\n// في صفحة القائمة: ما نلمسش جدول المحتوى الضخم أصلاً\nconst list = await prisma.article.findMany({\n  take: 30,\n  [[0|select]]: { id: true, title: true, summary: true }\n});\n\n// في صفحة التفاصيل بس: نجيب الـ body الكامل\nconst detail = await prisma.article.findUnique({\n  where: { id },\n  [[1|include]]: { bodyRecord: { select: { html: true } } }\n});",
+          "spots": [
+            {
+              "title": "قائمة سريعة بدون TOAST",
+              "say": "الاستعلام بيقرأ صفوف صغيرة جداً من الـ Shared Buffers بدون فك ضغط أي نصوص ضخمة."
+            },
+            {
+              "title": "جلب المحتوى عند الحاجة فقط",
+              "say": "صفحة التفاصيل بس هي اللي بتسحب الـ HTML الضخم لسجل واحد فقط."
+            }
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s3-1",
+          "type": "explore",
+          "prompt": "افحص الفرق بين select و omit في Prisma واعرف إزاي كل واحد بيحمي الأداء والأمان.",
+          "coach": "اضغط على العلامات المظللة في الكود عشان تقرأ الشرح.",
+          "code": "const rows = await prisma.product.findMany({\n  take: 25,\n  [[0|select]]: {\n    id: true,\n    name: true,\n    price: true\n  }\n});\n\nconst profile = await prisma.user.findUnique({\n  where: { id },\n  [[1|omit]]: { passwordHash: true, [[2|rawAuditJson: true]] }\n});",
+          "spots": [
+            {
+              "title": "select في القوائم",
+              "say": "دايماً الأفضل في findMany لأنه يضمن إنك تسحب الأعمدة المعروضة بس ومش أي عمود جديد يتضاف للجدول مستقبلاً."
+            },
+            {
+              "title": "omit لاستبعاد حقول محددة",
+              "say": "مريح لما تكون عايز أغلب أعمدة المستخدم بس تستبعد الحقول الحساسة."
+            },
+            {
+              "title": "استبعاد الـ JSONB الضخم",
+              "say": "بيمنع PostgreSQL من قراءة وفك ضغط بيانات TOAST الثقيلة في الذاكرة."
+            }
+          ]
+        },
+        {
+          "id": "s3-2",
+          "type": "match",
+          "prompt": "اربط كل مصطلح من مصطلحات الـ Projection والأداء بالشرح المناسب ليه.",
+          "coach": "وصل كل مفهوم على اليمين بالمعنى الصح على الشمال.",
+          "pairs": [
+            ["Over-fetching", "سحب أعمدة وبيانات زيادة مش محتاجها الـ Endpoint"],
+            ["TOAST Storage", "جدول خارجي مضغوط في PostgreSQL للأعمدة الأكبر من 2KB"],
+            ["omit", "استبعاد أعمدة محددة زي passwordHash من النتيجة"],
+            ["Vertical Partitioning", "فصل الأعمدة الضخمة النادرة في جدول فرعي لتحسين سرعة القوائم"]
+          ]
+        },
+        {
+          "id": "s3-3",
+          "type": "choice",
+          "prompt": "عندك جدول articles فيه 500 ألف صف، وفيه عمود content نوعه TEXT متوسطه 40KB. عايز تبني API يرجّع آخر 20 عنوان مقال في الصفحة الرئيسية. إيه الاستعلام الأسرع؟",
+          "coach": "ركّز على تقليل البيانات المسحوبة من الداتابيز والـ TOAST.",
+          "options": [
+            {
+              "t": "prisma.article.findMany({ take: 20, select: { id: true, title: true } })",
+              "why": "مظبوط! كده PostgreSQL مش هتلمس عمود content في الـ TOAST أصلاً والرد هيبقى بالكيلوبايت."
+            },
+            {
+              "t": "prisma.article.findMany({ take: 20 }) وبعدها نعمل map في JS ناخد id و title",
+              "why": "غلط! الـ map في JS بتحصل بعد ما الداتابيز قرأت الـ 40KB لكل صف وبعتتهم على الشبكة فعلاً."
+            },
+            {
+              "t": "prisma.article.findMany() ثم slice(0, 20) في Node.js",
+              "why": "كارثة! ده بيسحب 500 ألف صف في الرام ويوقّع السيرفر بـ OOM."
+            },
+            {
+              "t": "prisma.article.findFirst({ include: { author: true } })",
+              "why": "findFirst بترجع مقال واحد بس ومش بتحدد الأعمدة."
+            }
+          ],
+          "answer": 0
+        }
+      ]
+    },
+    {
+      "id": "lvl-4",
+      "num": 4,
+      "title": "Cursor Pagination والعمليات الجماعية",
+      "en": "Cursor vs Offset Pagination & Bulk Operations (createMany/updateMany)",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "Cursor مقابل Offset",
+          "heading": "ليه skip: 100000 بطيء وإزاي Cursor Pagination بيقفز في 1ms؟",
+          "body": [
+            "الـ <bdi><code>Offset Pagination</code></bdi> (باستخدام <bdi><code>skip</code></bdi> و <bdi><code>take</code></bdi>) سهل في البداية، لكنه فخ أداء خطير مع الجداول الكبيرة. لما تبعت <bdi><code>skip: 100000, take: 20</code></bdi>، قاعدة البيانات بتضطر <strong>تقرأ وترتّب 100,020 صف</strong> وبعدين ترمي أول 100 ألف في الزبالة وترجّعلك آخر 20! يعني كل ما المستخدم يقلب صفحات أكتر، الاستعلام بيبقى أبطأ (<bdi><code>O(N)</code></bdi>).",
+            "فوق البطء، الـ Offset بيعاني من مشكلة <strong>Row Drift</strong>: لو صف جديد اتضاف فوق وإنت بتنتقل للصفحة التانية، آخر عنصر في الصفحة الأولى هيتكرر تاني في أول الصفحة التانية!",
+            "الحل الاحترافي هو <strong>Cursor-based Pagination</strong> (أو Keyset Pagination): بتبعت <bdi><code>cursor: { id: lastSeenId }</code></bdi> مع <bdi><code>skip: 1</code></bdi> (عشان تتخطى عنصر المؤشر نفسه) و <bdi><code>take: 20</code></bdi>. كده PostgreSQL بيقفز مباشرة لنقطة البداية عبر الفهرس في زمن ثابت <bdi><code>O(log N)</code></bdi> حتى لو وصلت للصفحة رقم 50,000!"
+          ],
+          "table": {
+            "headers": ["المعيار", "Offset (skip/take)", "Cursor Pagination"],
+            "rows": [
+              ["سرعة الصفحات العميقة", "بطيئة جداً — O(N) Scan", "ثابتة وسريعة — O(log N) Index Seek"],
+              ["تكرار/فقدان صفوف (Drift)", "بيحصل مع الإضافة والحذف", "محمي لأن النقطة ثابتة بالمؤشر"],
+              ["القفز لصفحة رقم 47 مباشرة", "مدعوم", "غير مناسب (مصمم لـ Next/Prev و Infinite Scroll)"]
+            ]
+          },
+          "filename": "cursor-pagination.js",
+          "code": "export async function getFeed(cursorId, limit = 20) {\n  const items = await prisma.post.findMany({\n    take: limit,\n    [[0|skip: cursorId ? 1 : 0]],\n    [[1|cursor: cursorId ? { id: cursorId } : undefined]],\n    orderBy: { id: 'desc' },\n    select: { id: true, title: true }\n  });\n  const nextCursor = items.length === limit\n    ? items[items.length - 1].id : null;\n  return { items, nextCursor };\n}",
+          "spots": [
+            {
+              "title": "skip: 1 مع المؤشر",
+              "say": "بيتخطى السجل بتاع المؤشر نفسه عشان ما يتكررش في الصفحة الجديدة."
+            },
+            {
+              "title": "cursor: { id }",
+              "say": "بيوجه قاعدة البيانات تقفز مباشرة عبر فهرس الـ id بدل ما تمسح الصفوف السابقة."
+            }
+          ],
+          "console": [
+            "Offset skip=200000: 412ms (100% CPU)",
+            "Cursor id='p_8012': 1.8ms (Index Seek)"
+          ]
+        },
+        {
+          "tab": "Bulk Operations",
+          "heading": "createMany و updateMany بدل الحلقات القاتلة",
+          "body": [
+            "نفس خطأ N+1 بيحصل في الكتابة: مطور عايز يدخل 1,000 منتج من ملف CSV، فيعمل <bdi><code>for (const row of rows) { await prisma.product.create({ data: row }); }</code></bdi>. ده معناه <strong>1,000 Transaction منفصلة و 1,000 fsync على الديسك</strong>، وممكن ياخد 8 ثواني كاملة!",
+            "الحل هو العمليات الجماعية (<bdi><code>Bulk Operations</code></bdi>): <bdi><code>createMany</code></bdi> و <bdi><code>createManyAndReturn</code></bdi> (لو محتاج الـ IDs الراجعة في PostgreSQL) و <bdi><code>updateMany</code></bdi> و <bdi><code>deleteMany</code></bdi>. دول بيولّدوا استعلام SQL واحد بس (<bdi><code>INSERT INTO ... VALUES (...), (...), ...</code></bdi>) وبيخلصوا الـ 1,000 صف في أقل من 20ms!",
+            "كمان تقدر تضيف <bdi><code>skipDuplicates: true</code></bdi> مع <bdi><code>createMany</code></bdi> (بيتترجم لـ <bdi><code>ON CONFLICT DO NOTHING</code></bdi>) عشان لو فيه سجل مكرر في الملف ما يوقعش العملية كلها."
+          ],
+          "callout": {
+            "kind": "tip",
+            "title": "متى تستخدم createManyAndReturn؟ 🚀",
+            "text": "في Prisma 5.14+ مع PostgreSQL، لو محتاج الـ IDs المتولدة بعد الإدخال الجماعي، استخدم <bdi><code>createManyAndReturn({ data, select: { id: true } })</code></bdi> — بيديك سرعة الـ Bulk مع ميزة <bdi><code>RETURNING id</code></bdi> في استعلام واحد."
+          },
+          "filename": "bulk-ops.js",
+          "code": "// ✅ إدخال 1000 صف في استعلام SQL واحد\nconst res = await prisma.product.[[0|createMany]]({\n  data: csvRows,\n  [[1|skipDuplicates: true]]\n});\n\n// ✅ تحديث جماعي بشرط واحد بدل حلقة\nawait prisma.order.[[2|updateMany]]({\n  where: { status: 'PENDING', expiresAt: { lt: new Date() } },\n  data: { status: 'EXPIRED' }\n});",
+          "spots": [
+            {
+              "title": "createMany",
+              "say": "بيدمج كل الصفوف في أمر INSERT واحد، أسرع 50x إلى 100x من الحلقات."
+            },
+            {
+              "title": "skipDuplicates: true",
+              "say": "بيتجاهل الصفوف اللي بتخالف Unique Constraint بدون ما يرمي Error يوقف الباقي."
+            },
+            {
+              "title": "updateMany",
+              "say": "بيحدّث كل الطلبات المنتهية بأمر UPDATE واحد جوا الداتابيز."
+            }
+          ],
+          "console": [
+            "Loop 1000x create(): 7,840ms",
+            "createMany(1000):    18ms (435x faster!)"
+          ]
+        },
+        {
+          "tab": "Chunking وحدود SQL",
+          "heading": "تقسيم الدفعات الضخمة وتجنب حد 65,535 Parameter",
+          "body": [
+            "هل ينفع تبعت 100,000 صف مرة واحدة جوا <bdi><code>createMany</code></bdi>؟ لأ! بروتوكول PostgreSQL عنده حد أقصى لعدد الـ Bind Parameters في الاستعلام الواحد وهو <strong>65,535 parameter</strong> (يعني لو الصف فيه 10 أعمدة، أقصى حاجة ~6,500 صف في المرة، وإلا هيضرب <bdi><code>too many bind variables</code></bdi>).",
+            "الصح هندسياً هو <strong>Batch Chunking</strong>: تقسّم المصفوفة الضخمة لدفعات صغيرة حجمها بين <strong>500 و 2,000 صف</strong> وتنفذ <bdi><code>createMany</code></bdi> لكل دفعة (وجوا <bdi><code>$transaction</code></bdi> لو محتاج كل الدفعات تنجح أو تتلغي سوا).",
+            "خد بالك كمان إن <bdi><code>createMany</code></bdi> ما بتدعمش الـ Nested Writes (إنشاء علاقات متداخلة زي <bdi><code>posts: { create: [...] }</code></bdi>) — في الحالة دي بتدخل الأب الأول بـ <bdi><code>createManyAndReturn</code></bdi> وبعدين تدخل الأبناء بـ <bdi><code>createMany</code></bdi> تانية بالـ Foreign Keys!"
+          ],
+          "warning": "إوعى تشغّل 500 <bdi><code>create()</code></bdi> بـ <bdi><code>Promise.all()</code></bdi> وتفتكر إنك كده عملت Bulk! ده هيغرق الـ Connection Pool ويسبب <bdi><code>Pool Timeout</code></bdi> — استخدم <bdi><code>createMany</code></bdi> مع Chunking.",
+          "filename": "chunked-bulk.js",
+          "code": "const CHUNK = 1000;\nfor (let i = 0; i < rows.length; i += CHUNK) {\n  const slice = rows.slice(i, i + CHUNK);\n  await prisma.product.createMany({\n    data: [[0|slice]],\n    skipDuplicates: true\n  });\n}\nconsole.log([[1|'Imported safely in 1k chunks']]);",
+          "spots": [
+            {
+              "title": "دفعات 1000 صف",
+              "say": "بتحافظ على الرام مستقرة وما بتتعداش حد الـ 65,535 bind parameter في PostgreSQL."
+            },
+            {
+              "title": "أداء متوازن وآمن",
+              "say": "50,000 صف يتنفذوا في 50 استعلام سريع بس بدل 50,000 استعلام أو Crash."
+            }
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s4-1",
+          "type": "order",
+          "prompt": "رتّب خطوات تنفيذ Cursor-based Pagination صح من أول استقبال الطلب لحد إرجاع المؤشر التالي.",
+          "coach": "اسحب الخطوات أو استخدم الأسهم عشان ترتبها بالترتيب المنطقي للتنفيذ.",
+          "items": [
+            "استقبال cursorId و limit من الـ Query Params وعمل Clamping للـ limit",
+            "تمرير cursor: { id: cursorId } مع skip: 1 لو المؤشر موجود، و orderBy ثابت",
+            "استرجاع الصفوف المطلوبة فقط باستخدام select ضيّق",
+            "استخراج آخر عنصر في المصفوفة كـ nextCursor وإرجاعه مع البيانات"
+          ],
+          "why": "الترتيب ده بيضمن حماية الـ limit، القفز المباشر عبر الفهرس بدون تكرار عنصر المؤشر، وحساب nextCursor بدقة."
+        },
+        {
+          "id": "s4-2",
+          "type": "slot",
+          "prompt": "كمّل كود Cursor Pagination في Prisma عشان يقفز مباشرة بعد lastId بدون تكراره.",
+          "coach": "ركّز في اسم خاصية المؤشر وقيمة skip لما المؤشر يكون موجود.",
+          "code": "const rows = await prisma.order.findMany({\n  take: 20,\n  [[0]]: lastId ? [[1]] : 0,\n  [[2]]: lastId ? { id: lastId } : undefined,\n  orderBy: { id: 'desc' }\n});",
+          "tokens": [
+            "skip",
+            "1",
+            "cursor",
+            "offset",
+            "20"
+          ],
+          "answer": [
+            "skip",
+            "1",
+            "cursor"
+          ],
+          "hint": "لما نستخدم cursor، بنحط skip: 1 عشان ما نرجّعش سجل المؤشر نفسه تاني.",
+          "why": "cursor بيحدد نقطة الانطلاق على الفهرس، و skip: 1 بيتخطى عنصر المؤشر نفسه في الصفحة التالية."
+        },
+        {
+          "id": "s4-3",
+          "type": "bughunt",
+          "prompt": "صيد الغلطتين اللي مخلّيين الكود ده بطيء جداً: واحدة في الـ Pagination والتانية في الإدخال الجماعي.",
+          "coach": "دور على الأنماط اللي بتضرب الأداء مع البيانات الكبيرة.",
+          "code": "const page = await prisma.log.findMany({\n  [[0|skip: 150000]],\n  take: 20,\n  [[ok|select: { id: true, msg: true }]]\n});\n\nfor (const item of newItems) {\n  await [[1|prisma.log.create({ data: item })]];\n}\n[[ok|return page;]]",
+          "bugs": [
+            {
+              "why": "skip: 150000 بيجبر الداتابيز تمسح 150 ألف صف وترميهم! استبدلها بـ cursor-based pagination."
+            },
+            {
+              "why": "تشغيل create() جوا حلقة بيبعت استعلام منفصل لكل عنصر! استبدلها بـ prisma.log.createMany({ data: newItems })."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "lvl-5",
+      "num": 5,
+      "title": "الفهارس وتحليل EXPLAIN ANALYZE",
+      "en": "Composite & Covering Indexes in Prisma Schema & EXPLAIN ANALYZE",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "Composite Indexes",
+          "heading": "تصميم @@index المركب وقاعدة Leftmost Prefix",
+          "body": [
+            "أسرع كود Prisma في الدنيا هيفضل بطيء لو جدولك فيه مليون صف وما عليهوش فهرس مناسب (<bdi><code>Index</code></bdi>). في <bdi><code>schema.prisma</code></bdi> بنعرّف الفهارس المركبة باستخدام <bdi><code>@@index([colA, colB, colC])</code></bdi>.",
+            "أهم قاعدة في فهارس الـ B-Tree هي <strong>Leftmost Prefix Rule</strong> (ومعروفة كمان بـ قاعدة <strong>ESR: Equality → Sort → Range</strong>): دايماً حط الأعمدة اللي بتفلتر بيها بالمساواة (<bdi><code>=</code></bdi> زي <bdi><code>tenantId</code></bdi> و <bdi><code>status</code></bdi>) في الأول، وبعدين عمود الترتيب أو النطاق (<bdi><code>createdAt(sort: Desc)</code></bdi>).",
+            "لو عملت فهرس <bdi><code>@@index([tenantId, status, createdAt(sort: Desc)])</code></bdi>، فده هيخدم استعلامات <bdi><code>tenantId</code></bdi> لوحده، و <bdi><code>tenantId + status</code></bdi>، والتلاتة سوا — لكنه <strong>مش هيخدم</strong> استعلام بيدوّر على <bdi><code>status</code></bdi> لوحده من غير <bdi><code>tenantId</code></bdi>!"
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "فكّر فيها زي دليل التليفون 📖",
+            "text": "الدليل مترتّب بـ (الاسم الأخير، الاسم الأول). سهل تلاقي «أحمد منصور» أو كل اللي اسمهم الأخير «منصور»، لكن مستحيل تستخدم الترتيب عشان تلاقي كل اللي اسمهم الأول «أحمد» من غير الاسم الأخير — دي بالظبط <bdi><code>Leftmost Prefix</code></bdi>!"
+          },
+          "warning": "كل فهرس إضافي بيسرّع القراءة لكنه بيبطّأ الكتابة (<bdi><code>INSERT/UPDATE/DELETE</code></bdi>) وبياخد مساحة RAM/Disk. ما تعملش فهرس على كل عمود عشوائياً؛ فهرس بس مسارات الاستعلام الحقيقية.",
+          "filename": "schema.prisma",
+          "code": "model Order {\n  id        String   @id @default(cuid())\n  tenantId  String\n  status    String\n  total     Int\n  createdAt DateTime @default(now())\n\n  // Equality أولاً ثم Sort للترتيب التنازلي\n  [[0|@@index]]([ [[1|tenantId, status, createdAt(sort: Desc)]] ])\n}",
+          "spots": [
+            {
+              "title": "@@index المركب",
+              "say": "سمة على مستوى النموذج لإنشاء فهرس B-Tree مشترك على عدة أعمدة."
+            },
+            {
+              "title": "ترتيب الأعمدة بقاعدة ESR",
+              "say": "بيطابق استعلام WHERE tenantId = ? AND status = ? ORDER BY createdAt DESC بدون فرز إضافي."
+            }
+          ]
+        },
+        {
+          "tab": "Covering & Partial Indexes",
+          "heading": "الوصول للسرعة القصوى: Index Only Scan و Partial Index",
+          "body": [
+            "في الفهرس العادي (<bdi><code>Index Scan</code></bdi>)، PostgreSQL بيلاقي مكان الصف في الفهرس وبعدين يعمل قفزة تانية للجدول الأصلي (<bdi><code>Heap Fetch</code></bdi>) عشان يقرأ باقي الأعمدة اللي في الـ <bdi><code>select</code></bdi>.",
+            "أما الـ <strong>Covering Index</strong> فبيخزّن الأعمدة المطلوبة الإضافية جوا الفهرس نفسه (باستخدام <bdi><code>INCLUDE (total)</code></bdi> في PostgreSQL)، فلو استعلامك عامل <bdi><code>select</code></bdi> ضيّق للأعمدة دي بس، الداتابيز بتعمل <strong>Index Only Scan</strong> وترجع النتيجة من الفهرس مباشرة من غير ما تلمس الجدول أصلاً!",
+            "وبما إن Prisma DSL لسه ما بيدعمش <bdi><code>INCLUDE</code></bdi> أو الـ <strong>Partial Index</strong> (<bdi><code>WHERE status = 'PENDING'</code></bdi>) بشكل مباشر، بنضيفهم في ملف SQL Migration مخصص (<bdi><code>npx prisma migrate dev --create-only</code></bdi>) ونحافظ على التزامن الكامل مع Prisma Migrate."
+          ],
+          "cards": [
+            {
+              "title": "Covering Index (INCLUDE)",
+              "code": "CREATE INDEX ... INCLUDE (total)",
+              "desc": "بيخلي الاستعلام يعمل Index Only Scan بدون زيارة جدول الـ Heap."
+            },
+            {
+              "title": "Partial Index (WHERE)",
+              "code": "CREATE INDEX ... WHERE deleted_at IS NULL",
+              "desc": "بيفهرس الصفوف النشطة فقط، فحجم الفهرس بيبقى أصغر بـ 10x وأسرع في التحديث."
+            }
+          ],
+          "filename": "migration.sql",
+          "code": "-- Covering Index لاستعلامات القراءة الكثيفة\nCREATE INDEX idx_orders_covering\nON \"Order\" (\"tenantId\", \"createdAt\" DESC)\n[[0|INCLUDE (\"total\", \"status\")]];\n\n-- Partial Index للطلبات المفتوحة فقط (حجم صغير جداً)\nCREATE INDEX idx_orders_pending\nON \"Order\" (\"tenantId\", \"createdAt\")\n[[1|WHERE \"status\" = 'PENDING']];",
+          "spots": [
+            {
+              "title": "INCLUDE Columns",
+              "say": "بتخزّن total و status جوا أوراق الفهرس عشان تفعّل Index Only Scan."
+            },
+            {
+              "title": "WHERE Partial Filter",
+              "say": "لو 5% بس من الطلبات PENDING، الفهرس ده هيبقى حجمه 5% بس من حجم الفهرس الكامل!"
+            }
+          ]
+        },
+        {
+          "tab": "EXPLAIN ANALYZE",
+          "heading": "قراءة خطة التنفيذ EXPLAIN (ANALYZE, BUFFERS) زي المحترفين",
+          "body": [
+            "ما تخمّنش أبداً إن الفهرس شغال! خد نص الـ SQL اللي طلعلك من <bdi><code>$on('query')</code></bdi> وشغّله في PostgreSQL مسبوقاً بـ <bdi><code>EXPLAIN (ANALYZE, BUFFERS)</code></bdi> عشان تشوف الخطة الحقيقية والزمن الفعلي وعدد صفحات الـ Buffers اللي اتقرأت.",
+            "أربع علامات لازم عينك تلقطهم فوراً في الخطة: (1) <bdi><code>Seq Scan</code></bdi> على جدول كبير معناه مفيش فهرس مناسب وبيمسح الجدول كله، (2) <bdi><code>Index Only Scan</code></bdi> ده الهدف الذهبي، (3) <bdi><code>Rows Removed by Filter</code></bdi> رقم كبير معناه الفهرس مش دقيق كفاية، (4) <bdi><code>Buffers: shared read</code></bdi> عالي معناه قراءة تقيلة من الديسك بدل الرام (<bdi><code>shared hit</code></bdi>).",
+            "الـ <bdi><code>EXPLAIN ANALYZE</code></bdi> بينفذ الاستعلام فعلياً! فلو بتجرب على استعلام <bdi><code>UPDATE</code></bdi> أو <bdi><code>DELETE</code></bdi>، لازم دايماً تلفّه جوا <bdi><code>BEGIN; EXPLAIN ANALYZE ...; ROLLBACK;</code></bdi> عشان ما تغيّرش بيانات حقيقية."
+          ],
+          "filename": "explain-check.sql",
+          "code": "EXPLAIN (ANALYZE, BUFFERS)\nSELECT \"id\", \"total\" FROM \"Order\"\nWHERE \"tenantId\" = 't_1' AND \"status\" = 'PAID'\nORDER BY \"createdAt\" DESC\nLIMIT 20;",
+          "spots": [],
+          "console": [
+            "Limit (actual time=0.041..0.055 rows=20)",
+            " -> Index Only Scan using idx_orders_covering",
+            "    Heap Fetches: 0",
+            "    Buffers: shared hit=4",
+            "Execution Time: 0.089 ms"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s5-1",
+          "type": "explore",
+          "prompt": "افحص ناتج EXPLAIN (ANALYZE, BUFFERS) وتعرّف على المؤشرات اللي بتثبت إن استعلامك سريع بأقصى درجة.",
+          "coach": "اضغط على الأجزاء المظللة في خطة التنفيذ لفهم معناها.",
+          "code": "Limit (actual time=0.04..0.06 rows=20)\n -> [[0|Index Only Scan]] using idx_orders_covering\n    Index Cond: (tenantId = 't_1')\n    [[1|Heap Fetches: 0]]\n    Buffers: [[2|shared hit=4]]\nExecution Time: 0.09 ms",
+          "spots": [
+            {
+              "title": "Index Only Scan",
+              "say": "أعلى كفاءة ممكنة: الداتابيز جابت كل الأعمدة المطلوبة من الفهرس مباشرة."
+            },
+            {
+              "title": "Heap Fetches: 0",
+              "say": "صفر زيارات لجدول البيانات الأصلي — Covering Index شغال بامتياز."
+            },
+            {
+              "title": "shared hit=4",
+              "say": "اتقرأت 4 صفحات فقط من الكاش في الرام (Shared Buffers) وصفر قراءة من الديسك."
+            }
+          ]
+        },
+        {
+          "id": "s5-2",
+          "type": "buckets",
+          "layout": "columns",
+          "prompt": "صنّف كل وصف لخطة تنفيذ PostgreSQL حسب نوع الـ Scan اللي هيحصل.",
+          "coach": "اسحب كل حالة لنوع الـ Scan المطابق ليها.",
+          "buckets": [
+            { "id": "seq", "label": "Seq Scan (بطيء)" },
+            { "id": "idx", "label": "Index Scan" },
+            { "id": "only", "label": "Index Only Scan (الأسرع)" }
+          ],
+          "items": [
+            {
+              "t": "البحث بـ status فقط بينما الفهرس @@index([tenantId, status])",
+              "b": "seq",
+              "why": "خالفنا قاعدة Leftmost Prefix (ما ذكرناش tenantId)، فالداتابيز بتضطر تعمل Seq Scan."
+            },
+            {
+              "t": "استعلام select: { id, total } مع Covering Index فيه INCLUDE (total)",
+              "b": "only",
+              "why": "كل الأعمدة موجودة جوا الفهرس، فمفيش داعي نزور الـ Heap أصلاً."
+            },
+            {
+              "t": "البحث بـ tenantId المفهرس لكن select بيطلب عمود notes غير موجود في الفهرس",
+              "b": "idx",
+              "why": "الفهرس بيحدد مكان الصفوف بسرعة وبعدين يزور الـ Heap لجلب عمود notes."
+            },
+            {
+              "t": "استعلام WHERE email LIKE '%gmail.com' على فهرس B-Tree عادي",
+              "b": "seq",
+              "why": "علامة % في الأول بتمنع استخدام فهرس B-Tree العادي وبتجبر الداتابيز على مسح الجدول كله."
+            }
+          ]
+        },
+        {
+          "id": "s5-3",
+          "type": "patch",
+          "prompt": "ضيف فهرس مركب في نموذج Order يخدم الاستعلام: WHERE tenantId = ? AND status = ? ORDER BY createdAt DESC.",
+          "coach": "استخدم @@index بترتيب ESR (المساواة أولاً ثم الترتيب بـ sort: Desc).",
+          "start": "model Order {\n  id        String   @id @default(cuid())\n  tenantId  String\n  status    String\n  createdAt DateTime @default(now())\n}",
+          "chips": [
+            "@@index([tenantId, status, createdAt(sort: Desc)])"
+          ],
+          "checks": [
+            {
+              "regex": "@@index\\s*\\(\\s*\\[",
+              "fail": "ضيف سطر @@index([...]) داخل نموذج Order."
+            },
+            {
+              "regex": "tenantId\\s*,\\s*status\\s*,\\s*createdAt",
+              "fail": "رتّب الأعمدة بقاعدة ESR: tenantId ثم status ثم createdAt."
+            },
+            {
+              "regex": "createdAt\\s*\\(\\s*sort\\s*:\\s*Desc\\s*\\)",
+              "fail": "حدد اتجاه الترتيب التنازلي على createdAt بـ createdAt(sort: Desc)."
+            }
+          ],
+          "solution": "model Order {\n  id        String   @id @default(cuid())\n  tenantId  String\n  status    String\n  createdAt DateTime @default(now())\n\n  @@index([tenantId, status, createdAt(sort: Desc)])\n}"
+        }
+      ]
+    },
+    {
+      "id": "lvl-6",
+      "num": 6,
+      "title": "تحدي الـ Boss — مهندس أداء Prisma",
+      "en": "Boss Exam: Production Performance Debugging",
+      "boss": true,
+      "stages": [
+        {
+          "id": "b6-1",
+          "type": "choice",
+          "prompt": "في الإنتاج، Endpoint بيعرض 100 طلب بياخد 2.8 ثانية، و OpenTelemetry أظهر 101 Span ورا بعض لـ prisma:engine:db_query. إيه التشخيص والحل الأسرع؟",
+          "coach": "بص على الرقم 101 مقابل 100 طلب — ده التوقيع الكلاسيكي!",
+          "options": [
+            {
+              "t": "مشكلة N+1 Query؛ نلغي الـ loop ونستخدم include/select مع relationLoadStrategy: 'join'.",
+              "why": "ممتاز! 101 استعلام لـ 100 طلب يعني 1 + N، وحلها هو Eager Loading في استعلام واحد أو اتنين."
+            },
+            {
+              "t": "نزوّد حجم الـ RAM في سيرفر Node.js عشان يشيل الاستعلامات أسرع.",
+              "why": "زيادة الرام مش هتحل 100 رحلة شبكة متسلسلة على الداتابيز!"
+            },
+            {
+              "t": "نفعّل log: ['query'] في الإنتاج عشان يسرّع التنفيذ.",
+              "why": "الـ logging بيبطّأ السيرفر أكتر مش بيسرّعه."
+            },
+            {
+              "t": "نستبدل findMany بـ skip: 100 في كل طلب.",
+              "why": "skip مالهاش علاقة بـ N+1 وبتبطّأ الترقيم."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "b6-2",
+          "type": "bughunt",
+          "prompt": "اختبار Boss: صيد الغلطتين اللي مدمرين أداء الـ Endpoint ده (N+1 + Offset Scan).",
+          "coach": "دوس على السطرين الخطر بس وسيب السطور السليمة.",
+          "code": "const rows = await prisma.post.findMany({\n  [[0|skip: 80000]],\n  take: 20,\n  [[ok|select: { id: true, title: true, authorId: true }]]\n});\nfor (const r of rows) {\n  r.author = await [[1|prisma.user.findUnique({ where: { id: r.authorId } })]];\n}\n[[ok|return rows;]]",
+          "bugs": [
+            {
+              "why": "skip: 80000 بيجبر PostgreSQL يمسح 80 ألف صف ويرميهم! الصح استخدام cursor pagination."
+            },
+            {
+              "why": "استدعاء findUnique جوا for...of بيعمل 20 استعلام إضافي (N+1)! الصح جلب author بـ select متداخل."
+            }
+          ]
+        },
+        {
+          "id": "b6-3",
+          "type": "order",
+          "prompt": "رتّب خطوات منهجية تحسين أداء استعلام بطيء في الـ Production من أول الاكتشاف لحد التحقق.",
+          "coach": "ابدأ بالقياس والتتبع، وبعدين التحليل، وبعدين الإصلاح والتأكد.",
+          "items": [
+            "اكتشاف الاستعلام البطيء أو N+1 عبر $on('query') و OpenTelemetry Tracing",
+            "تشغيل EXPLAIN (ANALYZE, BUFFERS) على الـ SQL الفعلي لكشف Seq Scan أو Heap Fetches",
+            "تطبيق التحسين المناسب (select ضيّق، include/join، cursor، أو @@index مركب)",
+            "إعادة تشغيل EXPLAIN ANALYZE وإضافة اختبار Query Count في الـ CI لمنع التراجع"
+          ],
+          "why": "منهجية القياس ← التحليل ← التحسين ← التحقق والمنع الآلي هي اللي بتميز مهندس الأداء المحترف."
+        },
+        {
+          "id": "b6-4",
+          "type": "patch",
+          "prompt": "التحدي الأخير: حوّل الاستعلام ده لاستعلام إنتاجي سريع باستخدام select لـ id و title فقط، و cursor: { id: lastId } مع skip: 1.",
+          "coach": "عدّل الـ findMany عشان يشيل الـ over-fetching والـ offset البطيء.",
+          "start": "const posts = await prisma.post.findMany({\n  skip: 50000,\n  take: 20,\n  orderBy: { id: 'desc' }\n});",
+          "chips": [
+            "skip: 1,",
+            "cursor: { id: lastId },",
+            "select: { id: true, title: true },"
+          ],
+          "checks": [
+            {
+              "notRegex": "skip\\s*:\\s*50000",
+              "fail": "شيل skip: 50000 البطيئة واستبدلها بـ skip: 1 مع cursor."
+            },
+            {
+              "regex": "cursor\\s*:\\s*\\{\\s*id\\s*:\\s*lastId\\s*\\}",
+              "fail": "ضيف cursor: { id: lastId } عشان تقفز عبر الفهرس مباشرة."
+            },
+            {
+              "regex": "skip\\s*:\\s*1",
+              "fail": "ضيف skip: 1 عشان تتخطى عنصر المؤشر نفسه."
+            },
+            {
+              "regex": "select\\s*:\\s*\\{\\s*id\\s*:\\s*true\\s*,\\s*title\\s*:\\s*true\\s*\\}",
+              "fail": "ضيف select: { id: true, title: true } لمنع الـ Over-fetching."
+            }
+          ],
+          "solution": "const posts = await prisma.post.findMany({\n  skip: 1,\n  cursor: { id: lastId },\n  take: 20,\n  select: { id: true, title: true },\n  orderBy: { id: 'desc' }\n});"
+        }
+      ]
+    }
+  ],
+  "recall": [
+    {
+      "q": "إيه هي مشكلة N+1 Query وإزاي await جوا for...of بتسببها؟",
+      "a": "بتعمل استعلام أولاني يجيب N سجل، وبعدين await جوا for...of بيبعت N استعلام منفصل في Ticks مختلفة، فبيكسر التجميع التلقائي ويعمل شلال انتظار يخنق الداتابيز."
+    },
+    {
+      "q": "إزاي تكشف N+1 تلقائياً في اختبارات الـ CI قبل الدمج؟",
+      "a": "بتربط $on('query') لعدّ الاستعلامات لكل Endpoint في Integration Tests وتحط Assertion صارم زي expect(queryCount).toBeLessThanOrEqual(2)."
+    },
+    {
+      "q": "إيه الفرق بين relationLoadStrategy: 'join' و 'query'؟",
+      "a": "'join' بيولّد استعلام SQL واحد بـ LATERAL JOIN (أقل رحلات شبكة)، بينما 'query' بيبعت استعلام منفصل لكل علاقة بـ WHERE IN (أخف على CPU الداتابيز في العلاقات الضخمة)."
+    },
+    {
+      "q": "إمتى يشتغل Automatic Query Batching في Prisma؟",
+      "a": "لما تستدعي findUnique أو Fluent API بشكل متزامن داخل نفس الـ Event Loop Tick (زي Promise.all أو GraphQL resolvers) بنفس الـ select/include."
+    },
+    {
+      "q": "ليه سحب أعمدة TEXT أو JSONB ضخمة في findMany بيدمّر الأداء؟",
+      "a": "لأن PostgreSQL بيخزن القيم الأكبر من ~2KB في جدول TOAST مضغوط، وسحبها من غير select ضيّق بيجبر الداتابيز على قراءة وفك ضغط إضافي وبيكبّر الـ Payload والـ Heap."
+    },
+    {
+      "q": "ليه Cursor-based Pagination أسرع من Offset (skip/take) في الصفحات العميقة؟",
+      "a": "Offset بيمسح ويرمي كل الصفوف السابقة (O(N)) وبيعمل Row Drift، بينما Cursor بيقفز مباشرة لنقطة المؤشر عبر الفهرس في زمن O(log N) ثابت."
+    },
+    {
+      "q": "ليه بنقسّم createMany لـ Chunks حجمها 1000 صف بدل إرسال 100 ألف صف مرة واحدة؟",
+      "a": "عشان نتجنب حد الـ 65,535 bind parameter في PostgreSQL ونحافظ على استهلاك RAM مستقر بدون أخطاء timeout أو OOM."
+    },
+    {
+      "q": "إيه هي قاعدة ESR / Leftmost Prefix في تصميم @@index المركب؟",
+      "a": "حط أعمدة المساواة (=) في أول الفهرس، وبعدين عمود الترتيب (ORDER BY مع sort: Desc)، وبعدين النطاق (Range)؛ والاستعلام لازم يبدأ من العمود الأول شمال عشان يستخدم الفهرس."
+    }
+  ]
+}

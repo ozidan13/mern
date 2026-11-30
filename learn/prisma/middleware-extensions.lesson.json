@@ -1,0 +1,568 @@
+{
+  "id": "prisma-middleware-extensions",
+  "title": "توسيع Prisma Client بـ $extends: Query و Model و Result و Client",
+  "subtitle": "استوديو تفاعلي بالعامية المصرية — ليه $use اتلغت لصالح $extends، الحقول المحسوبة، الدوال المخصصة، اعتراض الاستعلامات للـ Soft Delete و Multi-Tenancy، وتجميع الامتدادات بـ defineExtension",
+  "accent": "#15808D",
+  "theme": "js",
+  "lang": "js",
+  "summary": [
+    "عرفنا ليه $use Middleware اتلغت لصالح $extends: لأن $extends غير معدّلة للأصل (Immutable)، بتدعم TypeScript بالكامل، وبتشارك نفس الـ Connection Pool.",
+    "بنينا حقول محسوبة (Computed Fields) بمكوّن result مع needs عشان نضمن سحب الأعمدة المطلوبة واستنتاج الأنواع تلقائياً.",
+    "ضفنا دوال بيزنس مخصصة على موديل واحد أو على كل الموديلات ($allModels) بمكوّن model مع Prisma.getExtensionContext(this).",
+    "طبقنا Soft Delete مركزي وعزل شركات Multi-Tenant (RLS) ومراقبة الأداء باستخدام مكوّن query لاعتراض العمليات.",
+    "جمعنا عدة امتدادات نظيفة وقابلة لإعادة الاستخدام بـ Prisma.defineExtension وفهمنا ترتيب التنفيذ واستخراج نوع العميل في TypeScript."
+  ],
+  "levels": [
+    {
+      "id": "lvl-1",
+      "num": 1,
+      "title": "من $use المهجورة لثورة $extends (ليه الـ Immutability مهمة؟)",
+      "en": "Why $use Was Deprecated for Immutable $extends",
+      "docs": [
+        {
+          "tab": "ليه $use اتلغت؟",
+          "heading": "مشاكل $use Middleware القديمة اللي جنّنت الفرق الكبيرة",
+          "body": [
+            "في الإصدارات القديمة من Prisma، كان فيه دالة <bdi><code>prisma.$use()</code></bdi> لاعتراض الاستعلامات. لكن <bdi><code>$use</code></bdi> كانت بتعدّل نسخة <bdi><code>PrismaClient</code></bdi> العالمية <bdi><strong>في مكانها (In-place Mutation)</strong></bdi> — يعني أي Middleware تضيفه بيأثر غصب عنك على كل استعلام في السيرفر كله!",
+            "المشكلة التانية كانت <bdi><strong>ضعف TypeScript</strong></bdi>: معاملات <bdi><code>$use</code></bdi> كانت من نوع <bdi><code>any</code></bdi>، وما تقدرش تضيف بيها حقول محسوبة أو دوال جديدة على الموديلات. عشان كده Prisma أعلنت إهمال <bdi><code>$use</code></bdi> في 4.16 وشالتها نهائياً في Prisma 6+ لصالح <bdi><strong>Prisma Client Extensions (<code>$extends</code>)</strong></bdi>."
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "تشبيه الفلتر المركب على العدسة 📸",
+            "text": "دالة <bdi><code>$use</code></bdi> زي إنك تدهن عدسة الكاميرا بلون ثابت — كل الصور هتطلع بنفس اللون! أما <bdi><code>$extends</code></bdi> فزي فلاتر مغناطيسية بتعمل منها نسخة كاميرا جديدة للقطة معينة (زي شركة Tenant محددة) من غير ما تبوّظ الكاميرا الأصلية."
+          },
+          "table": {
+            "headers": ["المقارنة", "$use Middleware (قديم)", "$extends Extensions (حديث)"],
+            "rows": [
+              ["تعديل العميل الأصلي", "تعدّل الأصل عالمياً (Mutable)", "ترجع نسخة جديدة وتترك الأصل سليماً (Immutable)"],
+              ["أمان الأنواع TypeScript", "ضعيف (<code>args: any</code>)", "استنتاج كامل للأنواع في كل مكون"],
+              ["الاستخدام لكل طلب (Per-Request)", "مستحيل بدون تداخل بين المستخدمين", "مثالي لـ Multi-Tenancy مع مشاركة نفس الـ Pool"],
+              ["القدرات", "اعتراض الاستعلامات فقط", "4 مكونات: <code>result</code> و <code>model</code> و <code>query</code> و <code>client</code>"]
+            ]
+          }
+        },
+        {
+          "tab": "المكونات الأربعة لـ $extends",
+          "heading": "خريطة الامتدادات الأربعة ومشاركة الـ Connection Pool",
+          "body": [
+            "لما تنادي <bdi><code>const xprisma = prisma.$extends(...)</code></bdi>، العميل الجديد <bdi><code>xprisma</code></bdi> <bdi><strong>مش بيفتح Connection Pool جديد</strong></bdi>! هو بيشارك نفس مجمع الاتصالات الخفيف بتاع <bdi><code>prisma</code></bdi> الأصلي، لكن بياخد قدرات إضافية معزولة تماماً.",
+            "معمارية <bdi><code>$extends</code></bdi> بتديك 4 مكونات رئيسية، كل واحد ليه وظيفة محددة:"
+          ],
+          "filename": "extensions-overview.ts",
+          "code": "const xprisma = prisma.[[0|$extends]]({\n  [[1|result]]: { /* حقول محسوبة تُضاف لكل صف راجع مثل fullName */ },\n  [[2|model]]:  { /* دوال مخصصة على موديل مثل user.signUp() */ },\n  [[3|query]]:  { /* اعتراض وتعديل الاستعلامات مثل Soft Delete و RLS */ },\n  client: { /* دوال عامة على مستوى العميل مثل $healthCheck() */ },\n});",
+          "spots": [
+            { "title": "$extends()", "say": "تنشئ نسخة جديدة Immutable من PrismaClient وتشارك نفس الـ Connection Pool مع النسخة الأصلية." },
+            { "title": "result", "say": "بتضيف حقول محسوبة (Computed Fields) على نتائج الاستعلامات وتظهر تلقائياً في TypeScript." },
+            { "title": "model", "say": "بتضيف دوال بيزنس مخصصة على موديل معين أو على كل الموديلات عبر $allModels." },
+            { "title": "query", "say": "بتعترض أي استعلام قبل وبعد تنفيذه — البديل الرسمي القوي لـ $use Middleware." }
+          ],
+          "tip": "تقدر تستخدم مكون واحد بس جوه <code>$extends</code> أو تجمع أكتر من مكون مع بعض في نفس الامتداد."
+        }
+      ],
+      "stages": [
+        {
+          "id": "s1-1",
+          "type": "explore",
+          "prompt": "استكشف بنية Prisma Client Extension دي واضغط على كل جزء عشان تفرّق بين المكونات الأربعة.",
+          "coach": "ركّز على إن $extends بترجع عميل جديد xprisma من غير ما تلمس basePrisma الأصلي.",
+          "code": "const xprisma = basePrisma.[[0|$extends]]({\n  name: 'core-ext',\n  [[1|result]]: { user: { fullName: { /* computed */ } } },\n  [[2|model]]:  { user: { async signUp(email) { /* ... */ } } },\n  [[3|query]]:  { $allModels: { async findMany({ args, query }) { return query(args); } } },\n});",
+          "spots": [
+            { "title": "Immutable $extends", "say": "basePrisma يفضل زي ما هو بدون تعديل، و xprisma ياخد الإضافات الجديدة مع مشاركة نفس اتصالات الداتابيز." },
+            { "title": "result component", "say": "مخصص لإضافة خصائص محسوبة في الذاكرة على السجلات الراجعة من الداتابيز." },
+            { "title": "model component", "say": "مخصص لإضافة دوال مخصصة تستدعيها زي xprisma.user.signUp()." },
+            { "title": "query component", "say": "بيعترض الاستعلامات عشان يعدل args أو يقيس الزمن أو يطبق فلاتر أمنية." }
+          ]
+        },
+        {
+          "id": "s1-2",
+          "type": "buckets",
+          "prompt": "صنّف كل خاصية: هل هي تبع $use Middleware القديمة ولا تبع $extends Extensions الحديثة؟",
+          "coach": "افتكر الفرق بين التعديل العالمي (Mutation) والنسخ المعزولة (Immutability).",
+          "layout": "columns",
+          "buckets": [
+            { "id": "old", "label": "$use (قديمة ومهجورة)" },
+            { "id": "new", "label": "$extends (الحديثة)" }
+          ],
+          "items": [
+            { "t": "تعدّل نسخة PrismaClient الأصلية عالمياً لكل المسارات", "b": "old", "why": "$use كانت بتعمل mutation عالمي فبتمنع عزل الإعدادات لكل طلب." },
+            { "t": "تدعم إضافة حقول محسوبة (result) ودوال موديل مخصصة (model)", "b": "new", "why": "$extends فيها 4 مكونات كاملة، مش مجرد اعتراض استعلامات." },
+            { "t": "معاملاتها ضعيفة النوع (any) وتمت إزالتها في Prisma 6+", "b": "old", "why": "$use ما كانتش بتقدم TypeScript inference حقيقي واتلغت رسمياً." },
+            { "t": "تسمح بعمل عميل معزول لكل Tenant مع مشاركة نفس الـ Connection Pool", "b": "new", "why": "لأنها Immutable وبتعيد استخدام نفس مجمع الاتصالات بدون تكلفة إضافية." }
+          ]
+        },
+        {
+          "id": "s1-3",
+          "type": "choice",
+          "prompt": "لو استدعيت basePrisma.$extends(...) عشان تنشئ عميل مخصص لكل Request، هل ده هيفتح Connection Pool جديد مع كل طلب ويوقع PostgreSQL؟",
+          "coach": "افتكر العلاقة بين النسخة الموسّعة والـ Connection Pool بتاع العميل الأصلي.",
+          "options": [
+            { "t": "لأ، $extends خفيفة جداً وبتشارك نفس الـ Connection Pool بتاع basePrisma الأصلي", "why": "مظبوط! طالما بتستدعي $extends على نفس الـ Singleton basePrisma، ما بيتفتحش أي اتصال جديد." },
+            { "t": "أيوه، كل استدعاء لـ $extends بيفتح 10 اتصالات جديدة في PostgreSQL", "why": "ده بيحصل بس لو عملت new PrismaClient() جوه كل Request، مش مع $extends." },
+            { "t": "أيوه، إلا لو شغّلت PgBouncer في وضع Session Pooling", "why": "مشاركة الـ Pool في $extends مدمجة في Prisma Client نفسه ومش محتاجة PgBouncer." },
+            { "t": "$extends ما ينفعش أصلاً تتنادى جوه الـ Request Handler", "why": "بالعكس، دي الطريقة الرسمية المعتمدة لعمل Per-Request Tenant Isolation في Prisma!" }
+          ],
+          "answer": 0
+        }
+      ]
+    },
+    {
+      "id": "lvl-2",
+      "num": 2,
+      "title": "مكوّن Result: الحقول المحسوبة (Computed Fields) وسر needs",
+      "en": "Result Component: Computed Fields & needs",
+      "docs": [
+        {
+          "tab": "بناء حقل محسوب بـ result و needs",
+          "heading": "إزاي تضيف fullName على كل User بدون ما تخزنه في الداتابيز؟",
+          "body": [
+            "مكوّن <bdi><code>result</code></bdi> بيخليك تضيف خصائص محسوبة (<bdi><strong>Computed Fields</strong></bdi>) على نتائج أي موديل. أشهر مثال هو <bdi><code>fullName</code></bdi> اللي بيجمع <bdi><code>firstName</code></bdi> و <bdi><code>lastName</code></bdi> تلقائياً.",
+            "السر هنا في خاصية <bdi><code>needs</code></bdi>: أنت بتقول لـ Prisma إيه الأعمدة اللي دالة <bdi><code>compute(user)</code></bdi> محتاجاها عشان تشتغل. بفضل <bdi><code>needs</code></bdi>، أولاً: TypeScript بيعرف بالظبط إيه الحقول المتاحة جوه <bdi><code>compute</code></bdi>. ثانياً: لو حد عمل <bdi><code>select: { fullName: true }</code></bdi>، Prisma <bdi><strong>بيجيب الأعمدة المذكورة في <code>needs</code> تلقائياً</strong></bdi> عشان يحسب الحقل!"
+          ],
+          "filename": "result-extension.ts",
+          "code": "const prisma = new PrismaClient().$extends({\n  result: {\n    user: {\n      [[0|fullName]]: {\n        [[1|needs]]: { firstName: true, lastName: true },\n        [[2|compute]](user) {\n          return `${user.firstName} ${user.lastName}`;\n        },\n      },\n    },\n  },\n});\n\nconst u = await prisma.user.findUnique({ where: { id: '1' } });\nconsole.log(u?.[[3|fullName]]); // TypeScript يعرف إنها string!",
+          "spots": [
+            { "title": "Computed Field Name", "say": "اسم الخاصية الجديدة اللي هتظهر تلقائياً على كل كائن User راجع من الاستعلام." },
+            { "title": "needs Object", "say": "يحدد الأعمدة اللازمة للحساب؛ ولو اختار المطور select: { fullName: true } هيسحب Prisma الحقول دي تلقائياً." },
+            { "title": "compute(user)", "say": "دالة متزامنة (Sync) بتشتغل في ذاكرة Node.js لكل صف راجع وترجع القيمة المحسوبة." },
+            { "title": "Type-Safe Access", "say": "الـ Auto-complete في TypeScript هيتعرف على fullName كـ string بدون أي Type Assertion." }
+          ],
+          "console": [
+            "u.firstName => 'Ahmed'",
+            "u.lastName  => 'Hassan'",
+            "u.fullName  => 'Ahmed Hassan'"
+          ]
+        },
+        {
+          "tab": "قيود وقواعد مهمة في result",
+          "heading": "إيه اللي ما ينفعش تعمله جوه compute()؟",
+          "body": [
+            "دالة <bdi><code>compute()</code></bdi> بتتنفذ <bdi><strong>بشكل متزامن (Synchronous)</strong></bdi> في الذاكرة على كل صف راجع من الداتابيز. يعني لو جبت 500 صف بـ <bdi><code>findMany</code></bdi>، الدالة هتشتغل 500 مرة! لذلك <bdi><strong>ممنوع</strong></bdi> تعمل جواها استعلامات داتابيز <bdi><code>async</code></bdi> أو حسابات ثقيلة زي تشفير <bdi><code>bcrypt</code></bdi>.",
+            "كمان لاحظ نقطة ذكية: الحقل المحسوب مش موجود فعلياً في قاعدة البيانات، فما تقدرش تستخدمه في <bdi><code>where</code></bdi> أو <bdi><code>orderBy</code></bdi>. وكمان لو عملت <bdi><code>select: { id: true, email: true }</code></bdi> بدون ما تطلب <bdi><code>fullName</code></bdi> أو حقول <bdi><code>needs</code></bdi>، الحقل المحسوب مش هيتحسب ولا هيرجع."
+          ],
+          "callout": {
+            "kind": "warn",
+            "title": "تحذير: compute() متزامنة ومش للـ WHERE! ⚠️",
+            "text": "لو كتبت <bdi><code>async compute(user)</code></bdi> هترجعلك <bdi><code>Promise</code></bdi> مش القيمة نفسها! وكمان <bdi><code>where: { fullName: 'Ahmed' }</code></bdi> هترمي خطأ لأن العمود ده افتراضي في JS مش عمود SQL."
+          }
+        }
+      ],
+      "stages": [
+        {
+          "id": "s2-1",
+          "type": "slot",
+          "prompt": "كمّل امتداد result عشان تضيف حقل محسوب finalPrice يحسب السعر بعد الخصم على موديل Product.",
+          "coach": "استخدم result ثم حدد الأعمدة المطلوبة في needs ثم دالة الحساب compute.",
+          "code": "const xprisma = prisma.$extends({\n  [[0]]: {\n    product: {\n      finalPrice: {\n        [[1]]: { price: true, discount: true },\n        [[2]](p) {\n          return p.price - p.discount;\n        },\n      },\n    },\n  },\n});",
+          "tokens": ["result", "needs", "compute", "select", "model"],
+          "answer": ["result", "needs", "compute"],
+          "hint": "الحقول المحسوبة بتتعرّف تحت result، والأعمدة المطلوبة تحت needs، والمنطق جوه compute.",
+          "why": "بفضل needs بيضمن Prisma توافر price و discount وقت تشغيل compute وبيستنتج نوع finalPrice كـ number."
+        },
+        {
+          "id": "s2-2",
+          "type": "bughunt",
+          "prompt": "امتداد الحقل المحسوب ده فيه غلطتين هيضربوا في التشغيل أو يرجعوا بيانات غلط. اصطادهم!",
+          "coach": "شوف إيه الأعمدة المذكورة في needs، وشوف هل compute ينفع تكون async!",
+          "code": "const xprisma = prisma.$extends({\n  [[ok|result]]: {\n    user: {\n      badgeLabel: {\n        needs: { [[0|firstName: true]] },\n        [[1|async compute]](user) {\n          return `${user.firstName} (${user.role})`;\n        },\n      },\n    },\n  },\n});",
+          "bugs": [
+            { "why": "الحقل user.role مستخدم جوه compute لكنه مش مذكور في needs! لازم تضيف role: true في needs عشان يضمن Prisma سحبه." },
+            { "why": "دالة compute لازم تكون متزامنة (Sync) مش async؛ لو خليتها async هيرجعلك Promise object بدل النص!" }
+          ]
+        },
+        {
+          "id": "s2-3",
+          "type": "choice",
+          "prompt": "نفّذت prisma.user.findMany({ select: { fullName: true } }) مع وجود result extension فيه needs: { firstName: true, lastName: true }. إيه اللي هيحصل؟",
+          "coach": "افتكر إزاي Prisma بيتعامل مع needs لما المطور يطلب الحقل المحسوب في select.",
+          "options": [
+            { "t": "Prisma بيجيب firstName و lastName تلقائياً من الداتابيز عشان يحسب fullName ويرجعها", "why": "بالظبط! دي الفائدة الأساسية من needs — بتضمن إن الحقول اللازمة للحساب تتسحب تلقائياً حتى مع select." },
+            { "t": "هيرمي خطأ لأن firstName مش مكتوبة في select", "why": "لأ، Prisma بيقرأ needs وبيضيف الأعمدة دي تلقائياً في استعلام الـ SQL الداخلي." },
+            { "t": "هيرجع fullName بقيمة 'undefined undefined'", "why": "ده كان هيحصل بس لو نسيت تكتبهم في needs، لكن طالما موجودين في needs هيتسحبوا تلقائياً." },
+            { "t": "هيتجاهل select ويجيب كل أعمدة الجدول", "why": "Prisma ذكي وبيسحب فقط الأعمدة المطلوبة في select + needs مش الجدول كله." }
+          ],
+          "answer": 0
+        }
+      ]
+    },
+    {
+      "id": "lvl-3",
+      "num": 3,
+      "title": "مكوّن Model: دوال مخصصة على النماذج (Domain Methods)",
+      "en": "Model Component: Custom Model Methods & $allModels",
+      "docs": [
+        {
+          "tab": "دوال بيزنس على موديل محدد",
+          "heading": "خلي الـ Controllers بتاعتك رشيقة بدوال زي user.signUp()",
+          "body": [
+            "مكوّن <bdi><code>model</code></bdi> بيخليك تضيف دوال مخصصة مباشرة على أي موديل في Prisma (زي <bdi><code>prisma.user.signUp()</code></bdi> أو <bdi><code>prisma.order.softDelete()</code></bdi>). ده بيجمع منطق البيزنس المتكرر في مكان واحد آمن نوعياً بدل ما تنسخه في 10 Controllers.",
+            "ميزة رائعة: بتقدر تنادي استعلامات الموديل نفسه من جوه الدالة باستخدام <bdi><code>Prisma.getExtensionContext(this)</code></bdi> أو باستخدام نسخة العميل، وTypeScript بيورثلك توقيع الدالة بالـ Auto-complete الكامل!"
+          ],
+          "filename": "model-user-ext.ts",
+          "code": "import { Prisma } from '@prisma/client';\n\nconst xprisma = prisma.$extends({\n  model: {\n    user: {\n      async [[0|findByEmailOrThrow]](email: string) {\n        const ctx = [[1|Prisma.getExtensionContext(this)]];\n        const user = await ctx.findUnique({ where: { email } });\n        if (!user) throw new Error(`User ${email} not found`);\n        return user;\n      },\n    },\n  },\n});\n\n// الاستخدام في أي Route:\nconst admin = await xprisma.user.[[2|findByEmailOrThrow]]('a@b.com');",
+          "spots": [
+            { "title": "Custom Model Method", "say": "دالة جديدة بتتضاف مباشرة على xprisma.user بجانب findUnique و create." },
+            { "title": "Prisma.getExtensionContext(this)", "say": "الطريقة الرسمية في Prisma للوصول للموديل الحالي داخل دالة الـ Extension بأمان نوعي." },
+            { "title": "Clean Usage", "say": "الاستدعاء بقى معبّر جداً ومقروء، ومعاه TypeScript Auto-complete كامل." }
+          ]
+        },
+        {
+          "tab": "تعميم الدوال على كل الموديلات بـ $allModels",
+          "heading": "اكتب دالة exists() مرة واحدة وتشتغل على كل الجداول!",
+          "body": [
+            "ماذا لو عايز تضيف دالة زي <bdi><code>exists(where)</code></bdi> أو <bdi><code>softDelete(id)</code></bdi> تشتغل على <bdi><strong>كل الموديلات</strong></bdi> في مشروعك (<bdi><code>user</code></bdi> و <bdi><code>post</code></bdi> و <bdi><code>order</code></bdi>) من غير ما تكرر الكود؟",
+            "هنا بتستخدم المفتاح الخاص <bdi><code>$allModels</code></bdi> داخل <bdi><code>model</code></bdi> مع <bdi><code>Prisma.getExtensionContext(this)</code></bdi> عشان تعرف ديناميكياً أنت شغال على أنهي موديل دلوقتي وتنفذ عليه <bdi><code>findFirst</code></bdi> أو <bdi><code>update</code></bdi>!"
+          ],
+          "filename": "all-models-exists.ts",
+          "code": "import { Prisma } from '@prisma/client';\n\nconst xprisma = prisma.$extends({\n  model: {\n    [[0|$allModels]]: {\n      async exists<T>(this: T, where: Prisma.Args<T, 'findFirst'>['where']) {\n        const ctx = [[1|Prisma.getExtensionContext(this)]];\n        const row = await (ctx as any).findFirst({\n          where,\n          select: { id: true },\n        });\n        return row !== null;\n      },\n    },\n  },\n});\n\n// تشتغل الآن على أي موديل تلقائياً!\nconst hasUser = await xprisma.user.exists({ email: 'a@b.com' });\nconst hasPost = await xprisma.post.exists({ published: true });",
+          "spots": [
+            { "title": "$allModels", "say": "مفتاح خاص في Prisma بيطبّق الدالة على كل موديل موجود في schema.prisma تلقائياً." },
+            { "title": "Dynamic Model Context", "say": "لما تنادي user.exists يرجعلك context بتاع User، ولما تنادي post.exists يرجعلك context بتاع Post." }
+          ],
+          "tip": "استخدام <code>Prisma.Args&lt;T, 'findFirst'&gt;['where']</code> بيخلي <code>user.exists(...)</code> يقبل فقط حقول الـ User، و <code>post.exists(...)</code> يقبل فقط حقول الـ Post!"
+        }
+      ],
+      "stages": [
+        {
+          "id": "s3-1",
+          "type": "explore",
+          "prompt": "افحص امتداد $allModels ده واضغط على الأجزاء المهمة عشان تفهم إزاي بيشتغل على كل الجداول.",
+          "coach": "ركّز على $allModels وعلى إزاي بنجيب الموديل الحالي عبر getExtensionContext.",
+          "code": "const xprisma = prisma.$extends({\n  [[0|model]]: {\n    [[1|$allModels]]: {\n      async softDelete(id: string) {\n        const ctx = [[2|Prisma.getExtensionContext(this)]];\n        return (ctx as any).update({\n          where: { id },\n          data: { deletedAt: new Date() },\n        });\n      },\n    },\n  },\n});",
+          "spots": [
+            { "title": "model Component", "say": "مخصص لإضافة دوال مخصصة تستدعيها مباشرة على الموديل زي xprisma.post.softDelete(id)." },
+            { "title": "$allModels", "say": "بيعمّم دالة softDelete على كل الموديلات بدل ما تكتبها لكل موديل لوحده." },
+            { "title": "getExtensionContext", "say": "بيرجعلك المرجع الصحيح للموديل اللي اتنادت عليه الدالة عشان تنفذ عليه update." }
+          ]
+        },
+        {
+          "id": "s3-2",
+          "type": "patch",
+          "prompt": "أضف دالة مخصصة اسمها findActive على موديل user باستخدام مكوّن model و Prisma.getExtensionContext(this).",
+          "coach": "كمّل الـ Extension بحيث يضيف findActive تحت model.user ويرجع المستخدمين اللي isActive: true.",
+          "start": "const xprisma = prisma.$extends({\n  model: {\n    user: {\n      async findActive() {\n        // TODO: get context and call findMany\n      },\n    },\n  },\n});",
+          "chips": ["Prisma.getExtensionContext(this)", "findMany", "isActive: true"],
+          "checks": [
+            { "regex": "Prisma\\.getExtensionContext\\(this\\)", "fail": "استخدم Prisma.getExtensionContext(this) عشان توصل لموديل user الحالي." },
+            { "regex": "findMany\\s*\\(", "fail": "استدعي findMany على الـ context عشان تجيب المستخدمين النشطين." },
+            { "regex": "isActive\\s*:\\s*true", "fail": "مرّر شرط isActive: true داخل where في findMany." }
+          ],
+          "solution": "const xprisma = prisma.$extends({\n  model: {\n    user: {\n      async findActive() {\n        const ctx = Prisma.getExtensionContext(this);\n        return ctx.findMany({ where: { isActive: true } });\n      },\n    },\n  },\n});"
+        },
+        {
+          "id": "s3-3",
+          "type": "match",
+          "prompt": "وصّل كل أداة في مكوّن model بوظيفتها الصح.",
+          "coach": "فرّق بين التخصيص لموديل واحد والتعميم لكل الموديلات.",
+          "pairs": [
+            ["model: { user: { signUp } }", "إضافة دالة بيزنس خاصة بموديل User فقط"],
+            ["model: { $allModels: { exists } }", "إضافة دالة عامة تتوفر تلقائياً على كل الموديلات"],
+            ["Prisma.getExtensionContext(this)", "الحصول على الموديل الحالي داخل دالة الـ Extension"],
+            ["Prisma.Args<T, 'findFirst'>", "استخراج نوع معاملات الاستعلام الخاص بكل موديل ديناميكياً"]
+          ]
+        }
+      ]
+    },
+    {
+      "id": "lvl-4",
+      "num": 4,
+      "title": "مكوّن Query: اعتراض الاستعلامات (Soft Delete و Multi-Tenancy و Performance)",
+      "en": "Query Component: Interceptors for Soft Delete, RLS & Logging",
+      "docs": [
+        {
+          "tab": "تشريح query Interceptor",
+          "heading": "إزاي تعترض أي استعلام قبل وبعد ما يوصل للداتابيز",
+          "body": [
+            "مكوّن <bdi><code>query</code></bdi> هو البديل الرسمي الأقوى لـ <bdi><code>$use</code></bdi>. أي عملية بتعترضها (سواء على موديل محدد أو <bdi><code>$allModels</code></bdi>، وسواء عملية محددة زي <bdi><code>findMany</code></bdi> أو <bdi><code>$allOperations</code></bdi>) بتستقبل كائن فيه 4 مفاتيح: <bdi><code>{ model, operation, args, query }</code></bdi>.",
+            "المفتاح <bdi><code>query</code></bdi> هو الدالة اللي بتمرر الاستعلام للخطوة التالية (أو للداتابيز). لازم دايماً <bdi><strong>ترجع ناتج <code>query(args)</code></strong></bdi>! وتقدر تعدّل <bdi><code>args</code></bdi> قبلها، وتقيس زمن التنفيذ أو تراجع النتيجة بعدها."
+          ],
+          "filename": "perf-query-ext.ts",
+          "code": "const xprisma = prisma.$extends({\n  query: {\n    $allModels: {\n      async [[0|$allOperations]]({ model, operation, args, [[1|query]] }) {\n        const start = performance.now();\n        const result = await [[2|query(args)]];\n        const ms = (performance.now() - start).toFixed(1);\n        if (Number(ms) > 100) {\n          console.warn(`Slow ${model}.${operation}: ${ms}ms`);\n        }\n        return [[3|result]];\n      },\n    },\n  },\n});",
+          "spots": [
+            { "title": "$allOperations", "say": "تعترض كل عمليات الـ CRUD (findMany, create, update, delete...) على كل الموديلات." },
+            { "title": "query callback", "say": "دالة تمرير الاستعلام للمحرك — لو نسيت تناديها الاستعلام مش هيتنفذ أصلاً!" },
+            { "title": "await query(args)", "say": "بنستنى التنفيذ الفعلي في الداتابيز عشان نقيس المدة الحقيقية بالمللي ثانية." },
+            { "title": "return result", "say": "لازم ترجع result في الآخر، وإلا الكود اللي نادى prisma هياخد undefined!" }
+          ]
+        },
+        {
+          "tab": "تطبيق Soft Delete المركزي",
+          "heading": "إخفاء الصفوف المحذوفة ناعماً تلقائياً في كل القراءات",
+          "body": [
+            "بدل ما تفتكر في كل استعلام تكتب <bdi><code>where: { deletedAt: null }</code></bdi> (ولو نسيت مرة تظهر بيانات محذوفة للعملاء!)، تقدر تعترض <bdi><code>findMany</code></bdi> و <bdi><code>findFirst</code></bdi> و <bdi><code>count</code></bdi> في <bdi><code>query</code></bdi> Extension وتحقن الشرط تلقائياً.",
+            "انتبه لفخ شهير جداً: في <bdi><code>findUnique</code></bdi>، Prisma بتفرض إن <bdi><code>where</code></bdi> يحتوي على حقول فريدة (<bdi><code>@id</code></bdi> أو <bdi><code>@unique</code></bdi>) بس. لو حقنت <bdi><code>deletedAt: null</code></bdi> في <bdi><code>findUnique</code></bdi> بدون ما يكون جزء من Unique Index أو بدون التحقق بعد القراءة، هيضرب Error! الحل: تحقق من <bdi><code>deletedAt</code></bdi> بعد <bdi><code>query(args)</code></bdi> أو استخدم <bdi><code>findFirst</code></bdi>."
+          ],
+          "filename": "soft-delete-ext.ts",
+          "code": "const softDeleteExt = prisma.$extends({\n  query: {\n    post: {\n      async findMany({ args, query }) {\n        args.where = { ...args.where, [[0|deletedAt: null]] };\n        return query(args);\n      },\n      async findFirst({ args, query }) {\n        args.where = { ...args.where, deletedAt: null };\n        return query(args);\n      },\n      async findUnique({ args, query }) {\n        const row = await query(args);\n        return [[1|row?.deletedAt ? null : row]];\n      },\n    },\n  },\n});",
+          "spots": [
+            { "title": "Injected Filter", "say": "بنحافظ على شروط المستخدم (...args.where) ونضيف عليها deletedAt: null تلقائياً." },
+            { "title": "Safe findUnique Check", "say": "لأن findUnique بتقبل حقول Unique بس في where، بنفحص deletedAt بعد القراءة ونرجع null لو محذوف." }
+          ]
+        },
+        {
+          "tab": "عزل الشركات (Multi-Tenant Isolation)",
+          "heading": "حماية بيانات كل شركة (Tenant) تلقائياً في كل طلب HTTP",
+          "body": [
+            "في أنظمة SaaS متعددة الشركات (<bdi><strong>Multi-Tenant</strong></bdi>)، أخطر ثغرة هي إن مطور ينسى يكتب <bdi><code>where: { tenantId }</code></bdi> فتتسرب بيانات شركة لشركة تانية! مع <bdi><code>$extends</code></bdi>، بنعمل دالة <bdi><code>forTenant(tenantId)</code></bdi> ترجع عميل معزول لكل Request يحقن <bdi><code>tenantId</code></bdi> إجبارياً في كل عملية قراءة وكتابة.",
+            "وممكن كمان لو بتستخدم <bdi><strong>PostgreSQL Row-Level Security (RLS)</strong></bdi>، تغلف كل عملية في <bdi><code>$transaction</code></bdi> وتنفذ <bdi><code>SET LOCAL app.tenant_id = ...</code></bdi> قبل <bdi><code>query(args)</code></bdi> عشان قاعدة البيانات نفسها تحمي الصفوف (Defense in Depth)!"
+          ],
+          "filename": "tenant-isolation.ts",
+          "code": "export function forTenant(tenantId: string) {\n  return basePrisma.[[0|$extends]]({\n    query: {\n      $allModels: {\n        async $allOperations({ operation, args, query }) {\n          if (['findMany', 'findFirst', 'count'].includes(operation)) {\n            args.where = { ...args.where, [[1|tenantId]] };\n          }\n          if (operation === 'create') {\n            args.data = { ...args.data, tenantId };\n          }\n          return query(args);\n        },\n      },\n    },\n  });\n}",
+          "spots": [
+            { "title": "Per-Request Client", "say": "بتستدعيها في Express Middleware بـ req.db = forTenant(req.user.tenantId) بدون فتح أي Pool جديد." },
+            { "title": "Enforced tenantId", "say": "يُحقن في آخر الكائن بعد ...args.where عشان حتى لو المستخدم حاول يمرر tenantId تاني، القيمة الصحيحة تغلبه!" }
+          ],
+          "callout": {
+            "kind": "tip",
+            "title": "تفصيلة أمنية ذكية 🔒",
+            "text": "لاحظ ترتيب الـ Spread: <bdi><code>{ ...args.where, tenantId }</code></bdi> مش <bdi><code>{ tenantId, ...args.where }</code></bdi>! وضع <bdi><code>tenantId</code></bdi> في الآخر يضمن إنه يغلب أي قيمة مزيفة ممكن تيجي من الطلب."
+          }
+        }
+      ],
+      "stages": [
+        {
+          "id": "s4-1",
+          "type": "order",
+          "prompt": "رتّب خطوات دورة حياة الاستعلام لما يمر على query Extension لقياس الأداء وحقن فلتر Soft Delete.",
+          "coach": "افتكر إيه بيحصل قبل query(args) وإيه بيحصل بعدها.",
+          "items": [
+            "تسجيل وقت البداية بـ performance.now() قبل تنفيذ الاستعلام",
+            "حقن شرط deletedAt: null داخل args.where مع الحفاظ على باقي الشروط",
+            "تمرير المعاملات المعدّلة للمحرك عبر await query(args)",
+            "حساب المدة الزمنية وإرجاع النتيجة (result) للكود المستدعي"
+          ],
+          "why": "لازم تعدّل args وتسجّل وقت البداية قبل await query(args)، وبعدين تحسب الزمن وترجع النتيجة."
+        },
+        {
+          "id": "s4-2",
+          "type": "bughunt",
+          "prompt": "امتداد الـ Multi-Tenancy ده فيه ثغرتين خطيرتين! اصطادهم وسيب السطر السليم.",
+          "coach": "دور على ترتيب الـ Spread في args.where، ودور على إيه اللي ناقص في نهاية الدالة.",
+          "code": "export function forTenant(tenantId) {\n  return [[ok|basePrisma.$extends]]({\n    query: {\n      $allModels: {\n        async findMany({ args, query }) {\n          args.where = { [[0|tenantId, ...args.where]] };\n          [[1|await query(args);]]\n        },\n      },\n    },\n  });\n}",
+          "bugs": [
+            { "why": "ثغرة أمنية! وضع tenantId قبل ...args.where يخلي أي tenantId في args.where يغلب عليه! الصح: { ...args.where, tenantId }." },
+            { "why": "نسيت كلمة return قبل query(args)! كده الدالة هترجع undefined لكل استعلامات findMany." }
+          ]
+        },
+        {
+          "id": "s4-3",
+          "type": "slot",
+          "prompt": "كمّل امتداد Soft Delete لموديل Post بحيث يحقن deletedAt: null في findMany ويمرر الاستعلام للمحرك.",
+          "coach": "حافظ على شروط المستخدم الأول، وبعدين ضيف deletedAt: null، وبعدين ارجع query(args).",
+          "code": "const xprisma = prisma.$extends({\n  [[0]]: {\n    post: {\n      async findMany({ args, query }) {\n        args.where = { ...args.where, [[1]]: null };\n        return [[2]](args);\n      },\n    },\n  },\n});",
+          "tokens": ["query", "deletedAt", "result", "model", "next"],
+          "answer": ["query", "deletedAt", "query"],
+          "hint": "نستخدم مكوّن query، ونحقن deletedAt: null، ونستدعي دالة query(args) لتنفيذ الاستعلام.",
+          "why": "كده كل استعلامات post.findMany هتخفي الصفوف المحذوفة ناعماً تلقائياً بدون ما يفتكر المطور يكتبها كل مرة."
+        }
+      ]
+    },
+    {
+      "id": "lvl-5",
+      "num": 5,
+      "title": "مكوّن Client وتجميع الامتدادات بـ Prisma.defineExtension",
+      "en": "Client Component, Composing Extensions & TypeScript Inference",
+      "docs": [
+        {
+          "tab": "مكوّن client (دوال مستوى العميل)",
+          "heading": "إضافة دوال عامة زي $healthCheck و $log على العميل نفسه",
+          "body": [
+            "رابع وآخر مكوّن في <bdi><code>$extends</code></bdi> هو <bdi><code>client</code></bdi>. بيسمحلك تضيف دوال عامة على مستوى <bdi><code>PrismaClient</code></bdi> نفسه (وليس على موديل معين)، والعرف المتبع في Prisma إن أسماءها تبدأ بعلامة <bdi><code>$</code></bdi> زي <bdi><code>prisma.$healthCheck()</code></bdi> عشان تميزها عن أسماء الموديلات.",
+            "ممتازة لوظائف البنية التحتية زي فحص اتصال الداتابيز (<bdi><code>SELECT 1</code></bdi>)، أو مسح كاش معين، أو تسجيل أحداث تدقيق عامة."
+          ],
+          "filename": "client-ext.ts",
+          "code": "import { Prisma } from '@prisma/client';\n\nconst xprisma = prisma.$extends({\n  [[0|client]]: {\n    async [[1|$healthCheck]]() {\n      const client = [[2|Prisma.getExtensionContext(this)]];\n      await (client as any).$queryRaw`SELECT 1`;\n      return { ok: true, checkedAt: new Date() };\n    },\n  },\n});\n\n// الاستخدام في مسار /healthz في Express:\nconst status = await xprisma.$healthCheck();",
+          "spots": [
+            { "title": "client Component", "say": "بيضيف دوال على جذر الكائن xprisma مباشرة بدل ما تكون تحت موديل محدد." },
+            { "title": "$ Prefix Convention", "say": "بادئة $ بتمنع أي تعارض بين اسم الدالة المخصصة وأي موديل جديد تضيفه مستقبلاً في Schema." },
+            { "title": "Client Context", "say": "Prisma.getExtensionContext(this) هنا بترجع نسخة الـ PrismaClient نفسها عشان تنادي $queryRaw." }
+          ]
+        },
+        {
+          "tab": "Prisma.defineExtension للتغليف النظيف",
+          "heading": "قسّم امتداداتك لملفات مستقلة وقابلة للنشر والاختبار",
+          "body": [
+            "في المشاريع الحقيقية، ما ينفعش ترمي 300 سطر Extensions جوه ملف <bdi><code>db.ts</code></bdi> واحد! Prisma بتديك دالة <bdi><code>Prisma.defineExtension(...)</code></bdi> عشان تعرّف كل امتداد في ملف منفصل (<bdi><code>soft-delete.ext.ts</code></bdi> و <bdi><code>audit.ext.ts</code></bdi>) مع الحفاظ الكامل على <bdi><strong>TypeScript Inference</strong></bdi>.",
+            "وتقدر تكتبها بصيغتين: صيغة كائن مباشر <bdi><code>Prisma.defineExtension({ name: '...', query: ... })</code></bdi>، أو صيغة Callback <bdi><code>Prisma.defineExtension((client) => client.$extends(...))</code></bdi> لما تحتاج توصل للـ <bdi><code>client</code></bdi> نفسه جوه الامتداد."
+          ],
+          "filename": "extensions/soft-delete.ext.ts",
+          "code": "import { Prisma } from '@prisma/client';\n\nexport const softDeleteExtension = [[0|Prisma.defineExtension]]({\n  [[1|name]]: 'soft-delete',\n  query: {\n    $allModels: {\n      async findMany({ args, query }) {\n        args.where = { ...args.where, deletedAt: null };\n        return query(args);\n      },\n    },\n  },\n});",
+          "spots": [
+            { "title": "Prisma.defineExtension", "say": "بتحافظ على كل أنواع TypeScript وتخلي الامتداد قابل لإعادة الاستخدام أو حتى النشر كباكج npm." },
+            { "title": "name Property", "say": "إضافة name اختياري لكنه مهم جداً عشان يظهر اسم الامتداد بوضوح في الـ Stack Traces وقت الأخطاء." }
+          ]
+        },
+        {
+          "tab": "التركيب (Chaining) وترتيب التنفيذ والأنواع",
+          "heading": "إزاي تركّب أكتر من Extension وتستخرج نوع العميل النهائي؟",
+          "body": [
+            "تقدر تركّب كذا امتداد ورا بعض بـ <bdi><strong>Method Chaining</strong></bdi>: <bdi><code>basePrisma.$extends(extA).$extends(extB)</code></bdi>. تفصيلة مهمة جداً في <bdi><code>query</code></bdi> Extensions: الامتداد اللي بيتضاف <bdi><strong>في الآخر (<code>extB</code>)</strong></bdi> بيلف حوالين اللي قبله — يعني كود ما قبل <bdi><code>query(args)</code></bdi> في <bdi><code>extB</code></bdi> بيشتغل الأول، وبعدين <bdi><code>extA</code></bdi>، وبعدين الداتابيز!",
+            "وفي TypeScript، لما تحتاج تمرّر العميل الموسّع كـ Parameter لدوال الـ Services، ما ينفعش تكتب نوعه <bdi><code>PrismaClient</code></bdi> العادي وإلا هتخسر الدوال والحقول المحسوبة الجديدة! الحل الرسمي: <bdi><code>export type ExtendedPrismaClient = typeof prisma</code></bdi>."
+          ],
+          "filename": "db.ts",
+          "code": "const basePrisma = new PrismaClient();\n\nexport const prisma = basePrisma\n  .$extends(softDeleteExtension)\n  .$extends(loggingExtension)\n  .$extends(userComputedExtension);\n\n// ✅ استخراج النوع الكامل للعميل الموسّع لـ Dependency Injection\nexport type [[0|ExtendedPrismaClient]] = [[1|typeof prisma]];",
+          "spots": [
+            { "title": "ExtendedPrismaClient", "say": "النوع ده بيشمل كل الحقول المحسوبة ودوال الموديلات والـ Client اللي ضفتها عبر $extends." },
+            { "title": "typeof prisma", "say": "الطريقة الأنظف والأدق في TypeScript لالتقاط النوع النهائي بعد تجميع عدة $extends." }
+          ],
+          "callout": {
+            "kind": "tip",
+            "title": "قاعدة الـ Singleton مع $extends 📌",
+            "text": "احتفظ دايماً بنسخة واحدة <bdi><code>basePrisma = new PrismaClient()</code></bdi> كـ Singleton في الذاكرة، وبعدها اشتق منها قد ما تحتاج بـ <bdi><code>$extends</code></bdi>. ممنوع تماماً تنادي <bdi><code>new PrismaClient()</code></bdi> جوه دالة بتتكرر مع كل Request!"
+          }
+        }
+      ],
+      "stages": [
+        {
+          "id": "s5-1",
+          "type": "patch",
+          "prompt": "حوّل الامتداد ده لـ Extension مستقل باستخدام Prisma.defineExtension مع إضافة اسم 'health' ودالة $ping على مكوّن client.",
+          "coach": "لف الكائن داخل Prisma.defineExtension، وضيف name و client.$ping.",
+          "start": "import { Prisma } from '@prisma/client';\n\nexport const healthExt = {\n  // TODO: wrap with Prisma.defineExtension\n  // add name: 'health' and client.$ping\n};",
+          "chips": ["Prisma.defineExtension", "name: 'health'", "client:", "$ping"],
+          "checks": [
+            { "regex": "Prisma\\.defineExtension\\s*\\(", "fail": "استخدم Prisma.defineExtension(...) عشان تعرّف امتداد مستقل آمن نوعياً." },
+            { "regex": "name\\s*:\\s*['\"]health['\"]", "fail": "ضيف خاصية name: 'health' لتسهيل تتبع الأخطاء." },
+            { "regex": "client\\s*:", "fail": "استخدم مكوّن client لإضافة دالة على مستوى العميل." },
+            { "regex": "\\$ping", "fail": "عرّف دالة $ping داخل مكوّن client." }
+          ],
+          "solution": "import { Prisma } from '@prisma/client';\n\nexport const healthExt = Prisma.defineExtension({\n  name: 'health',\n  client: {\n    async $ping() {\n      return true;\n    },\n  },\n});"
+        },
+        {
+          "id": "s5-2",
+          "type": "choice",
+          "prompt": "بنيت prisma = basePrisma.$extends(extA).$extends(extB) وعايز تمرّر prisma كـ Parameter لدالة Service في TypeScript مع الحفاظ على كل الدوال والحقول المضافة. إيه النوع الصح؟",
+          "coach": "فكر إزاي TypeScript يلتقط النوع الناتج من سلسلة $extends.",
+          "options": [
+            { "t": "type ExtendedPrisma = typeof prisma", "why": "ممتاز! typeof prisma بيلتقط النوع الكامل المستنتج بكل إضافات result و model و client." },
+            { "t": "PrismaClient", "why": "PrismaClient هو النوع الأساسي قبل $extends، فهتخسر كل الدوال والحقول المحسوبة الجديدة في الـ Service." },
+            { "t": "Prisma.ExtensionArgs", "why": "ده نوع معاملات تعريف الامتداد نفسه، مش نوع العميل الموسّع." },
+            { "t": "any", "why": "استخدام any بيلغي الفائدة الأساسية لـ Prisma و TypeScript في الأمان النوعي!" }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "s5-3",
+          "type": "match",
+          "prompt": "وصّل كل نمط في تنظيم الـ Extensions بفائدته المعمارية.",
+          "coach": "دي أدوات التنظيم اللي بتفرق بين كود تجربة وكود شركة كبيرة.",
+          "pairs": [
+            ["Prisma.defineExtension({...})", "عزل الامتداد في ملف مستقل مع الحفاظ على TypeScript inference"],
+            ["name: 'audit-log'", "إظهار اسم الامتداد بوضوح في الـ Stack Traces وقت الأخطاء"],
+            ["export type AppPrisma = typeof prisma", "تمرير العميل الموسّع للـ Services بأمان نوعي كامل"],
+            ["client: { $healthCheck() {...} }", "إضافة دالة عامة على جذر العميل ببادئة $ لمنع تعارض الموديلات"]
+          ]
+        }
+      ]
+    },
+    {
+      "id": "lvl-6",
+      "num": 6,
+      "boss": true,
+      "title": "امتحان الزعيم: مهندس Prisma Extensions في الإنتاج",
+      "en": "Boss Exam: Production Prisma Extensions Architect",
+      "stages": [
+        {
+          "id": "b6-1",
+          "type": "bughunt",
+          "prompt": "دالة الـ Multi-Tenant دي هتوقع الداتابيز وهتكسر الاستعلامات في الإنتاج! اصطاد الكارثتين.",
+          "coach": "بص على إزاي بننشئ العميل جوه الدالة، وبص على هل بنرجع نتيجة query(args) ولا لأ.",
+          "code": "export function getTenantDb(tenantId) {\n  const db = [[0|new PrismaClient()]];\n  return db.$extends({\n    [[ok|query]]: {\n      $allModels: {\n        async findMany({ args, query }) {\n          args.where = { ...args.where, tenantId };\n          [[1|query(args);]]\n        },\n      },\n    },\n  });\n}",
+          "bugs": [
+            { "why": "كارثة Connection Pool! إنشاء new PrismaClient() جوه كل Request هيستنزف اتصالات PostgreSQL في ثواني. لازم تعمل $extends على Singleton basePrisma." },
+            { "why": "نسيت return قبل query(args)! كده findMany هيرجع undefined دايماً." }
+          ]
+        },
+        {
+          "id": "b6-2",
+          "type": "slot",
+          "prompt": "كمّل امتداد الحقل المحسوب القابل لإعادة الاستخدام بـ Prisma.defineExtension لحساب displayTitle.",
+          "coach": "استخدم Prisma.defineExtension ثم result ثم needs ثم compute.",
+          "code": "export const articleExt = [[0]]({\n  name: 'article-display',\n  [[1]]: {\n    article: {\n      displayTitle: {\n        [[2]]: { title: true, code: true },\n        [[3]](a) { return `[${a.code}] ${a.title}`; },\n      },\n    },\n  },\n});",
+          "tokens": ["Prisma.defineExtension", "result", "needs", "compute", "model", "query"],
+          "answer": ["Prisma.defineExtension", "result", "needs", "compute"],
+          "hint": "نغلف الامتداد بـ Prisma.defineExtension، ونعرّف الحقل المحسوب تحت result مع needs و compute.",
+          "why": "كده الامتداد معزول ونظيف، وTypeScript هيعرف إن displayTitle موجودة كـ string على كل Article."
+        },
+        {
+          "id": "b6-3",
+          "type": "order",
+          "prompt": "عندك prisma = base.$extends(extA).$extends(extB) والاثنين فيهم query interceptor. رتّب تسلسل التنفيذ لما تنادي prisma.user.findMany().",
+          "coach": "افتكر إن الامتداد الأخير (extB) بيلف حوالين اللي قبله (extA) زي البصلة (Outer-to-Inner)!",
+          "items": [
+            "تشغيل كود ما قبل query(args) داخل الامتداد الأخير extB",
+            "تشغيل كود ما قبل query(args) داخل الامتداد الأول extA",
+            "تنفيذ استعلام الـ SQL الفعلي في قاعدة البيانات",
+            "إرجاع النتيجة عبر extA ثم extB وصولاً للكود المستدعي"
+          ],
+          "why": "الـ query extensions بتشتغل بنمط التغليف (Onion/Wrapper): آخر امتداد بيتضاف هو الغلاف الخارجي اللي بيدخل الأول ويخرج الآخر."
+        },
+        {
+          "id": "b6-4",
+          "type": "buckets",
+          "prompt": "صنّف كل متطلب إنتاجي للمكوّن الصحيح في Prisma Client Extensions.",
+          "coach": "ركز: هل بنضيف خاصية على الصف الراجع، ولا دالة على موديل، ولا اعتراض استعلام، ولا دالة على العميل كله؟",
+          "layout": "columns",
+          "buckets": [
+            { "id": "result", "label": "result" },
+            { "id": "model", "label": "model" },
+            { "id": "query", "label": "query" },
+            { "id": "client", "label": "client" }
+          ],
+          "items": [
+            { "t": "إضافة خاصية fullName محسوبة من firstName و lastName", "b": "result", "why": "الحقول المحسوبة على الصفوف الراجعة مكانها مكوّن result." },
+            { "t": "حقن tenantId تلقائياً في كل استعلامات findMany و create", "b": "query", "why": "اعتراض وتعديل معاملات الاستعلامات بيتم في مكوّن query." },
+            { "t": "إضافة دالة user.signUp(email, password) على موديل User", "b": "model", "why": "الدوال المخصصة على موديل معين أو $allModels مكانها مكوّن model." },
+            { "t": "إضافة دالة prisma.$healthCheck() لفحص اتصال الداتابيز", "b": "client", "why": "الدوال العامة على جذر العميل نفسه مكانها مكوّن client." }
+          ]
+        },
+        {
+          "id": "b6-5",
+          "type": "choice",
+          "prompt": "في نظام Multi-Tenant SaaS، ليه من الآمن جداً إن Express Middleware تنادي basePrisma.$extends(...) في كل HTTP Request؟",
+          "coach": "فكر في الـ Connection Pool وفي الـ Immutability بين الطلبات المتزامنة.",
+          "options": [
+            { "t": "لأن $extends بترجع كائن خفيف معزول لكل طلب وبتشارك نفس الـ Connection Pool بتاع basePrisma بدون فتح اتصالات جديدة", "why": "إجابة مهندس خبير! كده نضمن عزل كامل لبيانات كل شركة في نفس اللحظة بدون استنزاف اتصالات الداتابيز." },
+            { "t": "لأن Express بيقفل الـ Connection Pool تلقائياً بعد كل Request", "why": "لأ، Express ما بيتحكمش في اتصالات Prisma؛ الـ Singleton basePrisma هو اللي بيدير الـ Pool." },
+            { "t": "لأن $extends بتعدّل basePrisma في الذاكرة لكل المستخدمين بنفس الوقت", "why": "لو كانت بتعدّل basePrisma كان حصل تسريب بيانات بين الشركات! هي Immutable ومش بتعدّل الأصل." },
+            { "t": "لأن Prisma بيلغي استخدام الـ Connection Pool لما تفعّل $extends", "why": "الـ Connection Pool شغال بشكل طبيعي تماماً ومشترك بين basePrisma وكل النسخ المشتقة منه." }
+          ],
+          "answer": 0
+        }
+      ]
+    }
+  ],
+  "recall": [
+    {
+      "q": "ليه Prisma أهملت $use Middleware وشالتها في Prisma 6+ لصالح $extends؟",
+      "a": "لأن $use كانت تعدّل العميل عالمياً (Mutable) فتمنع عزل الإعدادات لكل Request، وأنواعها كانت ضعيفة (any)، بينما $extends غير معدّلة للأصل (Immutable) وتدعم TypeScript بالكامل ولها 4 مكونات قوية."
+    },
+    {
+      "q": "إيه هي المكونات الأربعة لـ Prisma Client Extensions ($extends)؟",
+      "a": "1) result للحقول المحسوبة (Computed Fields)، 2) model لإضافة دوال مخصصة على موديل أو $allModels، 3) query لاعتراض وتعديل الاستعلامات، 4) client لإضافة دوال عامة على مستوى العميل مثل $healthCheck."
+    },
+    {
+      "q": "إيه وظيفة خاصية needs داخل مكوّن result؟",
+      "a": "تحدد الأعمدة اللي دالة compute() محتاجاها؛ فتضمن إن Prisma يسحبها تلقائياً من الداتابيز حتى لو المطور استخدم select للحقل المحسوب فقط، وتوفّر Type Safety كامل داخل compute."
+    },
+    {
+      "q": "هل ينفع دالة compute() في مكوّن result تكون async أو نستخدم الحقل المحسوب في where؟",
+      "a": "لأ! compute() لازم تكون متزامنة (Sync) لأنها تشتغل في الذاكرة على كل صف، والحقل المحسوب مش عمود SQL حقيقي فلا يمكن استخدامه في where أو orderBy."
+    },
+    {
+      "q": "إزاي توصل للموديل الحالي داخل دالة مخصصة في مكوّن model (خصوصاً مع $allModels)؟",
+      "a": "باستخدام Prisma.getExtensionContext(this) اللي بترجعلك مرجع الموديل اللي اتنادت عليه الدالة ديناميكياً."
+    },
+    {
+      "q": "إيه الفخ الأمني المشهور لما تحقن tenantId في args.where جوه query Extension؟",
+      "a": "لازم تحط tenantId بعد الـ Spread: { ...args.where, tenantId } مش قبله، عشان تضمن إن قيمة الـ Tenant الصحيحة تغلب أي قيمة مزيفة ممكن تيجي من الطلب، ولازم دايماً ترجع return query(args)."
+    },
+    {
+      "q": "ليه استدعاء basePrisma.$extends(...) لكل Request في Multi-Tenancy ما بيستنزفش الـ Connection Pool؟",
+      "a": "لأن النسخ المشتقة بـ $extends خفيفة جداً وبتشارك نفس الـ Connection Pool بتاع الـ Singleton basePrisma بدون فتح أي اتصالات جديدة (بعكس new PrismaClient())."
+    },
+    {
+      "q": "إزاي تغلف امتداد قابل لإعادة الاستخدام وإزاي تستخرج نوع العميل الموسّع في TypeScript؟",
+      "a": "بنغلف الامتداد بـ Prisma.defineExtension({...}) مع خاصية name، وبنستخرج نوع العميل النهائي بعد الـ Chaining بـ export type ExtendedPrismaClient = typeof prisma."
+    }
+  ]
+}

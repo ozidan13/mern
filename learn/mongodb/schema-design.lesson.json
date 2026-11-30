@@ -1,0 +1,550 @@
+{
+  "id": "mongodb-schema-design",
+  "title": "تصميم مخططات MongoDB: التضمين والإسناد وحد الـ 16MB",
+  "subtitle": "من 1:Few و Unbounded Arrays لأنماط Subset و Extended Reference و Bucket و Outlier — شرح تفاعلي بالعامية المصرية",
+  "accent": "#15808D",
+  "lang": "js",
+  "theme": "js",
+  "summary": [
+    "تطبيق القاعدة الذهبية لـ MongoDB: البيانات اللي بتتقرأ مع بعض، لازم تتخزن مع بعض (Access Pattern Driven Design).",
+    "التمييز الدقيق بين علاقات 1:1 و 1:Few (تضمين) وعلاقات 1:Many و 1:Squillions و M:N (إسناد).",
+    "تفادي كارثة المصفوفات غير المحدودة (Unbounded Arrays) وحد الـ 16MB و RAM Thrashing.",
+    "إتقان أنماط التصميم المؤسسية: Extended Reference و Subset و Bucket و Computed و Outlier.",
+    "موازنة تكلفة القراءة مقابل الكتابة (Read/Write Ratio) واختيار الحقول المناسبة للتكرار (Denormalization)."
+  ],
+  "levels": [
+    {
+      "id": "lvl-1",
+      "num": 1,
+      "title": "القاعدة الذهبية: التضمين لـ 1:1 و 1:Few",
+      "en": "Access Pattern Driven Design & Embedding (1:1 / 1:Few)",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "القاعدة الذهبية",
+          "heading": "البيانات التي تُقرأ معاً، يجب أن تُخزن معاً",
+          "body": [
+            "أكبر غلطة بيعملها مهندسو <bdi><code>SQL</code></bdi> لما ينقلوا لـ MongoDB هي إنهم ينسخوا التطبيع التالت (<bdi><code>3NF</code></bdi>) ويحوّلوا كل جدول لـ <bdi><code>Collection</code></bdi> منفصلة، ويقضّوا حياتهم يكتبوا <bdi><code>$lookup</code></bdi> في كل استعلام!",
+            "في MongoDB، تصميم المخطط مش نظري — التصميم مبني على <strong>أنماط الوصول (<bdi><code>Query Access Patterns</code></bdi>)</strong>: «إيه البيانات اللي شاشات التطبيق بتقرأها مع بعض في نفس اللحظة؟». القاعدة الذهبية هي: <strong><bdi><code>Data that is accessed together should be stored together</code></bdi></strong>.",
+            "عشان كده، لو العلاقة <strong>1:1</strong> (زي مستخدم وبيانات ملفه الشخصي) أو <strong>1:Few محدودة</strong> (زي مستخدم وعنده 2 أو 3 عناوين شحن)، الحل المثالي هو <strong>التضمين (<bdi><code>Embedding</code></bdi>)</strong> جوا نفس المستند — بتقرأهم في Disk Seek واحد وتعدلهم ذرياً بدون <bdi><code>JOIN</code></bdi>!"
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "زي شنطة السفر الذكية 🧳",
+            "text": "لو كل يوم بتحتاج الجواز والشاحن واللابتوب مع بعض، هتحطهم في نفس شنطة الظهر (<bdi><code>Embedding</code></bdi>) مش هتبعت كل واحد في شحنة منفصلة وتقعد تجمعهم في المطار (<bdi><code>$lookup</code></bdi>)!"
+          },
+          "filename": "embed-one-to-few.js",
+          "code": "// علاقة 1:1 (profile) و 1:Few (addresses) — تضمين مثالي:\nconst userDoc = {\n  _id: new ObjectId(),\n  email: \"omar@hub.eg\",\n  [[0|profile: { fullName: \"Omar Ali\", avatar: \"/img/1.png\" }]],\n  [[1|addresses]]: [\n    { label: \"Home\", city: \"Cairo\", zip: \"11511\" },\n    { label: \"Work\", city: \"Giza\",  zip: \"12611\" }\n  ]\n};",
+          "spots": [
+            { "title": "علاقة 1:1 مضمّنة", "say": "بيانات الـ profile بتتقرأ مع المستخدم دايماً وحجمها ثابت؛ تضمينها بيلغي الحاجة لأي $lookup." },
+            { "title": "علاقة 1:Few محدودة", "say": "المستخدم العادي عنده 1–5 عناوين بالكتير (مصفوفة محدودة Bounded)، فالتضمين هنا سريع وآمن 100%." }
+          ],
+          "console": [
+            "db.users.findOne({ email: 'omar@hub.eg' }) -> 1 Disk I/O, 0 JOINs"
+          ]
+        },
+        {
+          "tab": "فخ التطرفين",
+          "heading": "لا Over-Normalization ولا God Document!",
+          "body": [
+            "في طرفين متطرفين بيدمّروا قواعد بيانات MongoDB في الإنتاج: الطرف الأول هو <strong><bdi><code>Over-Normalization</code></bdi></strong> (تفكيك كل حاجة لـ Collections صغيرة فتضطر تعمل 4 <bdi><code>$lookup</code></bdi> في كل Request والسرعة تنهار).",
+            "الطرف التاني هو <strong><bdi><code>God Document</code></bdi></strong>: مطور يحشر المستخدم + كل طلباته + كل فواتيره + كل سجل زياراته في مستند واحد ضخم! النتيجة؟ المستند بيقرب من سقف <strong><bdi><code>16 MB</code></bdi></strong>، وحتى لما تطلب اسم المستخدم بس، WiredTiger بيضطر يسحب الـ 15MB كاملين للـ RAM ويعمل <strong><bdi><code>RAM Thrashing</code></bdi></strong>!",
+            "المهندس الشاطر بيقف في النص الذهبي: <strong>ضمّن المحدود اللي بيتقرأ مع بعضه، وافصل اللي بيكبر بلا حدود أو اللي بيتقرأ لوحده!</strong>"
+          ],
+          "table": {
+            "headers": ["المعيار", "التضمين (Embedding)", "الإسناد (Referencing)"],
+            "rows": [
+              ["سرعة القراءة", "سريعة جداً (قراءة واحدة)", "أبطأ شوية (استعلامين أو <code>$lookup</code>)"],
+              ["الذرية (Atomicity)", "ذرية تلقائية في مستند واحد", "تحتاج Transaction لو بتعدل مستندين"],
+              ["حجم المستند", "خطر لو المصفوفة غير محدودة", "مستندات صغيرة دايماً بعيد عن الـ 16MB"],
+              ["أفضل استخدام", "علاقات 1:1 و 1:Few المحدودة", "علاقات 1:Many الضخمة و 1:Squillions"]
+            ]
+          },
+          "filename": "embedding-vs-ref.js",
+          "code": "// قرار سريع:\n// 1) هل البيانات بتتقرأ دايماً مع الأب؟ -> يميل للتضمين\n// 2) هل العدد محدود (Bounded) ولا بيكبر للأبد؟ -> لو بيكبر، افصل!\nconst rule = {\n  [[0|embedIf: \"1:1 or bounded 1:Few + read together\"]],\n  [[1|refIf:   \"unbounded growth or accessed independently\"]]\n};",
+          "spots": [
+            { "title": "قاعدة التضمين", "say": "لو العدد محدود (عشرات بالكتير) وبيتقرأ دايماً مع الأب، التضمين بيديك أعلى أداء وذرية." },
+            { "title": "قاعدة الإسناد", "say": "لو البيانات بتكبر بلا حدود أو بتحتاج تستعلم عنها مستقلة، افصلها في Collection تانية." }
+          ],
+          "console": [
+            "Balanced schema: compact working set + fast single-read paths"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s1-1",
+          "type": "explore",
+          "prompt": "افحص مستند المنتج ده واضغط على النقاط المتظللة لتعرف ليه التضمين هنا قرار صح",
+          "coach": "بص على حجم المصفوفات والكائنات المدمجة: كلها محدودة وبتتقرأ مع شاشة المنتج.",
+          "code": "const product = {\n  _id: new ObjectId(),\n  title: \"Wireless Headphones\",\n  [[0|dimensions: { weightG: 240, color: \"Black\" }]],\n  [[1|images]]: [\"/img/front.webp\", \"/img/side.webp\"]\n};",
+          "spots": [
+            { "title": "كائن 1:1 مضمّن", "say": "أبعاد ولون المنتج ثابتين وحجمهم صغير جداً وبيتقرأوا في كل عرض للمنتج." },
+            { "title": "مصفوفة 1:Few محدودة", "say": "المنتج ليه 2–8 صور بالكتير (Bounded Array)، فتضمين الروابط بيجيب شاشة المنتج في قراءة واحدة." }
+          ]
+        },
+        {
+          "id": "s1-2",
+          "type": "choice",
+          "prompt": "إيه هي القاعدة الذهبية لتصميم المخططات (Schema Design) في MongoDB؟",
+          "coach": "فكّر في الفرق بين التفكير العلائقي (SQL 3NF) والتفكير الوثائقي.",
+          "options": [
+            { "t": "البيانات اللي بتتقرأ مع بعض، لازم تتخزن مع بعض (بشرط عدم النمو غير المحدود)", "why": "بالظبط! ده جوهر Access Pattern Driven Design لتقليل الـ Disk I/O والـ JOINs." },
+            { "t": "لازم تفصل كل كيان في Collection مستقلة زي الجداول في SQL", "why": "ده Over-Normalization وبيجبرك على $lookup بطيء في كل استعلام." },
+            { "t": "حط كل بيانات السيستم جوا مستند واحد عشان تلغي كل الـ Collections", "why": "ده God Document anti-pattern وهيضرب في حد الـ 16MB ويدمر الـ RAM." },
+            { "t": "ممنوع استخدام الإسناد (Referencing) نهائياً في MongoDB", "why": "لأ طبعاً، الإسناد أساسي للعلاقات الضخمة زي 1:Many و 1:Squillions." }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "s1-3",
+          "type": "buckets",
+          "layout": "columns",
+          "prompt": "قرر لكل حالة: نضمّنها (Embed) جوا نفس المستند ولا نفصلها بـ (Reference) في Collection تانية؟",
+          "coach": "اسأل نفسك سؤالين: هل بتتقرأ مع الأب؟ وهل عددها محدود ولا بيكبر للأبد؟",
+          "buckets": [
+            { "id": "embed", "label": "تضمين (Embed)" },
+            { "id": "ref", "label": "إسناد (Reference)" }
+          ],
+          "items": [
+            { "t": "عناوين الشحن بتاعة المستخدم (2–4 عناوين)", "b": "embed", "why": "علاقة 1:Few محدودة وبتتقرأ دايماً مع ملف المستخدم والـ Checkout." },
+            { "t": "سجلات نشاط الدخول (Activity Logs) لمستخدم على مدار سنين", "b": "ref", "why": "مصفوفة غير محدودة (Unbounded) هتكبر وتضرب حد الـ 16MB — لازم Collection مستقلة." },
+            { "t": "إعدادات الحساب (theme, language, notifications) للمستخدم", "b": "embed", "why": "علاقة 1:1 ثابتة الحجم وبتتقرأ مع كل تحميل للتطبيق." },
+            { "t": "تعليقات فيديو على يوتيوب ممكن توصل لـ 200,000 تعليق", "b": "ref", "why": "علاقة 1:Squillions ضخمة جداً؛ لازم تتفصل في Collection تعليقات مع videoId مفهرس." }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "lvl-2",
+      "num": 2,
+      "title": "1:Many و 1:Squillions و M:N وفخ المصفوفات",
+      "en": "1:Many, 1:Squillions, M:N & Unbounded Array Anti-Pattern",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "كارثة Unbounded Arrays",
+          "heading": "ليه المصفوفة غير المحدودة بتدمّر السيرفر حتى قبل ما توصل 16MB؟",
+          "body": [
+            "لو حطيت <bdi><code>comments: []</code></bdi> أو <bdi><code>logs: []</code></bdi> جوا مستند المقال أو المستخدم، فأنت وقعت في أشهر Anti-Pattern في تاريخ MongoDB وهو <strong><bdi><code>Unbounded Array</code></bdi></strong>.",
+            "المشكلة مش بس إنه هيجي يوم والمستند يضرب <strong><bdi><code>BSONObj size > 16777216 bytes (16MB)</code></bdi></strong> والسيستم يقع! حتى وهو 4MB بس، كل إضافة جديدة بتضطر المحرك يعيد كتابة ونقل المستند وتحديث الـ <bdi><code>Multikey Index</code></bdi> لملايين العناصر، ويسحب 4MB للـ RAM مع كل <bdi><code>findOne</code></bdi> بسيطة!"
+          ],
+          "warning": "أي مصفوفة جوا مستند ملهاش حد أقصى منطقي واضح (زي تعليقات، إشعارات، سجلات، معاملات مالية) هي قنبلة موقوتة (<bdi><code>Unbounded Array</code></bdi>) — افصلها فوراً!",
+          "filename": "parent-ref.js",
+          "code": "// غلط كارثي: comments[] غير محدودة جوا المقال!\n// { _id: postId, title: \"...\", comments: [ /* 100,000 items! */ ] }\n\n// صح (1:Squillions Parent Referencing): كل تعليق مستند مستقل\nconst commentDoc = {\n  _id: new ObjectId(),\n  [[0|postId: ObjectId(\"674a1b2c3d4e5f60718293a4\")]],\n  authorName: \"Heba\",\n  text: \"Saved our production DB!\",\n  createdAt: new Date()\n};",
+          "spots": [
+            { "title": "Parent Reference (postId مفهرس)", "say": "الابن هو اللي بيشيل معرّف الأب (postId) وبنعمل عليه Index، فالمقال ممكن ياخد 10 مليون تعليق من غير ما يكبر بايت واحد!" }
+          ],
+          "console": [
+            "db.comments.createIndex({ postId: 1, createdAt: -1 }) -> O(log N) lookup"
+          ]
+        },
+        {
+          "tab": "1:Many vs 1:Squillions و M:N",
+          "heading": "إمتى الأب يشاور على الأبناء، وإمتى الابن يشاور على الأب؟",
+          "body": [
+            "في علاقات <strong><bdi><code>1:Many</code></bdi> المحدودة</strong> (مثلاً منتج متكوّن من 50 قطعة غيار في مصنع)، تقدر تخزن مصفوفة صغيرة من الـ IDs جوا الأب (<strong><bdi><code>Child Referencing</code></bdi></strong>: <bdi><code>partIds: [id1, id2, ...]</code></bdi>).",
+            "أما في علاقات <strong><bdi><code>1:Squillions</code></bdi></strong> (ملايين الأبناء زي سيرفر ورسائل الـ Logs بتاعته، أو مشهور ومتابعينه)، مستحيل تحط ملايين الـ IDs في مصفوفة جوا الأب! هنا الإجباري هو <strong><bdi><code>Parent Referencing</code></bdi></strong> (كل سجل Log يشيل <bdi><code>hostId</code></bdi>).",
+            "وفي علاقات <strong><bdi><code>Many-to-Many (M:N)</code></bdi></strong> (زي طلاب وكورسات): لو العدد قليل من الناحيتين، نقدر نعمل <strong><bdi><code>Two-Way Referencing</code></bdi></strong>؛ أما لو الكورس ممكن يسجل فيه 50,000 طالب، فالأفضل <strong><bdi><code>Junction Collection</code></bdi></strong> (مثل <bdi><code>enrollments</code></bdi> فيها <bdi><code>studentId</code></bdi> و <bdi><code>courseId</code></bdi> و <bdi><code>enrolledAt</code></bdi>)."
+          ],
+          "cards": [
+            { "title": "Child Referencing", "code": "product.partIds = [id1, id2]", "desc": "للـ 1:Many المحدودة (عشرات لمئات العناصر فقط)." },
+            { "title": "Parent Referencing", "code": "log.hostId = host._id", "desc": "للـ 1:Squillions (آلاف وملايين العناصر) لمنع Unbounded Arrays." },
+            { "title": "Junction Collection", "code": "enrollments: { studentId, courseId }", "desc": "للـ M:N الضخمة، وبتشيل كمان بيانات العلاقة نفسها زي الدرجة وتاريخ التسجيل." }
+          ],
+          "filename": "many-to-many.js",
+          "code": "// علاقة M:N ضخمة (طالب يسجل في كورسات، وكورس فيه 50 ألف طالب):\nconst enrollment = {\n  _id: new ObjectId(),\n  [[0|studentId: ObjectId(\"674a...\")]],\n  [[1|courseId:  ObjectId(\"674b...\")]],\n  [[2|progress: 75, enrolledAt: new Date()]]\n};",
+          "spots": [
+            { "title": "معرّف الطالب", "say": "مفهرس عشان تجيب كل كورسات طالب معين بسرعة." },
+            { "title": "معرّف الكورس", "say": "مفهرس عشان تجيب طلاب كورس معين بالـ Pagination." },
+            { "title": "خصائص العلاقة نفسها", "say": "الـ Junction Collection مكانها الطبيعي تخزن بيانات العلاقة زي نسبة الإنجاز وتاريخ الاشتراك." }
+          ],
+          "console": [
+            "Unique compound index: { studentId: 1, courseId: 1 }"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s2-1",
+          "type": "match",
+          "prompt": "وصّل كل نوع علاقة بأفضل طريقة نمذجة ليها في MongoDB",
+          "coach": "ركز على حجم العلاقة وهل هي محدودة (Bounded) ولا مفتوحة للأبد.",
+          "pairs": [
+            ["1:1 / 1:Few (عناوين مستخدم)", "Embedding داخل نفس المستند"],
+            ["1:Many محدودة (50 قطعة غيار)", "Child Referencing (مصفوفة IDs صغيرة في الأب)"],
+            ["1:Squillions (ملايين Logs لسيرفر)", "Parent Referencing (hostId مفهرس في كل سجل)"],
+            ["M:N ضخمة (50 ألف طالب لكل كورس)", "Junction Collection (enrollments)"]
+          ]
+        },
+        {
+          "id": "s2-2",
+          "type": "bughunt",
+          "prompt": "اقنص الغلطتين المعماريتين في الـ Mongoose Schema ده قبل ما ينزل الإنتاج",
+          "coach": "دور على أي مصفوفة غير محدودة (Unbounded Array) هتضرب سقف الـ 16MB.",
+          "code": "const channelSchema = new Schema({\n  [[ok|name: String]],\n  [[ok|owner: { id: ObjectId, handle: String }]],\n  [[0|subscriberIds]]: [ObjectId],\n  [[1|allChatMessages]]: [{ user: String, body: String }]\n});",
+          "bugs": [
+            { "why": "تخزين subscriberIds كمصفوفة جوا القناة هينفجر لو القناة وصلت مليون مشترك (1:Squillions) — افصل الاشتراكات في Collection subscriptions." },
+            { "why": "تخزين كل رسائل الشات (allChatMessages) كمصفوفة جوا مستند القناة Unbounded Array كارثية وهتضرب حد الـ 16MB سريعاً." }
+          ]
+        },
+        {
+          "id": "s2-3",
+          "type": "slot",
+          "prompt": "كمّل مستند الـ Parent Referencing لتخزين سجلات الخادم (1:Squillions) وفهرستها صح",
+          "coach": "الابن يشاور على الأب، والفهرس يتبني على معرّف الأب والوقت.",
+          "code": "const logEntry = {\n  [[0]]: hostId,\n  level: \"ERROR\",\n  [[1]]: new Date()\n};\ndb.logs.createIndex({ [[2]]: 1, createdAt: -1 });",
+          "tokens": ["hostId", "createdAt", "hostId", "allLogs", "embedId"],
+          "answer": ["hostId", "createdAt", "hostId"],
+          "hint": "نخزن hostId و createdAt في كل سجل، ونفهرس hostId مع createdAt.",
+          "why": "في علاقات 1:Squillions، وضع hostId مفهرس في كل سجل Log يمنع تضخم مستند السيرفر ويسمح باستعلامات سريعة."
+        }
+      ]
+    },
+    {
+      "id": "lvl-3",
+      "num": 3,
+      "title": "أنماط Extended Reference و Subset",
+      "en": "Extended Reference Pattern & Subset Pattern",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "Extended Reference",
+          "heading": "وداعاً لـ $lookup في شاشات العرض المتكررة!",
+          "body": [
+            "تخيل شاشة «قائمة الطلبات» (<bdi><code>Orders</code></bdi>): كل طلب محتاج يعرض اسم العميل ورقم تليفونه. لو خزّنت <bdi><code>customerId</code></bdi> بس جوا الطلب، هتضطر تعمل <bdi><code>$lookup</code></bdi> على مجموعة <bdi><code>customers</code></bdi> مع كل فتح للشاشة!",
+            "الحل هو <strong>نمط الإسناد الممتد (<bdi><code>Extended Reference Pattern</code></bdi>)</strong>: بدل ما تحفظ الـ ID بس، بتحفظ الـ ID ومعاه 2–3 حقول ملخصة بتتقرأ كتير ومش بتتغير كل دقيقة (<bdi><code>customer: { id, name, phone }</code></bdi>).",
+            "كده 95% من شاشات عرض الطلبات بتتقري من مجموعة <bdi><code>orders</code></bdi> مباشرة في <strong>قراءة واحدة بدون أي <bdi><code>$lookup</code></bdi></strong>! ولو محتاج بيانات العميل الكاملة (تاريخه، بطاقاته)، معاك <bdi><code>customer.id</code></bdi> تجيبها بيه."
+          ],
+          "filename": "extended-ref.js",
+          "code": "// Extended Reference Pattern: تكرار الحقول الملخصة بجانب الـ ID\nconst order = {\n  _id: new ObjectId(),\n  total: Decimal128.fromString(\"750.00\"),\n  [[0|customer: {\n    id: ObjectId(\"6740a1b2c3d4e5f60718293a\"),\n    name: \"Youssef Tarek\",\n    phone: \"+201001234567\"\n  }]]\n};",
+          "spots": [
+            { "title": "Extended Reference Object", "say": "بيديك معرّف العميل للرجوع للملف الكامل، ومعاه الاسم والتليفون لعرض الطلب فوراً من غير $lookup." }
+          ],
+          "console": [
+            "Orders dashboard rendered with 0 $lookup joins"
+          ]
+        },
+        {
+          "tab": "Subset Pattern",
+          "heading": "خفّف حجم المستند واخدم 95% من الزيارات في قراءة واحدة!",
+          "body": [
+            "عندك منتج عليه 10,000 مراجعة (<bdi><code>reviews</code></bdi>) أو مقال عليه 2,000 تعليق. 95% من الزوار لما يفتحوا الصفحة بيقرأوا بس <strong>أحدث 5 مراجعات</strong>، ومحدش بيقرأ المراجعة رقم 4,312 إلا لما يضغط «عرض المزيد»!",
+            "هنا بنطبق <strong>نمط المجموعة الفرعية (<bdi><code>Subset Pattern</code></bdi>)</strong>: بنضمّن <strong>أحدث 5 مراجعات بس</strong> جوا مستند المنتج (<bdi><code>recentReviews</code></bdi> بـ <bdi><code>$push + $each + $slice: -5</code></bdi>) عشان الصفحة تفتح في Disk Seek واحد، ونخزن الـ 10,000 مراجعة بالكامل في <bdi><code>Collection</code></bdi> منفصلة اسمها <bdi><code>reviews</code></bdi> للـ Pagination عند الطلب!",
+            "المكسب المعماري مزدوج: حجم الـ <strong><bdi><code>Working Set</code></bdi></strong> في الـ RAM بيفضل صغير جداً، والمستند مستحيل يضرب سقف الـ 16MB!"
+          ],
+          "callout": {
+            "kind": "tip",
+            "title": "دمج سحري: Subset + Extended Reference ⚡",
+            "text": "في المشاريع الكبيرة غالباً بندمج النمطين مع بعض: مستند المقال بيشيل <bdi><code>author: { id, name }</code></bdi> (Extended Reference) + <bdi><code>recentComments</code></bdi> لآخر 5 تعليقات فقط (Subset Pattern)!"
+          },
+          "filename": "subset-pattern.js",
+          "code": "const article = {\n  _id: \"art_101\",\n  title: \"Mastering MongoDB 8\",\n  [[0|author: { id: ObjectId(\"6740...\"), name: \"Amr Zidan\" }]],\n  [[1|commentCount: 1420]],\n  [[2|recentComments]]: [\n    { user: \"Sarah\", text: \"Brilliant!\", at: new Date() },\n    { user: \"Karim\", text: \"Clear tips!\", at: new Date() }\n  ]\n};",
+          "spots": [
+            { "title": "Extended Reference للمؤلف", "say": "اسم المؤلف جاهز للعرض الفوري من غير $lookup على users." },
+            { "title": "عداد إجمالي جاهز", "say": "عدد التعليقات الكلي محفوظ جاهز للعرض بدون countDocuments()." },
+            { "title": "Subset لآخر التعليقات", "say": "بنضمّن آخر 5 تعليقات فقط للعرض الفوري، وباقي الـ 1415 في collection التعليقات." }
+          ],
+          "console": [
+            "Article payload: 1.1 KB instead of 4.8 MB (Working Set saved!)"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s3-1",
+          "type": "explore",
+          "prompt": "افحص مستند الكورس الهجين ده واكشف فين الـ Extended Reference وفين الـ Subset Pattern",
+          "coach": "اضغط على الـ 3 نقاط عشان تشوف إزاي الأنماط بتشتغل مع بعض.",
+          "code": "const course = {\n  _id: \"crs_mongo\",\n  [[0|instructor: { id: ObjectId(\"6741...\"), name: \"Sara\" }]],\n  [[1|totalReviews: 840]],\n  [[2|topReviews]]: [{ by: \"Ali\", stars: 5, text: \"Great\" }]\n};",
+          "spots": [
+            { "title": "Extended Reference", "say": "تضمين اسم المدرب بجانب الـ id بيلغي الـ $lookup في كروت الكورسات." },
+            { "title": "Computed Counter", "say": "إجمالي التقييمات جاهز للعرض من غير عدّ 840 مستند في كل زيارة." },
+            { "title": "Subset Pattern", "say": "آخر 3–5 تقييمات بس مدمجين للعرض السريع، والباقي في collection التقييمات." }
+          ]
+        },
+        {
+          "id": "s3-2",
+          "type": "choice",
+          "prompt": "إيه المكسب الرئيسي لتطبيق الـ Subset Pattern على صفحة منتج عليه 25,000 مراجعة؟",
+          "coach": "فكّر في حجم المستند في الـ WiredTiger Cache وسرعة تحميل الصفحة الأولى.",
+          "options": [
+            { "t": "المستند بيفضل صغير في الـ RAM وتتحمل أول 5 مراجعات في قراءة واحدة، بينما الباقي يُطلب بالـ Pagination", "why": "صح 100%! ده بيحافظ على الـ Working Set صغير ويدي سرعة خارقة لـ 95% من الزيارات." },
+            { "t": "بيمسح المراجعات القديمة نهائياً من قاعدة البيانات", "why": "لأ! المراجعات الكاملة بتفضل محفوظة في Collection reviews مستقلة للـ Pagination." },
+            { "t": "بيرفع حد مستند BSON من 16MB لـ 100MB", "why": "حد الـ 16MB ثابت ومبيتغيرش؛ الـ Subset Pattern بيبعدك عنه." },
+            { "t": "بيحول كل المراجعات لملف PDF جوا BinData", "why": "لأ خالص، المراجعات بتفضل مستندات BSON عادية." }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "s3-3",
+          "type": "patch",
+          "prompt": "حدّث مستند المقال ده ليطبق Extended Reference للمؤلف (author فيه id و name) و Subset (مصفوفة recentComments)",
+          "coach": "استبدل authorId بكائن author فيه id و name وضيف مصفوفة recentComments.",
+          "start": "const post = {\n  _id: \"p1\",\n  title: \"NoSQL Patterns\",\n  authorId: \"u99\"\n};",
+          "chips": ["author: { id: \"u99\", name: \"Mona\" },", "recentComments: []"],
+          "checks": [
+            { "regex": "author\\s*:\\s*\\{[^}]*id\\s*:", "fail": "حط كائن author يحتوي على id للمؤلف." },
+            { "regex": "author\\s*:\\s*\\{[^}]*name\\s*:", "fail": "ضيف حقل name جوا كائن author لتطبيق Extended Reference." },
+            { "regex": "recentComments\\s*:\\s*\\[", "fail": "ضيف مصفوفة recentComments لتطبيق Subset Pattern." }
+          ],
+          "solution": "const post = {\n  _id: \"p1\",\n  title: \"NoSQL Patterns\",\n  author: { id: \"u99\", name: \"Mona\" },\n  recentComments: []\n};"
+        }
+      ]
+    },
+    {
+      "id": "lvl-4",
+      "num": 4,
+      "title": "أنماط Bucket و Computed و Outlier",
+      "en": "Bucket Pattern (IoT), Computed Pattern & Outlier Pattern",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "Bucket Pattern للـ IoT",
+          "heading": "إزاي تخزن ملايين قراءات الحساسات من غير ما الفهارس تنفجر؟",
+          "body": [
+            "تخيل مصنع فيه 1,000 حساس حرارة (<bdi><code>IoT Sensors</code></bdi>) كل واحد بيبعت قراءة كل دقيقة. لو خزّنت كل قراءة في مستند منفصل، هتعمل <strong>525 مليون مستند في السنة</strong>! حجم الفهارس (<bdi><code>Indexes</code></bdi>) هيضرب في السما ومش هيكفي الـ RAM.",
+            "الحل هو <strong>نمط الدلاء (<bdi><code>Bucket Pattern</code></bdi>)</strong>: بتجمع كل قراءات الساعة الواحدة (60 قراءة) في <strong>مستند دلو واحد (<bdi><code>Bucket</code></bdi>)</strong> مع إحصائيات جاهزة (<bdi><code>count</code></bdi>, <bdi><code>sum</code></bdi>, <bdi><code>min</code></bdi>, <bdi><code>max</code></bdi>). كده قللت عدد المستندات والفهارس بمقدار <strong>60 ضعف</strong>!",
+            "وفي MongoDB 8، تقدر تستخدم <strong><bdi><code>Time Series Collections</code></bdi></strong> المدمجة، اللي بتطبق الـ Bucket Pattern والضغط العمودي (<bdi><code>Columnar Compression</code></bdi>) تلقائياً تحت الغطاء!"
+          ],
+          "filename": "bucket-pattern.js",
+          "code": "// Bucket Pattern: 60 قراءة ساعة كاملة في مستند واحد\nconst tempBucket = {\n  sensorId: \"SN-04\",\n  [[0|startAt: new Date(\"2026-11-28T10:00:00Z\")]],\n  [[1|count: 60, sum: 1470.5]], // جاهز لحساب المتوسط: sum / count\n  [[2|readings]]: [\n    { t: \"10:00\", val: 24.5 },\n    { t: \"10:01\", val: 24.6 }\n  ]\n};",
+          "spots": [
+            { "title": "نافذة الدلو الزمنية", "say": "كل دلو بيغطي ساعة واحدة فقط (Bounded)، فالمصفوفة عمرها ما تعدي 60 عنصر." },
+            { "title": "إحصائيات محسوبة (Computed)", "say": "بتحدث count و sum ذرياً بـ $inc وقت الكتابة، فتجيب متوسط الساعة في O(1)!" },
+            { "title": "قراءات مجمعة", "say": "تقليل عدد المستندات 60x بيقلل حجم الـ Indexes في الـ RAM ويسرّع قراءة الرسوم البيانية." }
+          ],
+          "console": [
+            "60 sensor readings packed into 1 bucket doc (60x fewer index entries)"
+          ]
+        },
+        {
+          "tab": "Computed & Outlier",
+          "heading": "النمط المحسوب (Computed) وحل مشكلة المشاهير (Outlier)",
+          "body": [
+            "1) <strong>النمط المحسوب (<bdi><code>Computed Pattern</code></bdi>)</strong>: لو عندك شاشة بتعرض «إجمالي المبيعات» أو «متوسط التقييم» بتتقرأ 10,000 مرة في الساعة وبتتعدل 5 مرات بس، حرام تشغل Aggregation pipeline تقيل مع كل زيارة! احسب القيمة وقت الكتابة (بـ <bdi><code>$inc: { ratingSum: 5, ratingCount: 1 }</code></bdi>) وخزّنها جاهزة جوا المستند.",
+            "2) <strong>نمط القيم الشاذة (<bdi><code>Outlier Pattern</code></bdi>)</strong>: في مواقع الكتب أو السوشيال ميديا، 99.9% من العناصر عندها أقل من 100 تفاعل، لكن 0.1% (زي كتاب مشهور أو حساب نجم كورة) عندهم مليون! بدل ما تعقّد تصميم الـ 99.9% العاديين، ضمّن لحد 100 عنصر بس، ولما مستند شاذ يعدي الحد، فعّل علم <strong><bdi><code>hasExtras: true</code></bdi></strong> وانقل الفائض لـ Overflow Collection."
+          ],
+          "cards": [
+            { "title": "Computed Pattern", "code": "{ ratingSum, ratingCount }", "desc": "يحوّل حسابات القراءة الثقيلة لعملية $inc خفيفة وقت الكتابة." },
+            { "title": "Outlier Pattern", "code": "{ hasExtras: true }", "desc": "يحمي الـ 99.9% العاديين بالتضمين السريع ويعزل الحالات الشاذة في Overflow." }
+          ],
+          "filename": "outlier-computed.js",
+          "code": "// Outlier Pattern + Computed Pattern لكتاب مشهور:\nconst book = {\n  _id: \"bk_harry\",\n  title: \"Famous Novel\",\n  [[0|ratingCount: 52000, ratingSum: 249600]],\n  [[1|hasExtras: true]], // باقي المشترين في collection 'book_extras'\n  buyersSample: [\"u1\", \"u2\", \"u3\"] // بحد أقصى 100 فقط\n};",
+          "spots": [
+            { "title": "حقول Computed جاهزة", "say": "متوسط التقييم = ratingSum / ratingCount يتحسب في لحظة بدون Aggregation." },
+            { "title": "علم القيمة الشاذة hasExtras", "say": "بيقول للتطبيق إن الكتاب ده عدى الحد الطبيعي ولازم يجيب الباقي من book_extras." }
+          ],
+          "console": [
+            "Avg rating: 4.80 (computed in 0.1ms) | Overflow flag: true"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s4-1",
+          "type": "buckets",
+          "layout": "columns",
+          "prompt": "اربط كل مشكلة إنتاج بنمط التصميم (Schema Pattern) المصمم لحلها",
+          "coach": "كل نمط بيحل اختناق محدد: عدد مستندات، حسابات متكررة، أو حالات شاذة.",
+          "buckets": [
+            { "id": "bucket", "label": "Bucket Pattern" },
+            { "id": "computed", "label": "Computed Pattern" },
+            { "id": "outlier", "label": "Outlier Pattern" }
+          ],
+          "items": [
+            { "t": "حساسات IoT بتبعت مليون قراءة في الساعة وبتملأ الفهارس", "b": "bucket", "why": "Bucket Pattern بيجمع قراءات كل ساعة في مستند واحد ويقلل عدد الفهارس 60 ضعف." },
+            { "t": "صفحة متجر بتحسب متوسط التقييم على 50 ألف مراجعة مع كل Refresh", "b": "computed", "why": "Computed Pattern بيخزن ratingSum و ratingCount جاهزين وقت الكتابة بـ $inc." },
+            { "t": "99% من المستخدمين عندهم أقل من 50 متابع و 1% مشاهير عندهم مليون", "b": "outlier", "why": "Outlier Pattern بيستخدم hasExtras: true لنقل فائض المشاهير من غير تعقيد الباقي." },
+            { "t": "تجميع ضربات القلب أو أسعار الأسهم كل دقيقة في مستند واحد للرسوم البيانية", "b": "bucket", "why": "تجميع بيانات Time-Series في دلاء زمنية هو الاستخدام الكلاسيكي للـ Bucket Pattern." }
+          ]
+        },
+        {
+          "id": "s4-2",
+          "type": "order",
+          "prompt": "رتّب خطوات عمل الـ Bucket Pattern لما توصل قراءة جديدة من حساس IoT",
+          "coach": "تتبع إيه بيحصل من لحظة وصول القراءة لحد حفظها في الدلو الصح.",
+          "items": [
+            "تحديد دلو الساعة الحالية (sensorId + startAt) والشرط count < 60",
+            "إضافة القراءة لمصفوفة readings باستخدام $push",
+            "تحديث count و sum ذرياً باستخدام $inc في نفس العملية",
+            "إنشاء دلو جديد تلقائياً عبر upsert: true لو الدلو الحالي اتملى"
+          ],
+          "why": "دي الآلية الذرية للـ Bucket Pattern: قراءة واحدة تدخل الدلو وتحدث الإحصائيات وتفتح دلو جديد تلقائياً عند الامتلاء."
+        },
+        {
+          "id": "s4-3",
+          "type": "slot",
+          "prompt": "كمّل استعلام التحديث الذري لنمط Bucket + Computed عند وصول قراءة درجة حرارة 25.5",
+          "coach": "بنحدّث عداد القراءات والمجموع بـ $inc ونضيف القراءة للمصفوفة بـ $push مع upsert.",
+          "code": "await db.collection(\"sensorBuckets\").updateOne(\n  { sensorId: \"S1\", count: { $lt: 60 } },\n  {\n    [[0]]: { readings: { val: 25.5, at: new Date() } },\n    [[1]]: { count: 1, sum: 25.5 }\n  },\n  { [[2]]: true }\n);",
+          "tokens": ["$push", "$inc", "upsert", "$pull", "ordered"],
+          "answer": ["$push", "$inc", "upsert"],
+          "hint": "الإضافة بـ $push، وتحديث الإحصائيات بـ $inc، وفتح دلو جديد بـ upsert: true.",
+          "why": "دمج $push و $inc مع upsert: true بيضمن إضافة القراءة وتحديث الإحصائيات أو فتح دلو جديد ذرياً."
+        }
+      ]
+    },
+    {
+      "id": "lvl-5",
+      "num": 5,
+      "title": "موازنة القراءة والكتابة ومصفوفة القرار",
+      "en": "Read/Write Ratio Trade-offs & Schema Decision Framework",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "مقايضة القراءة والكتابة",
+          "heading": "إمتى التكرار (Denormalization) مكسب، وإمتى يكون كابوس؟",
+          "body": [
+            "في قواعد البيانات، مفيش غداء مجاني (<bdi><code>No Free Lunch</code></bdi>)! لما تكرر حقل زي اسم المؤلف جوا 500 مقال (<bdi><code>Extended Reference</code></bdi>)، أنت كسبت سرعة قراءة خرافية (0 JOINs)، لكن دفعت تمن بسيط وقت الكتابة: لو المؤلف غيّر اسمه، لازم تعمل <bdi><code>updateMany</code></bdi> (أو Background Job) لتحديث الـ 500 مقال.",
+            "المعيار الهندسي الصارم هنا هو <strong>نسبة القراءة للكتابة (<bdi><code>Read/Write Ratio</code></bdi>) ومعدل تغيّر الحقل</strong>:",
+            "• <strong>كرّر الحقول بطيئة التغيّر وكثيرة القراءة</strong> (زي اسم المنتج في سجل فاتورة تاريخية، أو اسم المؤلف في مقال — بتتقرأ 100,000 مرة وتتغير مرة في السنة).<br>• <strong>إوعى تكرّر الحقول سريعة التغيّر</strong> (زي <strong>كمية المخزون اللحظية <bdi><code>stockCount</code></bdi></strong> أو <strong>سعر سهم بيتغير كل ثانية</strong>) جوا مستندات تانية، وإلا هتقضي عمر السيرفر تعمل Write Amplification وتضارب بيانات!"
+          ],
+          "callout": {
+            "kind": "warn",
+            "title": "فخ تكرار البيانات المتغيرة لحظياً ⚠️",
+            "text": "في الفاتورة التاريخية (<bdi><code>Order</code></bdi>)، تكرار <bdi><code>priceAtPurchase</code></bdi> واجب لأنك عايز تحفظ السعر وقت الشراء للأبد! لكن في سلة التسوق (<bdi><code>Cart</code></bdi>)، تكرار <bdi><code>liveStock</code></bdi> كارثة لأنه بيتغير كل ثانية!"
+          },
+          "filename": "read-write-tradeoff.js",
+          "code": "// صح: حفظ لقطة تاريخية (Snapshot) في الفاتورة المكتملة\nconst completedOrder = {\n  _id: new ObjectId(),\n  [[0|items]]: [\n    { sku: \"KB-1\", title: \"Pro Key\", [[1|priceAtPurchase: Decimal128.fromString(\"900.00\")]] }\n  ]\n};\n// لو سعر المنتج في الكتالوج زاد بكره لـ 1200، الفاتورة القديمة تفضل 900 صح!",
+          "spots": [
+            { "title": "Snapshot Pattern في الفواتير", "say": "في الفواتير المكتملة التكرار مش بس للأداء — ده ضرورة قانونية ومحاسبية عشان السعر وقت الشراء ميتغيرش!" },
+            { "title": "سعر ثابت لا يتغير", "say": "priceAtPurchase مش هيتعدل أبداً بعد الشراء، فالتكرار هنا تكلفته في الكتابة = صفر!" }
+          ],
+          "console": [
+            "Historical order snapshot preserved accurately with 0 write amplification"
+          ]
+        },
+        {
+          "tab": "منهجية التصميم",
+          "heading": "4 خطوات عملية لتصميم أي MongoDB Schema من الصفر",
+          "body": [
+            "لما تقعد تصمم داتابيز مشروع جديد (أو تتسأل في System Design Interview)، امشي دايماً بالخطوات الـ 4 دي بالترتيب:",
+            "1) <strong>افهم حجم العمل (<bdi><code>Workload Sizing</code></bdi>)</strong>: كام مستخدم؟ كام قراءة في الثانية مقابل كام كتابة؟ إيه أكبر الكيانات حجماً؟<br>2) <strong>ارسم العلاقات والـ Cardinality</strong>: حدد كل علاقة هي <bdi><code>1:1</code></bdi> ولا <bdi><code>1:Few</code></bdi> ولا <bdi><code>1:Many</code></bdi> ولا <bdi><code>1:Squillions</code></bdi> ولا <bdi><code>M:N</code></bdi>.<br>3) <strong>حدد التضمين مقابل الإسناد</strong>: طبّق التضمين للمحدود المقروء معاً، والإسناد لكل ما ينمو بلا حدود.<br>4) <strong>حسّن بالأنماط المتقدمة</strong>: طبّق <bdi><code>Extended Reference</code></bdi> أو <bdi><code>Subset</code></bdi> أو <bdi><code>Bucket</code></bdi> أو <bdi><code>Computed</code></bdi> أو <bdi><code>Outlier</code></bdi> لحل الاختناقات الفعلية بس."
+          ],
+          "tip": "لو عندك تطبيق سوشيال ميديا فيه مشاهير بـ 50 مليون متابع (<strong>Celebrity Problem</strong>)، طبّق <strong>Hybrid Fan-out</strong>: للمستخدم العادي (< 20K متابع) نعمل Fan-out on Write (نكتب في صندوق المتابعين)، وللمشاهير نعمل Fan-out on Read (ندمج منشوراتهم لحظياً وقت القراءة) عشان السيرفر ميتجمدش!",
+          "filename": "decision-checklist.js",
+          "code": "// ملخص قرار التصميم لمشروع متجر إلكتروني:\nconst ecommerceSchema = {\n  users:    [[0|\"Embed addresses (1:Few) + settings (1:1)\"]],\n  products: [[1|\"Subset recentReviews (5) + Computed avgRating\"]],\n  reviews:  [[2|\"Parent Ref productId (1:Squillions)\"]],\n  orders:   [[3|\"Embed line items Snapshot + Extended Ref customer\"]]\n};",
+          "spots": [
+            { "title": "مجموعة users", "say": "العناوين والإعدادات محدودة وبتتقرأ مع المستخدم -> Embedding." },
+            { "title": "مجموعة products", "say": "أحدث 5 مراجعات للعرض السريع + تقييم محسوب جاهز -> Subset + Computed." },
+            { "title": "مجموعة reviews", "say": "ممكن توصل عشرات الآلاف -> Parent Referencing مفهرس." },
+            { "title": "مجموعة orders", "say": "بنود الطلب لقطة تاريخية + بيانات العميل الملخصة -> Snapshot + Extended Ref." }
+          ],
+          "console": [
+            "Production-ready E-Commerce MongoDB Architecture verified!"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s5-1",
+          "type": "choice",
+          "prompt": "أي حقل من دول غلط جداً تكرّره (Denormalize) جوا مستندات Collections تانية؟",
+          "coach": "فكّر في معدل تغيّر كل حقل وتكلفة الـ Write Amplification.",
+          "options": [
+            { "t": "كمية المخزون اللحظية (liveStock) لمنتج بيتباع 50 مرة في الدقيقة", "why": "صح 100%! الحقول اللي بتتغير كل ثانية لو كررتها في Collections تانية هتعمل Write Amplification وتضارب أرقام." },
+            { "t": "سعر المنتج وقت إتمام الفاتورة (priceAtPurchase) جوا مستند Order", "why": "بالعكس، ده Snapshot تاريخي ثابت لازم يتخزن في الفاتورة." },
+            { "t": "اسم الدولة أو كود العملة جوا مستند الشحن", "why": "دي قيم ثابتة جداً ونادراً ما تتغير، فتكرارها آمن وسريع." },
+            { "t": "اسم المؤلف جوا مستند المقال (Extended Reference)", "why": "اسم المؤلف نادر التغيير وبيتقرأ آلاف المرات، فتكراره ممتاز." }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "s5-2",
+          "type": "bughunt",
+          "prompt": "راجع تصميم مستند سلة التسوق (Cart) ده واقنص الغلطتين المعماريتين فيه",
+          "coach": "بص على الحقل سريع التغيّر وعلى المصفوفة غير المحدودة.",
+          "code": "const cart = {\n  [[ok|_id: userId]],\n  items: [{\n    productId: pId,\n    qty: 2,\n    [[0|liveWarehouseStock: 14]]\n  }],\n  [[1|pastOrdersHistory]]: [ /* كل طلبات المستخدم من 2020 */ ]\n};",
+          "bugs": [
+            { "why": "تكرار liveWarehouseStock جوا كل سلة تسوق غلط لأن المخزون بيتغير كل ثانية؛ يتحقق منه وقت الـ Checkout مباشرة من مجموعة products." },
+            { "why": "تضمين كل طلبات المستخدم السابقة (pastOrdersHistory) جوا السلة Unbounded Array وهتضخم السلة وتضرب الـ RAM وحد الـ 16MB — الطلبات تكون في Collection orders." }
+          ]
+        },
+        {
+          "id": "s5-3",
+          "type": "patch",
+          "prompt": "عدّل مستند الطلب المكتمل ده عشان يحفظ لقطة السعر وقت الشراء (priceAtPurchase) و Extended Reference للعميل (customer فيها id و name)",
+          "coach": "استبدل customerId بكائن customer وضيف priceAtPurchase جوا البند.",
+          "start": "const order = {\n  _id: new ObjectId(),\n  customerId: \"c10\",\n  items: [{ sku: \"M1\", qty: 1 }]\n};",
+          "chips": ["customer: { id: \"c10\", name: \"Nour\" },", "priceAtPurchase: Decimal128.fromString(\"450.00\")"],
+          "checks": [
+            { "regex": "customer\\s*:\\s*\\{[^}]*id\\s*:[^}]*name\\s*:", "fail": "حط كائن customer يحتوي على id و name (Extended Reference)." },
+            { "regex": "priceAtPurchase\\s*:", "fail": "ضيف priceAtPurchase داخل عنصر items لحفظ لقطة السعر وقت الشراء." }
+          ],
+          "solution": "const order = {\n  _id: new ObjectId(),\n  customer: { id: \"c10\", name: \"Nour\" },\n  items: [{ sku: \"M1\", qty: 1, priceAtPurchase: Decimal128.fromString(\"450.00\") }]\n};"
+        }
+      ]
+    },
+    {
+      "id": "lvl-6",
+      "num": 6,
+      "title": "تحدي الكابتن: اختبار تصميم المخططات",
+      "en": "Boss Challenge: Production MongoDB Data Modeling",
+      "boss": true,
+      "stages": [
+        {
+          "id": "b6-1",
+          "type": "choice",
+          "prompt": "سؤال إنترفيو للمهندسين الكبار: إزاي تعالج مشكلة المشاهير (Celebrity Problem — 50 مليون متابع) في تطبيق سوشيال ميديا؟",
+          "coach": "فكّر في الفرق بين Fan-out on Write للمستخدم العادي و Fan-out on Read للمشاهير.",
+          "options": [
+            { "t": "معمارية هجينة: Fan-out on Write للمستخدمين العاديين، و Fan-out on Read (دمج وقت القراءة) للمشاهير لتفادي كتابة 50 مليون سجل", "why": "إجابة Architect متمكن! كده بتمنع تجمد السيرفرات لما مشهور ينزل بوست وتحتفظ بسرعة التغذية للعاديين." },
+            { "t": "تضمين الـ 50 مليون متابع كمصفوفة جوا مستند المشهور", "why": "مستحيل! 50 مليون ObjectId = 600MB وهينفجر عند حد الـ 16MB فوراً." },
+            { "t": "منع المشاهير من النشر أكتر من مرة في الشهر", "why": "ده مش حل هندسي لـ System Design." },
+            { "t": "عمل $lookup على 50 مليون مستند مع كل تحميل للصفحة", "why": "الـ $lookup على ملايين المستندات هيوقع الداتابيز في ثانية." }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "b6-2",
+          "type": "bughunt",
+          "prompt": "اقنص الغلطتين الكارثيتين في تصميم نظام الكورسات والتعليقات ده",
+          "coach": "دور على Unbounded Array ودور على حقل متغير لحظياً متكرر غلط.",
+          "code": "const courseDoc = {\n  [[ok|_id: \"crs_1\", title: \"MongoDB 8\"]],\n  [[0|allStudentIds]]: [ /* 120,000 طالب */ ],\n  [[ok|recentReviews]]: [{ by: \"Ali\", text: \"Top\" }],\n  [[1|instructorOnlineNow: true]]\n};",
+          "bugs": [
+            { "why": "مصفوفة allStudentIds غير محدودة (1:Squillions) وهتضخم مستند الكورس وتضرب الـ RAM وحد الـ 16MB؛ استخدم Junction Collection enrollments." },
+            { "why": "تكرار حالة لحظية سريعة التغيّر (instructorOnlineNow) جوا كل كورسات المدرب يعمل Write Amplification؛ دي حالة Presence مكانها Redis أو مستند المستخدم فقط." }
+          ]
+        },
+        {
+          "id": "b6-3",
+          "type": "order",
+          "prompt": "رتّب المنهجية الاحترافية المكونة من 4 خطوات لتصميم أي MongoDB Schema من الصفر",
+          "coach": "ابدأ بفهم الحمل والـ Queries قبل ما تختار أي Pattern.",
+          "items": [
+            "تحديد حجم البيانات ومعدل القراءة مقابل الكتابة وأهم الـ Queries",
+            "تصنيف العلاقات بين الكيانات (1:1، 1:Few، 1:Many، 1:Squillions، M:N)",
+            "تحديد التضمين للعلاقات المحدودة المقروءة معاً والإسناد للعلاقات الضخمة",
+            "تطبيق الأنماط المتقدمة (Subset، Extended Reference، Bucket، Computed، Outlier)"
+          ],
+          "why": "الترتيب ده بيضمن إنك تبني مخطط مبني على الأرقام والـ Access Patterns الحقيقية مش على التخمين."
+        },
+        {
+          "id": "b6-4",
+          "type": "patch",
+          "prompt": "ابني مستند مقال إنتاجي يجمع 3 أنماط: Extended Reference للمؤلف (author فيه id و name)، و Computed (commentCount)، و Subset (recentComments)",
+          "coach": "اجمع الأنماط التلاتة في مستند مقال واحد خفيف وجاهز للعرض السريع!",
+          "start": "const article = {\n  _id: new ObjectId(),\n  title: \"MongoDB Schema Mastery\"\n};",
+          "chips": ["author: { id: new ObjectId(), name: \"Amr\" },", "commentCount: 0,", "recentComments: []"],
+          "checks": [
+            { "regex": "author\\s*:\\s*\\{[^}]*id\\s*:[^}]*name\\s*:", "fail": "ضيف كائن author فيه id و name لتطبيق Extended Reference." },
+            { "regex": "commentCount\\s*:\\s*\\d+", "fail": "ضيف حقل commentCount لتطبيق Computed Pattern." },
+            { "regex": "recentComments\\s*:\\s*\\[", "fail": "ضيف مصفوفة recentComments لتطبيق Subset Pattern." }
+          ],
+          "solution": "const article = {\n  _id: new ObjectId(),\n  title: \"MongoDB Schema Mastery\",\n  author: { id: new ObjectId(), name: \"Amr\" },\n  commentCount: 0,\n  recentComments: []\n};"
+        }
+      ]
+    }
+  ],
+  "recall": [
+    { "q": "إيه هي القاعدة الذهبية لتصميم مخططات MongoDB؟", "a": "البيانات التي تُقرأ معاً، يجب أن تُخزن معاً (Data that is accessed together should be stored together)، بشرط ألا تنمو بلا حدود وتقترب من 16MB." },
+    { "q": "إمتى نستخدم التضمين (Embedding) وإمتى نستخدم الإسناد (Referencing)؟", "a": "التضمين لعلاقات 1:1 و 1:Few المحدودة المقروءة معاً؛ والإسناد لعلاقات 1:Many الضخمة و 1:Squillions والبيانات التي تُقرأ أو تُعدل بشكل مستقل." },
+    { "q": "إيه هي كارثة Unbounded Array Anti-Pattern؟", "a": "تخزين مصفوفة تنمو بلا حدود (مثل Logs أو Comments) داخل المستند الأب، مما يسبب RAM Thrashing و Document Relocation وفي النهاية الانهيار عند سقف 16MB." },
+    { "q": "إيه الفرق بين Child Referencing و Parent Referencing؟", "a": "Child Referencing يحط مصفوفة IDs صغيرة جوا الأب (للـ 1:Many المحدودة)، أما Parent Referencing فيحط parentId مفهرس جوا كل ابن (للـ 1:Squillions الضخمة)." },
+    { "q": "إيه المشكلة اللي بيحلها نمط Extended Reference؟", "a": "بيكرر 2–3 حقول ملخصة نادرة التغيير (زي اسم العميل) بجانب الـ ID عشان يلغي عمليات $lookup المكلفة في شاشات العرض اليومية." },
+    { "q": "إزاي بيشتغل نمط Subset Pattern؟", "a": "بيضمّن أحدث 5–10 عناصر بس جوا المستند الرئيسي (بـ $push + $slice) لخدمة 95% من القراءات بسرعة، وينقل باقي الآلاف لـ Collection منفصلة للـ Pagination." },
+    { "q": "ليه بنستخدم Bucket Pattern مع بيانات الحساسات (IoT / Time-Series)؟", "a": "تجميع 60 قراءة (ساعة) في دلو واحد بيقلل عدد المستندات وحجم الفهارس في الـ RAM بمقدار 60 ضعف مع حفظ إحصائيات count و sum جاهزة." },
+    { "q": "إيه الفرق بين Computed Pattern و Outlier Pattern؟", "a": "Computed بيخزن نتائج الحسابات الثقيلة جاهزة وقت الكتابة (زي ratingSum/ratingCount)، أما Outlier فيعزل الحالات الشاذة (المشاهير) بـ hasExtras: true في Overflow Collection." }
+  ]
+}

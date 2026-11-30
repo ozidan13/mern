@@ -1,0 +1,667 @@
+{
+  "id": "prisma-migrations-lifecycle",
+  "title": "دورة حياة Prisma Migrate وقاعدة البيانات الظل (Shadow DB)",
+  "subtitle": "من migrate dev و deploy لحد Shadow DB و Expand-Contract و migrate resolve و db seed",
+  "accent": "#15808D",
+  "lang": "js",
+  "theme": "js",
+  "summary": [
+    "فرّقت بوضوح بين prisma migrate dev و prisma db push و prisma migrate deploy و prisma migrate reset ومكان كل أمر في دورة العمل.",
+    "فهمت إزاي الـ Shadow Database بتكتشف الـ Schema Drift وتولّد SQL diffs نظيفة، ودور جدول _prisma_migrations في تتبع البصمات (Checksums).",
+    "اتعلّمت تخصيص الهجرات بـ --create-only لعمل Data Backfills وتطبيق نمط Expand-Contract لتحديثات Zero-Downtime.",
+    "أتقنت إنقاذ الهجرات الفاشلة في الإنتاج باستخدام prisma migrate resolve --rolled-back و --applied بدون فقدان بيانات.",
+    "كتبت Idempotent Seed Script باستخدام upsert وربطت prisma migrate deploy بخطوط الـ CI/CD بأمان."
+  ],
+  "levels": [
+    {
+      "id": "lvl-1",
+      "num": 1,
+      "title": "خريطة أوامر Prisma Migrate ومتى تستخدم كل أمر",
+      "en": "migrate dev vs db push vs migrate deploy vs migrate reset",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "الأوامر الأربعة",
+          "heading": "الفرق الجوهري بين dev و push و deploy و reset",
+          "body": [
+            "واحدة من أكتر الكوارث اللي بتحصل للمبتدئين في الإنتاج هي الخلط بين أوامر <bdi><code>Prisma Migrate</code></bdi>. كل أمر متصمم لبيئة محددة جداً، وتشغيل أمر التطوير في الإنتاج ممكن يمسح بيانات العملاء في ثانية!",
+            "<strong>1) <bdi><code>npx prisma migrate dev</code></bdi></strong> (تطوير فقط): بيقارن <bdi><code>schema.prisma</code></bdi> بتاريخ الهجرات، يولّد ملف <bdi><code>migration.sql</code></bdi> مؤرّخ داخل <bdi><code>prisma/migrations/</code></bdi>، يطبّقه على داتابيز التطوير، ويشغّل <bdi><code>prisma generate</code></bdi> تلقائياً.",
+            "<strong>2) <bdi><code>npx prisma db push</code></bdi></strong> (نماذج أولية Prototyping فقط): بيزامن الداتابيز مباشرة مع الـ Schema <strong>بدون توليد ملفات Migration</strong>. ممتاز للتجربة السريعة محلياً أو مع MongoDB، وممنوع نهائياً في الإنتاج للـ SQL.",
+            "<strong>3) <bdi><code>npx prisma migrate deploy</code></bdi></strong> (إنتاج و CI/CD): أمر صارم غير تفاعلي بيقرأ ملفات <bdi><code>prisma/migrations/</code></bdi> المعتمدة في Git ويطبّق المعلّق منها فقط بدون توليد ملفات جديدة وبدون أي Reset.",
+            "<strong>4) <bdi><code>npx prisma migrate reset</code></bdi></strong> (تطوير فقط): بيمسح الداتابيز بالكامل (Drop)، يعيد إنشاءها وتطبيق كل الهجرات من الصفر، ويشغّل الـ Seed."
+          ],
+          "table": {
+            "headers": ["الأمر", "البيئة المسموحة", "يولّد ملف SQL؟", "هل ممكن يمسح بيانات؟"],
+            "rows": [
+              ["<code>prisma migrate dev</code>", "التطوير المحلي فقط", "نعم", "قد يطلب Reset عند الـ Drift"],
+              ["<code>prisma db push</code>", "Prototyping محلي", "لأ", "نعم (قد يحذف أعمدة/جداول فوراً)"],
+              ["<code>prisma migrate deploy</code>", "Staging & Production & CI/CD", "لأ (يطبّق الموجود)", "لأ، آمن وغير تفاعلي"],
+              ["<code>prisma migrate reset</code>", "التطوير والاختبار فقط", "لأ", "يمسح الداتابيز كلها 100%!"]
+            ]
+          }
+        },
+        {
+          "tab": "ليه db push خطر؟",
+          "heading": "قصة حادثة إنتاجية: الفرق بين History و Push",
+          "body": [
+            "تخيل إنك شغّال في فريق من 5 مهندسين على منصة تجارة إلكترونية. لو استخدمت <bdi><code>prisma db push</code></bdi>، مفيش أي ملف SQL محفوظ في Git يتراجع في الـ Pull Request، ومفيش سجل زمني يقول إمتى العمود اتضاف أو اتعدل.",
+            "الأسوأ إنك لو غيرت اسم عمود من <bdi><code>phone</code></bdi> إلى <bdi><code>mobile</code></bdi>، أمر <bdi><code>db push</code></bdi> ممكن ينفّذ <bdi><code>DROP COLUMN phone</code></bdi> و <bdi><code>ADD COLUMN mobile</code></bdi> فيمسح أرقام تليفونات مليون عميل بضغطة زر!",
+            "أما مع <bdi><code>migrate dev</code></bdi>، ملف الـ SQL بيتولّد قدام عينك وتراجعه وتعدله (مثلاً <bdi><code>ALTER TABLE RENAME COLUMN</code></bdi>) وترفعه على Git، وبعدها الـ CI/CD بيشغّل <bdi><code>migrate deploy</code></bdi> بثقة تامة."
+          ],
+          "callout": {
+            "kind": "warn",
+            "title": "قاعدة حديدية في الإنتاج 🛡️",
+            "text": "في أي Pipeline إنتاجي (GitHub Actions / Docker / Railway / Render)، الأمر الوحيد المسموح لتحديث قاعدة البيانات هو <code>npx prisma migrate deploy</code>. ممنوع تماماً <code>migrate dev</code> أو <code>db push</code> أو <code>migrate reset</code>."
+          }
+        }
+      ],
+      "stages": [
+        {
+          "id": "s1-1",
+          "type": "buckets",
+          "layout": "columns",
+          "prompt": "صنّف كل أمر في مكانه الصحيح: للتطوير/التجربة فقط ولا لبيئة الإنتاج والـ CI/CD؟",
+          "coach": "فكّر أي أمر آمن وغير تفاعلي ومخصص للـ Production.",
+          "buckets": [
+            { "id": "dev", "label": "التطوير المحلي فقط (Dev Only)" },
+            { "id": "prod", "label": "الإنتاج و CI/CD (Production Safe)" }
+          ],
+          "items": [
+            { "t": "npx prisma migrate deploy", "b": "prod", "why": "الأمر الرسمي الآمن غير التفاعلي لتطبيق الهجرات المعتمدة في الإنتاج." },
+            { "t": "npx prisma migrate dev", "b": "dev", "why": "تفاعلي وبيستخدم Shadow DB وممكن يطلب Reset، فمخصص للتطوير فقط." },
+            { "t": "npx prisma db push", "b": "dev", "why": "مابيعملش سجل هجرات وممكن يمسح أعمدة، فللـ Prototyping المحلي فقط." },
+            { "t": "npx prisma migrate reset", "b": "dev", "why": "بيمسح قاعدة البيانات كلها ويعيد بناءها من الصفر!" },
+            { "t": "npx prisma migrate status", "b": "prod", "why": "أمر قراءة فقط (Read-only) بيكشف حالة الهجرات المطبّقة والمعلّقة بأمان في الإنتاج." }
+          ]
+        },
+        {
+          "id": "s1-2",
+          "type": "choice",
+          "prompt": "ليه بنعتبر تشغيل npx prisma db push على قاعدة بيانات الإنتاج SQL خطأ معماري خطير؟",
+          "coach": "افتكر غياب ملفات الـ SQL ومراجعة الـ Pull Requests.",
+          "options": [
+            {
+              "t": "لأنه لا يولّد ملفات SQL migrations قابلة للمراجعة في Git وقد يحذف أعمدة وبيانات مباشرة.",
+              "why": "مظبوط 100%! بدون ملفات هجرة موثّقة ومراجعة، بتخسر التتبع وتخاطر بفقدان البيانات."
+            },
+            {
+              "t": "لأنه بيشتغل بس مع قواعد بيانات MongoDB.",
+              "why": "لا، db push بيشتغل مع SQL كمان، لكنه مخصص للـ Prototyping المحلي مش إنتاج SQL."
+            },
+            {
+              "t": "لأنه بيحذف ملف schema.prisma بعد التشغيل.",
+              "why": "لا طبعاً، المشكلة في غياب سجل الهجرات واحتمال حذف البيانات."
+            },
+            {
+              "t": "لأنه أبطأ من migrate reset بـ 100 مرة.",
+              "why": "المشكلة مش سرعة، المشكلة أمان البيانات وغياب الـ Migration History."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "s1-3",
+          "type": "match",
+          "prompt": "وصّل كل أمر من أوامر Prisma CLI بالوصف الدقيق بتاعه:",
+          "coach": "كل أمر ليه وظيفة محددة في دورة حياة الهجرات.",
+          "pairs": [
+            ["prisma migrate dev", "يولّد ملف SQL جديد ويطبّقه محلياً ويحدّث Prisma Client"],
+            ["prisma migrate deploy", "يطبّق الهجرات المعلّقة فقط في الإنتاج بدون تفاعل"],
+            ["prisma db push", "يزامن الـ Schema فورياً بدون إنشاء مجلد migrations"],
+            ["prisma migrate reset", "يمسح الداتابيز ويعيد تطبيق كل الهجرات ثم الـ Seed"]
+          ]
+        }
+      ]
+    },
+    {
+      "id": "lvl-2",
+      "num": 2,
+      "title": "قاعدة البيانات الظل (Shadow DB) واكتشاف الـ Schema Drift",
+      "en": "The Shadow Database, Schema Drift & _prisma_migrations Table",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "سر الـ Shadow Database",
+          "heading": "إزاي Prisma بيكتشف الـ Drift ويولّد SQL diffs دقيقة؟",
+          "body": [
+            "لما بتشغّل <bdi><code>npx prisma migrate dev</code></bdi>، Prisma بيعمل حركة ذكية جداً في الخلفية باستخدام قاعدة بيانات مؤقتة تانية اسمها <strong><bdi>The Shadow Database</bdi></strong> (قاعدة البيانات الظل).",
+            "ليه بيحتاجها؟ تخيل إن مطور عدّل عمود يدوي جوا pgAdmin أو مسح Index من غير ما يعدّل <bdi><code>schema.prisma</code></bdi>. الحالة دي اسمها <strong><bdi>Schema Drift</bdi></strong> (انجراف الداتابيز عن سجل الهجرات).",
+            "الـ Shadow DB بتشتغل في 4 خطوات: (1) Prisma بينشئ داتابيز فاضية مؤقتة، (2) يطبّق عليها كل ملفات <bdi><code>prisma/migrations/</code></bdi> القديمة بالترتيب عشان يعرف الشكل المفروض للداتابيز، (3) يقارنها بداتابيز التطوير الحقيقية عشان يكشف أي <bdi><code>Drift</code></bdi>، (4) يقارنها بـ <bdi><code>schema.prisma</code></bdi> الجديد عشان يولّد ملف <bdi><code>migration.sql</code></bdi> الدقيق، وبعدها يمسح الـ Shadow DB فوراً!"
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "فكّر فيها زي بروفة مسرح قبل العرض 🎭",
+            "text": "الـ Shadow DB هي مسرح بروفة مؤقت؛ Prisma بيجرّب عليه كل الهجرات من الصفر عشان يتأكد إنها بتشتغل نضيف ومن غير Drift، قبل ما يلمس داتابيز شغلك الأساسية."
+          },
+          "tip": "لو شغّال على Cloud DB في التطوير (زي Neon أو Supabase أو RDS) ومعندكش صلاحية <code>CREATE DATABASE</code>، عرّف قاعدة بيانات ظل مخصصة في <code>schema.prisma</code> عبر <code>shadowDatabaseUrl = env(\"SHADOW_DATABASE_URL\")</code>."
+        },
+        {
+          "tab": "جدول _prisma_migrations",
+          "heading": "إزاي Prisma بيعرف الهجرات اللي اتطبقت واللي لسه؟",
+          "body": [
+            "أول ما تشغّل Prisma Migrate على أي قاعدة بيانات، بينشئ جدول تتبع داخلي اسمه <strong><bdi><code>_prisma_migrations</code></bdi></strong>. الجدول ده هو دفتر الحضور والانصراف الرسمي لكل هجرة.",
+            "كل صف في الجدول ده بيحفظ: <bdi><code>migration_name</code></bdi> (اسم المجلد المؤرّخ)، <bdi><code>checksum</code></bdi> (بصمة SHA-256 لمحتوى ملف <bdi><code>migration.sql</code></bdi> عشان يكشف لو حد عدّل ملف هجرة قديمة بعد ما اتطبقت!)، <bdi><code>started_at</code></bdi>، <bdi><code>finished_at</code></bdi>، و <bdi><code>rolled_back_at</code></bdi>.",
+            "عشان كده <strong>ممنوع تعدّل ملف <bdi><code>migration.sql</code></bdi> قديم بعد ما اتطبّق على الإنتاج أو اترفع لزملائك</strong>؛ لأن بصمة الـ <bdi><code>checksum</code></bdi> هتختلف و Prisma هيبلّغك إن التاريخ اتلاعب فيه!"
+          ],
+          "filename": "prisma/schema.prisma",
+          "code": "datasource db {\n  provider          = \"postgresql\"\n  url               = env(\"DATABASE_URL\")\n  [[0|shadowDatabaseUrl = env(\"SHADOW_DATABASE_URL\")]]\n}\n\n// أعمدة جدول _prisma_migrations في PostgreSQL:\n// - id                 VARCHAR(36) PRIMARY KEY\n// - [[1|checksum]]           VARCHAR(64) NOT NULL\n// - [[2|finished_at]]        TIMESTAMPTZ (NULL = فشل!)\n// - migration_name     VARCHAR(255) NOT NULL\n// - rolled_back_at     TIMESTAMPTZ",
+          "spots": [
+            {
+              "title": "shadowDatabaseUrl",
+              "say": "رابط داتابيز ظل منفصلة للتطوير لما مزوّد الـ Cloud يمنع إنشاء داتابيز مؤقتة تلقائياً."
+            },
+            {
+              "title": "checksum (SHA-256)",
+              "say": "بصمة تشفيرية لمحتوى migration.sql تكتشف أي تعديل غير مصرح به في الهجرات القديمة."
+            },
+            {
+              "title": "finished_at",
+              "say": "لو القيمة NULL و rolled_back_at برضو NULL، ده معناه إن الهجرة فشلت في النص ومحتاجة تدخل بـ migrate resolve."
+            }
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s2-1",
+          "type": "order",
+          "prompt": "رتّب الخطوات اللي بيعملها Prisma Migrate باستخدام الـ Shadow Database لما تشغّل prisma migrate dev:",
+          "coach": "تتبّع رحلة الـ Shadow DB من إنشائها لحد توليد ملف الـ SQL الجديد.",
+          "items": [
+            "إنشاء قاعدة بيانات مؤقتة (Shadow DB) فارغة",
+            "إعادة تطبيق كل ملفات prisma/migrations/ القديمة على الـ Shadow DB",
+            "مقارنة الـ Shadow DB مع schema.prisma الجديد لتوليد ملف SQL diff",
+            "تطبيق الهجرة الجديدة على داتابيز التطوير ومسح الـ Shadow DB"
+          ],
+          "why": "الآلية دي بتضمن إن كل الهجرات القديمة سليمة ومفيش Drift قبل توليد وتطبيق أي هجرة جديدة."
+        },
+        {
+          "id": "s2-2",
+          "type": "explore",
+          "prompt": "افحص إعداد الـ Shadow DB وأعمدة جدول التتبع _prisma_migrations بالضغط على الأجزاء المتعلمة.",
+          "coach": "كل حقل هنا ليه دور مهم في أمان وتاريخ الهجرات.",
+          "code": "datasource db {\n  provider          = \"postgresql\"\n  url               = env(\"DATABASE_URL\")\n  [[0|shadowDatabaseUrl]] = env(\"SHADOW_DATABASE_URL\")\n}\n// _prisma_migrations columns:\n// [[1|checksum]], [[2|finished_at]], rolled_back_at",
+          "spots": [
+            {
+              "title": "shadowDatabaseUrl",
+              "say": "مطلوبة في بيئات Cloud DB اللي مش بتسمح للمستخدم بصلاحية CREATE DATABASE."
+            },
+            {
+              "title": "checksum",
+              "say": "بصمة SHA-256 بتمنع التلاعب في ملفات migration.sql بعد تطبيقها."
+            },
+            {
+              "title": "finished_at",
+              "say": "بتسجّل لحظة اكتمال الهجرة بنجاح؛ لو NULL معناها الهجرة وقفت بفشل."
+            }
+          ]
+        },
+        {
+          "id": "s2-3",
+          "type": "choice",
+          "prompt": "زميلك فتح pgAdmin وعدّل نوع عمود في داتابيز التطوير يدوي بدون تعديل schema.prisma. لما يشغّل prisma migrate dev إيه اللي هيحصل؟",
+          "coach": "افتكر وظيفة الـ Shadow Database في كشف التعديلات اليدوية.",
+          "options": [
+            {
+              "t": "Prisma هيكتشف Schema Drift لأن داتابيز التطوير اختلفت عن نتيجة تطبيق الهجرات في الـ Shadow DB.",
+              "why": "صح جداً! الـ Shadow DB بتفضح فوراً أي تعديل يدوي حصل بره سجل الهجرات."
+            },
+            {
+              "t": "Prisma هيعدّل schema.prisma تلقائياً عشان يطابق pgAdmin.",
+              "why": "لا، migrate dev بيكشف الـ Drift ومابيعدلش schema.prisma تلقائياً (اللي بيسحب من الداتابيز هو db pull)."
+            },
+            {
+              "t": "مش هيحصل أي حاجة و Prisma هيتجاهل التعديل للأبد.",
+              "why": "بالعكس، هيرفض يكمّل غير لما تحل الـ Drift أو تعمل Reset محلياً."
+            },
+            {
+              "t": "Prisma هيمسح جدول _prisma_migrations من الإنتاج.",
+              "why": "migrate dev شغّال محلياً ومالوش أي علاقة بالإنتاج."
+            }
+          ],
+          "answer": 0
+        }
+      ]
+    },
+    {
+      "id": "lvl-3",
+      "num": 3,
+      "title": "تخصيص الهجرات بـ --create-only ونمط Expand-Contract",
+      "en": "Custom SQL (--create-only), Data Backfills & Zero-Downtime Expand-Contract",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "التخصيص بـ --create-only",
+          "heading": "إزاي تضيف عمود NOT NULL على جدول مليان بيانات بدون فشل؟",
+          "body": [
+            "تخيل جدول <bdi><code>users</code></bdi> في الإنتاج فيه 500,000 مستخدم، وعايز تضيف عمود جديد <bdi><code>username String @unique</code></bdi> (يعني <bdi><code>NOT NULL</code></bdi> بدون قيمة افتراضية ثابتة). لو شغّلت <bdi><code>migrate dev</code></bdi> عادي، الـ SQL هيكون <bdi><code>ALTER TABLE users ADD COLUMN username TEXT NOT NULL</code></bdi> — وده هيفشل فوراً في الإنتاج لأن الصفوف القديمة معندهاش قيمة!",
+            "الحل الاحترافي هو تمرير العلم <strong><bdi><code>--create-only</code></bdi></strong>: الأمر <bdi><code>npx prisma migrate dev --create-only --name add_username</code></bdi> بيولّد ملف <bdi><code>migration.sql</code></bdi> ويقف قبل ما ينفّذه، عشان تفتحه وتكتب جواه خطوات الـ <strong><bdi>Data Backfill</bdi></strong> الآمنة!",
+            "جوا ملف الـ SQL بتقسمها 3 خطوات ذرية: (1) أضف العمود <bdi><code>NULL</code></bdi> مؤقتاً، (2) املأ الصفوف القديمة بـ <bdi><code>UPDATE users SET username = ...</code></bdi>، (3) حوّله لـ <bdi><code>SET NOT NULL</code></bdi> وأضف الـ <bdi><code>UNIQUE INDEX</code></bdi>. بعدها تشغّل <bdi><code>npx prisma migrate dev</code></bdi> لتطبيق الملف المعدّل."
+          ],
+          "filename": "prisma/migrations/20260501_add_username/migration.sql",
+          "code": "-- 1. أضف العمود Nullable الأول عشان الصفوف القديمة متضربش\n[[0|ALTER TABLE \"users\" ADD COLUMN \"username\" TEXT;]]\n\n-- 2. Backfill: املأ القيم للصفوف الموجودة بالفعل\n[[1|UPDATE \"users\" SET \"username\" = 'user_' || \"id\" WHERE \"username\" IS NULL;]]\n\n-- 3. الآن فرض NOT NULL و UNIQUE بأمان تام\n[[2|ALTER TABLE \"users\" ALTER COLUMN \"username\" SET NOT NULL;]]\nCREATE UNIQUE INDEX \"users_username_key\" ON \"users\"(\"username\");",
+          "spots": [
+            {
+              "title": "Step 1: Add Nullable Column",
+              "say": "إضافة العمود كـ NULLABLE عملية فورية في PostgreSQL وما بترفضش الصفوف الموجودة."
+            },
+            {
+              "title": "Step 2: Data Backfill",
+              "say": "ملء القيم للصفوف القديمة قبل فرض أي قيد NOT NULL أو UNIQUE."
+            },
+            {
+              "title": "Step 3: Enforce NOT NULL",
+              "say": "دلوقتي كل الصفوف فيها قيم، ففرض القيد هينجح بنسبة 100%."
+            }
+          ]
+        },
+        {
+          "tab": "نمط Expand-Contract",
+          "heading": "تغيير أسماء الأعمدة في الإنتاج بـ Zero-Downtime",
+          "body": [
+            "في بيئات الإنتاج الحديثة (زي Kubernetes أو ECS Rolling Updates)، أثناء النشر بيكون فيه نسختين من السيرفر شغّالين في نفس اللحظة: <strong>النسخة القديمة (v1)</strong> اللي لسه بتقرأ العمود القديم <bdi><code>name</code></bdi>، و<strong>النسخة الجديدة (v2)</strong> اللي عايزة تقرأ العمود الجديد <bdi><code>full_name</code></bdi>.",
+            "لو عملت <bdi><code>RENAME COLUMN name TO full_name</code></bdi> في هجرة واحدة، كل طلبات النسخة القديمة v1 هتضرب فوراً بـ <bdi><code>column \"name\" does not exist</code></bdi> ويحصل Downtime!",
+            "الحل المعماري العالمي اسمه <strong><bdi>Expand-Contract Pattern</bdi></strong> (التوسيع ثم الانكماش) على 4 مراحل: <strong>1) Expand</strong>: ضيف العمود الجديد <bdi><code>full_name</code></bdi> جنب القديم؛ <strong>2) Dual-Write & Backfill</strong>: الكود يكتب في العمودين ويملا البيانات القديمة؛ <strong>3) Switch Reads</strong>: الكود يقرأ من العمود الجديد ويتوقف عن استخدام القديم؛ <strong>4) Contract</strong>: بعد ما كل سيرفرات v1 تقفل، اعمل هجرة نهائية تمسح العمود القديم <bdi><code>name</code></bdi>."
+          ],
+          "callout": {
+            "kind": "tip",
+            "title": "إضافة الفهارس بدون قفل الجدول ⚡",
+            "text": "في PostgreSQL، إنشاء فهرس عادي بـ <code>CREATE INDEX</code> بيقفل الكتابة على الجدول! في الجداول الضخمة، استخدم <code>--create-only</code> وعدّل السطر لـ <code>CREATE INDEX CONCURRENTLY</code> (مع مراعاة تشغيله بره Transaction)."
+          }
+        }
+      ],
+      "stages": [
+        {
+          "id": "s3-1",
+          "type": "explore",
+          "prompt": "افحص ملف migration.sql المخصّص بـ --create-only لإضافة عمود NOT NULL بأمان على جدول ممتلئ.",
+          "coach": "اضغط على كل خطوة عشان تشوف ليه الترتيب ده بيمنع انهيار الإنتاج.",
+          "code": "[[0|ALTER TABLE \"users\" ADD COLUMN \"slug\" TEXT;]]\n[[1|UPDATE \"users\" SET \"slug\" = 'u-' || \"id\" WHERE \"slug\" IS NULL;]]\n[[2|ALTER TABLE \"users\" ALTER COLUMN \"slug\" SET NOT NULL;]]",
+          "spots": [
+            {
+              "title": "إضافة العمود NULLABLE",
+              "say": "بيسمح بإضافة العمود فوراً حتى لو الجدول فيه ملايين الصفوف."
+            },
+            {
+              "title": "عملية Backfill",
+              "say": "بتعبي القيم الفارغة في كل الصفوف القديمة عشان ميفضلش ولا صف NULL."
+            },
+            {
+              "title": "تفعيل قيد NOT NULL",
+              "say": "الخطوة الأخيرة اللي بتقفل الباب قدام أي قيمة فارغة في المستقبل."
+            }
+          ]
+        },
+        {
+          "id": "s3-2",
+          "type": "order",
+          "prompt": "رتّب مراحل نمط Zero-Downtime Expand-Contract لتغيير اسم عمود من name إلى full_name بدون توقف الخدمة:",
+          "coach": "ابدأ بالتوسيع، ثم الملء والتحويل، وفي الآخر الانكماش.",
+          "items": [
+            "Expand: إضافة العمود الجديد full_name مع الإبقاء على العمود القديم name",
+            "Dual-Write & Backfill: الكتابة في العمودين ونسخ البيانات القديمة إلى full_name",
+            "Switch Reads: تحديث السيرفرات لتقرأ وتكتب من full_name فقط",
+            "Contract: حذف العمود القديم name في هجرة أخيرة بعد انتهاء النسخ القديمة"
+          ],
+          "why": "الـ Expand-Contract بيضمن إن النسخ القديمة والجديدة من السيرفر يشتغلوا مع بعض أثناء Rolling Deploy بدون أي خطأ."
+        },
+        {
+          "id": "s3-3",
+          "type": "patch",
+          "prompt": "أكمل أمر CLI عشان يولّد ملف هجرة باسم backfill_slug بدون ما ينفّذه فوراً، عشان نعدّله يدوي.",
+          "coach": "استخدم العلم --create-only مع prisma migrate dev.",
+          "start": "npx prisma migrate dev --name backfill_slug",
+          "chips": ["--create-only"],
+          "checks": [
+            {
+              "regex": "npx\\s+prisma\\s+migrate\\s+dev(?=.*--create-only)(?=.*--name\\s+backfill_slug)",
+              "fail": "ضيف العلم --create-only لأمر npx prisma migrate dev --name backfill_slug."
+            }
+          ],
+          "solution": "npx prisma migrate dev --create-only --name backfill_slug"
+        }
+      ]
+    },
+    {
+      "id": "lvl-4",
+      "num": 4,
+      "title": "إنقاذ الهجرات الفاشلة في الإنتاج (migrate resolve)",
+      "en": "Recovering Failed Production Migrations with prisma migrate resolve",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "ماذا يحدث عند الفشل؟",
+          "heading": "ليه migrate deploy بيقفل الباب بعد أي هجرة فاشلة؟",
+          "body": [
+            "تخيل إنك عملت Deploy لهجرة بتضيف <bdi><code>UNIQUE INDEX</code></bdi> على عمود <bdi><code>phone</code></bdi> في الإنتاج، واتضح إن فيه عميلين مسجّلين بنفس الرقم! PostgreSQL هيرفض الهجرة وترجعلك خطأ في خط الـ CI/CD.",
+            "اللي بيحصل في جدول <bdi><code>_prisma_migrations</code></bdi> إن Prisma بيسجّل الصف بحالة <strong>فاشل</strong> (<bdi><code>finished_at = NULL</code></bdi> و <bdi><code>rolled_back_at = NULL</code></bdi>). ومن اللحظة دي، أي محاولة لتشغيل <bdi><code>npx prisma migrate deploy</code></bdi> هتتوقف فوراً بالخطأ <bdi><code>P3009: migrate found failed migrations in the target database</code></bdi>.",
+            "دي مش Bug — دي <strong>آلية حماية</strong>! لأن Prisma مش عايز يطبّق هجرات تانية فوق قاعدة بيانات في حالة غير متسقة إلا بعد ما المهندس يفحص الحالة ويقرر الحل الصح."
+          ],
+          "callout": {
+            "kind": "warn",
+            "title": "أوعى تحل مشكلة الإنتاج بـ migrate reset! 🚨",
+            "text": "لو شفت خطأ <code>P3009</code> في الإنتاج، إياك ثم إياك تشغّل <code>migrate reset</code> أو تمسح جدول <code>_prisma_migrations</code>! الحل الرسمي والآمن هو <code>prisma migrate resolve</code>."
+          }
+        },
+        {
+          "tab": "--rolled-back مقابل --applied",
+          "heading": "إزاي تختار بين الخيارين في prisma migrate resolve؟",
+          "body": [
+            "عندك خيارين رسميين في <bdi><code>npx prisma migrate resolve</code></bdi>، واختيارك بيعتمد على إنت عملت إيه في قاعدة البيانات فعلياً:",
+            "<strong>1) <bdi><code>--rolled-back \"20260501_add_unique\"</code></bdi></strong>: بتستخدمه لما تكون عالجت سبب الفشل (مثلاً مسحت الرقم المكرر أو تراجعت عن الجزء اللي اتنفّذ)، وعايز Prisma يعتبر الهجرة دي اتلغت عشان لما تشغّل <bdi><code>npx prisma migrate deploy</code></bdi> تاني، <strong>يعيد تنفيذها من أول وجديد</strong>.",
+            "<strong>2) <bdi><code>--applied \"20260501_add_unique\"</code></bdi></strong>: بتستخدمه لما تكون نفّذت تعديلات الهجرة دي يدوياً بالكامل على الداتابيز (أو لما بتعمل <strong><bdi>Baselining</bdi></strong> لداتابيز إنتاجية موجودة قبل Prisma)، وعايز Prisma يعلّم عليها إنها <strong>اتطبّقت خلاص</strong> وما ينفّذهاش تاني."
+          ],
+          "filename": "recovery-commands.sh",
+          "code": "# 1. فحص حالة الهجرات ومعرفة اسم الهجرة الفاشلة\n[[0|npx prisma migrate status]]\n\n# السيناريو أ: صلّحت المشكلة وعايز تعيد تشغيل الهجرة من جديد\n[[1|npx prisma migrate resolve --rolled-back 20260501_unique_phone]]\nnpx prisma migrate deploy\n\n# السيناريو ب: نفّذت SQL الهجرة يدوياً بالكامل وعايز تتخطاها\n[[2|npx prisma migrate resolve --applied 20260501_unique_phone]]",
+          "spots": [
+            {
+              "title": "prisma migrate status",
+              "say": "بيكشفلك اسم الهجرة الفاشلة بدقة وعدد الهجرات المعلّقة بدون أي تعديل على الداتابيز."
+            },
+            {
+              "title": "--rolled-back",
+              "say": "بيسجّل rolled_back_at في الجدول عشان migrate deploy الجاي يعيد محاولة تنفيذ الهجرة."
+            },
+            {
+              "title": "--applied",
+              "say": "بيسجّل finished_at في الجدول عشان Prisma يعتبرها منفّذة بالكامل ويتخطاها."
+            }
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s4-1",
+          "type": "choice",
+          "prompt": "هجرة add_unique_phone فشلت في الإنتاج بسبب صف مكرر. إنت نضّفت الصف المكرر يدوياً وعايز Prisma يعيد تشغيل الهجرة. إيه الأمرين الصح بالترتيب؟",
+          "coach": "إنت عايز الهجرة تتعاد من تاني مش تتخطى.",
+          "options": [
+            {
+              "t": "npx prisma migrate resolve --rolled-back add_unique_phone ثم npx prisma migrate deploy",
+              "why": "مظبوط 100%! --rolled-back بيلغي حالة الفشل ويسمح لـ migrate deploy يعيد تطبيقها بنجاح."
+            },
+            {
+              "t": "npx prisma migrate resolve --applied add_unique_phone",
+              "why": "غلط! --applied هتقول لـ Prisma إنها اتطبّقت خلاص، وبالتالي الـ UNIQUE INDEX عمره ما هيتعمل!"
+            },
+            {
+              "t": "npx prisma migrate reset --force",
+              "why": "كارثة! ده هيمسح قاعدة بيانات الإنتاج كلها!"
+            },
+            {
+              "t": "npx prisma db push",
+              "why": "مش هيحل سجل الفشل في _prisma_migrations وممنوع في الإنتاج."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "s4-2",
+          "type": "bughunt",
+          "prompt": "في سكريبت إنقاذ الإنتاج ده غلطة كارثية! اضغط على السطر اللي لازم يتشال فوراً.",
+          "coach": "اقرأ الأوامر كويس وشوف أنهي أمر هيدمّر بيانات العملاء.",
+          "code": "[[ok|# فحص حالة الهجرات في الإنتاج]]\n[[ok|npx prisma migrate status]]\n[[0|npx prisma migrate reset --force]]\n[[ok|npx prisma migrate deploy]]",
+          "bugs": [
+            {
+              "why": "أمر prisma migrate reset --force هيعمل DROP لقاعدة بيانات الإنتاج كلها! البديل الآمن لإنقاذ هجرة فاشلة هو prisma migrate resolve."
+            }
+          ]
+        },
+        {
+          "id": "s4-3",
+          "type": "slot",
+          "prompt": "إنت بتضيف Prisma لمشروع قديم الداتابيز بتاعته موجودة أصلاً في الإنتاج (Baselining). علّم على الهجرة الأولية 0_init إنها مطبّقة بالفعل بدون تنفيذها.",
+          "coach": "الـ Baselining بيستخدم العلم --applied مع migrate resolve.",
+          "code": "npx prisma migrate [[0]] [[1]] 0_init",
+          "tokens": ["resolve", "--applied", "--rolled-back", "reset", "deploy"],
+          "answer": ["resolve", "--applied"],
+          "hint": "الأمر الفرعي resolve والعلم هو --applied.",
+          "why": "في الـ Baselining الجداول موجودة بالفعل في الإنتاج، فـ --applied بتسجّل 0_init كمطبّقة عشان الهجرات المستقبلية تتبني فوقها."
+        }
+      ]
+    },
+    {
+      "id": "lvl-5",
+      "num": 5,
+      "title": "زرع البيانات الأولية (db seed) وخطوط الـ CI/CD",
+      "en": "Idempotent Seeding with prisma db seed & CI/CD Pipelines",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "Idempotent Seeding",
+          "heading": "كتابة prisma/seed.ts يشتغل 100 مرة بدون أخطاء",
+          "body": [
+            "كل مشروع بيحتاج بيانات أولية ثابتة (زي حساب Super Admin، التصنيفات الأساسية، خطط الاشتراك). Prisma بيدعم تشغيل سكريبت Seed موحّد عبر <bdi><code>npx prisma db seed</code></bdi> بعد ما تعرّفه في <bdi><code>package.json</code></bdi> تحت مفتاح <bdi><code>\"prisma\": { \"seed\": \"tsx prisma/seed.ts\" }</code></bdi>.",
+            "أهم قاعدة هندسية في أي Seed Script هي الـ <strong><bdi>Idempotency</bdi></strong> (التكرار الآمن): يعني لو شغّلت <bdi><code>npx prisma db seed</code></bdi> النهاردة وبكرة و10 مرات ورا بعض، لازم يخلص بنجاح من غير ما يضرب خطأ <bdi><code>Unique constraint failed</code></bdi> ولا يكرر نفس البيانات!",
+            "السر إنك تستخدم <strong><bdi><code>prisma.model.upsert()</code></bdi></strong> بدل <bdi><code>create()</code></bdi>، وتقفل الاتصال في الـ <bdi><code>finally</code></bdi> بـ <bdi><code>await prisma.$disconnect()</code></bdi> عشان عملية Node.js تقفل بنظافة."
+          ],
+          "filename": "prisma/seed.ts",
+          "code": "import { PrismaClient } from '@prisma/client';\nconst prisma = new PrismaClient();\n\nasync function main() {\n  [[0|await prisma.user.upsert({]]\n    where: { email: 'admin@codehub.dev' },\n    [[1|update: {},]]\n    create: { email: 'admin@codehub.dev', role: 'ADMIN' },\n  });\n}\n\nmain()\n  .catch((e) => { console.error(e); process.exit(1); })\n  .[[2|finally(async () => { await prisma.$disconnect(); });]]",
+          "spots": [
+            {
+              "title": "Idempotent upsert()",
+              "say": "لو حساب الأدمن موجود خلاص مش هيكرره ولا يرمي خطأ، ولو مش موجود هينشئه."
+            },
+            {
+              "title": "update: {}",
+              "say": "لما يكون السجل موجود بالفعل، مابيعدّلش بياناته ويحافظ على أي تغييرات عملها الأدمن."
+            },
+            {
+              "title": "finally -> $disconnect()",
+              "say": "بيقفل الـ Connection Pool عشان الـ CLI Script يخرج بكود 0 وما يعلّقش في الـ Terminal."
+            }
+          ]
+        },
+        {
+          "tab": "ربط Migrate بالـ CI/CD",
+          "heading": "خط نشر إنتاجي آمن في GitHub Actions و Docker",
+          "body": [
+            "في خطوط الـ CI/CD الاحترافية، بنفصل مرحلة الـ <strong><bdi>Build</bdi></strong> عن مرحلة الـ <strong><bdi>Migrate & Deploy</bdi></strong>:",
+            "1) في الـ Build: بنشغّل <bdi><code>npm ci</code></bdi> ثم <bdi><code>npx prisma generate</code></bdi> ثم <bdi><code>npm run build</code></bdi>. دي مش محتاجة اتصال بداتابيز الإنتاج.",
+            "2) قبل تشغيل حاويات النسخة الجديدة (Release Phase): بنشغّل <bdi><code>npx prisma migrate deploy</code></bdi> مرة واحدة فقط (مش جوا كل Pod لو عندك 10 Pods شغّالين مع بعض!) عشان نتجنب سباق التزامن (<bdi><code>Race Conditions</code></bdi>)."
+          ],
+          "callout": {
+            "kind": "tip",
+            "title": "نصيحة Production ذهبية 🚀",
+            "text": "في GitHub Actions، خلّي خطوة <code>npx prisma migrate deploy</code> تشتغل كـ Job أو Pre-deploy Release Command مستقل قبل ما تبدأ الـ Containers الجديدة، وراجع <code>prisma migrate status</code> في الـ Logs."
+          }
+        }
+      ],
+      "stages": [
+        {
+          "id": "s5-1",
+          "type": "explore",
+          "prompt": "افحص ملف prisma/seed.ts الاحترافي واضغط على الأجزاء اللي بتضمن Idempotency وإغلاق آمن.",
+          "coach": "شوف إزاي upsert و $disconnect بيخلوا السكريبت يشتغل بسلاسة في كل بيئة.",
+          "code": "async function main() {\n  [[0|await prisma.plan.upsert({]]\n    where: { code: 'PRO' },\n    [[1|update: {},]]\n    create: { code: 'PRO', price: 29 },\n  });\n}\nmain().finally(() => [[2|prisma.$disconnect()]]);",
+          "spots": [
+            {
+              "title": "upsert()",
+              "say": "بيضمن إن تشغيل الـ Seed أكتر من مرة مش هيضرب Unique Constraint Error."
+            },
+            {
+              "title": "update: {}",
+              "say": "بيسيب السجل زي ما هو لو موجود بالفعل."
+            },
+            {
+              "title": "prisma.$disconnect()",
+              "say": "بيقفل اتصالات الداتابيز عشان السكريبت ينهي بنظافة."
+            }
+          ]
+        },
+        {
+          "id": "s5-2",
+          "type": "bughunt",
+          "prompt": "سكريبت الـ Seed ده بيفشل تاني مرة بتشغّله وبيعلّق في الـ Terminal! امسك الغلطتين.",
+          "coach": "دور على دالة الإدخال غير الـ Idempotent وعلى غياب إغلاق الاتصال.",
+          "code": "[[ok|async function main() {]]\n  await [[0|prisma.user.create]]({\n    data: { email: 'admin@app.com', role: 'ADMIN' }\n  });\n[[ok|}]]\n[[1|main();]] // نسي .finally(() => prisma.$disconnect())",
+          "bugs": [
+            {
+              "why": "استخدام create بدل upsert هيضرب خطأ P2002 Unique constraint failed في تاني تشغيل للـ Seed!"
+            },
+            {
+              "why": "عدم استدعاء prisma.$disconnect() في finally وغياب معالجة الأخطاء بـ process.exit(1) بيخلي السكريبت يعلّق أو يخفي الفشل في CI."
+            }
+          ]
+        },
+        {
+          "id": "s5-3",
+          "type": "patch",
+          "prompt": "حوّل prisma.role.create في الـ Seed Script إلى upsert Idempotent بحيث لو role 'ADMIN' موجودة ما يضربش خطأ.",
+          "coach": "استخدم where: { name: 'ADMIN' } مع update: {} و create: { name: 'ADMIN' }.",
+          "start": "await prisma.role.create({\n  data: { name: 'ADMIN' }\n});",
+          "chips": ["upsert({", "where: { name: 'ADMIN' },", "update: {},", "create: { name: 'ADMIN' }"],
+          "checks": [
+            {
+              "regex": "prisma\\.role\\.upsert\\s*\\(",
+              "fail": "استبدل create بـ prisma.role.upsert."
+            },
+            {
+              "regex": "where\\s*:\\s*\\{[^}]*name\\s*:\\s*['\"]ADMIN['\"]",
+              "fail": "ضيف where: { name: 'ADMIN' }."
+            },
+            {
+              "regex": "update\\s*:\\s*\\{\\s*\\}",
+              "fail": "ضيف update: {} عشان ما يغيّرش السجل لو موجود."
+            },
+            {
+              "regex": "create\\s*:\\s*\\{[^}]*name\\s*:\\s*['\"]ADMIN['\"]",
+              "fail": "ضيف create: { name: 'ADMIN' }."
+            }
+          ],
+          "solution": "await prisma.role.upsert({\n  where: { name: 'ADMIN' },\n  update: {},\n  create: { name: 'ADMIN' }\n});"
+        }
+      ]
+    },
+    {
+      "id": "lvl-6",
+      "num": 6,
+      "title": "امتحان البوس: إدارة هجرات الإنتاج بـ Prisma Migrate",
+      "en": "Boss Exam: Prisma Migrate & Zero-Downtime Mastery",
+      "boss": true,
+      "stages": [
+        {
+          "id": "b6-1",
+          "type": "choice",
+          "prompt": "ليه ممنوع تعدّل ملف migration.sql قديم بعد ما اترفع لـ Git واتطبّق على الإنتاج؟",
+          "coach": "افتكر جدول التتبع _prisma_migrations وبصمة SHA-256.",
+          "options": [
+            {
+              "t": "لأن Prisma بيحفظ Checksum لكل ملف في _prisma_migrations، وأي تعديل هيعمل تضارب وتنبيه Drift.",
+              "why": "صح 100%! لو عايز تعدّل حاجة بعد التطبيق، بتعمل هجرة جديدة مش بتعدّل التاريخ."
+            },
+            {
+              "t": "لأن ملفات migration.sql مشفرة ومش بتتفتح في VS Code.",
+              "why": "هي ملفات SQL نصية عادية وتقدر تقرأها، لكن تعديلها بعد التطبيق بيكسر الـ Checksum."
+            },
+            {
+              "t": "لأن PostgreSQL بتمسح الجدول لو عدّلت ملف SQL.",
+              "why": "PostgreSQL مابتقرأش ملفاتك مباشرة، Prisma Migrate هو اللي بيفحص الـ Checksum."
+            },
+            {
+              "t": "لأن Git مش بيدعم تعديل ملفات .sql.",
+              "why": "Git بيدعمها عادي، القيد هنا هندسي من جدول _prisma_migrations."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "b6-2",
+          "type": "bughunt",
+          "prompt": "في ملف GitHub Actions Deployment ده غلطتين خطيرتين في التعامل مع Prisma! امسكهم.",
+          "coach": "راجع الأوامر اللي بتشتغل في الـ Production Pipeline.",
+          "code": "[[ok|- name: Install & Generate]]\n  run: npm ci && npx prisma generate\n- name: Apply DB Schema\n  run: [[0|npx prisma db push]]\n- name: Clean Seed\n  run: [[1|npx prisma migrate reset --force]]",
+          "bugs": [
+            {
+              "why": "في الـ Production CI/CD لازم تستخدم npx prisma migrate deploy مش prisma db push!"
+            },
+            {
+              "why": "تشغيل prisma migrate reset --force في الـ CI/CD هيمسح قاعدة بيانات الإنتاج مع كل Deploy!"
+            }
+          ]
+        },
+        {
+          "id": "b6-3",
+          "type": "slot",
+          "prompt": "أكمل أوامر إنقاذ هجرة فاشلة (20260601_add_sku) في الإنتاج بعد ما صلّحت البيانات المكررة وعايز تعيد تشغيلها.",
+          "coach": "استخدم migrate resolve مع --rolled-back وبعدين migrate deploy.",
+          "code": "npx prisma migrate [[0]] [[1]] 20260601_add_sku\nnpx prisma migrate [[2]]",
+          "tokens": ["resolve", "--rolled-back", "deploy", "--applied", "dev"],
+          "answer": ["resolve", "--rolled-back", "deploy"],
+          "hint": "عشان تعيد تشغيلها استخدم --rolled-back وبعدين deploy.",
+          "why": "--rolled-back بتسجّل إلغاء المحاولة الفاشلة، و migrate deploy بتعيد تنفيذ الهجرة بنجاح."
+        },
+        {
+          "id": "b6-4",
+          "type": "order",
+          "prompt": "رتّب خطوات إضافة عمود NOT NULL جديد على جدول إنتاجي فيه مليون صف باستخدام --create-only:",
+          "coach": "ابدأ بتوليد الملف بدون تنفيذ، ثم تعديل الـ SQL على 3 مراحل، ثم التطبيق.",
+          "items": [
+            "تشغيل npx prisma migrate dev --create-only لتوليد migration.sql بدون تنفيذه",
+            "تعديل ملف SQL ليضيف العمود NULLABLE أولاً ثم يعمل UPDATE Backfill",
+            "إضافة ALTER COLUMN SET NOT NULL في نهاية نفس ملف migration.sql",
+            "اختبار الهجرة محلياً ثم نشرها في الإنتاج عبر npx prisma migrate deploy"
+          ],
+          "why": "دي الطريقة الاحترافية الآمنة لإضافة أعمدة NOT NULL بدون ما تنهار الهجرة على الصفوف القديمة."
+        },
+        {
+          "id": "b6-5",
+          "type": "patch",
+          "prompt": "صلّح ملف migration.sql ده عشان يضيف عمود code كـ NULLABLE الأول، يعمل Backfill، وبعدين يفرض NOT NULL.",
+          "coach": "شيل NOT NULL من سطر ADD COLUMN، ضيف سطر UPDATE، وبعدين سطر ALTER COLUMN SET NOT NULL.",
+          "start": "ALTER TABLE \"orders\" ADD COLUMN \"code\" TEXT NOT NULL;",
+          "chips": ["ALTER TABLE \"orders\" ADD COLUMN \"code\" TEXT;", "UPDATE \"orders\" SET \"code\" = 'ORD-' || \"id\" WHERE \"code\" IS NULL;", "ALTER TABLE \"orders\" ALTER COLUMN \"code\" SET NOT NULL;"],
+          "checks": [
+            {
+              "regex": "ADD\\s+COLUMN\\s+\"code\"\\s+TEXT\\s*;",
+              "fail": "خلّي سطر ADD COLUMN يضيف العمود كـ NULLABLE الأول (بدون NOT NULL)."
+            },
+            {
+              "regex": "UPDATE\\s+\"orders\"\\s+SET\\s+\"code\"",
+              "fail": "ضيف سطر UPDATE \"orders\" SET \"code\" لعمل Backfill للصفوف القديمة."
+            },
+            {
+              "regex": "ALTER\\s+COLUMN\\s+\"code\"\\s+SET\\s+NOT\\s+NULL",
+              "fail": "ضيف سطر ALTER TABLE \"orders\" ALTER COLUMN \"code\" SET NOT NULL في النهاية."
+            }
+          ],
+          "solution": "ALTER TABLE \"orders\" ADD COLUMN \"code\" TEXT;\nUPDATE \"orders\" SET \"code\" = 'ORD-' || \"id\" WHERE \"code\" IS NULL;\nALTER TABLE \"orders\" ALTER COLUMN \"code\" SET NOT NULL;"
+        }
+      ]
+    }
+  ],
+  "recall": [
+    {
+      "q": "إيه الأمر الوحيد المسموح لتطبيق الهجرات في بيئة الإنتاج وخطوط الـ CI/CD؟",
+      "a": "npx prisma migrate deploy — لأنه غير تفاعلي، لا يولّد ملفات جديدة، ولا يعمل Reset أبداً."
+    },
+    {
+      "q": "إيه وظيفة الـ Shadow Database في Prisma Migrate؟",
+      "a": "داتابيز مؤقتة بيعيد Prisma تطبيق الهجرات القديمة عليها لاكتشاف أي Schema Drift وتوليد ملف SQL diff دقيق بين التاريخ و schema.prisma الجديد."
+    },
+    {
+      "q": "إمتى بتحتاج تضيف shadowDatabaseUrl في schema.prisma؟",
+      "a": "لما تستخدم Cloud Database في التطوير (زي Neon أو Supabase أو RDS) ومستخدم الداتابيز معندوش صلاحية CREATE DATABASE."
+    },
+    {
+      "q": "إيه فايدة عمود checksum في جدول _prisma_migrations؟",
+      "a": "بيحفظ بصمة SHA-256 لمحتوى كل ملف migration.sql عشان يكشف لو حد عدّل ملف هجرة قديمة بعد ما اتطبّقت."
+    },
+    {
+      "q": "إزاي تضيف عمود NOT NULL على جدول إنتاجي ممتلئ بدون فشل؟",
+      "a": "تشغّل prisma migrate dev --create-only، وتعدّل ملف SQL: 1) ADD COLUMN NULLABLE، 2) UPDATE Backfill، 3) ALTER COLUMN SET NOT NULL."
+    },
+    {
+      "q": "إيه فكرة نمط Expand-Contract للـ Zero-Downtime Migrations؟",
+      "a": "تغيير هيكل العمود على مراحل (Expand بإضافة العمود الجديد -> Dual-write & Backfill -> Switch reads -> Contract بحذف العمود القديم) عشان السيرفرات القديمة متضربش أثناء الـ Rolling Deploy."
+    },
+    {
+      "q": "إيه الفرق بين --rolled-back و --applied في prisma migrate resolve؟",
+      "a": "--rolled-back بتلغي الهجرة الفاشلة عشان migrate deploy الجاي يعيد تنفيذها، أما --applied فبتعلّم عليها كمطبّقة بالفعل (للتدخل اليدوي أو الـ Baselining) عشان ما تتنفّذش تاني."
+    },
+    {
+      "q": "إزاي تخلي ملف prisma/seed.ts آمن للتكرار (Idempotent)؟",
+      "a": "باستخدام upsert() بدل create() عشان ما يضربش Unique Constraint Error لو اتشغّل أكتر من مرة، مع قفل الاتصال بـ prisma.$disconnect() في finally."
+    }
+  ]
+}

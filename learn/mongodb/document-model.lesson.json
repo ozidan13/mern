@@ -1,0 +1,596 @@
+{
+  "id": "mongodb-document-model",
+  "title": "نموذج المستندات في MongoDB: صيغة BSON والتضمين",
+  "subtitle": "من جداول SQL لـ BSON و ObjectId ومحرك WiredTiger — شرح تفاعلي + لعبة تطبيق بالعامية المصرية",
+  "accent": "#15808D",
+  "lang": "js",
+  "theme": "js",
+  "summary": [
+    "الفرق الجوهري بين الجداول العلائقية (Tables/JOINs) ونموذج المستندات (Collections/Documents) وحل مشكلة Impedance Mismatch.",
+    "ليه MongoDB بتستخدم صيغة BSON الثنائية بدل JSON النصي، وإمتى نختار Decimal128 و ISODate و Int64 و BinData.",
+    "تشريح الـ ObjectId بحجم 12 بايت (4B وقت + 5B قيمة عشوائية + 3B عداد) لضمان التفرد عبر السيرفرات الموزعة.",
+    "الفرق بين Flexible Schema وخرافة Schemaless، واستخدام Polymorphic Documents مع schemaVersion.",
+    "فهم Data Locality والذرية على مستوى المستند الواحد، وحد الـ 16MB، ومعمارية محرك WiredTiger."
+  ],
+  "levels": [
+    {
+      "id": "lvl-1",
+      "num": 1,
+      "title": "من الجداول للمستندات",
+      "en": "Relational Tables vs Document Collections",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "ليه Document Model؟",
+          "heading": "نهاية الصراع بين الكود والداتابيز (Impedance Mismatch)",
+          "body": [
+            "في قواعد البيانات العلائقية (<bdi><code>SQL</code></bdi>)، لو عندك طلب شراء (<bdi><code>Order</code></bdi>) فيه عنوان شحن وقائمة منتجات وتفاصيل دفع، بتضطر تقطّع الكيان الواحد على 4 جداول مختلفة (<bdi><code>orders</code></bdi> و <bdi><code>order_items</code></bdi> و <bdi><code>addresses</code></bdi> و <bdi><code>payments</code></bdi>)، وكل مرة تيجي تعرض الفاتورة تعمل 3 عمليات <bdi><code>JOIN</code></bdi> مكلفة.",
+            "المشكلة دي اسمها <bdi><code>Object-Relational Impedance Mismatch</code></bdi> — يعني كودك في JavaScript بيتعامل مع <bdi><code>Objects</code></bdi> و <bdi><code>Arrays</code></bdi> متداخلة، بينما الداتابيز بتجبرك تفردهم في صفوف وأعمدة مسطحة.",
+            "في <bdi><code>MongoDB</code></bdi>، بنخزن البيانات في شكل <strong>مستندات (<bdi><code>Documents</code></bdi>)</strong> شبه كائنات JavaScript بالظبط جوا <strong>مجموعات (<bdi><code>Collections</code></bdi>)</strong>. الفاتورة كلها بتقعد في مستند واحد وتتقري في خبطة واحدة من القرص!"
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "فكّر فيها زي دوسيه المريض في المستشفى 📁",
+            "text": "في النظام العلائقي، اسمك في درج، تحاليلك في درج تاني، والروشتة في أوضة تانية، والموظف يلف يجمعهم (<bdi><code>JOIN</code></bdi>). في MongoDB، كل ورق الزيارة محطوط في <strong>دوسيه واحد (<bdi><code>Document</code></bdi>)</strong> يتسحب مرة واحدة!"
+          },
+          "table": {
+            "headers": ["المفهوم في SQL", "المقابل في MongoDB", "الدور العملي"],
+            "rows": [
+              ["<code>Table</code>", "<code>Collection</code>", "حاوية بتجمع مستندات نفس الكيان زي <code>orders</code>"],
+              ["<code>Row</code>", "<code>Document</code>", "وحدة البيانات الأساسية بصيغة BSON"],
+              ["<code>Column</code>", "<code>Field</code>", "مفتاح وقيمة جوا المستند (ممكن يكون Object أو Array)"],
+              ["<code>Primary Key</code>", "<code>_id</code>", "معرّف فريد ومفهرس تلقائياً لكل مستند"],
+              ["<code>JOIN</code>", "<code>Embedding / $lookup</code>", "تضمين البيانات المرتبطة أو ربطها عند الحاجة"]
+            ]
+          },
+          "filename": "sql-vs-mongo.js",
+          "code": "// في SQL محتاج JOIN بين 3 جداول، في MongoDB مستند واحد:\nconst orderDoc = {\n  [[0|_id: ObjectId(\"673a1f9c2b8e4d12a0f91b01\")]],\n  customer: \"Nadia Hassan\",\n  [[1|shipping: { city: \"Cairo\", street: \"90th St\" }]],\n  [[2|items]]: [\n    { sku: \"KB-10\", qty: 1, price: 850 },\n    { sku: \"MS-04\", qty: 2, price: 320 }\n  ]\n};",
+          "spots": [
+            { "title": "المعرّف الإلزامي _id", "say": "كل مستند في MongoDB لازم يكون ليه حقل _id فريد ومفهرس تلقائياً؛ لو مبعتوش السيرفر بيولّد ObjectId لوحده." },
+            { "title": "كائن متداخل (Embedded Sub-Document)", "say": "عنوان الشحن متخزن جوا نفس المستند كـ Object عادي من غير جدول addresses منفصل ولا JOIN." },
+            { "title": "مصفوفة منتجات (Embedded Array)", "say": "سطور الفاتورة متخزنة كـ Array جوا الطلب، فالقراءة بتتم في Disk Seek واحد بس!" }
+          ],
+          "console": [
+            "db.orders.findOne({ _id: ObjectId('673a1f9c...') })",
+            "-> 1 document returned in 0.4ms (0 JOINs)"
+          ]
+        },
+        {
+          "tab": "تشريح المستند",
+          "heading": "قواعد كتابة المستندات وأسماء الحقول",
+          "body": [
+            "المستند في MongoDB عبارة عن أزواج مرتبة من <strong>مفتاح وقيمة (<bdi><code>field: value</code></bdi>)</strong>. الترتيب بتاع الحقول بيتحفظ فعلياً في BSON، وأسماء الحقول حساسة لحالة الأحرف (<bdi><code>Case-Sensitive</code></bdi>)، يعني <bdi><code>name</code></bdi> غير <bdi><code>Name</code></bdi>.",
+            "ممنوع تستخدم حرف <bdi><code>null</code></bdi> (<bdi><code>\\0</code></bdi>) في اسم الحقل، ويفضل تتجنب بداية اسم الحقل بعلامة <bdi><code>$</code></bdi> أو وجود نقطة <bdi><code>.</code></bdi> جواه عشان متعملش تعارض مع مشغلات الاستعلام والـ <bdi><code>Dot Notation</code></bdi>.",
+            "الـ <bdi><code>Dot Notation</code></bdi> هي اللي بتخليك توصل لأي حقل جوا كائن متداخل أو مصفوفة بسهولة، زي <bdi><code>\"shipping.city\"</code></bdi> أو <bdi><code>\"items.0.sku\"</code></bdi>."
+          ],
+          "tip": "خلّي أسماء الحقول قصيرة وواضحة (<bdi><code>camelCase</code></bdi>) لأن اسم كل حقل بيتكرر جوا كل مستند في BSON (رغم إن WiredTiger بيضغطه على القرص، إلا إنه لسه بياخد مساحة في الـ RAM قبل الضغط).",
+          "warning": "حقل <bdi><code>_id</code></bdi> غير قابل للتغيير (<bdi><code>Immutable</code></bdi>) بعد ما المستند يتنشأ! مينفعش تعمل <bdi><code>$set</code></bdi> وتغيّر قيمة <bdi><code>_id</code></bdi> لمستند موجود.",
+          "filename": "doc-anatomy.js",
+          "code": "const profile = {\n  [[0|_id: \"usr_karim_99\"]],\n  name: \"Karim Adel\",\n  [[1|settings: { theme: \"dark\", lang: \"ar\" }]],\n  [[2|tags]]: [\"mern\", \"backend\", \"mongodb\"]\n};\n\n// الوصول للحقل المتداخل بالـ Dot Notation:\ndb.users.find({ [[3|\"settings.theme\": \"dark\"]] });",
+          "spots": [
+            { "title": "قيمة مخصصة لـ _id", "say": "تقدر تحط String أو Number فريد كـ _id بدل ObjectId، بشرط يكون فريد ومش Array." },
+            { "title": "Nested Object", "say": "تقدر تتداخل لحد 100 مستوى (100 levels of nesting) جوا مستند BSON واحد." },
+            { "title": "Array of Primitives", "say": "المصفوفات بتشيل نصوص أو أرقام أو مستندات فرعية كاملة، وMongoDB بتعملها Multikey Index تلقائياً." },
+            { "title": "Dot Notation في الاستعلام", "say": "لازم تحط المسار المتداخل بين علامتين تنصيص \"settings.theme\" عشان JS تفهمه كمفتاح واحد." }
+          ],
+          "console": [
+            "Matched 1 user where settings.theme === 'dark'"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s1-1",
+          "type": "explore",
+          "prompt": "اكشف مكونات مستند الطلب في MongoDB بالضغط على كل جزء متظلل",
+          "coach": "بص على الفاتورة دي: كلها في مستند واحد من غير ولا JOIN. اضغط على الـ 3 نقاط عشان تشوف سر كل حقل.",
+          "code": "const invoice = {\n  [[0|_id: ObjectId(\"6741a2b3c4d5e6f708192a3b\")]],\n  [[1|buyer: { name: \"Mona\", tier: \"gold\" }]],\n  [[2|lines]]: [{ item: \"SSD\", qty: 2 }]\n};",
+          "spots": [
+            { "title": "المعرّف الفريد _id", "say": "بيشتغل زي Primary Key في SQL، وإجباري في كل مستند ومفهرس تلقائياً." },
+            { "title": "كائن متداخل Embedded Object", "say": "بيانات المشتري مدمجة جوا الفاتورة عشان تتقري في نفس العملية." },
+            { "title": "مصفوفة مستندات Embedded Array", "say": "بنود الفاتورة كلها محفظوظة كمصفوفة بدل جدول order_items منفصل." }
+          ]
+        },
+        {
+          "id": "s1-2",
+          "type": "buckets",
+          "layout": "columns",
+          "prompt": "وزّع كل مصطلح على العالم بتاعه: قواعد بيانات SQL ولا MongoDB؟",
+          "coach": "خلّي بالك من المصطلحات اللي بتتلخبط فيها الناس لما تنقل من SQL لـ MongoDB.",
+          "buckets": [
+            { "id": "sql", "label": "عالم SQL العلائقي" },
+            { "id": "mongo", "label": "عالم MongoDB الوثائقي" }
+          ],
+          "items": [
+            { "t": "Table & Rows", "b": "sql", "why": "الجداول والصفوف المسطحة هي أساس النموذج العلائقي في SQL." },
+            { "t": "Collection & Documents", "b": "mongo", "why": "MongoDB بتجمع المستندات (Documents) جوا مجموعات (Collections)." },
+            { "t": "حقل _id الفريد الإجباري", "b": "mongo", "why": "كل مستند في MongoDB لازم يملك _id مفهرس تلقائياً." },
+            { "t": "تجميع البيانات بـ INNER JOIN", "b": "sql", "why": "SQL بتعتمد على تقسيم البيانات ودمجها وقت القراءة بالـ JOINs." },
+            { "t": "تضمين Sub-Documents و Arrays", "b": "mongo", "why": "MongoDB بتدعم تخزين كائنات ومصفوفات متداخلة جوا نفس المستند." }
+          ]
+        },
+        {
+          "id": "s1-3",
+          "type": "choice",
+          "prompt": "إيه السبب الهندسي الأساسي إن MongoDB بتحل مشكلة Impedance Mismatch؟",
+          "coach": "فكّر في شكل البيانات جوا كود Node.js بتاعك وشكلها وهي متخزنة على القرص.",
+          "options": [
+            { "t": "بتخزن البيانات كمستندات متداخلة شبه Objects و Arrays في الكود مباشرة", "why": "بالظبط! شكل المستند في الداتابيز مطابق لشكل الكائن في التطبيق، فمفيش طبقة ترجمة معقدة ولا JOINs لكل قراءة." },
+            { "t": "بتحول كل الجداول لملفات CSV نصية سريعة", "why": "لأ، MongoDB مش بتخزن CSV خالص؛ بتخزن مستندات ثنائية بصيغة BSON." },
+            { "t": "بتمنع وجود أي علاقات بين البيانات نهائياً", "why": "مش صحيح؛ MongoDB بتدعم العلاقات بالتضمين أو بالإسناد ($lookup) حسب الحاجة." },
+            { "t": "بتشغّل SQL جوا المتصفح مباشرة بدون سيرفر", "why": "MongoDB قاعدة بيانات سيرفر NoSQL ومش بتشغل SQL جوا المتصفح." }
+          ],
+          "answer": 0
+        }
+      ]
+    },
+    {
+      "id": "lvl-2",
+      "num": 2,
+      "title": "صيغة BSON الثنائية وأنواع البيانات",
+      "en": "BSON Binary Format vs JSON & Rich Types",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "JSON vs BSON",
+          "heading": "ليه MongoDB مش بتخزن JSON نصي؟",
+          "body": [
+            "ناس كتير فاكرة إن MongoDB بتخزن ملفات <bdi><code>JSON</code></bdi> عادية — وده غير دقيق! الـ <bdi><code>JSON</code></bdi> ممتاز للتواصل البشري والـ APIs، لكنه بطيء جداً كصيغة تخزين داخلية لأن المحرك عشان يوصل للحقل الخامس لازم يقرأ ويفكّ (<bdi><code>parse</code></bdi>) النص حرف بحرف من أوله!",
+            "عشان كده MongoDB بتخزن وتنقل البيانات داخلياً بصيغة <strong><bdi><code>BSON</code></bdi> (<bdi><code>Binary JSON</code></bdi>)</strong>. في BSON، كل مستند وكل حقل بيبدأ بـ <strong><bdi><code>Length Prefix</code></bdi></strong> (رقم بيقول طول الحقل كام بايت)، فالمحرك يقدر ينط فوق الحقول اللي مش عايزها في لحظة (<bdi><code>Fast Traversal</code></bdi>).",
+            "كمان JSON مفيهوش غير 6 أنواع بس (String, Number, Boolean, Null, Array, Object)، ومفيش فرق عنده بين رقم صحيح ورقم عشري أو تاريخ! أما BSON فبيزود أنواع دقيقة جداً أساسية للشغل الاحترافي."
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "زي فهرس الكتاب المرقم بأرقام الصفحات 📖",
+            "text": "قراءة JSON زي إنك تقلّب الكتاب صفحة صفحة لحد ما تلاقي الفصل الرابع. أما BSON فكل حقل مكتوب عليه طوله بالبايت، فالمحرك بيقفز مباشرة على العنوان المطلوب في الذاكرة!"
+          },
+          "table": {
+            "headers": ["المقارنة", "JSON", "BSON"],
+            "rows": [
+              ["الصيغة", "نص مقروء (UTF-8 Text)", "ثنائية مضغوطة (Binary)"],
+              ["سرعة التصفح", "أبطأ — لازم Scan حرف بحرف", "أسرع — بيقفز بـ <code>Length Prefix</code>"],
+              ["الأنواع المدعومة", "6 أنواع أساسية فقط", "أكتر من 15 نوع (<code>Date</code>, <code>Decimal128</code>, <code>ObjectId</code>, <code>BinData</code>)"],
+              ["حجم التخزين", "أصغر أحياناً في النصوص القصيرة", "ممكن يزيد شوية عشان الـ Length Prefixes لكنه أسرع في القراءة"]
+            ]
+          },
+          "filename": "bson-types.js",
+          "code": "import { ObjectId, Decimal128, Long, Binary } from \"mongodb\";\n\nconst tx = {\n  [[0|_id: new ObjectId()]],\n  [[1|amount: Decimal128.fromString(\"199.95\")]],\n  [[2|createdAt: new Date(\"2026-09-01T10:00:00Z\")]],\n  [[3|views: Long.fromNumber(9007199254740991)]],\n  signature: new Binary(Buffer.from(\"a1b2c3\", \"hex\"))\n};",
+          "spots": [
+            { "title": "ObjectId (12 بايت)", "say": "نوع BSON أصلي بحجم 12 بايت، أصغر بكتير من تخزينه كنص 24 حرف String." },
+            { "title": "Decimal128 (دقة مالية)", "say": "رقم عشري دقيق بـ 34 خانة (IEEE 754-2008)، مثالي للفلوس والضرايب من غير أخطاء التقريب." },
+            { "title": "ISODate (Date حقيقي)", "say": "متخزن كرقم 64-bit ملي ثانية من 1970، فالمقارنات ($gt/$lt) والفهارس عليه فائقة السرعة." },
+            { "title": "Int64 / Long", "say": "للأعداد الصحيحة الضخمة اللي بتعدي حدود Int32 (أكبر من 2.1 مليار)." }
+          ],
+          "console": [
+            "BSON size: 118 bytes | amount type: Decimal128 | createdAt: ISODate"
+          ]
+        },
+        {
+          "tab": "فخ الفلوس والتواريخ",
+          "heading": "ليه Float و String بيبوظوا أنظمة الإنتاج؟",
+          "body": [
+            "لو خزّنت سعر منتج أو رصيد محفظة كـ <bdi><code>Number</code></bdi> عادي في JavaScript، بيتخزن في BSON كـ <bdi><code>Double (64-bit float)</code></bdi>. والـ Float معروف بكارثة <bdi><code>0.1 + 0.2 === 0.30000000000000004</code></bdi>! في نظام بنكي أو متجر، فروق القروش دي بتعمل عجز في الميزانية.",
+            "الحل الاحترافي في MongoDB واحد من اتنين: إما تخزن المبلغ كـ <bdi><code>Decimal128</code></bdi> (ويمرّر كنص <bdi><code>Decimal128.fromString(\"19.99\")</code></bdi> عشان ميتقربش قبل التخزين)، أو تخزنه بالقروش كرقم صحيح <bdi><code>Int32/Int64</code></bdi> (مثلاً <bdi><code>1999</code></bdi> قرش).",
+            "نفس الكلام للتواريخ: لو خزّنت التاريخ كنص <bdi><code>\"01-09-2026\"</code></bdi> بدل <bdi><code>ISODate</code></bdi>، هتخسر كل عمليات الـ Date Aggregation زي <bdi><code>$year</code></bdi> و <bdi><code>$dateDiff</code></bdi> وفهارس <bdi><code>TTL</code></bdi>!"
+          ],
+          "warning": "إوعى تكتب <bdi><code>Decimal128.fromString(String(0.1 + 0.2))</code></bdi>! لازم تبعت النص الأصلي مباشرة من الإدخال زي <bdi><code>\"0.30\"</code></bdi> قبل ما الـ Float يبوظه.",
+          "cards": [
+            { "title": "Decimal128", "code": "Decimal128.fromString(\"149.99\")", "desc": "للعملات والفواتير والضرايب بدقة 34 خانة عشرية بدون أخطاء float." },
+            { "title": "ISODate", "code": "new Date()", "desc": "تخزين 64-bit UTC timestamps بيدعم الترتيب والـ TTL و Date Operators." },
+            { "title": "BinData", "code": "new Binary(buf)", "desc": "لتخزين بيانات ثنائية خام زي UUIDs أو التشفير أو صور صغيرة جداً." }
+          ],
+          "filename": "money-trap.js",
+          "code": "// غلط: تخزين الفلوس كـ Double و التاريخ كنص\nconst bad = {\n  [[0|price: 0.1 + 0.2]],\n  [[1|date: \"2026/09/01\"]]\n};\n\n// صح: Decimal128 للفلوس و ISODate للتاريخ\nconst good = {\n  [[2|price: Decimal128.fromString(\"0.30\")]],\n  [[3|date: new Date(\"2026-09-01T00:00:00Z\")]]\n};",
+          "spots": [
+            { "title": "خطأ Floating Point", "say": "هيتخزن 0.30000000000000004 كـ BSON Double ويعمل فروق حسابية." },
+            { "title": "تاريخ نصي String", "say": "مبيشتغلش مع TTL Indexes ولا Date Operators ومقارناته أبجدية مش زمنية." },
+            { "title": "Decimal128 دقيق", "say": "بيحفظ القيمة العشرية بالظبط بدون أي كسور زائدة." },
+            { "title": "ISODate أصلي", "say": "بيتخزن كـ 8 بايت ملي ثانية UTC وبيدعم كل استعلامات الوقت." }
+          ],
+          "console": [
+            "bad.price  => 0.30000000000000004 (Double)",
+            "good.price => Decimal128('0.30')"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s2-1",
+          "type": "match",
+          "prompt": "وصّل كل نوع من أنواع BSON بالاستخدام الصح بتاعه في الـ Production",
+          "coach": "كل نوع في BSON معمول عشان يحل مشكلة محددة في الأداء أو الدقة.",
+          "pairs": [
+            ["Decimal128", "تخزين الأسعار والأرصدة المالية بدون أخطاء تقريب"],
+            ["ISODate", "تخزين التواريخ بـ UTC لدعم الفرز وفهارس TTL"],
+            ["BinData", "تخزين بيانات ثنائية خام زي UUID أو Hash"],
+            ["Int64 (Long)", "تخزين عدادات ضخمة تتعدى حد الـ 2.1 مليار"]
+          ]
+        },
+        {
+          "id": "s2-2",
+          "type": "slot",
+          "prompt": "كمّل مستند الدفع عشان يستخدم أنواع BSON الدقيقة للفلوس والتاريخ والمعرّف",
+          "coach": "اختار الأنواع الصح من الـ tokens تحت وحطها في مكانها.",
+          "code": "const payment = {\n  _id: new [[0]](),\n  total: [[1]].fromString(\"249.50\"),\n  paidAt: new [[2]]()\n};",
+          "tokens": ["ObjectId", "Decimal128", "Date", "Float64", "String"],
+          "answer": ["ObjectId", "Decimal128", "Date"],
+          "hint": "المعرّف ObjectId، الفلوس Decimal128، والتاريخ Date.",
+          "why": "استخدام ObjectId و Decimal128 و Date بيستغل أنواع BSON الأصلية ويضمن دقة الحسابات وسرعة الاستعلامات."
+        },
+        {
+          "id": "s2-3",
+          "type": "bughunt",
+          "prompt": "اقنص الغلطتين اللي هيعملوا مشاكل في الدقة وفهارس الوقت جوا المستند ده",
+          "coach": "افحص كل سطر بعين مهندس Production: فين فخ الـ Float وفين فخ التاريخ النصي؟",
+          "code": "const order = {\n  [[ok|_id: new ObjectId()]],\n  [[0|price: 19.99 * 3]],\n  [[ok|currency: \"EGP\"]],\n  [[1|expiresAt: \"2026-12-31\"]]\n};",
+          "bugs": [
+            { "why": "حساب السعر بـ JS Float بيتخزن كـ BSON Double وممكن يعمل 59.970000000000006 — استخدم Decimal128.fromString أو قروش صحيحة." },
+            { "why": "تخزين expiresAt كـ String هيمنع فهرس TTL ومشغلات التاريخ — لازم يكون new Date() عشان يتخزن كـ ISODate." }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "lvl-3",
+      "num": 3,
+      "title": "تشريح الـ ObjectId (الـ 12 بايت)",
+      "en": "ObjectId 12-Byte Anatomy & Distributed Uniqueness",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "سر الـ 12 بايت",
+          "heading": "إزاي MongoDB بتولّد ID فريد من غير Auto-Increment؟",
+          "body": [
+            "في SQL التقليدية، السيرفر بيولّد <bdi><code>AUTO_INCREMENT</code></bdi> (<bdi><code>1, 2, 3...</code></bdi>). ده سهل على سيرفر واحد، لكن لو عندك 10 سيرفرات (<bdi><code>Shards</code></bdi>) بيكتبوا في نفس اللحظة، كلهم هيضطروا يستنوا سيرفر مركزي يوزع الأرقام — وده يعمل عنق زجاجة (<bdi><code>Bottleneck</code></bdi>)!",
+            "عشان كده MongoDB اخترعت <bdi><code>ObjectId</code></bdi> بحجم <strong>12 بايت (96 بت)</strong> بيظهرلك كـ 24 حرف <bdi><code>Hexadecimal</code></bdi>. الجميل إن الـ Driver في تطبيق Node.js نفسه هو اللي بيولّده قبل ما يبعت الطلب للداتابيز، ومن غير أي تنسيق مركزي!",
+            "الـ 12 بايت متقسمين لـ 3 أجزاء ذكية جداً: <strong>4 بايت</strong> طابع وقت بالثواني (<bdi><code>Unix Timestamp</code></bdi>)، و<strong>5 بايت</strong> قيمة عشوائية فريدة لكل جهاز و Process، و<strong>3 بايت</strong> عداد تصاعدي بيبدأ برقم عشوائي (<bdi><code>Counter</code></bdi>)."
+          ],
+          "cards": [
+            { "title": "أول 4 بايت (8 حروف Hex)", "code": "Unix Timestamp", "desc": "عدد الثواني من 1970 — بيخلي المستندات مترتبة تقريباً حسب وقت الإنشاء." },
+            { "title": "تاني 5 بايت (10 حروف Hex)", "code": "Random Value", "desc": "قيمة عشوائية فريدة تتولّد مرة واحدة لكل جهاز و Process لمنع التصادم." },
+            { "title": "آخر 3 بايت (6 حروف Hex)", "code": "3-Byte Counter", "desc": "عداد بيزيد 1 لكل مستند بيتنشأ في نفس الثانية (لحد 16.7 مليون في الثانية)." }
+          ],
+          "callout": {
+            "kind": "tip",
+            "title": "مكسب مجاني من الـ ObjectId 🎁",
+            "text": "بما إن أول 4 بايت هم وقت الإنشاء، تقدر تطلع وقت إنشاء أي مستند بـ <bdi><code>doc._id.getTimestamp()</code></bdi> حتى لو نسيت تضيف حقل <bdi><code>createdAt</code></bdi>!"
+          },
+          "filename": "objectid-anatomy.js",
+          "code": "import { ObjectId } from \"mongodb\";\n\nconst id = new ObjectId();\nconst hex = id.toHexString(); // 24 hex chars = 12 bytes\n\nconst tsHex   = [[0|hex.slice(0, 8)]];   // 4 bytes: Timestamp\nconst randHex = [[1|hex.slice(8, 18)]];  // 5 bytes: Process Random\nconst cntHex  = [[2|hex.slice(18, 24)]]; // 3 bytes: Counter\n\nconsole.log(\"Created:\", [[3|id.getTimestamp()]]);",
+          "spots": [
+            { "title": "4 بايت Timestamp", "say": "أول 8 حروف Hex بيمثلوا الثانية اللي اتولّد فيها الـ ObjectId." },
+            { "title": "5 بايت Random Value", "say": "تاني 10 حروف Hex ثابتين لنفس الـ Process على السيرفر عشان ميحصلش تصادم بين سيرفرين." },
+            { "title": "3 بايت Counter", "say": "آخر 6 حروف Hex عداد بيزيد 1 مع كل مستند جديد في نفس الثانية." },
+            { "title": "دالة getTimestamp()", "say": "بترجع كائن Date بوقت إنشاء الـ ObjectId من غير ما تحتاج حقل createdAt." }
+          ],
+          "console": [
+            "hex     => 6748b2e0 f1a2c3d4e5 000001",
+            "Created => 2026-11-28T13:30:08.000Z"
+          ]
+        },
+        {
+          "tab": "إمتى تغيّر _id؟",
+          "heading": "هل لازم _id يكون ObjectId دايماً؟",
+          "body": [
+            "الإجابة: <strong>لأ!</strong> الـ <bdi><code>_id</code></bdi> يقبل أي نوع BSON (زي <bdi><code>String</code></bdi> أو <bdi><code>Int64</code></bdi> أو <bdi><code>UUID</code></bdi> أو حتى <bdi><code>Object</code></bdi> مركّب) ما عدا <bdi><code>Array</code></bdi>.",
+            "لو عندك معرّف طبيعي فريد ومش بيتغير أبداً (زي كود منتج عالمي <bdi><code>SKU</code></bdi> أو كود دولة <bdi><code>\"EG\"</code></bdi>)، تقدر تحطه مباشرة في <bdi><code>_id</code></bdi> عشان توفّر مساحة فهرس إضافي!",
+            "لكن احذر تحط بيانات ممكن تتغير (زي الـ <bdi><code>email</code></bdi> أو رقم التليفون) كـ <bdi><code>_id</code></bdi>، لأن <bdi><code>_id</code></bdi> غير قابل للتعديل ولو العميل غيّر إيميله هتضطر تمسح المستند وتعيد إنشاءه من الأول."
+          ],
+          "warning": "الـ <bdi><code>ObjectId</code></bdi> مرتب <strong>تقريباً</strong> بالوقت (بالثانية مش بالملي ثانية)، وكمان ساعات السيرفرات الموزعة ممكن تفرق ثواني بسيطة (Clock Skew). لو محتاج ترتيب زمني صارم بالملي ثانية، ضيف حقل <bdi><code>createdAt: new Date()</code></bdi> وفهرسه.",
+          "filename": "custom-id.js",
+          "code": "// ممتاز: كود دولة ثابت لا يتغير أبداً\nconst country = {\n  [[0|_id: \"EG\"]],\n  name: \"Egypt\",\n  currency: \"EGP\"\n};\n\n// ممنوع: Array كقيمة لـ _id بيرمي خطأ فوراً\n// { _id: [1, 2] } -> MongoServerError: can't use an array for _id",
+          "spots": [
+            { "title": "Natural Primary Key", "say": "لما _id يكون قيمة طبيعية ثابتة زي \"EG\"، بتوفر فهرس إضافي وتبحث مباشرة بـ findOne({ _id: 'EG' })." }
+          ],
+          "console": [
+            "Inserted country with custom _id: 'EG'"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s3-1",
+          "type": "explore",
+          "prompt": "افحص أجزاء الـ ObjectId التلاتة في الكود ده عشان تعرف كل جزء بيعمل إيه",
+          "coach": "الـ ObjectId عبارة عن 24 حرف Hex = 12 بايت بالظبط. اضغط على كل جزء.",
+          "code": "// ObjectId = \"6748b2e0\" + \"9a1b2c3d4e\" + \"000007\"\nconst parts = {\n  [[0|timestamp: \"6748b2e0\"]],\n  [[1|randomVal: \"9a1b2c3d4e\"]],\n  [[2|counter:   \"000007\"]]\n};",
+          "spots": [
+            { "title": "4 بايت (Timestamp)", "say": "وقت الإنشاء بالثواني (Unix Epoch) — بيديك ترتيب زمني تقريبي ودالة getTimestamp()." },
+            { "title": "5 بايت (Random Value)", "say": "بصمة عشوائية فريدة للجهاز والـ Process عشان السيرفرات الموزعة متطلعش نفس الـ ID." },
+            { "title": "3 بايت (Counter)", "say": "عداد تصاعدي بيفرق بين المستندات اللي اتولّدت في نفس الثانية على نفس الجهاز." }
+          ]
+        },
+        {
+          "id": "s3-2",
+          "type": "order",
+          "prompt": "رتّب مكونات الـ ObjectId الـ 12 بايت من أول بايت (الشمال) لآخر بايت (اليمين)",
+          "coach": "افتكر: إيه اللي في الأول عشان يدي ترتيب زمني، وإيه اللي في الآخر بيزيد 1 مع كل مستند؟",
+          "items": [
+            "طابع الوقت Unix Timestamp (4 بايت)",
+            "قيمة عشوائية فريدة للجهاز والعملية (5 بايت)",
+            "عداد تصاعدي Incrementing Counter (3 بايت)"
+          ],
+          "why": "ترتيب بايتات الـ ObjectId ثابت: 4 بايت Timestamp في البداية للترتيب الزمني، بعدها 5 بايت Random، وأخيراً 3 بايت Counter (المجموع 12 بايت)."
+        },
+        {
+          "id": "s3-3",
+          "type": "choice",
+          "prompt": "ليه غلط تستخدم البريد الإلكتروني (email) كقيمة لحقل _id في مجموعة users؟",
+          "coach": "فكّر في قاعدة الـ Immutability بتاعة حقل _id في MongoDB.",
+          "options": [
+            { "t": "لأن _id غير قابل للتعديل بعد الإنشاء، فلو المستخدم غيّر إيميله مش هتقدر تعمل update", "why": "بالظبط! _id ثابت طول عمر المستند؛ أي قيمة ممكن المستخدم يغيّرها زي الإيميل لازم تكون حقل عادي عليه Unique Index." },
+            { "t": "لأن MongoDB بتمنع تخزين Strings في _id", "why": "لأ، Strings مسموحة عادي في _id (الممنوع هو Arrays بس)." },
+            { "t": "لأن الـ email أكبر من حد الـ 16MB", "why": "طبعاً لأ، الإيميل مجرد عشرات البايتات." },
+            { "t": "لأن _id مش بيتعمله Index في MongoDB", "why": "العكس تماماً! _id بيتعمله Unique Index تلقائياً في كل Collection." }
+          ],
+          "answer": 0
+        }
+      ]
+    },
+    {
+      "id": "lvl-4",
+      "num": 4,
+      "title": "خرافة بدون مخطط (Flexible Schema)",
+      "en": "Flexible Schema vs Schemaless Myth",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "خرافة Schemaless",
+          "heading": "مفيش نظام Production ناجح «بدون مخطط»!",
+          "body": [
+            "أكبر إشاعة بتضر المطورين المبتدئين هي إن MongoDB <strong>«Schemaless» (بدون مخطط)</strong>! الحقيقة إنها <strong><bdi><code>Flexible Schema</code></bdi> (مخطط مرن)</strong> — يعني الداتابيز مش بتجبرك على هيكل جامد وقت الإنشاء، لكن <strong>تطبيقك وكودك</strong> لازم يكون عندهم مخطط واضح ومحترم.",
+            "لو سبت كل مطور يكتب المستند بمزاجه (مرة <bdi><code>firstName</code></bdi> ومرة <bdi><code>first_name</code></bdi> ومرة <bdi><code>price</code></bdi> كـ String ومرة كـ Number)، هتلاقي نفسك غرقان في <bdi><code>null</code></bdi> crashes وبيانات فاسدة في الإنتاج!",
+            "القوة الحقيقية للـ <bdi><code>Flexible Schema</code></bdi> بتظهر في حاجتين: أولاً <strong><bdi><code>Polymorphic Documents</code></bdi></strong> (منتجات مختلفة بخصائص مختلفة في نفس الـ Collection)، وثانياً <strong><bdi><code>Schema Versioning</code></bdi></strong> (تطوير شكل المستند بدون Downtime ولا <bdi><code>ALTER TABLE</code></bdi> تقفل الجدول ساعات!)."
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "زي رفوف متجر إلكتروني متنوع 🛒",
+            "text": "في نفس الـ <bdi><code>products</code></bdi> collection، الكتاب ليه <bdi><code>pages</code></bdi> و <bdi><code>isbn</code></bdi>، واللابتوب ليه <bdi><code>ramGB</code></bdi> و <bdi><code>cpu</code></bdi>. في SQL كنت هتعمل أعمدة فاضية مليانة NULLs أو جداول إضافية؛ في MongoDB كل منتج بيشيل حقوله بس!"
+          },
+          "filename": "polymorphic.js",
+          "code": "// Polymorphic Pattern + Schema Versioning في نفس المجموعة:\nconst book = {\n  _id: new ObjectId(),\n  [[0|type: \"book\"]],\n  title: \"Clean Architecture\",\n  [[1|schemaVersion: 2]],\n  [[2|specs: { pages: 432, isbn: \"978-0134494166\" }]]\n};\n\nconst laptop = {\n  _id: new ObjectId(),\n  [[0|type: \"laptop\"]],\n  title: \"ThinkPad X1\",\n  [[1|schemaVersion: 2]],\n  specs: { ramGB: 32, cpu: \"Core Ultra 7\" }\n};",
+          "spots": [
+            { "title": "حقل التمييز (Discriminator)", "say": "حقل type بيحدد نوع المنتج عشان الكود والفهارس يعرفوا يتعاملوا مع specs بتاعته." },
+            { "title": "Schema Versioning", "say": "رقم الإصدار بيخلي كودك يقرأ المستندات القديمة (v1) والجديدة (v2) بسلاسة من غير Downtime." },
+            { "title": "حقول خاصة بكل نوع", "say": "مفيش أعمدة فاضية NULLs؛ كل مستند بيخزن بس الخصائص اللي تخص نوعه." }
+          ],
+          "console": [
+            "2 polymorphic docs stored in 'products' with 0 NULL columns"
+          ]
+        },
+        {
+          "tab": "ضبط الجودة بالـ Validation",
+          "heading": "إزاي تحمي المرونة من الفوضى؟",
+          "body": [
+            "المرونة مش معناها سايبة! في المشاريع الحقيقية بنحمي الـ Schema على مستويين: مستوى التطبيق (بـ <bdi><code>Mongoose</code></bdi> أو <bdi><code>Zod</code></bdi>) ومستوى الداتابيز نفسها بـ <strong><bdi><code>JSON Schema Validation</code></bdi></strong> (<bdi><code>$jsonSchema</code></bdi>).",
+            "باستخدام <bdi><code>$jsonSchema</code></bdi> تقدر تفرض إن الحقول الأساسية (زي <bdi><code>title</code></bdi> و <bdi><code>price</code></bdi> و <bdi><code>type</code></bdi>) إجبارية ومن النوع الصح، وفي نفس الوقت تسيب حقل <bdi><code>specs</code></bdi> مرن يتغير حسب نوع المنتج!",
+            "كده جمعت أحلى ما في العالمين: أمان وصرامة على الحقول المشتركة، وحرية كاملة للتطور السريع في الحقول المتغيرة."
+          ],
+          "tip": "ضيف دايماً <bdi><code>schemaVersion: 1</code></bdi> في مستنداتك المهمة من أول يوم؛ لما تحتاج تعدل هيكل المستند بعد سنة، تقدر تترقى تدريجياً (<bdi><code>Lazy Migration</code></bdi>) وقت القراءة والكتابة من غير ما توقف السيرفر.",
+          "filename": "schema-validation.js",
+          "code": "db.createCollection(\"products\", {\n  validator: {\n    [[0|$jsonSchema]]: {\n      bsonType: \"object\",\n      [[1|required]]: [\"title\", \"type\", \"schemaVersion\"],\n      properties: {\n        title: { [[2|bsonType: \"string\"]] },\n        schemaVersion: { bsonType: \"int\", minimum: 1 }\n      }\n    }\n  }\n});",
+          "spots": [
+            { "title": "قواعد $jsonSchema على الداتابيز", "say": "MongoDB بترفض أي عملية إدخال أو تعديل تخالف القواعد دي حتى لو جاية من سكريبت خارجي." },
+            { "title": "الحقول الإلزامية required", "say": "بتضمن إن مفيش منتج يدخل ناقص عنوان أو نوع أو رقم إصدار." },
+            { "title": "التحقق من نوع BSON", "say": "bsonType بيضمن إن الحقل متخزن بالنوع الثنائي الصح (string, int, decimal, date)." }
+          ],
+          "console": [
+            "{ ok: 1 } — validator active on collection 'products'"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s4-1",
+          "type": "choice",
+          "prompt": "إيه الوصف الأدق لطريقة تعامل MongoDB مع الـ Schema في المشاريع الاحترافية؟",
+          "coach": "افتكر الفرق بين الفوضى وبين المرونة المحكومة.",
+          "options": [
+            { "t": "Flexible Schema: هيكل مرن يدعم Polymorphic Docs و Schema Versioning مع Validation", "why": "ممتاز! دي النظرة الهندسية الصح: مرونة محسوبة مع حماية الحقول الأساسية بالـ Validation." },
+            { "t": "Schemaless تماماً: كل مطور يكتب أسماء الحقول والأنواع اللي تيجي على باله", "why": "ده هيؤدي لفوضى و Bugs في الإنتاج ومش اسمه مرونة." },
+            { "t": "Rigid Schema: لازم تعمل ALTER TABLE وتوقف السيرفر قبل إضافة أي حقل جديد", "why": "ده في قواعد SQL التقليدية، لكن MongoDB بتسمح بتطوير الـ Schema بدون Downtime." },
+            { "t": "ممنوع وجود أكتر من شكل مستند واحد في نفس الـ Collection", "why": "العكس، الـ Polymorphic Pattern بيخزن أنواع مختلفة من نفس العائلة في نفس الـ Collection." }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "s4-2",
+          "type": "bughunt",
+          "prompt": "صاد مستندين في مجموعة products فيهم غلطتين هيبوظوا الـ Polymorphic Schema",
+          "coach": "بص على أسماء الحقول وأنواع القيم وتناسقها بين المستندين.",
+          "code": "const p1 = {\n  [[ok|type: \"book\", schemaVersion: 2]],\n  [[ok|title: \"MERN Guide\"]],\n  [[0|price: \"120\"]]\n};\nconst p2 = {\n  [[1|product_type: \"laptop\", schemaVersion: 2]],\n  title: \"MacBook\",\n  price: Decimal128.fromString(\"45000\")\n};",
+          "bugs": [
+            { "why": "تخزين price كـ String في مستند و Decimal128 في مستند تاني بيكسر الفرز والحسابات — لازم توحيد النوع لـ Decimal128." },
+            { "why": "تغيير اسم حقل التمييز من type لـ product_type بيعمل تشتت في الاستعلامات والفهارس — لازم توحيد اسم الحقل (type)." }
+          ]
+        },
+        {
+          "id": "s4-3",
+          "type": "patch",
+          "prompt": "عدّل مستند المنتج ده عشان يطبق Polymorphic Pattern صح: ضيف type و schemaVersion: 2 و specs جوا Object",
+          "coach": "اكتب التعديل في الكود وتقدر تستخدم الأزرار السريعة تحت.",
+          "start": "const item = {\n  title: \"Mechanical Keyboard\",\n  switches: \"Brown\"\n};",
+          "chips": ["type: \"hardware\",", "schemaVersion: 2,", "specs: { switches: \"Brown\" }"],
+          "checks": [
+            { "regex": "type\\s*:\\s*[\"'][^\"']+[\"']", "fail": "ضيف حقل التمييز type (مثلاً type: \"hardware\")." },
+            { "regex": "schemaVersion\\s*:\\s*2", "fail": "ضيف حقل schemaVersion: 2 لتتبع إصدار المخطط." },
+            { "regex": "specs\\s*:\\s*\\{", "fail": "حط الخصائص الخاصة بالنوع جوا كائن specs: { ... }." }
+          ],
+          "solution": "const item = {\n  type: \"hardware\",\n  schemaVersion: 2,\n  title: \"Mechanical Keyboard\",\n  specs: { switches: \"Brown\" }\n};"
+        }
+      ]
+    },
+    {
+      "id": "lvl-5",
+      "num": 5,
+      "title": "التضمين والذرية ومحرك WiredTiger",
+      "en": "Embedding Locality, Single-Doc Atomicity & WiredTiger",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "الذرية والتقارب المكاني",
+          "heading": "ميزة القراءة في خبطة واحدة والكتابة الذرية",
+          "body": [
+            "لما بتضمّن البيانات اللي بتتقري مع بعض في مستند واحد، بتكسب ميزتين هندسيتين كبار جداً: أولاً <strong>التقارب المكاني (<bdi><code>Data Locality</code></bdi>)</strong> — المستند كله متخزن ككتلة واحدة متجاورة على القرص وفي الـ RAM، فالـ Storage Engine بيقرأه في عملية <bdi><code>I/O</code></bdi> واحدة بدل ما يلف على 4 جداول.",
+            "ثانياً <strong>الذرية على مستوى المستند الواحد (<bdi><code>Single-Document Atomicity</code></bdi>)</strong>: في MongoDB، أي عملية كتابة بتعدل مستند واحد — حتى لو بتعدل 10 حقول وبتضيف عناصر لـ 3 مصفوفات متداخلة جواه — بتتنفذ كلها <strong>ككتلة واحدة ذرية 100%</strong> (يا كلها تنجح، يا كلها تفشل).",
+            "ده معناه إن في 80–90% من حالات الـ Backend، تصميم المستند الصح بالتضمين بيغنيك تماماً عن تعقيد وتكلفة الـ <bdi><code>Multi-Document Transactions</code></bdi>!"
+          ],
+          "callout": {
+            "kind": "tip",
+            "title": "الذرية المجانية ⚡",
+            "text": "لو عدّلت حالة الطلب (<bdi><code>status</code></bdi>) وخصمت الكمية وضفت سجل في مصفوفة <bdi><code>history</code></bdi> جوا نفس مستند الطلب بأمر <bdi><code>updateOne</code></bdi> واحد، مستحيل أي قارئ تاني يشوف نص التعديل بس!"
+          },
+          "filename": "atomic-doc.js",
+          "code": "// تعديل 3 حقول متداخلة في مستند واحد = Atomic 100% بدون Transaction\nawait db.collection(\"orders\").updateOne(\n  { _id: orderId, [[0|status: \"pending\"]] },\n  {\n    [[1|$set: { status: \"paid\", \"payment.verified\": true }]],\n    [[2|$push: { history: { ev: \"paid\", at: new Date() } }]]\n  }\n);",
+          "spots": [
+            { "title": "شرط الحماية (Optimistic Guard)", "say": "لو الطلب اتدفع قبلها بملي ثانية، الشرط مش هيطابق ومش هيتنفذ الدفع مرتين." },
+            { "title": "تعديل حقول متداخلة", "say": "تعديل status و payment.verified مع بعض في نفس القفل على المستند." },
+            { "title": "إضافة لسجل التاريخ", "say": "إضافة العنصر لـ history بتتم ذرياً مع الـ $set في نفس اللحظة." }
+          ],
+          "console": [
+            "{ acknowledged: true, matchedCount: 1, modifiedCount: 1 }"
+          ]
+        },
+        {
+          "tab": "سقف الـ 16MB و WiredTiger",
+          "heading": "ليه في حد 16MB؟ وإزاي WiredTiger بيشتغل تحت الغطاء؟",
+          "body": [
+            "سقف حجم مستند BSON الواحد في MongoDB هو <strong><bdi><code>16 MB</code></bdi></strong> (16 ميجابايت). الحد ده مش قيد عشوائي — ده صمام أمان يمنع المستند الواحد من إنه يبلع الـ RAM أو يخنق الشبكة (<bdi><code>Network Bandwidth</code></bdi>) في كل قراءة! ولو محتاج تخزن ملفات ضخمة أكبر من 16MB (فيديوهات أو PDFs)، MongoDB بتوفرلك معيار <bdi><code>GridFS</code></bdi> (أو الأفضل Object Storage زي S3 وتخزن الرابط بس في المستند).",
+            "تحت الغطاء، MongoDB 8 بتشتغل بمحرك التخزين <strong><bdi><code>WiredTiger</code></bdi></strong> اللي بيقدملك 3 أسلحة قوية: 1) <strong><bdi><code>Document-Level Concurrency</code></bdi></strong> (القفل على مستوى المستند الواحد بس، مش الجدول كله، عشان آلاف المستخدمين يكتبوا مع بعض).",
+            "2) <strong>الضغط التلقائي (<bdi><code>Compression</code></bdi>)</strong> على القرص بـ <bdi><code>Snappy</code></bdi> (الافتراضي، سريع جداً) أو <bdi><code>Zstd</code></bdi> (أعلى نسبة ضغط)، و 3) <strong><bdi><code>Write-Ahead Journal</code></bdi></strong> مع <bdi><code>WiredTiger Cache</code></bdi> في الـ RAM لضمان إن بياناتك متضيعش حتى لو الكهرباء قطعت عن السيرفر فجأة!"
+          ],
+          "cards": [
+            { "title": "16MB BSON Limit", "code": "Max Doc = 16 MB", "desc": "يحمي الـ RAM والشبكة؛ لو عندك مصفوفة بتكبر بلا حدود افصلها في Collection تانية." },
+            { "title": "Document-Level Locks", "code": "WiredTiger MVCC", "desc": "كتابة مستند لا تمنع كتابة مستند آخر في نفس الـ Collection." },
+            { "title": "Snappy / Zstd + Journal", "code": "Cache + WAL", "desc": "ضغط على القرص وتخزين سريع في الـ Cache مع Journal لحماية البيانات من الـ Crash." }
+          ],
+          "warning": "حجم المستند في الـ <bdi><code>WiredTiger Cache</code></bdi> (الـ RAM) بيكون <strong>غير مضغوط</strong>، فلو مستنداتك ضخمة جداً هتملا الـ RAM بسرعة وتسبب <bdi><code>Cache Eviction</code></bdi> وبطء شديد!",
+          "filename": "wiredtiger-stats.js",
+          "code": "// فحص حجم مستند واحد بالبايت قبل ما يقرب من حد الـ 16MB:\nconst doc = await db.collection(\"orders\").findOne({ _id: orderId });\nconst bytes = [[0|Object.bsonsize(doc)]];\n\n// فحص إعدادات محرك WiredTiger وحجم الكولكشن المضغوط:\nconst stats = await db.collection(\"orders\").[[1|stats()]];\nconsole.log(\"Doc bytes:\", bytes, \"Storage:\", stats.storageSize);",
+          "spots": [
+            { "title": "Object.bsonsize(doc)", "say": "في mongosh بتحسبلك حجم المستند الفعلي بالبايت بصيغة BSON عشان تتأكد إنك بعيد عن الـ 16MB." },
+            { "title": "collection.stats()", "say": "بتعرضلك حجم البيانات غير المضغوطة (size) مقابل حجمها المضغوط على القرص في WiredTiger (storageSize)." }
+          ],
+          "console": [
+            "Doc bytes: 1420 | size: 42 MB | storageSize (Snappy): 11 MB"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s5-1",
+          "type": "buckets",
+          "layout": "columns",
+          "prompt": "صنّف كل ميزة أو قيد: ده يخص نموذج المستند والذرية، ولا يخص محرك WiredTiger؟",
+          "coach": "فرّق بين خصائص الـ Document Model وبين اللي بيحصل تحت الغطاء في WiredTiger.",
+          "buckets": [
+            { "id": "doc", "label": "نموذج المستند وحد الـ 16MB" },
+            { "id": "wt", "label": "محرك التخزين WiredTiger" }
+          ],
+          "items": [
+            { "t": "أي تعديل على مستند واحد يكون Atomic 100%", "b": "doc", "why": "الذرية على مستوى المستند الواحد ميزة أساسية في نموذج المستندات." },
+            { "t": "ضغط البيانات على القرص بـ Snappy أو Zstd", "b": "wt", "why": "WiredTiger بيضغط ملفات البيانات على القرص تلقائياً لتوفير المساحة." },
+            { "t": "الحد الأقصى لحجم المستند الواحد 16 ميجابايت", "b": "doc", "why": "ده حد صيغة BSON للمستند الواحد لحماية الـ RAM والشبكة." },
+            { "t": "Document-Level Concurrency (قفل على مستوى المستند)", "b": "wt", "why": "WiredTiger بيستخدم MVCC وقفل على مستوى المستند عشان التزامن العالي." },
+            { "t": "Write-Ahead Journal لحماية البيانات عند انقطاع الكهرباء", "b": "wt", "why": "الـ Journal في WiredTiger بيضمن الـ Durability لو السيرفر فصل فجأة." }
+          ]
+        },
+        {
+          "id": "s5-2",
+          "type": "slot",
+          "prompt": "كمّل استعلام التحديث الذري عشان يعدّل الحالة ويزوّد سجل في history في خطوة واحدة",
+          "coach": "اختار مشغل التعديل ومشغل إضافة عنصر للمصفوفة والـ _id.",
+          "code": "await db.collection(\"orders\").updateOne(\n  { [[0]]: orderId, status: \"pending\" },\n  {\n    [[1]]: { status: \"shipped\" },\n    [[2]]: { history: { ev: \"shipped\", at: new Date() } }\n  }\n);",
+          "tokens": ["_id", "$set", "$push", "$join", "id"],
+          "answer": ["_id", "$set", "$push"],
+          "hint": "المعرّف _id، تعديل الحقل $set، والإضافة للمصفوفة $push.",
+          "why": "دمج $set و $push في أمر updateOne واحد على نفس المستند بيتنفذ بشكل ذري 100% من غير Transaction."
+        },
+        {
+          "id": "s5-3",
+          "type": "patch",
+          "prompt": "عدّل الكود عشان يحسب حجم المستند بصيغة BSON بـ Object.bsonsize ويطبع تحذير لو عدّى 12 ميجابايت",
+          "coach": "استخدم Object.bsonsize(doc) وقارن بالحد 12 * 1024 * 1024.",
+          "start": "function checkSize(doc) {\n  const size = 0;\n  if (size > 0) console.warn(\"Too big!\");\n}",
+          "chips": ["Object.bsonsize(doc)", "12 * 1024 * 1024"],
+          "checks": [
+            { "regex": "Object\\.bsonsize\\s*\\(\\s*doc\\s*\\)", "fail": "استخدم Object.bsonsize(doc) لحساب حجم المستند الفعلي بصيغة BSON." },
+            { "regex": "12\\s*\\*\\s*1024\\s*\\*\\s*1024", "fail": "قارن size بـ 12 * 1024 * 1024 (12 ميجابايت كإنذار مبكر قبل سقف الـ 16MB)." }
+          ],
+          "solution": "function checkSize(doc) {\n  const size = Object.bsonsize(doc);\n  if (size > 12 * 1024 * 1024) console.warn(\"Too big!\");\n}"
+        }
+      ]
+    },
+    {
+      "id": "lvl-6",
+      "num": 6,
+      "title": "تحدي الكابتن: اختبار نموذج المستندات",
+      "en": "Boss Challenge: Document Model, BSON & WiredTiger",
+      "boss": true,
+      "stages": [
+        {
+          "id": "b6-1",
+          "type": "choice",
+          "prompt": "سؤال إنترفيو: ليه صيغة BSON أسرع من JSON في البحث جوا المستند رغم إنها أحياناً أكبر بالبايت؟",
+          "coach": "ركز على البنية الثنائية للـ BSON وإزاي المحرك بيمشي جوا الحقول.",
+          "options": [
+            { "t": "لأن كل حقل وكائن في BSON ليه Length Prefix يسمح للمحرك بالقفز مباشرة فوق الحقول غير المطلوبة", "why": "إجابة مهندس تقيل! الـ Length Prefix بيخلي الـ Traversal فوري بدون فك تشفير النص حرف بحرف." },
+            { "t": "لأن BSON بيمسح أسماء الحقول نهائياً ويخزن القيم بس", "why": "لأ، أسماء الحقول موجودة جوا كل مستند BSON." },
+            { "t": "لأن BSON بيتخزن في الـ CPU Cache بس ومش بيلمس الـ RAM", "why": "لأ، BSON بيتخزن على القرص وفي الـ WiredTiger Cache بالـ RAM." },
+            { "t": "لأن BSON بيدعم نوع String بس فمبيعملش تحويل أنواع", "why": "العكس، BSON بيدعم أنواع كتير (Int32, Int64, Decimal128, Date, ObjectId, BinData)." }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "b6-2",
+          "type": "bughunt",
+          "prompt": "راجع مستند المحفظة ده واقنص الغلطتين اللي هيسببوا كوارث في الإنتاج",
+          "coach": "بص على نوع _id ونوع الرصيد المالي.",
+          "code": "const wallet = {\n  [[0|_id: Array(\"usr_1\", \"EGP\")]],\n  [[ok|ownerId: new ObjectId()]],\n  [[1|balance: 100.1 + 0.2]],\n  [[ok|updatedAt: new Date()]]\n};",
+          "bugs": [
+            { "why": "ممنوع استخدام Array كقيمة لحقل _id في MongoDB؛ استخدم ObjectId أو كائن مركب { uid, cur } أو String فريد." },
+            { "why": "استخدام Float (Double) للرصيد المالي يعمل أخطاء تقريب — استخدم Decimal128.fromString أو قروش صحيحة." }
+          ]
+        },
+        {
+          "id": "b6-3",
+          "type": "order",
+          "prompt": "رتّب رحلة حفظ مستند جديد من كود Node.js لحد ما يثبت بأمان في محرك WiredTiger",
+          "coach": "ابدأ من تطبيقك وشوف إيه بيحصل خطوة بخطوة لحد الـ Journal والقرص.",
+          "items": [
+            "الـ Driver في Node.js بيولّد ObjectId (12 بايت) ويحوّل الكائن لصيغة BSON",
+            "السيرفر يتحقق من قواعد $jsonSchema إن كانت مفعّلة ويتأكد إن الحجم أقل من 16MB",
+            "محرك WiredTiger ياخد قفل على مستوى المستند ويكتبه في الـ Cache والـ Write-Ahead Journal",
+            "WiredTiger يضغط البيانات بـ Snappy/Zstd ويثبتها على القرص في الـ Checkpoint"
+          ],
+          "why": "دي الرحلة الكاملة اللي بتجمع توليد ObjectId من جهة العميل، التحقق من الـ Schema والـ 16MB، وذرية وأمان WiredTiger."
+        },
+        {
+          "id": "b6-4",
+          "type": "patch",
+          "prompt": "ابني مستند طلب احترافي يحتوي على: schemaVersion: 1، و total بـ Decimal128.fromString، و createdAt بـ new Date()، ومصفوفة items",
+          "coach": "اجمع كل اللي اتعلمته في الدرس في مستند واحد جاهز للـ Production!",
+          "start": "const order = {\n  _id: new ObjectId()\n};",
+          "chips": ["schemaVersion: 1,", "total: Decimal128.fromString(\"499.00\"),", "createdAt: new Date(),", "items: [{ sku: \"A1\", qty: 1 }]"],
+          "checks": [
+            { "regex": "schemaVersion\\s*:\\s*1", "fail": "ضيف schemaVersion: 1 لتتبع إصدار المخطط." },
+            { "regex": "Decimal128\\.fromString\\s*\\(", "fail": "استخدم Decimal128.fromString(\"...\") لتخزين إجمالي المبلغ بدقة." },
+            { "regex": "createdAt\\s*:\\s*new\\s+Date\\s*\\(", "fail": "ضيف createdAt: new Date() عشان يتخزن كـ ISODate." },
+            { "regex": "items\\s*:\\s*\\[", "fail": "ضمّن مصفوفة items جوا المستند." }
+          ],
+          "solution": "const order = {\n  _id: new ObjectId(),\n  schemaVersion: 1,\n  total: Decimal128.fromString(\"499.00\"),\n  createdAt: new Date(),\n  items: [{ sku: \"A1\", qty: 1 }]\n};"
+        }
+      ]
+    }
+  ],
+  "recall": [
+    { "q": "إيه الفرق الأساسي بين JSON و BSON في MongoDB؟", "a": "JSON نص مقروء بـ 6 أنواع فقط، أما BSON فصيغة ثنائية فيها Length Prefixes للقفز السريع بين الحقول وتدعم أنواع إضافية زي ObjectId و ISODate و Decimal128 و Int64 و BinData." },
+    { "q": "مكونات الـ ObjectId الـ 12 بايت إيه بالترتيب؟", "a": "4 بايت Unix Timestamp (وقت بالثواني) + 5 بايت Random Value (فريدة للجهاز والعملية) + 3 بايت Incrementing Counter (عداد تصاعدي)." },
+    { "q": "ليه مينفعش نعتمد على JS Number (Double) لتخزين الفلوس في MongoDB؟", "a": "لأن IEEE 754 Float بيعمل أخطاء تقريب زي 0.1 + 0.2 = 0.30000000000000004؛ الحل هو Decimal128.fromString أو تخزين القروش كـ Int32/Int64." },
+    { "q": "ليه مقولة «MongoDB Schemaless» خرافة؟", "a": "MongoDB عندها Flexible Schema مش Schemaless؛ التطبيق بيحتاج مخطط منضبط (مع Polymorphic Docs و schemaVersion و $jsonSchema Validation) وإلا الداتا هتفسد في الإنتاج." },
+    { "q": "هل حقل _id قابل للتعديل؟ وإيه النوع الممنوع فيه؟", "a": "حقل _id غير قابل للتعديل (Immutable) بعد الإنشاء، ويقبل أي نوع BSON فريد ما عدا Array." },
+    { "q": "إيه هو الحد الأقصى لحجم مستند BSON الواحد وليه موجود؟", "a": "16 ميجابايت (16 MB)، وموجود لحماية الـ RAM والـ Network Bandwidth ومنع استهلاك الذاكرة المفرط؛ وللملفات الأكبر نستخدم Object Storage أو GridFS." },
+    { "q": "إزاي MongoDB بتوفر الذرية (Atomicity) بدون Multi-Document Transactions؟", "a": "أي عملية كتابة على مستند واحد (حتى لو فيها $set و $push لحقول متداخلة) بتتنفذ ذرياً 100%، فلو صممت البيانات المرتبطة بالتضمين مش هتحتاج Transactions في أغلب العمليات." },
+    { "q": "إيه أهم 3 مميزات لمحرك التخزين WiredTiger في MongoDB 8؟", "a": "قفل على مستوى المستند (Document-Level Concurrency)، ضغط تلقائي على القرص بـ Snappy أو Zstd، و Write-Ahead Journal مع Cache في الـ RAM لضمان الأمان والسرعة." }
+  ]
+}

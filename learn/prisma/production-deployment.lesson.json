@@ -1,0 +1,836 @@
+{
+  "id": "prisma-production-deployment",
+  "title": "Prisma في الإنتاج — Connection Limits و Accelerate و Pulse والـ Serverless",
+  "subtitle": "من ضبط الـ Connection Pool و PgBouncer و Driver Adapters لحد Prisma Accelerate و Pulse و Docker CI/CD",
+  "accent": "#15808D",
+  "theme": "js",
+  "lang": "js",
+  "summary": [
+    "ضبطنا connection_limit و pool_timeout بحسبة هندسية دقيقة، وطبقنا Singleton PrismaClient مع إغلاق آمن بـ $disconnect() عند SIGTERM.",
+    "ربطنا Prisma مع PgBouncer عبر ?pgbouncer=true وعرفنا ليه directUrl إجباري لـ prisma migrate، ووزّعنا القراءات بـ Read Replicas.",
+    "حلينا مشاكل Serverless Cold Starts وبيئات Edge باستخدام Driver Adapters زي @prisma/adapter-pg و @prisma/adapter-neon.",
+    "سرّعنا القراءات العالمية بـ Prisma Accelerate (Pooling + SWR Caching) وبنينا تحديثات لحظية بـ Prisma Pulse و CDC بدون Polling.",
+    "أمّنا خطوط الـ CI/CD باستخدام prisma migrate deploy وبنينا Multi-Stage Docker Images مضبوطة بـ binaryTargets."
+  ],
+  "levels": [
+    {
+      "id": "lvl-1",
+      "num": 1,
+      "title": "الـ Connection Pool و Singleton و Graceful Shutdown",
+      "en": "connection_limit, pool_timeout, Singleton & Graceful $disconnect()",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "connection_limit و pool_timeout",
+          "heading": "وداعاً لخطأ Too many clients already connected",
+          "body": [
+            "في جهازك المحلي، نسخة واحدة من <bdi><code>PrismaClient</code></bdi> بتفتح مجمع اتصالات (<bdi><code>Connection Pool</code></bdi>) افتراضي حجمه <bdi><code>num_physical_cpus * 2 + 1</code></bdi>. لكن أول ما ترفع تطبيقك على 15 حاوية Docker أو Kubernetes Pods، كل حاوية بتفتح 10 اتصالات = <strong>150 اتصال</strong>، في حين إن سيرفر PostgreSQL آخره 100 اتصال! وساعتها السيرفر بيضرب <bdi><code>FATAL: too many clients already connected</code></bdi>.",
+            "الحل هو ضبط المعاملين دول في رابط <bdi><code>DATABASE_URL</code></bdi>: أولاً <bdi><code>connection_limit</code></bdi> (أقصى عدد اتصالات للنسخة الواحدة، وتحسبه بقسمة حد الداتابيز على عدد الـ Pods مع ترك هامش للـ Migrations والـ Admin)، وثانياً <bdi><code>pool_timeout</code></bdi> (عدد الثواني اللي يستناها الاستعلام عشان ياخد اتصال فاضي قبل ما يرمي خطأ <bdi><code>P2024</code></bdi>، والافتراضي 10 ثواني)."
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "فكّر فيها زي كاشيرات السوبر ماركت 🏪",
+            "text": "<bdi><code>connection_limit</code></bdi> هو عدد الكاشيرات المفتوحة للفرع ده، و <bdi><code>pool_timeout</code></bdi> هو أقصى وقت العميل هيرضى يقفه في الطابور قبل ما يمشي!"
+          },
+          "warning": "إوعى ترفع <bdi><code>connection_limit</code></bdi> لرقم ضخم زي 200 على سيرفر DB صغير! فتح اتصالات زيادة في PostgreSQL بيستهلك ~10MB RAM لكل اتصال وبيعمل <bdi><code>Context Switching</code></bdi> يبطّأ الأداء كله.",
+          "filename": ".env",
+          "code": "# 10 Pods على DB حدها 100 اتصال (8 لكل Pod + هامش 20)\nDATABASE_URL=\"postgresql://app:secret@db.prod:5432/shop?[[0|connection_limit=8]]&[[1|pool_timeout=15]]\"",
+          "spots": [
+            {
+              "title": "connection_limit=8",
+              "say": "بيقفل سقف كل Pod عند 8 اتصالات بس، فالمجموع 80 اتصال ويفضل 20 اتصال أمان للـ Migrations والمراقبة."
+            },
+            {
+              "title": "pool_timeout=15",
+              "say": "بيدي الاستعلام مهلة 15 ثانية انتظار في طابور الـ Pool وقت الذروة بدل ما يفشل بدري."
+            }
+          ],
+          "console": [
+            "10 Pods x 8 conns = 80 / 100 max_connections (Safe!)"
+          ]
+        },
+        {
+          "tab": "نمط Singleton",
+          "heading": "نسخة واحدة بس من PrismaClient في الذاكرة",
+          "body": [
+            "من أشهر الغلطات اللي بتسرب الاتصالات هي كتابة <bdi><code>new PrismaClient()</code></bdi> جوا كل Controller أو API Route. كل مرة بتعمل <bdi><code>new PrismaClient()</code></bdi> بتفتح <strong>Connection Pool كامل جديد</strong> في الذاكرة!",
+            "كمان في التطوير مع <bdi><code>Next.js</code></bdi> أو <bdi><code>ts-node-dev</code></bdi> و الـ <bdi><code>Hot Module Reloading (HMR)</code></bdi>، كل ما تحفظ ملف بيتعاد تحميل الموديول وتتفتح نسخة جديدة لحد ما الداتابيز تقفل في وشك.",
+            "الحل القياسي هو ملف <bdi><code>lib/prisma.js</code></bdi> بيطبق <strong>Singleton Pattern</strong> ويربط النسخة بـ <bdi><code>globalThis</code></bdi> في بيئة التطوير، فكل التطبيق يشارك نفس الـ Pool الوحيد."
+          ],
+          "filename": "lib/prisma.js",
+          "code": "import { PrismaClient } from '@prisma/client';\n\nconst globalForPrisma = [[0|globalThis]];\n\nexport const prisma =\n  globalForPrisma.prisma || [[1|new PrismaClient()]];\n\nif (process.env.NODE_ENV !== 'production') {\n  globalForPrisma.prisma = prisma;\n}",
+          "spots": [
+            {
+              "title": "globalThis",
+              "say": "كائن عالمي بيفضل عايش عبر إعادة تحميل الموديولات في الـ HMR فبيحافظ على نسخة واحدة."
+            },
+            {
+              "title": "إنشاء كسول مرة واحدة",
+              "say": "لو النسخة موجودة قبل كده بنرجعها فوراً من غير ما نفتح Connection Pool جديد."
+            }
+          ]
+        },
+        {
+          "tab": "Graceful Shutdown",
+          "heading": "الإغلاق الآمن بـ $disconnect() عند SIGTERM",
+          "body": [
+            "لما تعمل Deploy جديد على Kubernetes أو ECS أو Railway، المنصة بتبعت إشارة <bdi><code>SIGTERM</code></bdi> للـ Container القديم عشان يقفل بهدوء قبل ما تقتله بـ <bdi><code>SIGKILL</code></bdi> بعد 30 ثانية.",
+            "لو ما استقبلتش <bdi><code>SIGTERM</code></bdi> وقفلت الـ HTTP Server أولاً وبعدين ناديت <bdi><code>await prisma.$disconnect()</code></bdi>، الطلبات الشغالة هتتقطع في نص الـ Transaction وتسيب اتصالات معلّقة (<bdi><code>Zombie Connections</code></bdi>) على PostgreSQL!",
+            "الترتيب الصح في الـ Graceful Shutdown: (1) وقف استقبال طلبات HTTP جديدة بـ <bdi><code>server.close()</code></bdi>، (2) استنى الطلبات الجارية تخلص، (3) نفذ <bdi><code>await prisma.$disconnect()</code></bdi> لتحرير الاتصالات فوراً، (4) اخرج بـ <bdi><code>process.exit(0)</code></bdi>."
+          ],
+          "callout": {
+            "kind": "tip",
+            "title": "ملاحظة مهمة للـ Serverless ⚡",
+            "text": "في السيرفرات الدائمة (Express/Fastify/Docker) بتقفل بـ <bdi><code>$disconnect()</code></bdi> عند <bdi><code>SIGTERM</code></bdi> بس؛ إوعى تنادي <bdi><code>$disconnect()</code></bdi> بعد كل Request في سيرفر طويل العمر لأنك كده بتهدم الـ Pool وتبنيه من الأول!"
+          },
+          "filename": "shutdown.js",
+          "code": "async function shutdown(signal) {\n  console.log('Received', signal);\n  [[0|server.close]](async () => {\n    await [[1|prisma.$disconnect()]];\n    process.exit(0);\n  });\n}\n\nprocess.on('SIGTERM', () => shutdown('SIGTERM'));\nprocess.on('SIGINT', () => shutdown('SIGINT'));",
+          "spots": [
+            {
+              "title": "server.close()",
+              "say": "بيمنع دخول طلبات HTTP جديدة وبيستنى الطلبات الشغالة تخلص بسلام."
+            },
+            {
+              "title": "prisma.$disconnect()",
+              "say": "بيقفل كل اتصالات الـ Pool بنضافة عشان الداتابيز تحرر الرام والـ Slots فوراً."
+            }
+          ],
+          "console": [
+            "Received SIGTERM",
+            "HTTP server drained -> Prisma disconnected cleanly"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s1-1",
+          "type": "explore",
+          "prompt": "افحص رابط الاتصال الإنتاجي ده واضغط على المعاملات المظللة عشان تعرف دور كل واحد في حماية PostgreSQL.",
+          "coach": "دوس على الأجزاء المتخططة في رابط الـ DATABASE_URL.",
+          "code": "DATABASE_URL=\"postgresql://app:pw@db:5432/prod?[[0|connection_limit=10]]&[[1|pool_timeout=20]]&[[2|connect_timeout=5]]\"",
+          "spots": [
+            {
+              "title": "connection_limit=10",
+              "say": "أقصى عدد اتصالات متزامنة تفتحها النسخة الواحدة من التطبيق."
+            },
+            {
+              "title": "pool_timeout=20",
+              "say": "أقصى مدة انتظار بالثواني لاستعارة اتصال فاضي من الـ Pool قبل رمي خطأ P2024."
+            },
+            {
+              "title": "connect_timeout=5",
+              "say": "أقصى مدة انتظار لإنشاء اتصال TCP جديد بالسيرفر قبل اعتبار الشبكة واقعة."
+            }
+          ]
+        },
+        {
+          "id": "s1-2",
+          "type": "choice",
+          "prompt": "سيرفر PostgreSQL عندك بيتحمل 100 اتصال كحد أقصى، وعندك 10 حاويات Docker شغالة وعايز تسيب 20 اتصال احتياطي للـ Migrations والمراقبة. تحط connection_limit بكام لكل حاوية؟",
+          "coach": "احسبها ببساطة: (100 - 20) مقسومة على عدد الحاويات.",
+          "options": [
+            {
+              "t": "connection_limit=8",
+              "why": "مظبوط! 8 اتصالات × 10 حاويات = 80 اتصال، ويفضل 20 اتصال أمان للـ Migrations وعمليات الإدارة."
+            },
+            {
+              "t": "connection_limit=100",
+              "why": "كارثة! 10 حاويات × 100 = 1000 اتصال، وهتضرب Too many clients فوراً."
+            },
+            {
+              "t": "connection_limit=20",
+              "why": "كتير! 10 × 20 = 200 اتصال، ضعف طاقة الداتابيز."
+            },
+            {
+              "t": "connection_limit=0",
+              "why": "0 غير منطقي لتشغيل التطبيق؛ لازم قيمة موجبة تناسب عدد الـ Pods."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "s1-3",
+          "type": "bughunt",
+          "prompt": "صيد الغلطتين في الكود الإنتاجي ده: واحدة بتسرب اتصالات مع كل طلب، والتانية بتهدم الـ Pool في نص الشغل.",
+          "coach": "ركّز في مكان إنشاء PrismaClient ومكان استدعاء $disconnect().",
+          "code": "app.get('/users', async (_req, res) => {\n  const db = [[0|new PrismaClient()]];\n  const users = await [[ok|db.user.findMany({ take: 20 })]];\n  await [[1|db.$disconnect()]];\n  [[ok|res.json(users);]]\n});",
+          "bugs": [
+            {
+              "why": "إنشاء new PrismaClient() جوا كل Route بيفتح Connection Pool جديد مع كل طلب! استخدم Singleton واحد مستورد من lib/prisma.js."
+            },
+            {
+              "why": "استدعاء $disconnect() بعد كل طلب في سيرفر دائم بيهدم الـ Pool ويجبر الطلب اللي بعده يعمل Handshake من جديد! $disconnect() مكانها عند SIGTERM فقط."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "lvl-2",
+      "num": 2,
+      "title": "PgBouncer و directUrl و Read Replicas",
+      "en": "External Pooling with PgBouncer, directUrl & Read Replicas",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "PgBouncer و ?pgbouncer=true",
+          "heading": "إزاي 5,000 عميل يشتغلوا على 50 اتصال PostgreSQL بس؟",
+          "body": [
+            "لما يكون عندك عشرات الـ Microservices أو مئات الـ Serverless Functions، حتى لو حطيت <bdi><code>connection_limit=1</code></bdi> هتوصل لحد PostgreSQL بسرعة. هنا بيدخل <strong>External Connection Pooler</strong> زي <bdi><code>PgBouncer</code></bdi> (أو Supavisor في Supabase / Neon Pooler).",
+            "في وضع <strong>Transaction Pooling</strong> (الأقوى في الإنتاج)، PgBouncer بيمسك 50 اتصال حقيقي مع PostgreSQL، ويوزعهم بالتناوب على آلاف العملاء — أول ما Transaction تخلص، الاتصال يرجع للـ Pool في أجزاء من المللي ثانية!",
+            "لكن فيه تفصيلة حرجة: وضع Transaction Pooling ما بيحفظش الـ <strong>Prepared Statements</strong> بين الاستعلامات لأن كل استعلام ممكن يروح لاتصال فيزيائي مختلف. عشان كده لازم تضيف <bdi><code>?pgbouncer=true</code></bdi> لرابط <bdi><code>DATABASE_URL</code></bdi> عشان Prisma يعطّل الـ Prepared Statements التلقائية وما يضربش خطأ <bdi><code>prepared statement already exists</code></bdi>!"
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "فكّر فيها زي خطوط تليفون سنترال الشركة ☎️",
+            "text": "الشركة فيها 500 موظف (<bdi><code>App Instances</code></bdi>) بس عندها 30 خط أرضي خارجي (<bdi><code>PostgreSQL Connections</code></bdi>). السنترال (<bdi><code>PgBouncer</code></bdi>) بيدي الخط لأي موظف يعمل مكالمته وأول ما يقفل يديه لغيره فوراً."
+          },
+          "filename": ".env",
+          "code": "# رابط التطبيق بيمر عبر PgBouncer على بورت 6432\nDATABASE_URL=\"postgresql://app:pw@pgbouncer:6432/prod?[[0|pgbouncer=true]]&connection_limit=10\"\n\n# رابط مباشر لـ PostgreSQL على بورت 5432 للـ Migrations بس\nDIRECT_URL=\"postgresql://app:pw@[[1|pg-primary:5432]]/prod\"",
+          "spots": [
+            {
+              "title": "pgbouncer=true",
+              "say": "بيبلغ Prisma إنه شغال ورا Transaction Pooler فيتجنب Prepared Statements اللي بتكسر الجلسات."
+            },
+            {
+              "title": "Direct Port 5432",
+              "say": "اتصال مباشر بـ PostgreSQL بدون PgBouncer عشان Prisma Migrate يقدر ياخد Advisory Locks."
+            }
+          ]
+        },
+        {
+          "tab": "ليه directUrl إجباري؟",
+          "heading": "علاقة directUrl بـ Advisory Locks وقت الهجرات",
+          "body": [
+            "سؤال إنترفيو شهير جداً: <em>ليه ما نشغّلش <bdi><code>prisma migrate deploy</code></bdi> على رابط PgBouncer وخلاص؟</em>",
+            "الإجابة: لما Prisma Migrate يشتغل، بياخد <strong>Session-level Advisory Lock</strong> (<bdi><code>pg_advisory_lock</code></bdi>) على قاعدة البيانات عشان يضمن إن مفيش عملية Deploy تانية بتشغّل Migration في نفس اللحظة. الأقفال دي مرتبطة بالـ Session الفيزيائية، و PgBouncer في وضع Transaction Pooling <strong>لا يدعمها</strong> — فالهجرة هتعلّق أو تفشل!",
+            "عشان كده بنعرّف <bdi><code>directUrl = env(\"DIRECT_URL\")</code></bdi> في بلوك <bdi><code>datasource db</code></bdi> جوا <bdi><code>schema.prisma</code></bdi>: التطبيق وقت التشغيل بيستخدم <bdi><code>url</code></bdi> (PgBouncer)، و Prisma CLI وقت الـ Migrations بيستخدم <bdi><code>directUrl</code></bdi> تلقائياً."
+          ],
+          "filename": "schema.prisma",
+          "code": "datasource db {\n  provider  = \"postgresql\"\n  [[0|url]]       = env(\"DATABASE_URL\")\n  [[1|directUrl]] = env(\"DIRECT_URL\")\n}",
+          "spots": [
+            {
+              "title": "url (Runtime)",
+              "say": "بيستخدمه PrismaClient وقت تشغيل السيرفر عبر PgBouncer."
+            },
+            {
+              "title": "directUrl (Migrations)",
+              "say": "بيستخدمه Prisma CLI تلقائياً في migrate deploy و introspection عبر اتصال مباشر."
+            }
+          ]
+        },
+        {
+          "tab": "Read Replicas",
+          "heading": "توزيع الحمل على نسخ القراءة بـ @prisma/extension-read-replicas",
+          "body": [
+            "في أغلب تطبيقات الويب، 80% إلى 90% من الحمل عبارة عن قراءات (<bdi><code>findMany</code></bdi>، <bdi><code>findUnique</code></bdi>، <bdi><code>count</code></bdi>). لما السيرفر الرئيسي (<bdi><code>Primary</code></bdi>) يتخنق، بتضيف نسخ قراءة (<bdi><code>Read Replicas</code></bdi>).",
+            "باستخدام إضافة <bdi><code>@prisma/extension-read-replicas</code></bdi>، Prisma بيوجّه تلقائياً كل استعلامات القراءة لأقرب Replica وكل عمليات الكتابة (<bdi><code>create/update/delete</code></bdi>) والـ Transactions للـ Primary!",
+            "ولو احتجت في حالة نادرة تقرأ بيانات لسه مكتوبة حالا بدون انتظار <bdi><code>Replication Lag</code></bdi> (زي بعد الدفع مباشرة)، تقدر تجبر الاستعلام يروح للـ Primary باستخدام <bdi><code>prisma.$primary().order.findUnique(...)</code></bdi>."
+          ],
+          "filename": "replicas.js",
+          "code": "import { PrismaClient } from '@prisma/client';\nimport { [[0|readReplicas]] } from '@prisma/extension-read-replicas';\n\nexport const prisma = new PrismaClient().$extends(\n  readReplicas({\n    url: [process.env.REPLICA_1_URL, process.env.REPLICA_2_URL]\n  })\n);\n\n// قراءة حرجة بدون Replication Lag\nconst fresh = await prisma.[[1|$primary()]].order.findUnique({ where: { id } });",
+          "spots": [
+            {
+              "title": "readReplicas Extension",
+              "say": "بتوزّع القراءات تلقائياً على سيرفرات الـ Replicas والكتابات على الـ Primary."
+            },
+            {
+              "title": "$primary()",
+              "say": "بتجبر القراءة الحرجة تروح للـ Primary مباشرة لتجنب أي Replication Lag."
+            }
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s2-1",
+          "type": "slot",
+          "prompt": "كمّل بلوك datasource في schema.prisma عشان التطبيق يستخدم PgBouncer والـ Migrations تستخدم الاتصال المباشر.",
+          "coach": "اختار أسماء الخصائص الصح جوا datasource db.",
+          "code": "datasource db {\n  provider  = [[0]]\n  [[1]]       = env(\"DATABASE_URL\")\n  [[2]] = env(\"DIRECT_URL\")\n}",
+          "tokens": [
+            "\"postgresql\"",
+            "url",
+            "directUrl",
+            "shadowUrl",
+            "poolUrl"
+          ],
+          "answer": [
+            "\"postgresql\"",
+            "url",
+            "directUrl"
+          ],
+          "hint": "url للرابط المجمع عبر PgBouncer، و directUrl للرابط المباشر وقت الـ Migrations.",
+          "why": "Prisma بيستخدم url في الـ Runtime عبر PgBouncer وبيحوّل تلقائياً لـ directUrl في أوامر Prisma Migrate."
+        },
+        {
+          "id": "s2-2",
+          "type": "buckets",
+          "layout": "columns",
+          "prompt": "صنّف كل عملية حسب الرابط أو الوجهة الصح ليها في معمارية إنتاجية فيها PgBouncer و Read Replicas.",
+          "coach": "اسحب كل عملية للوجهة الأنسب ليها.",
+          "buckets": [
+            { "id": "pgb", "label": "PgBouncer (url)" },
+            { "id": "direct", "label": "Direct (directUrl)" },
+            { "id": "replica", "label": "Read Replica" }
+          ],
+          "items": [
+            {
+              "t": "تشغيل npx prisma migrate deploy في الـ CI/CD",
+              "b": "direct",
+              "why": "الـ Migrations محتاجة Session Advisory Locks مباشرة لا يدعمها PgBouncer Transaction Pooling."
+            },
+            {
+              "t": "استعلام findMany لعرض كتالوج المنتجات للزوار",
+              "b": "replica",
+              "why": "قراءات الكتالوج الكثيفة بتتوزع على Read Replicas لتخفيف الحمل عن الـ Primary."
+            },
+            {
+              "t": "عملية create لطلب شراء جديد من آلاف المستخدمين",
+              "b": "pgb",
+              "why": "الكتابات بتروح للـ Primary عبر PgBouncer عشان يجمّع آلاف الاتصالات في Pool صغير."
+            },
+            {
+              "t": "تشغيل prisma db pull لفحص بنية قاعدة البيانات",
+              "b": "direct",
+              "why": "أدوات الـ Schema CLI بتحتاج اتصال مباشر ومستقر بـ PostgreSQL عبر directUrl."
+            }
+          ]
+        },
+        {
+          "id": "s2-3",
+          "type": "patch",
+          "prompt": "أصلح ملف schema.prisma ده عشان يدعم PgBouncer في الإنتاج بـ directUrl مرتبط بمتغير البيئة DIRECT_URL.",
+          "coach": "ضيف خاصية directUrl جوا datasource db.",
+          "start": "datasource db {\n  provider = \"postgresql\"\n  url      = env(\"DATABASE_URL\")\n}",
+          "chips": [
+            "directUrl = env(\"DIRECT_URL\")"
+          ],
+          "checks": [
+            {
+              "regex": "directUrl\\s*=\\s*env\\(\"DIRECT_URL\"\\)",
+              "fail": "ضيف سطر directUrl = env(\"DIRECT_URL\") جوا بلوك datasource db."
+            }
+          ],
+          "solution": "datasource db {\n  provider  = \"postgresql\"\n  url       = env(\"DATABASE_URL\")\n  directUrl = env(\"DIRECT_URL\")\n}"
+        }
+      ]
+    },
+    {
+      "id": "lvl-3",
+      "num": 3,
+      "title": "معمارية Serverless و Edge و Driver Adapters",
+      "en": "Serverless Cold Starts, Edge Runtimes & Driver Adapters",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "Serverless Cold Starts",
+          "heading": "ليه AWS Lambda و Vercel Functions بتتعب قواعد البيانات التقليدية؟",
+          "body": [
+            "في الـ <strong>Serverless</strong> (زي AWS Lambda و Vercel Functions)، كل ما ييجي ضغط مفاجئ، المنصة بتشغّل 200 نسخة مؤقتة في ثانية (<bdi><code>Cold Start</code></bdi>) وتطفيهم بعد دقايق. ده بيخلق مشكلتين كبار مع Prisma التقليدي:",
+            "الأولى: <strong>Connection Storm</strong> — لو كل Lambda فتحت Pool فيه 5 اتصالات، 200 Lambda هيفتحوا 1,000 اتصال في لحظة! عشان كده في Serverless بدون External Pooler بنضبط <bdi><code>connection_limit=1</code></bdi>، أو الأفضل نستخدم Pooler خارجي (PgBouncer / Accelerate / Neon).",
+            "التانية: <strong>Cold Start Latency & Bundle Size</strong> — محرك Prisma التقليدي (Rust Query Engine Binary) حجمه ~15MB وبيحتاج وقت يشتغل في أول طلب. الحل الحديث في Prisma 5/6/7 هو استخدام <strong>Driver Adapters</strong> اللي بتقلل الـ Cold Start وتفتح الباب لبيئات الـ Edge!"
+          ],
+          "callout": {
+            "kind": "warn",
+            "title": "فخ الـ Edge Runtimes (Cloudflare Workers / Vercel Edge) ⚠️",
+            "text": "بيئات الـ Edge ما فيهاش Node.js TCP Sockets تقليدية ولا بتسمح بتشغيل Native Rust Binaries — فلو حاولت تستخدم <bdi><code>new PrismaClient()</code></bdi> العادي عليها هيضرب فوراً! لازم Driver Adapter مبني على HTTP/WebSockets أو Prisma Accelerate."
+          },
+          "filename": "serverless-limit.js",
+          "code": "// ✅ في Serverless التقليدي بدون Pooler: اتصال واحد للنسخة\n// DATABASE_URL=\"postgres://...?connection_limit=1&pgbouncer=true\"\n\n// إنشاء PrismaClient خارج الـ handler لإعادة استخدامه في Warm Starts\nconst prisma = [[0|new PrismaClient()]];\n\nexport async function handler(event) {\n  // ما تناديش $disconnect() هنا عشان الـ Warm Start يستفيد بالاتصال!\n  return [[1|prisma.user.findMany({ take: 10 })]];\n}",
+          "spots": [
+            {
+              "title": "خارج الـ Handler",
+              "say": "بيتحط في الـ Module Scope عشان لو الـ Lambda دافية (Warm Start) تعيد استخدام نفس الاتصال."
+            },
+            {
+              "title": "بدون $disconnect()",
+              "say": "عدم الإغلاق بعد كل استدعاء بيخلي الطلبات التالية على نفس النسخة سريعة جداً."
+            }
+          ]
+        },
+        {
+          "tab": "Driver Adapters",
+          "heading": "استخدام @prisma/adapter-pg و @prisma/adapter-neon",
+          "body": [
+            "الـ <strong>Driver Adapters</strong> بتسمحلك تخلي <bdi><code>PrismaClient</code></bdi> يتكلم مع قاعدة البيانات عبر درايفر JavaScript/TypeScript أصلي زي <bdi><code>pg</code></bdi> (<bdi><code>@prisma/adapter-pg</code></bdi>) أو درايفر Serverless عبر HTTP/WebSockets زي <bdi><code>@neondatabase/serverless</code></bdi> (<bdi><code>@prisma/adapter-neon</code></bdi>).",
+            "الميزة الضخمة مع <bdi><code>@prisma/adapter-pg</code></bdi> هي إنك تتحكم بالكامل في الـ <bdi><code>pg.Pool</code></bdi> (SSL مخصص، AWS IAM Auth، مقاييس pg الأصلية)، ومع <bdi><code>@prisma/adapter-neon</code></bdi> أو <bdi><code>@prisma/adapter-planetscale</code></bdi> بتشغّل Prisma بنجاح كامل على <strong>Cloudflare Workers</strong> و <strong>Vercel Edge</strong> بأقل Cold Start ممكن!"
+          ],
+          "cards": [
+            {
+              "title": "@prisma/adapter-pg",
+              "code": "new PrismaPg(pool)",
+              "desc": "للتحكم الكامل في node-postgres Pool و SSL و IAM في Node.js و Docker."
+            },
+            {
+              "title": "@prisma/adapter-neon",
+              "code": "new PrismaNeon(neonPool)",
+              "desc": "اتصال عبر WebSockets/HTTP يشتغل على Cloudflare Workers و Vercel Edge."
+            }
+          ],
+          "filename": "adapter-neon.js",
+          "code": "import { Pool } from '@neondatabase/serverless';\nimport { [[0|PrismaNeon]] } from '@prisma/adapter-neon';\nimport { PrismaClient } from '@prisma/client';\n\nconst neon = new Pool({ connectionString: env.DATABASE_URL });\nconst adapter = new PrismaNeon(neon);\n\n// ✅ Prisma شغال على Edge بدون TCP Sockets تقليدية\nexport const prisma = new PrismaClient({ [[1|adapter]] });",
+          "spots": [
+            {
+              "title": "PrismaNeon Adapter",
+              "say": "جسر بيربط PrismaClient بدرايفر Neon Serverless اللي بيتكلم WebSockets/HTTP على الـ Edge."
+            },
+            {
+              "title": "{ adapter }",
+              "say": "تمرير الـ adapter لـ PrismaClient بيفوّض إدارة الاتصالات للدرايفر المختار."
+            }
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s3-1",
+          "type": "explore",
+          "prompt": "افحص إعداد @prisma/adapter-pg في Node.js واعرف إزاي تدمج pg.Pool مع PrismaClient.",
+          "coach": "اضغط على العلامات المظللة في الكود.",
+          "code": "import { Pool } from 'pg';\nimport { [[0|PrismaPg]] } from '@prisma/adapter-pg';\nimport { PrismaClient } from '@prisma/client';\n\nconst pool = new Pool({\n  connectionString: process.env.DATABASE_URL,\n  [[1|max: 10]]\n});\nconst adapter = new PrismaPg(pool);\nexport const prisma = new PrismaClient({ [[2|adapter]] });",
+          "spots": [
+            {
+              "title": "PrismaPg",
+              "say": "المحول الرسمي اللي بيخلي Prisma يستخدم مكتبة node-postgres (pg) الأصلية."
+            },
+            {
+              "title": "max: 10 على pg.Pool",
+              "say": "تقدر تضبط كل إعدادات pg المتقدمة زي max و idleTimeoutMillis و ssl بنفسك."
+            },
+            {
+              "title": "تمرير adapter",
+              "say": "بيربط PrismaClient بالـ Pool المخصص ده لكل الاستعلامات."
+            }
+          ]
+        },
+        {
+          "id": "s3-2",
+          "type": "match",
+          "prompt": "اربط كل بيئة تشغيل أو احتياج بالحل المعماري الأنسب في Prisma.",
+          "coach": "وصل كل سيناريو بالحل المطابق ليه.",
+          "pairs": [
+            ["Cloudflare Workers / Vercel Edge", "@prisma/adapter-neon عبر HTTP/WebSockets"],
+            ["تحكم متقدم في SSL و node-postgres", "@prisma/adapter-pg مع pg.Pool"],
+            ["AWS Lambda بدون Pooler خارجي", "connection_limit=1 مع تعريف Client خارج الـ handler"],
+            ["آلاف الحاويات المتزامنة على PostgreSQL", "PgBouncer في وضع Transaction Pooling"]
+          ]
+        },
+        {
+          "id": "s3-3",
+          "type": "choice",
+          "prompt": "ليه PrismaClient الافتراضي بيفشل لما ترفعه مباشرة على Cloudflare Workers، وإزاي بنحل ده؟",
+          "coach": "افتكر قيود بيئة الـ Edge Runtimes بخصوص TCP والملفات التنفيذية.",
+          "options": [
+            {
+              "t": "بيئات الـ Edge لا تدعم الـ Native Rust Binary ولا TCP التقليدي؛ الحل استخدام Driver Adapter (زي @prisma/adapter-neon) أو Prisma Accelerate.",
+              "why": "بالظبط! الـ Edge مبني على V8 Isolates خفيفة وبيحتاج بروتوكول HTTP/WebSockets عبر Driver Adapter أو Accelerate."
+            },
+            {
+              "t": "لأن Cloudflare Workers ما بيدعمش JavaScript أصلاً.",
+              "why": "غلط، Cloudflare Workers شغال بـ V8 JavaScript/TypeScript أصلاً."
+            },
+            {
+              "t": "لأن PrismaClient محتاج pool_timeout=1000 عشان يشتغل على الـ Edge.",
+              "why": "لأ، المشكلة مش timeout، المشكلة غياب الـ Native Binary و TCP Sockets."
+            },
+            {
+              "t": "الحل إننا نشغل prisma migrate dev جوة كل Worker Request.",
+              "why": "مستحيل وخطر جداً! الـ Migrations ما تتشغلش جوا Request أبداً."
+            }
+          ],
+          "answer": 0
+        }
+      ]
+    },
+    {
+      "id": "lvl-4",
+      "num": 4,
+      "title": "Prisma Accelerate و Prisma Pulse",
+      "en": "Prisma Accelerate (Global Pooling & SWR Caching) & Prisma Pulse (CDC)",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "Prisma Accelerate",
+          "heading": "Global Connection Pooling + Edge SWR Caching بسطر واحد",
+          "body": [
+            "<strong>Prisma Accelerate</strong> هي خدمة مُدارة بتجمع ميزتين في رابط اتصال واحد (<bdi><code>prisma://accelerate.prisma-data.net/...</code></bdi>): أولاً <strong>Global Connection Pooler</strong> شغال في Serverless و Edge بدون وجع دماغ إعداد PgBouncer، وثانياً <strong>Global Edge Cache</strong> على مستوى كل استعلام!",
+            "بعد ما تضيف <bdi><code>.$extends(withAccelerate())</code></bdi>، تقدر تمرر <bdi><code>cacheStrategy: { ttl: 60, swr: 30 }</code></bdi> جوا أي <bdi><code>findMany</code></bdi> أو <bdi><code>findUnique</code></bdi>:",
+            "الـ <bdi><code>ttl</code></bdi> (Time-To-Live) معناها رجّع النتيجة من أقرب Edge Node خلال 60 ثانية في ~5ms من غير ما تلمس الداتابيز. والـ <bdi><code>swr</code></bdi> (Stale-While-Revalidate) معناها بعد الـ 60 ثانية، لمدة 30 ثانية إضافية، رجّع النسخة القديمة فوراً للمستخدم عشان ما يستناش، وفي الخلفية حدّث الكاش من الداتابيز!"
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "فكّر في SWR زي منيو المطعم المطبوع 📋",
+            "text": "أول ما الزبون يدخل، بتديله المنيو الجاهز فوراً (<bdi><code>Stale</code></bdi>) عشان ما يقفش مستني، وفي نفس الوقت الشيف بيطبع تحديث الأسعار في الخلفية (<bdi><code>Revalidate</code></bdi>) للزبون اللي بعده!"
+          },
+          "filename": "accelerate.js",
+          "code": "import { PrismaClient } from '@prisma/client/edge';\nimport { [[0|withAccelerate]] } from '@prisma/extension-accelerate';\n\nconst prisma = new PrismaClient().$extends(withAccelerate());\n\nconst products = await prisma.product.findMany({\n  where: { featured: true },\n  [[1|cacheStrategy]]: { ttl: 60, swr: 30 }\n});",
+          "spots": [
+            {
+              "title": "withAccelerate()",
+              "say": "بيفعّل طبقة الكاش والـ Connection Pooling العالمية على PrismaClient."
+            },
+            {
+              "title": "cacheStrategy: { ttl, swr }",
+              "say": "بيحفظ النتيجة 60 ثانية في الـ Edge، ولمدة 30 ثانية بعدها يرد فوراً ويحدّث في الخلفية."
+            }
+          ],
+          "console": [
+            "Cache HIT (Edge Frankfurt): 4.2ms | DB Queries: 0"
+          ]
+        },
+        {
+          "tab": "Prisma Pulse (CDC)",
+          "heading": "أحداث لحظية من الداتابيز بـ CDC بدون Polling",
+          "body": [
+            "تخيّل عايز تبعت إشعار فوري أو تحدّث Dashboard كل ما طلب جديد يتسجل أو حالته تتغير في جدول <bdi><code>Order</code></bdi>. الطريقة البدائية هي عمل <bdi><code>setInterval</code></bdi> يضرب الداتابيز كل ثانية (Polling) — وده بيهدر CPU و Connections على الفاضي!",
+            "<strong>Prisma Pulse</strong> بيحل ده باستخدام <strong>CDC (Change Data Capture)</strong> المبني على <bdi><code>PostgreSQL Logical Replication</code></bdi>. أي تغيير يحصل في جدولك — حتى لو جه من Microservice تاني أو من SQL Console مباشر — بيوصلك كـ <strong>Type-Safe Stream</strong> عبر <bdi><code>prisma.order.stream()</code></bdi>!",
+            "الرائع إن Pulse بيضمن استمرارية الأحداث (<bdi><code>Delivery Guarantees</code></bdi>) لو السيرفر اتعمله Restart، فتقدر تستخدمه بأمان لمزامنة الـ Search Index (زي Elasticsearch/Algolia) أو مسح كاش Redis أو بعت Webhooks فورية."
+          ],
+          "filename": "pulse-stream.js",
+          "code": "import { PrismaClient } from '@prisma/client';\nimport { [[0|withPulse]] } from '@prisma/extension-pulse';\n\nconst prisma = new PrismaClient().$extends(\n  withPulse({ apiKey: process.env.PULSE_API_KEY })\n);\n\nconst stream = await prisma.order.[[1|stream]]({\n  create: {},\n  update: { after: { status: 'PAID' } }\n});\n\nfor await (const event of stream) {\n  console.log('Real-time CDC event:', event.action, event.created || event.after);\n}",
+          "spots": [
+            {
+              "title": "withPulse Extension",
+              "say": "بيربط PrismaClient بخدمة Pulse للاستماع لتغييرات Logical Replication في PostgreSQL."
+            },
+            {
+              "title": "prisma.order.stream()",
+              "say": "بيفتح Async Iterable stream للأحداث الجديدة (create/update/delete) مع Type Safety كامل."
+            }
+          ],
+          "console": [
+            "Real-time CDC event: update { id: 'ord_91', status: 'PAID' }"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s4-1",
+          "type": "slot",
+          "prompt": "كمّل استعلام Prisma Accelerate عشان يكاشي قائمة المقالات لمدة 120 ثانية مع تحديث خلفي SWR لمدة 60 ثانية.",
+          "coach": "اختار اسم الإضافة واسم خاصية الكاش ومعاملات الوقت الصح.",
+          "code": "const prisma = new PrismaClient().$extends([[0]]());\n\nconst posts = await prisma.post.findMany({\n  take: 15,\n  [[1]]: { [[2]]: 120, swr: 60 }\n});",
+          "tokens": [
+            "withAccelerate",
+            "cacheStrategy",
+            "ttl",
+            "withCache",
+            "maxAge"
+          ],
+          "answer": [
+            "withAccelerate",
+            "cacheStrategy",
+            "ttl"
+          ],
+          "hint": "الإضافة هي withAccelerate، والخيار جوا الاستعلام هو cacheStrategy، ومدة صلاحية الكاش هي ttl.",
+          "why": "withAccelerate() بيفعل cacheStrategy: { ttl, swr } لتقديم نتائج فورية من أقرب Edge Node."
+        },
+        {
+          "id": "s4-2",
+          "type": "order",
+          "prompt": "رتّب دورة حياة طلب مستخدم وصل لـ Prisma Accelerate بعد انتهاء مدة الـ ttl (60s) وأثناء نافذة الـ swr (30s).",
+          "coach": "افتكر معنى Stale-While-Revalidate خطوة بخطوة.",
+          "items": [
+            "وصول طلب المستخدم لأقرب Edge Node بعد مرور 70 ثانية (داخل نافذة swr)",
+            "إرجاع النسخة المخزنة (Stale) فوراً للمستخدم في بضعة مللي ثانية بدون انتظار",
+            "إطلاق استعلام في الخلفية لقاعدة البيانات لتحديث البيانات (Revalidate)",
+            "تخزين النتيجة الجديدة في Edge Cache وتصفير عدّاد الـ ttl للطلبات القادمة"
+          ],
+          "why": "ده بالظبط جمال SWR: المستخدم بياخد استجابة فورية والبيانات بتتجدد في الخلفية بدون أي تأخير ملحوظ."
+        },
+        {
+          "id": "s4-3",
+          "type": "choice",
+          "prompt": "عايز تحدث فهرس البحث (Algolia) فوراً كل ما منتج يتعدل في PostgreSQL سواء التعديل جه من تطبيق Node.js أو من Dashboard إدارية منفصلة. إيه الحل الأنسب؟",
+          "coach": "لاحظ إن التعديل ممكن ييجي من خارج تطبيق Node.js نفسه!",
+          "options": [
+            {
+              "t": "استخدام Prisma Pulse (CDC) عبر prisma.product.stream() لالتقاط كل تغييرات قاعدة البيانات لحظياً.",
+              "why": "ممتاز! لأن Pulse مبني على PostgreSQL Logical Replication، فبيلقط أي تعديل مهما كان مصدره بدون Polling."
+            },
+            {
+              "t": "عمل setInterval كل 500ms ينادي findMany() على جدول المنتجات كله.",
+              "why": "الـ Polling كل نص ثانية بيهدر موارد الداتابيز والـ Connection Pool."
+            },
+            {
+              "t": "استخدام cacheStrategy: { ttl: 3600 } في Prisma Accelerate.",
+              "why": "Accelerate للكاش والـ Pooling مش لبث أحداث التغييرات اللحظية (CDC)."
+            },
+            {
+              "t": "إضافة Middleware جوا Express بس.",
+              "why": "الـ Middleware في Express مش هيعرف أي حاجة عن التعديلات اللي جت من الـ Dashboard المنفصلة!"
+            }
+          ],
+          "answer": 0
+        }
+      ]
+    },
+    {
+      "id": "lvl-5",
+      "num": 5,
+      "title": "CI/CD Migrations و Multi-Stage Docker Builds",
+      "en": "CI/CD prisma migrate deploy & Multi-Stage Docker Builds with binaryTargets",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "CI/CD migrate deploy",
+          "heading": "القاعدة الذهبية: prisma migrate deploy بس في الإنتاج!",
+          "body": [
+            "أكبر غلطة مدمرة ممكن تحصل في Pipeline الـ CI/CD هي تشغيل <bdi><code>prisma migrate dev</code></bdi> أو <bdi><code>prisma db push</code></bdi> على قاعدة بيانات الإنتاج!",
+            "أمر <bdi><code>migrate dev</code></bdi> مصمم للتطوير فقط: بيتفاعل مع المطور، بيكتب ملفات migration جديدة، ولو لقى Drift ممكن <strong>يمسح قاعدة البيانات بالكامل (Reset)</strong>! وأمر <bdi><code>db push</code></bdi> ما بيحفظش سجل الهجرات (<bdi><code>_prisma_migrations</code></bdi>) وممكن يحذف أعمدة عليها بيانات.",
+            "في الـ CI/CD والـ Production، الأمر الوحيد المسموح بيه هو <bdi><code>npx prisma migrate deploy</code></bdi>: بيطبق ملفات الـ SQL المراجعة في Git بترتيبها، ما بيعملش Reset أبداً، وبيستخدم <bdi><code>directUrl</code></bdi> تلقائياً عشان يخلص بأمان قبل ما الـ Containers الجديدة تستقبل ترافيك."
+          ],
+          "table": {
+            "headers": ["الأمر", "البيئة المناسبة", "السلوك"],
+            "rows": [
+              ["<code>prisma migrate dev</code>", "التطوير المحلي فقط", "يولّد SQL migrations وقد يعمل Reset للـ DB"],
+              ["<code>prisma db push</code>", "Prototyping / Tests", "يزامن الـ Schema بدون تاريخ Migrations"],
+              ["<code>prisma migrate deploy</code>", "Staging & Production CI/CD", "يطبق الهجرات المعلقة فقط بأمان تام بدون Reset"]
+            ]
+          },
+          "filename": "deploy.yml",
+          "code": "steps:\n  - name: Run Production Migrations\n    env:\n      DATABASE_URL: ${{ secrets.DATABASE_URL }}\n      DIRECT_URL: ${{ secrets.DIRECT_URL }}\n    run: [[0|npx prisma migrate deploy]]\n\n  - name: Verify Migration Status\n    run: [[1|npx prisma migrate status]]",
+          "spots": [
+            {
+              "title": "prisma migrate deploy",
+              "say": "بيطبق الهجرات الجديدة فقط بترتيبها ويفشل الـ Pipeline لو فيه خطأ بدون ما يلمس البيانات القديمة."
+            },
+            {
+              "title": "prisma migrate status",
+              "say": "بيتأكد إن حالة قاعدة البيانات متطابقة 100% مع مجلد prisma/migrations."
+            }
+          ]
+        },
+        {
+          "tab": "Docker و binaryTargets",
+          "heading": "بناء Multi-Stage Docker Image خفيفة ومضبوطة بـ binaryTargets",
+          "body": [
+            "لما تبني تطبيق Prisma جوا Docker، فيه مشكلتين مشهورين: (1) حجم الـ Image بيوصل 1GB لو سبت الـ <bdi><code>devDependencies</code></bdi> وكود الـ TypeScript، و (2) خطأ شهير وقت التشغيل: <bdi><code>PrismaClientInitializationError: Query Engine for binaryTarget 'linux-musl-openssl-3.0.x' could not be found</code></bdi>!",
+            "السبب إنك ممكن تطوّر على macOS أو Windows، لكن الـ Docker Container شغال على <strong>Alpine Linux</strong> (اللي بيستخدم <bdi><code>musl</code></bdi> و OpenSSL 3) أو <strong>Debian Slim</strong> (<bdi><code>debian-openssl-3.0.x</code></bdi>). الحل إنك تعرّف <bdi><code>binaryTargets = [\"native\", \"linux-musl-openssl-3.0.x\"]</code></bdi> في <bdi><code>generator client</code></bdi> وتعمل <bdi><code>npx prisma generate</code></bdi> جوا مرحلة الـ Builder!",
+            "ومع <strong>Multi-Stage Build</strong>، مرحلة <bdi><code>builder</code></bdi> بتعمل <bdi><code>npm ci</code></bdi> و <bdi><code>prisma generate</code></bdi> و <bdi><code>npm run build</code></bdi>، ومرحلة <bdi><code>runner</code></bdi> النهائية بتنسخ بس <bdi><code>dist/</code></bdi> و <bdi><code>node_modules/.prisma</code></bdi> والـ production dependencies، فتطلع Image حجمها أقل من 150MB وسريعة في الـ Deploy!"
+          ],
+          "warning": "على صور <bdi><code>node:20-alpine</code></bdi>، لازم تتأكد إن حزمة <bdi><code>openssl</code></bdi> متسطبة (<bdi><code>apk add --no-cache openssl</code></bdi>) عشان محرك Prisma يشتغل بدون أخطاء مكتبات مفقودة.",
+          "filename": "Dockerfile",
+          "code": "# Stage 1: Builder\nFROM node:20-alpine AS builder\nWORKDIR /app\nCOPY package*.json prisma ./\nRUN npm ci && [[0|npx prisma generate]]\nCOPY . .\nRUN npm run build && npm prune --omit=dev\n\n# Stage 2: Minimal Production Runner\nFROM node:20-alpine AS runner\nRUN [[1|apk add --no-cache openssl]]\nWORKDIR /app\nCOPY --from=builder /app/node_modules ./node_modules\nCOPY --from=builder /app/dist ./dist\nCMD [\"node\", \"dist/server.js\"]",
+          "spots": [
+            {
+              "title": "prisma generate في الـ Builder",
+              "say": "بيولّد العميل ومحرك الاستعلام المناسب لـ Alpine Linux داخل مرحلة البناء."
+            },
+            {
+              "title": "تسطيب openssl على Alpine",
+              "say": "مطلوب لتشغيل محرك Prisma على صور Alpine الخفيفة بدون أخطاء libssl."
+            }
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s5-1",
+          "type": "explore",
+          "prompt": "افحص إعداد generator client في schema.prisma عشان تفهم إزاي binaryTargets بتحمي Docker Deployments.",
+          "coach": "اضغط على العلامات المظللة في المخطط.",
+          "code": "generator client {\n  provider      = \"prisma-client-js\"\n  binaryTargets = [\n    [[0|\"native\"]],\n    [[1|\"linux-musl-openssl-3.0.x\"]],\n    [[2|\"debian-openssl-3.0.x\"]]\n  ]\n}",
+          "spots": [
+            {
+              "title": "native",
+              "say": "بيولّد المحرك المناسب لجهاز المطور الحالي (Windows أو macOS) للتطوير المحلي."
+            },
+            {
+              "title": "linux-musl-openssl-3.0.x",
+              "say": "المستهدف الرسمي لصور Docker المبنية على Node Alpine Linux الحديثة."
+            },
+            {
+              "title": "debian-openssl-3.0.x",
+              "say": "المستهدف لصور Docker المبنية على Debian Bookworm / Slim."
+            }
+          ]
+        },
+        {
+          "id": "s5-2",
+          "type": "buckets",
+          "layout": "columns",
+          "prompt": "صنّف أوامر Prisma CLI وخطوات البناء بين التطوير المحلي فقط وبين الإنتاج (CI/CD).",
+          "coach": "اسحب كل أمر للعمود الآمن ليه.",
+          "buckets": [
+            { "id": "dev", "label": "تطوير محلي فقط (خطر في الإنتاج)" },
+            { "id": "prod", "label": "آمن للإنتاج و CI/CD" }
+          ],
+          "items": [
+            {
+              "t": "npx prisma migrate deploy",
+              "b": "prod",
+              "why": "الأمر المخصص لتطبيق الهجرات المراجعة في الإنتاج بأمان تام."
+            },
+            {
+              "t": "npx prisma migrate dev",
+              "b": "dev",
+              "why": "مصمم للتطوير فقط وقد يطلب عمل Reset لقاعدة البيانات ويمسح البيانات!"
+            },
+            {
+              "t": "npx prisma db push --accept-data-loss",
+              "b": "dev",
+              "why": "بيغيّر الجداول بدون سجل Migrations وممكن يحذف أعمدة ببياناتها."
+            },
+            {
+              "t": "npx prisma generate داخل مرحلة Docker Builder",
+              "b": "prod",
+              "why": "خطوة أساسية وقت البناء لتوليد PrismaClient المطابق للـ Schema و binaryTargets."
+            }
+          ]
+        },
+        {
+          "id": "s5-3",
+          "type": "patch",
+          "prompt": "عدّل generator client عشان يشتغل على جهازك المحلي (native) وعلى صورة Docker Alpine (linux-musl-openssl-3.0.x).",
+          "coach": "ضيف مصفوفة binaryTargets بالقيمتين المطلوبتين.",
+          "start": "generator client {\n  provider = \"prisma-client-js\"\n}",
+          "chips": [
+            "binaryTargets = [\"native\", \"linux-musl-openssl-3.0.x\"]"
+          ],
+          "checks": [
+            {
+              "regex": "binaryTargets\\s*=\\s*\\[",
+              "fail": "ضيف خاصية binaryTargets كمصفوفة جوا generator client."
+            },
+            {
+              "regex": "\"native\"",
+              "fail": "حط \"native\" عشان يشتغل على جهاز المطور المحلي."
+            },
+            {
+              "regex": "\"linux-musl-openssl-3\\.0\\.x\"",
+              "fail": "حط \"linux-musl-openssl-3.0.x\" عشان يشتغل على Docker Alpine Linux."
+            }
+          ],
+          "solution": "generator client {\n  provider      = \"prisma-client-js\"\n  binaryTargets = [\"native\", \"linux-musl-openssl-3.0.x\"]\n}"
+        }
+      ]
+    },
+    {
+      "id": "lvl-6",
+      "num": 6,
+      "title": "تحدي الـ Boss — مهندس Production Prisma",
+      "en": "Boss Exam: Enterprise Deployment & Serverless Architecture",
+      "boss": true,
+      "stages": [
+        {
+          "id": "b6-1",
+          "type": "choice",
+          "prompt": "رفعت تطبيقك على 20 حاوية خلف PgBouncer (Transaction Pooling). التطبيق شغال تمام، بس أول ما الـ CI/CD شغّل prisma migrate deploy فشل بخطأ Advisory Lock! إيه السبب والحل؟",
+          "coach": "افتكر الفرق بين Transaction Pooling والاتصال المباشر وقت الـ Migrations.",
+          "options": [
+            {
+              "t": "ناقص directUrl في schema.prisma متوصل ببورت PostgreSQL المباشر (5432) عشان Migrate ياخد Session Advisory Locks.",
+              "why": "برافو! Transaction Pooling ما بيدعمش Session Advisory Locks، ولازم directUrl مخصص للـ Migrations."
+            },
+            {
+              "t": "لازم نشغّل prisma migrate dev بدل migrate deploy في الـ CI/CD.",
+              "why": "لأ! migrate dev خطر جداً في الإنتاج وبرده محتاج اتصال مباشر."
+            },
+            {
+              "t": "لازم نمسح ?pgbouncer=true من DATABASE_URL.",
+              "why": "مسح pgbouncer=true هيوقع استعلامات التطبيق نفسه بخطأ prepared statement!"
+            },
+            {
+              "t": "لازم نرفع connection_limit لـ 500 في كل حاوية.",
+              "why": "ده هيخنق قاعدة البيانات ومش هيحل مشكلة Advisory Lock."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "b6-2",
+          "type": "bughunt",
+          "prompt": "اختبار Boss: صيد الغلطتين الكارثيتين في سكربت التشغيل والـ Route ده قبل ما يطلعوا الإنتاج!",
+          "coach": "دور على أمر Migration خطر وإنشاء Client مسرّب للاتصالات.",
+          "code": "// CI/CD release command:\n// [[0|npx prisma migrate dev]]\n\n[[ok|import { PrismaClient } from '@prisma/client';]]\n\napp.post('/orders', async (req, res) => {\n  const db = [[1|new PrismaClient()]];\n  const order = await [[ok|db.order.create({ data: req.body })]];\n  res.json(order);\n});",
+          "bugs": [
+            {
+              "why": "ممنوع تشغيل prisma migrate dev في الإنتاج لأنه قد يعمل Reset للـ DB! استخدم npx prisma migrate deploy."
+            },
+            {
+              "why": "إنشاء new PrismaClient() جوا كل POST Request بيسرب Connection Pools ويوقع الداتابيز! استخدم Singleton واحد."
+            }
+          ]
+        },
+        {
+          "id": "b6-3",
+          "type": "order",
+          "prompt": "رتّب خطوات Deployment آمن لتطبيق Prisma في Production من البناء لحد الإغلاق الآمن للنسخة القديمة.",
+          "coach": "فكّر في تسلسل CI/CD الصحيح عشان ما يحصلش Downtime ولا تسريب اتصالات.",
+          "items": [
+            "بناء Multi-Stage Docker Image مع npx prisma generate و binaryTargets المناسبة",
+            "تشغيل npx prisma migrate deploy عبر directUrl قبل توجيه الترافيك للنسخة الجديدة",
+            "تشغيل النسخ الجديدة بـ Singleton PrismaClient ورابط PgBouncer مع connection_limit مضبوط",
+            "إرسال SIGTERM للنسخ القديمة لتنفيذ server.close() ثم await prisma.$disconnect()"
+          ],
+          "why": "ده التسلسل المعماري القياسي لـ Zero-Downtime Deployment في الشركات الكبرى."
+        },
+        {
+          "id": "b6-4",
+          "type": "patch",
+          "prompt": "التحدي الأخير: أضف معالج إشارة SIGTERM عشان يقفل الـ HTTP Server بـ server.close وبعدين يفصل Prisma بأمان عبر prisma.$disconnect().",
+          "coach": "استخدم process.on('SIGTERM', ...) ونادي server.close ثم await prisma.$disconnect().",
+          "start": "import { prisma } from './lib/prisma.js';\nconst server = app.listen(3000);\n// أضف Graceful Shutdown هنا",
+          "chips": [
+            "process.on('SIGTERM', () => {",
+            "server.close(async () => {",
+            "await prisma.$disconnect();",
+            "process.exit(0);",
+            "});"
+          ],
+          "checks": [
+            {
+              "regex": "process\\.on\\(\\s*['\"]SIGTERM['\"]",
+              "fail": "اسمع لإشارة SIGTERM عبر process.on('SIGTERM', ...)."
+            },
+            {
+              "regex": "server\\.close\\s*\\(",
+              "fail": "اقفل الـ HTTP server الأول بـ server.close(...) عشان الطلبات الجارية تخلص."
+            },
+            {
+              "regex": "prisma\\.\\$disconnect\\s*\\(\\s*\\)",
+              "fail": "نادي prisma.$disconnect() لتحرير اتصالات قاعدة البيانات قبل الخروج."
+            }
+          ],
+          "solution": "import { prisma } from './lib/prisma.js';\nconst server = app.listen(3000);\n\nprocess.on('SIGTERM', () => {\n  server.close(async () => {\n    await prisma.$disconnect();\n    process.exit(0);\n  });\n});"
+        }
+      ]
+    }
+  ],
+  "recall": [
+    {
+      "q": "إزاي تحسب connection_limit الصح لما يكون عندك عدة Docker Containers أو Kubernetes Pods؟",
+      "a": "تقسم أقصى عدد اتصالات PostgreSQL (بعد حجز هامش 15-20% للـ Migrations والمراقبة) على عدد الـ Pods، عشان مجموع الاتصالات ما يتعداش حد السيرفر."
+    },
+    {
+      "q": "ليه بنستخدم Singleton PrismaClient مربوط بـ globalThis في التطوير و module-scope في الإنتاج؟",
+      "a": "عشان نشارك Connection Pool واحد بدل ما نفتح Pool جديد مع كل طلب أو كل Hot Reload فنسرب الاتصالات ونوقع الداتابيز."
+    },
+    {
+      "q": "إيه الترتيب الصح للـ Graceful Shutdown عند استقبال SIGTERM؟",
+      "a": "نوقف الطلبات الجديدة بـ server.close() ونستنى الطلبات الجارية تخلص، وبعدها ننادي await prisma.$disconnect() لتحرير الاتصالات، وبعدين process.exit(0)."
+    },
+    {
+      "q": "ليه بنحتاج ?pgbouncer=true ومعاها directUrl في schema.prisma؟",
+      "a": "pgbouncer=true بتعطل الـ Prepared Statements عشان وضع Transaction Pooling ما يضربش، و directUrl بيدي Prisma Migrate اتصال مباشر لأخذ Session Advisory Locks."
+    },
+    {
+      "q": "إيه دور Driver Adapters زي @prisma/adapter-pg و @prisma/adapter-neon؟",
+      "a": "بتخلي PrismaClient يستخدم درايفرات JS/Serverless أصلية عبر HTTP/WebSockets أو pg.Pool، فبتقلل الـ Cold Starts وتشغّل Prisma على Edge Runtimes زي Cloudflare Workers."
+    },
+    {
+      "q": "إيه الفرق بين ttl و swr في cacheStrategy بتاعة Prisma Accelerate؟",
+      "a": "ttl هي المدة اللي الكاش فيها طازج وبيرد فوراً بدون لمس الداتابيز؛ swr هي نافذة إضافية بيرد فيها بالنسخة القديمة فوراً ويحدّث الكاش في الخلفية."
+    },
+    {
+      "q": "إزاي Prisma Pulse بيشتغل وليه أفضل من الـ Polling؟",
+      "a": "بيستخدم CDC عبر PostgreSQL Logical Replication عشان يبعت تغييرات الجداول كـ Type-Safe Stream لحظي (create/update/delete) مهما كان مصدر التعديل وبدون إرهاق الداتابيز باستعلامات متكررة."
+    },
+    {
+      "q": "ليه ممنوع تشغيل prisma migrate dev في الإنتاج، وإيه دور binaryTargets في Docker؟",
+      "a": "migrate dev ممكن يعمل Reset للـ DB؛ الصح دايماً prisma migrate deploy. و binaryTargets (زي linux-musl-openssl-3.0.x) بتضمن إن محرك Prisma المتولد يطابق نظام تشغيل الـ Docker Container."
+    }
+  ]
+}

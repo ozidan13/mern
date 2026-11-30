@@ -1,0 +1,958 @@
+{
+  "id": "mongodb-transactions-acid",
+  "title": "المعاملات الموزعة ACID و Write / Read Concerns",
+  "subtitle": "من Single-Document Atomicity لحد withTransaction() وضمانات المتانة والعزل في الإنتاج",
+  "accent": "#15808D",
+  "lang": "js",
+  "theme": "js",
+  "summary": [
+    "عرفت ليه التعديل على مستند واحد ذري بطبيعته (0% Overhead) وإزاي التضمين (Embedding) بيقلل الحاجة للمعاملات المتعددة.",
+    "فهمت ليه Multi-Document Transactions بتشترط Replica Set أو Sharded Cluster عشان وجود الـ Oplog والإجماع.",
+    "اتقنت ClientSession و session.withTransaction() مع إعادة المحاولة التلقائية وتمرير { session } وإغلاق الجلسة في finally.",
+    "فرّقت بين Write Concerns (w: 1 و w: 'majority' و j: true) و Read Concerns (local و majority و snapshot) و Read Preferences.",
+    "تجنبت أخطاء الإنتاج القاتلة زي كسر حد الـ 60 ثانية أو وضع نداءات HTTP وإيميلات جوه المعاملة."
+  ],
+  "levels": [
+    {
+      "id": "lvl-1",
+      "num": 1,
+      "title": "الـ ACID وذرية المستند",
+      "en": "ACID Guarantees, Single-Doc Atomicity & Replica Set Requirement",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "ليه نحتاج ACID؟",
+          "heading": "المعاملات متعددة المستندات (Multi-Document ACID)",
+          "body": [
+            "في الأنظمة المالية والتجارة الإلكترونية في عمليات ما ينفعش تنجح نص نص! تخيل عميل بيشتري منتج بـ 1000 جنيه: لازم نخصم 1000 من محفظته في <bdi><code>wallets</code></bdi>، نزوّد 1000 لمحفظة التاجر، نقلّل المخزون في <bdi><code>products</code></bdi>، ونعمل فاتورة في <bdi><code>invoices</code></bdi>.",
+            "لو الخطوة الأولى نجحت والتالتة وقعت بسبب انقطاع الشبكة أو نقص المخزون، العميل هيخسر فلوسه من غير ما ياخد المنتج! هنا <strong>MongoDB Multi-Document ACID Transactions</strong> بتضمن قاعدة <strong>الكل أو لا شيء (All-or-Nothing)</strong>: يا إما الـ 4 عمليات ينجحوا سوا (<bdi><code>Commit</code></bdi>)، يا إما يتلغوا كلهم (<bdi><code>Abort / Rollback</code></bdi>) وكأن مفيش حاجة حصلت.",
+            "الـ 4 حروف بتوع <strong>ACID</strong> معناهم: <bdi><code>Atomicity</code></bdi> (وحدة واحدة لا تتجزأ)، <bdi><code>Consistency</code></bdi> (البيانات دايماً متوازنة)، <bdi><code>Isolation</code></bdi> (معاملتين متزامنتين ما يشوفوش شغل بعض غير المكتمل)، و <bdi><code>Durability</code></bdi> (بعد الـ Commit البيانات مش هتضيع حتى لو السيرفر فصل)."
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "تشبيه الشيك البنكي المقفول 🏦",
+            "text": "المعاملة عاملة زي مظروف مقفول فيه 4 أوامر بنكية: البنك يا إما يختم المظروف كله مرة واحدة، يا إما يرفضه كله — مستحيل يخصم من حسابك وينسى يودع في الحساب التاني!"
+          },
+          "cards": [
+            {
+              "title": "Atomicity",
+              "code": "All or Nothing",
+              "desc": "كل العمليات تنجح سوا أو تتراجع كلها بدون حالات وسطية بايظة."
+            },
+            {
+              "title": "Isolation",
+              "code": "Snapshot Isolation",
+              "desc": "العملاء التانيين مش هيشوفوا أي تعديل جوه المعاملة قبل ما يحصل Commit."
+            },
+            {
+              "title": "Durability",
+              "code": "w: 'majority', j: true",
+              "desc": "التعديلات المؤكدة بتتكتب في الـ Journal على أغلبية العقد ومش بتضيع."
+            }
+          ],
+          "filename": "acid-overview.mjs",
+          "code": "// 4 عمليات في 3 collections لازم ينجحوا سوا أو يتلغوا سوا\nawait wallets.updateOne({ _id: buyer }, { $inc: { bal: -1000 } }, [[0|{ session }]]);\nawait wallets.updateOne({ _id: seller }, { $inc: { bal: 1000 } }, { session });\nawait products.updateOne({ _id: sku, stock: { $gte: 1 } }, { $inc: { stock: -1 } }, { session });\nawait invoices.insertOne({ buyer, seller, total: 1000 }, [[1|{ session }]]);",
+          "spots": [
+            {
+              "title": "ربط كل عملية بـ { session }",
+              "say": "ده اللي بيقول لـ MongoDB إن الـ 4 عمليات دول جزء من معاملة ذرية واحدة مش أوامر مستقلة."
+            },
+            {
+              "title": "حماية عبر Collections متعددة",
+              "say": "لو حصل أي خطأ في الفاتورة أو نقص المخزون، خصم المحفظة بيتراجع تلقائياً 100%."
+            }
+          ],
+          "console": [
+            "All 4 ops succeed -> COMMITTED atomically",
+            "Op 3 fails (stock=0) -> ABORTED (buyer balance untouched!)"
+          ]
+        },
+        {
+          "tab": "ذرية المستند الواحد",
+          "heading": "Single-Document Atomicity — 0% Overhead!",
+          "body": [
+            "قبل ما تجري تعمل Multi-Document Transaction على كل حاجة، افتكر القاعدة الذهبية في MongoDB: <strong>أي عملية كتابة على مستند واحد هي عملية ACID ذرية بطبيعتها بنسبة 100% ومن غير أي Transaction Overhead!</strong>",
+            "يعني لو بتحدث حقلين وتزوّد عداد وتضيف عنصر في مصفوفة داخل <strong>نفس المستند</strong> بأمر <bdi><code>updateOne</code></bdi> واحد، محرك <bdi><code>WiredTiger</code></bdi> بيقفل المستند وينفذهم كلهم كوحدة واحدة لا تتجزأ.",
+            "علشان كده في تصميم MongoDB الذكي، بنستخدم <strong>التضمين (Embedding)</strong> للبيانات اللي بتتعدل سوا (زي عناصر الطلب جوه مستند الـ <bdi><code>Order</code></bdi>) عشان 80%-90% من عمليات النظام تخلص بـ Single-Document Atomicity السريعة، ونحصر الـ Multi-Document Transactions للعمليات البنكية والمخزنية العابرة للـ Collections بس!"
+          ],
+          "tip": "لو قدرت تدمج البيانات المترابطة في مستند واحد (بدون ما تكسر حد الـ 16MB)، هتوفر تكلفة الـ Transaction Locks وتضاعف سرعة الكتابة.",
+          "filename": "single-doc-atomic.mjs",
+          "code": "// ✅ ذري 100% بدون Transaction (0% Overhead!)\nawait db.collection('orders').updateOne(\n  { _id: orderId, [[0|status: 'pending']] },\n  {\n    $set: { status: 'paid', paidAt: new Date() },\n    [[1|$push]]: { history: { event: 'PAID', at: new Date() } },\n    [[2|$inc]]: { version: 1 }\n  }\n);",
+          "spots": [
+            {
+              "title": "شرط القفل التفاؤلي",
+              "say": "الفحص { status: 'pending' } والتحديث بيتموا في خطوة واحدة ذرية، فمستحيل الطلب يتدفع مرتين بالتوازي."
+            },
+            {
+              "title": "$push داخل نفس المستند",
+              "say": "تحديث الحالة وإضافة سجل التاريخ بيحصلوا سوا أو يفشلوا سوا من غير Multi-Document Transaction."
+            },
+            {
+              "title": "$inc للنسخة",
+              "say": "زيادة version ذرياً داخل نفس المستند بدون أي تكلفة إضافية."
+            }
+          ],
+          "console": [
+            "Single-document update -> ACID atomic with 0% transaction overhead"
+          ]
+        },
+        {
+          "tab": "شرط الـ Replica Set",
+          "heading": "ليه المعاملات ما بتشتغلش على Standalone Server؟",
+          "body": [
+            "كتير من المطورين بيجربوا المعاملات لأول مرة على MongoDB محلي شغال كـ <bdi><code>Standalone</code></bdi> ويطلعلهم الخطأ الشهير: <bdi><code>Transaction numbers are only allowed on a replica set member or mongos</code></bdi>.",
+            "السبب المعماري إن محرك المعاملات في MongoDB بيعتمد على سجل العمليات الموزع <strong><bdi><code>Oplog</code></bdi> (Operations Log)</strong> وعلى آلية الإجماع لتسجيل وتثبيت التعديلات والـ Rollback. سيرفر الـ Standalone ما فيهوش <bdi><code>Oplog</code></bdi> أصلاً!",
+            "الحل: في الإنتاج دايماً بنشتغل على <strong>Replica Set</strong> (أو <strong>Sharded Cluster</strong> عبر <bdi><code>mongos</code></bdi>)، وعلى جهازك المحلي تقدر تشغل <strong>Single-Node Replica Set</strong> (أو تستخدم MongoDB Atlas المجاني اللي جاهز كـ Replica Set افتراضياً)."
+          ],
+          "warning": "خلي بالك: لو الكوليكشن مش موجودة أصلاً قبل المعاملة، يفضل تكون اتنشأت قبل بدء الـ Transaction (أو تستخدم MongoDB 4.4+ مع معاملة بتدعم إنشاء كوليكشن)، لكن في الإنتاج دايماً جهّز الـ Collections والـ Indexes قبل تشغيل المعاملات.",
+          "filename": "replica-set-check.mjs",
+          "code": "// على جهازك المحلي لتفعيل Single-Node Replica Set:\n// mongod --replSet rs0 --port 27017\n// ثم في mongosh: rs.initiate()\n\nconst uri = 'mongodb://localhost:27017/bank?[[0|replicaSet=rs0]]';\nconst client = new MongoClient(uri);",
+          "spots": [
+            {
+              "title": "replicaSet=rs0",
+              "say": "الـ Connection String بيعرّف الـ Driver إنه متصل بـ Replica Set فيها Oplog وتدعم الـ ACID Transactions."
+            }
+          ],
+          "console": [
+            "Standalone -> Error: Transaction numbers only allowed on replica set",
+            "Replica Set (rs0) -> Oplog active -> Multi-Doc ACID enabled!"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s1-1",
+          "type": "explore",
+          "prompt": "اضغط على النقاط المظللة عشان تقارن بين التحديث الذري لمستند واحد والمعاملة متعددة المستندات.",
+          "coach": "ركّز على إمتى MongoDB بتديك Atomicity ببلاش وإمتى بتحتاج Session.",
+          "code": "// 1) مستند واحد -> ذري بطبيعته\nawait orders.updateOne(\n  { _id: id, [[0|status: 'pending']] },\n  { $set: { status: 'paid' }, [[1|$inc]]: { version: 1 } }\n);\n\n// 2) مستندين مختلفين -> يحتاج Transaction\nawait wallets.updateOne({ _id: a }, { $inc: { bal: -50 } }, [[2|{ session }]]);\nawait wallets.updateOne({ _id: b }, { $inc: { bal: 50 } }, { session });",
+          "spots": [
+            {
+              "title": "Conditional Atomic Filter",
+              "say": "فحص الحالة وتعديلها جوه مستند واحد بيتم ذرياً بدون Transaction."
+            },
+            {
+              "title": "In-Place Atomic Operator",
+              "say": "كل المشغلات ($set و $inc و $push) على نفس المستند بتتنفذ كوحدة واحدة بـ 0% Overhead."
+            },
+            {
+              "title": "Multi-Doc Session Context",
+              "say": "أول ما العملية تمتد لمستندين مختلفين (حساب a وحساب b)، لازم Transaction بـ { session }."
+            }
+          ]
+        },
+        {
+          "id": "s1-2",
+          "type": "choice",
+          "prompt": "شغّلت Multi-Document Transaction على MongoDB محلي فظهرلك خطأ: Transaction numbers are only allowed on a replica set member or mongos. إيه السبب؟",
+          "coach": "افتكر السجل الموزع اللي محرك المعاملات بيعتمد عليه.",
+          "options": [
+            {
+              "t": "السيرفر شغال Standalone ومفهوش Oplog؛ المعاملات بتتطلب Replica Set أو Sharded Cluster",
+              "why": "صح جداً! المعاملات بتعتمد على الـ Oplog لتنسيق التعديلات والـ Rollback، فحتى محلياً لازم تشغل Single-Node Replica Set."
+            },
+            {
+              "t": "نسيت تثبّت مكتبة Mongoose قبل المعاملة",
+              "why": "المعاملات ميزة في محرك MongoDB والـ Native Driver نفسه، مش مرتبطة بـ Mongoose."
+            },
+            {
+              "t": "المعاملة عدّت حد الـ 16MB من أول سطر",
+              "why": "رسالة الخطأ بتتكلم صراحة عن غياب الـ Replica Set مش حجم المستند."
+            },
+            {
+              "t": "لازم تحط autoIndex: true عشان المعاملات تشتغل",
+              "why": "autoIndex خاصة بـ Mongoose ومالهاش أي علاقة بتفعيل الـ Transactions."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "s1-3",
+          "type": "buckets",
+          "prompt": "صنّف كل عملية: هل يكفيها Single-Document Atomicity ولا محتاجة Multi-Document Transaction؟",
+          "coach": "اسأل نفسك: هل التعديل كله داخل مستند واحد ولا بيلمس عدة مستندات/Collections لازم يتزامنوا؟",
+          "layout": "columns",
+          "buckets": [
+            {
+              "id": "single",
+              "label": "Single-Document Atomicity"
+            },
+            {
+              "id": "multi",
+              "label": "Multi-Document Transaction"
+            }
+          ],
+          "items": [
+            {
+              "t": "تحويل 500 جنيه من محفظة عميل لمحفظة تاجر",
+              "b": "multi",
+              "why": "بتعدل مستندين مختلفين في wallets ولازم الخصم والإيداع ينجحوا سوا أو يتلغوا سوا."
+            },
+            {
+              "t": "تغيير حالة طلب وإضافة سجل في مصفوفة history جواه",
+              "b": "single",
+              "why": "الاتنين في نفس مستند الـ Order، فـ updateOne واحدة ذرية 100% بدون Transaction."
+            },
+            {
+              "t": "خصم كمية من products + إنشاء فاتورة في invoices + خصم رصيد",
+              "b": "multi",
+              "why": "بتمس 3 Collections مختلفة ولازم تتنفذ كوحدة ACID واحدة."
+            },
+            {
+              "t": "زيادة عدد الإعجابات وإضافة userId بـ $addToSet في نفس المقال",
+              "b": "single",
+              "why": "كل التعديل داخل مستند المقال الواحد فمش محتاج Transaction overhead."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "lvl-2",
+      "num": 2,
+      "title": "ClientSession و withTransaction",
+      "en": "ClientSession, withTransaction() & Automatic Retries",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "دورة حياة withTransaction()",
+          "heading": "بناء معاملة منيعة بـ ClientSession و withTransaction()",
+          "body": [
+            "عشان تبدأ معاملة في MongoDB (سواء بالـ Native Driver أو Mongoose)، أول خطوة بتفتح جلسة بـ <bdi><code>const session = client.startSession()</code></bdi> (أو <bdi><code>await mongoose.startSession()</code></bdi>).",
+            "بدل ما تكتب <bdi><code>startTransaction()</code></bdi> و <bdi><code>commitTransaction()</code></bdi> و <bdi><code>abortTransaction()</code></bdi> بإيدك وتغرق في كود الـ retry اليدوي، MongoDB بتديك الدالة الذهبية <strong><bdi><code>session.withTransaction(callback, options)</code></bdi></strong>.",
+            "الدالة دي بتبدأ المعاملة تلقائياً، وتشغّل الـ callback بتاعك، ولو خلص بدون أخطاء تعمل <bdi><code>commitTransaction()</code></bdi>، ولو رمى أي خطأ تعمل <bdi><code>abortTransaction()</code></bdi> تلقائياً! والأهم: لازم دايماً تنادي <bdi><code>await session.endSession()</code></bdi> جوه كتلة <bdi><code>finally</code></bdi> عشان تحرّر الموارد والأقفال من على السيرفر."
+          ],
+          "filename": "transfer-funds.mjs",
+          "code": "export async function transfer(client, fromId, toId, amount) {\n  const [[0|session]] = client.startSession();\n  try {\n    await session.[[1|withTransaction]](async () => {\n      const wallets = client.db('bank').collection('wallets');\n      const res = await wallets.updateOne(\n        { _id: fromId, balance: { $gte: amount } },\n        { $inc: { balance: -amount } },\n        { [[2|session]] }\n      );\n      if (res.modifiedCount !== 1) throw new Error('رصيد غير كافٍ');\n      await wallets.updateOne(\n        { _id: toId },\n        { $inc: { balance: amount } },\n        { session }\n      );\n    });\n  } finally {\n    await [[3|session.endSession()]];\n  }\n}",
+          "spots": [
+            {
+              "title": "client.startSession()",
+              "say": "بيفتح ClientSession بتربط كل العمليات اللي جوه المعاملة بسياق واحد."
+            },
+            {
+              "title": "session.withTransaction()",
+              "say": "بتتولى start و commit و abort تلقائياً مع إعادة محاولة ذكية للأخطاء العابرة."
+            },
+            {
+              "title": "تمرير { session }",
+              "say": "إجباري في كل استعلام جوه المعاملة! لو نسيته الاستعلام هيتنفذ بره المعاملة فوراً."
+            },
+            {
+              "title": "finally { endSession() }",
+              "say": "بيضمن تحرير الجلسة وموارد السيرفر سواء المعاملة نجحت أو فشلت."
+            }
+          ],
+          "console": [
+            "Modified sender=1, receiver=1 -> Committed cleanly",
+            "Finally -> session ended (0 leaked locks)"
+          ]
+        },
+        {
+          "tab": "إعادة المحاولة التلقائية",
+          "heading": "TransientTransactionError و UnknownTransactionCommitResult",
+          "body": [
+            "في بيئة موزعة، طبيعي جداً يحصل تعارض كتابة لحظي (<bdi><code>WriteConflict</code></bdi>) لما معاملتين يحاولوا يعدّلوا نفس المستند في نفس الميلي ثانية، أو يحصل انتخاب Primary جديد (<bdi><code>Primary Stepdown</code></bdi>) لحظة التنفيذ.",
+            "هنا بتظهر عبقرية <bdi><code>session.withTransaction()</code></bdi>: لو MongoDB رجّعت خطأ عليه Label اسمه <strong><bdi><code>TransientTransactionError</code></bdi></strong>، الدالة بتعيد تشغيل الـ callback كله تلقائياً! ولو الشبكة قطعت لحظة الـ Commit ورجع <strong><bdi><code>UnknownTransactionCommitResult</code></bdi></strong>، بتعيد إرسال أمر الـ Commit بأمان لحد ما تتأكد من النتيجة.",
+            "<strong>شرط حرج جداً:</strong> لأن الـ callback ممكن يتعاد تشغيله أكتر من مرة تلقائياً، لازم الكود جوه <bdi><code>withTransaction</code></bdi> يكون <strong>Idempotent</strong> — يعني ما يغيّرش متغيرات خارجية أو يبعت إيميلات أو يخصم من بوابة دفع خارجية جواه!"
+          ],
+          "callout": {
+            "kind": "tip",
+            "title": "قاعدة الـ Idempotency 🔁",
+            "text": "تخيّل إنك عملت <bdi><code>logs.push('done')</code></bdi> أو <bdi><code>sendEmail()</code></bdi> جوه <bdi><code>withTransaction</code></bdi> وحصل <bdi><code>TransientTransactionError</code></bdi> وعادت المحاولة 3 مرات — الإيميل هيتبعت 3 مرات! سيب كل الآثار الجانبية (Side Effects) <strong>بعد</strong> ما <bdi><code>withTransaction()</code></bdi> تخلص وتنجح."
+          },
+          "filename": "retry-aware.mjs",
+          "code": "await session.withTransaction(async () => {\n  // ✅ عمليات داتابيز فقط بـ { session } (آمنة مع الـ Retries)\n  await wallets.updateOne({ _id: from }, { $inc: { bal: -amt } }, { session });\n  await wallets.updateOne({ _id: to }, { $inc: { bal: amt } }, { session });\n});\n\n// ✅ بعد نجاح الـ Commit فقط: ابعت الإشعار\nawait [[0|notifyUser(from, 'تم التحويل بنجاح')]];",
+          "spots": [
+            {
+              "title": "Side Effects بعد الـ Commit",
+              "say": "الإشعار بيتبعت مرة واحدة بس ومش هيتكرر لو حصل TransientTransactionError retry جوه المعاملة."
+            }
+          ],
+          "console": [
+            "Attempt 1 -> WriteConflict (TransientTransactionError) -> auto-retry",
+            "Attempt 2 -> Committed -> notifyUser() called exactly once!"
+          ]
+        },
+        {
+          "tab": "فخ نسيان { session }",
+          "heading": "أخطر Bug صامت في معاملات MongoDB!",
+          "body": [
+            "لو كتبت 5 عمليات جوه <bdi><code>withTransaction()</code></bdi> ونسيت تمرر <bdi><code>{ session }</code></bdi> لواحدة فيهم بس، MongoDB <strong>مش هترمي Error!</strong> هتعتبر العملية دي استعلام مستقل عادي وتنفذه فوراً وتثبته في الداتابيز خارج المعاملة!",
+            "الكارثة؟ لو المعاملة فشلت بعدها وحصلها <bdi><code>Abort / Rollback</code></bdi>، الأربعة اللي معاهم <bdi><code>{ session }</code></bdi> هيتراجعوا، والعملية الخامسة اللي نسيتها هتفضل متطبقة في الداتابيز وتبوّظ توازن الحسابات!",
+            "وكمان في <strong>Mongoose</strong>، خد بالك إن <bdi><code>Model.create([doc], { session })</code></bdi> لازم تاخد <strong>Array</strong> لما تمرر معاها <bdi><code>{ session }</code></bdi> كباراميتر تاني!"
+          ],
+          "warning": "في Mongoose: <code>Order.create(doc, { session })</code> غلط! الصح دايماً <code>Order.create([doc], { session })</code> أو <code>new Order(doc).save({ session })</code>.",
+          "filename": "session-pitfall.mjs",
+          "code": "// ❌ فخ: نسيان { session } يخرج العملية بره المعاملة!\nawait wallets.updateOne({ _id: from }, { $inc: { bal: -100 } });\n\n// ✅ الصح في Native Driver:\nawait wallets.updateOne({ _id: from }, { $inc: { bal: -100 } }, [[0|{ session }]]);\n\n// ✅ الصح في Mongoose create():\nawait Invoice.create([[1|[invoiceData]]], { session });",
+          "spots": [
+            {
+              "title": "{ session } في كل عملية",
+              "say": "حتى عمليات الـ find و findOne جوه المعاملة لازم تاخد { session } عشان تشوف لقطة المعاملة!"
+            },
+            {
+              "title": "Array في Mongoose create",
+              "say": "Mongoose بتشترط تمرير مصفوفة [doc] لما تبعت options object زي { session } لـ Model.create."
+            }
+          ],
+          "console": [
+            "Missing { session } -> executes outside transaction (NO rollback!)"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s2-1",
+          "type": "order",
+          "prompt": "رتّب الخطوات الصح لتنفيذ معاملة مالية آمنة باستخدام ClientSession و withTransaction().",
+          "coach": "ابدأ بفتح الجلسة، وبعدين التنفيذ بـ withTransaction وتمرير { session }، واختم بـ finally.",
+          "items": [
+            "فتح جلسة جديدة عبر const session = client.startSession()",
+            "تشغيل session.withTransaction(async () => { ... }) داخل بلوك try",
+            "تنفيذ كل عمليات القراءة والكتابة مع تمرير { session } لكل عملية",
+            "إغلاق الجلسة في finally عبر await session.endSession()"
+          ],
+          "why": "الهيكل ده (startSession -> try/withTransaction -> finally/endSession) هو المعيار الرسمي لمنع تسريب الأقفال وضمان الـ Retries التلقائية."
+        },
+        {
+          "id": "s2-2",
+          "type": "bughunt",
+          "prompt": "في كود التحويل البنكي ده غلطتين خطيرتين جداً — اصطادهم قبل ما يضيعوا فلوس العملاء!",
+          "coach": "دور على العملية اللي هربت بره المعاملة، وعلى المورد اللي ما اتقفلش في finally.",
+          "code": "const session = client.startSession();\ntry {\n  await session.withTransaction(async () => {\n    [[ok|await wallets.updateOne({ _id: a }, { $inc: { bal: -50 } }, { session });]]\n    [[0|await wallets.updateOne({ _id: b }, { $inc: { bal: 50 } });]]\n  });\n} [[1|catch (e) { console.error(e); }]]",
+          "bugs": [
+            {
+              "why": "نسيت تمرر { session } في عملية الإيداع لحساب b! كده هتتنفذ فوراً بره المعاملة ومش هيحصلها Rollback لو المعاملة فشلت."
+            },
+            {
+              "why": "ناقص بلوك finally فيه await session.endSession()! لو ما قفلتش الجلسة هتسيب موارد وأقفال معلقة على سيرفر MongoDB."
+            }
+          ]
+        },
+        {
+          "id": "s2-3",
+          "type": "patch",
+          "prompt": "كمّل دالة التحويل الذري: استخدم session.withTransaction ومرّر { session } في العمليتين واقفل الجلسة في finally.",
+          "coach": "اتأكد إن { session } موجودة في العمليتين وإن session.endSession() جوه finally.",
+          "start": "export async function pay(client, from, to, amt) {\n  const session = client.startSession();\n  try {\n    // اكتب withTransaction والعمليتين هنا\n    await wallets.updateOne({ _id: from }, { $inc: { bal: -amt } });\n    await wallets.updateOne({ _id: to }, { $inc: { bal: amt } });\n  }\n}\n",
+          "chips": [
+            "await session.withTransaction(async () => {",
+            "{ session }",
+            "});",
+            "finally { await session.endSession(); }"
+          ],
+          "checks": [
+            {
+              "regex": "session\\.withTransaction\\s*\\(",
+              "fail": "لازم تغلّف العمليات جوه await session.withTransaction(async () => { ... })."
+            },
+            {
+              "regex": "updateOne\\([^;]*-amt[^;]*\\{\\s*session\\s*\\}",
+              "fail": "مرّر { session } لعملية خصم الرصيد (-amt)."
+            },
+            {
+              "regex": "updateOne\\([^;]*bal:\\s*amt[^;]*\\{\\s*session\\s*\\}",
+              "fail": "مرّر { session } لعملية إضافة الرصيد (amt)."
+            },
+            {
+              "regex": "finally\\s*\\{[\\s\\S]*session\\.endSession\\s*\\(",
+              "fail": "ضيف بلوك finally فيه await session.endSession() لتحرير الموارد."
+            }
+          ],
+          "solution": "export async function pay(client, from, to, amt) {\n  const session = client.startSession();\n  try {\n    await session.withTransaction(async () => {\n      await wallets.updateOne({ _id: from }, { $inc: { bal: -amt } }, { session });\n      await wallets.updateOne({ _id: to }, { $inc: { bal: amt } }, { session });\n    });\n  } finally {\n    await session.endSession();\n  }\n}"
+        }
+      ]
+    },
+    {
+      "id": "lvl-3",
+      "num": 3,
+      "title": "ضمانات الكتابة (Write Concern)",
+      "en": "Write Concerns: w: 1, w: 'majority', j: true & Durability",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "w: 1 قصاد w: 'majority'",
+          "heading": "إمتى الـ Primary يقولك \"تم\"؟ (Write Concern)",
+          "body": [
+            "الـ <strong>Write Concern</strong> بيحدد درجة التأكيد (Acknowledgment) اللي التطبيق بيستناها من MongoDB قبل ما عملية الكتابة ترجع بالنجاح. كل ما رفعت الضمان، المتانة تزيد شوية والـ Latency يزيد شوية — موازنة هندسية بين الأمان والسرعة.",
+            "مع <bdi><code>w: 1</code></bdi>، الـ Primary بيكتب العملية في الذاكرة ويردّ عليك فوراً قبل ما ينسخها للـ Secondaries. ده سريع جداً، لكن لو الـ Primary وقع بعد 10ms قبل ما النسخة تتنقل وانتُخب Primary جديد، <strong>العملية دي بتضيع (Rollback)!</strong>",
+            "أما مع <strong><bdi><code>w: 'majority'</code></bdi></strong> (وده الافتراضي الحديث في MongoDB 5.0+ و 8.0)، الـ Primary ما بيردش بالنجاح غير لما <strong>أغلبية العقد المصوّتة</strong> في الـ Replica Set (مثلاً 2 من 3 عقد) تستلم الكتابة وتأكدها. كده حتى لو الـ Primary انفجر، بياناتك في أمان ومستحيل تضيع!"
+          ],
+          "table": {
+            "headers": ["Write Concern", "معناه", "الخطر / الفائدة", "أنسب استخدام"],
+            "rows": [
+              ["<code>w: 0</code>", "Fire & Forget (بدون تأكيد)", "أسرع حاجة بس مفيش ضمان وصول", "سجلات Telemetry / Logs غير حرجة"],
+              ["<code>w: 1</code>", "تأكيد من الـ Primary فقط", "سريع بس معرض لفقدان بيانات لو Primary وقع", "بيانات متوسطة الأهمية"],
+              ["<code>w: 'majority'</code>", "تأكيد من أغلبية العقد", "يمنع الـ Rollback عند Failover", "المعاملات والطلبات وبيانات المستخدمين"]
+            ]
+          },
+          "filename": "write-concern.mjs",
+          "code": "await session.withTransaction(async () => {\n  await orders.insertOne(orderDoc, { session });\n  await wallets.updateOne({ _id: uid }, { $inc: { bal: -500 } }, { session });\n}, {\n  [[0|writeConcern]]: { [[1|w: 'majority']], [[2|j: true]] }\n});",
+          "spots": [
+            {
+              "title": "Transaction Write Concern",
+              "say": "بيتحدد على مستوى المعاملة كلها (مش على العمليات الفردية جواها) ويُطبّق لحظة الـ Commit."
+            },
+            {
+              "title": "w: 'majority'",
+              "say": "بيشترط تأكيد الكتابة على أغلبية عقد الـ Replica Set قبل إرجاع نجاح الـ Commit."
+            },
+            {
+              "title": "j: true (Journaling)",
+              "say": "بيشترط إن الكتابة اتكتبت فعلياً في ملف الـ Journal على القرص الصلب مش في الـ RAM بس."
+            }
+          ],
+          "console": [
+            "Replica Set (3 nodes) -> Primary + Secondary-1 confirmed + journaled",
+            "Commit acknowledged with zero data-loss guarantee!"
+          ]
+        },
+        {
+          "tab": "سجل الـ Journal (j: true)",
+          "heading": "ليه j: true و wtimeout مهمين في الأنظمة البنكية؟",
+          "body": [
+            "محرك التخزين <strong>WiredTiger</strong> بيكتب التعديلات أولاً في الـ RAM وبعدين يفرّغها في ملف سجل على القرص اسمه <strong><bdi><code>Journal</code></bdi></strong> (تقريباً كل 100ms). لو الكهربا قطعت فجأة عن الداتا سنتر قبل ما الـ Journal يتكتب، أي تعديل في الـ RAM بس هيطير!",
+            "لما تضيف <strong><bdi><code>j: true</code></bdi></strong> مع <bdi><code>w: 'majority'</code></bdi>، MongoDB مش هتردّ عليك غير لما البيانات تتكتب فعلياً على القرص في الـ <strong>On-Disk Journal</strong> لدى أغلبية العقد — أعلى درجة <strong>Durability</strong> ممكنة.",
+            "وكمان خيار <strong><bdi><code>wtimeout: 5000</code></bdi></strong> بيحميك من إن الـ API يتعلّق للأبد لو عقدتين في الـ Replica Set وقعوا وما بقاش فيه أغلبية متاحة: بعد 5 ثواني بيرجع خطأ واضح للتطبيق عشان يتصرف."
+          ],
+          "callout": {
+            "kind": "warn",
+            "title": "خلي بالك من wtimeout ⏱️",
+            "text": "لو حصل <bdi><code>wtimeout</code></bdi>، ده مش معناه بالضرورة إن الكتابة اتلغت على الـ Primary — معناه بس إنها ما وصلتش للأغلبية في الوقت المحدد! التطبيق لازم يعالج الخطأ ده بحذر."
+          },
+          "filename": "journal-timeout.mjs",
+          "code": "await db.collection('ledger').insertOne(\n  { txId: 'TX-901', amount: 2500 },\n  {\n    writeConcern: {\n      w: 'majority',\n      [[0|j: true]],\n      [[1|wtimeout: 5000]]\n    }\n  }\n);",
+          "spots": [
+            {
+              "title": "j: true",
+              "say": "بيضمن حفظ العملية في ملف الـ Journal على الـ SSD/HDD قبل الرد، لحماية كاملة ضد انقطاع الكهرباء."
+            },
+            {
+              "title": "wtimeout: 5000",
+              "say": "بيمنع تعليق الطلب للأبد لو الـ Secondaries بطيئة أو واقعة؛ بيفشل بوضوح بعد 5 ثواني."
+            }
+          ],
+          "console": [
+            "Written to WiredTiger Journal on 2/3 nodes in 6ms"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s3-1",
+          "type": "explore",
+          "prompt": "افحص إعدادات الـ Write Concern في المعاملة البنكية دي عشان تفهم دور كل خيار.",
+          "coach": "دوس على كل علامة وشوف إزاي كل خيار بيحمي البيانات من نوع مختلف من الأعطال.",
+          "code": "const txOptions = {\n  writeConcern: {\n    [[0|w: 'majority']],\n    [[1|j: true]],\n    [[2|wtimeout: 5000]]\n  }\n};",
+          "spots": [
+            {
+              "title": "w: 'majority'",
+              "say": "يضمن انتشار البيانات لأغلبية عقد الـ Replica Set عشان ما يحصلش Rollback لو الـ Primary وقع."
+            },
+            {
+              "title": "j: true",
+              "say": "يضمن كتابة البيانات في ملف الـ On-Disk Journal قبل التأكيد، عشان ما تضيعش لو الكهربا فصلت."
+            },
+            {
+              "title": "wtimeout: 5000",
+              "say": "سقف زمني 5 ثواني عشان السيرفر ما يتعلقش للأبد لو الأغلبية مش متاحة حالياً."
+            }
+          ]
+        },
+        {
+          "id": "s3-2",
+          "type": "slot",
+          "prompt": "اضبط خيارات Write Concern لتحويل بنكي حرج يضمن عدم ضياع البيانات عند سقوط الـ Primary أو انقطاع الكهرباء.",
+          "coach": "اختار مستوى الـ quorum وخيار الـ journal وخد بالك من القيم الفخ.",
+          "code": "await session.withTransaction(runTransfer, {\n  writeConcern: {\n    w: [[0]],\n    [[1]]: true,\n    [[2]]: 5000\n  }\n});",
+          "tokens": [
+            "'majority'",
+            "j",
+            "wtimeout",
+            "0",
+            "syncDisk"
+          ],
+          "answer": [
+            "'majority'",
+            "j",
+            "wtimeout"
+          ],
+          "hint": "الأغلبية بتتكتب 'majority'، والـ journal هو j، والمهلة الزمنية هي wtimeout.",
+          "why": "التركيبة { w: 'majority', j: true, wtimeout: 5000 } هي المعيار الذهبي لمتانة البيانات في الأنظمة المالية."
+        },
+        {
+          "id": "s3-3",
+          "type": "choice",
+          "prompt": "تطبيقك كتب فاتورة بـ { w: 1 } والـ Primary ردّ بالنجاح فوراً، وبعد 20ms الـ Primary وقع قبل ما ينسخ الفاتورة للـ Secondaries وانتُخب Primary جديد. إيه مصير الفاتورة؟",
+          "coach": "افتكر الفرق بين w: 1 و w: 'majority' وقت الـ Failover.",
+          "options": [
+            {
+              "t": "ممكن تضيع ويتعملها Rollback لأنها ما وصلتش للأغلبية قبل ما الـ Primary يقع",
+              "why": "مظبوط! w: 1 بتأكد الكتابة على الـ Primary بس، فلو وقع قبل النسخ للـ Secondaries، الـ Primary الجديد مش هيبقى عنده الفاتورة."
+            },
+            {
+              "t": "محفوظة 100% لأن w: 1 بتنتظر كل الـ Secondaries",
+              "why": "لأ، w: 1 بتنتظر الـ Primary واحد بس؛ اللي بتنتظر الأغلبية هي w: 'majority'."
+            },
+            {
+              "t": "MongoDB بتبعتها أوتوماتيك للعميل يعيد إرسالها",
+              "why": "العميل استلم نجاح بالفعل، فلو البيانات راحت من السيرفر التطبيق مش هيعرف!"
+            },
+            {
+              "t": "بتتحول تلقائياً لـ Virtual Document",
+              "why": "مفيش حاجة اسمها Virtual Document في محرك تخزين MongoDB."
+            }
+          ],
+          "answer": 0
+        }
+      ]
+    },
+    {
+      "id": "lvl-4",
+      "num": 4,
+      "title": "ضمانات القراءة والتوجيه",
+      "en": "Read Concerns (local, majority, snapshot) & Read Preferences",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "Read Concerns",
+          "heading": "إيه البيانات اللي مسموحلك تشوفها؟ (local / majority / snapshot)",
+          "body": [
+            "زي ما <bdi><code>Write Concern</code></bdi> بيتحكم في متانة الكتابة، <strong><bdi><code>Read Concern</code></bdi></strong> بيتحكم في <strong>عزل واتساق القراءة</strong>: هل تقبل تقرأ بيانات لسه على الـ Primary بس وممكن يتعملها Rollback، ولا لازم تكون مؤكدة من الأغلبية؟",
+            "المستوى الافتراضي هو <strong><bdi><code>local</code></bdi></strong> (الأسرع، لكنه ممكن يرجّع بيانات غير مؤكدة من الأغلبية — يعني معرضة للـ Rollback). مستوى <strong><bdi><code>majority</code></bdi></strong> بيضمنلك إنك ما تقرأش غير البيانات اللي اتأكدت على أغلبية العقد (مفيش Dirty Reads!).",
+            "أما جوه المعاملات متعددة المستندات، فبنستخدم <strong><bdi><code>snapshot</code></bdi></strong>: بيجمّد لقطة زمنية متناسقة (<bdi><code>Snapshot Isolation</code></bdi>) لكل العمليات جوه المعاملة بحيث لو قريت رصيد في أول المعاملة وقريته تاني بعدها، تشوف نفس العالم المتسق من غير تداخل معاملات تانية. ولو عايز أحدث قراءة لحظية مؤكدة لمستند واحد (خارج المعاملات) في مستوى <strong><bdi><code>linearizable</code></bdi></strong>."
+          ],
+          "table": {
+            "headers": ["Read Concern", "الضمان", "الاستخدام المثالي"],
+            "rows": [
+              ["<code>local</code>", "أحدث بيانات على العقدة (ممكن يحصلها Rollback)", "القراءات السريعة العادية"],
+              ["<code>majority</code>", "بيانات مؤكدة من الأغلبية فقط (لا Rollback)", "عرض الأرصدة والطلبات الموثوقة"],
+              ["<code>snapshot</code>", "لقطة زمنية متسقة عبر عدة مستندات/Shards", "المعاملات متعددة المستندات (Transactions)"],
+              ["<code>linearizable</code>", "أحدث كتابة مؤكدة حتى لحظة القراءة (بطيء)", "قراءة حاسمة لمستند واحد فقط"]
+            ]
+          },
+          "filename": "read-concern.mjs",
+          "code": "await session.withTransaction(async () => {\n  const wallet = await wallets.findOne({ _id: userId }, { session });\n  // القراءة هنا معزولة داخل لقطة snapshot متناسقة\n}, {\n  [[0|readPreference: 'primary']],\n  [[1|readConcern: { level: 'snapshot' }]],\n  [[2|writeConcern: { w: 'majority', j: true }]]\n});",
+          "spots": [
+            {
+              "title": "readPreference: 'primary'",
+              "say": "المعاملات متعددة المستندات في MongoDB بتشترط القراءة من الـ Primary فقط."
+            },
+            {
+              "title": "readConcern: 'snapshot'",
+              "say": "يوفر Snapshot Isolation عشان كل الاستعلامات جوه المعاملة تشوف نفس اللقطة المتسقة."
+            },
+            {
+              "title": "writeConcern: majority + j",
+              "say": "يضمن إن الـ Commit مش هيرجع غير بعد التأكيد والكتابة في الـ Journal لدى الأغلبية."
+            }
+          ],
+          "console": [
+            "Transaction isolation: Snapshot Isolation (No Dirty / Non-Repeatable Reads)"
+          ]
+        },
+        {
+          "tab": "Read Preferences",
+          "heading": "primary قصاد secondary وتوزيع حمل القراءة",
+          "body": [
+            "الـ <strong>Read Preference</strong> بيحدد <strong>أي عقدة</strong> في الـ Replica Set الـ Driver هيبعتلها استعلام القراءة. الافتراضي هو <strong><bdi><code>primary</code></bdi></strong> (عشان تشوف أحدث بيانات فوراً بدون تأخير).",
+            "لو عندك تقارير و Dashboards تقيلة، تقدر توجّه قراءتها للـ Secondaries باستخدام <bdi><code>secondary</code></bdi> أو <bdi><code>secondaryPreferred</code></bdi> عشان تخفف الحمل عن الـ Primary. بس افتكر إن النسخ للـ Secondary بيحصل بشكل غير متزامن (<bdi><code>Replication Lag</code></bdi>)، فالقراءة من الـ Secondary ممكن تكون متأخرة ملي ثواني أو ثواني (<strong>Eventual Consistency</strong>).",
+            "<strong>قاعدة حديدية:</strong> أي عملية قراءة جوه <strong>Multi-Document Transaction</strong> لازم يكون الـ <bdi><code>readPreference</code></bdi> بتاعها <bdi><code>'primary'</code></bdi> — لو حاولت تمرر <bdi><code>'secondary'</code></bdi> جوه المعاملة، MongoDB هترفضها فوراً!"
+          ],
+          "cards": [
+            {
+              "title": "primary (الافتراضي)",
+              "code": "readPreference: 'primary'",
+              "desc": "كل القراءات من الـ Primary — أحدث بيانات وإجباري جوه الـ Transactions."
+            },
+            {
+              "title": "secondaryPreferred",
+              "code": "readPreference: 'secondaryPreferred'",
+              "desc": "يقرأ من Secondary لتخفيف الحمل، ويرجع للـ Primary لو مفيش Secondary متاح."
+            },
+            {
+              "title": "nearest",
+              "code": "readPreference: 'nearest'",
+              "desc": "يقرأ من أقرب عقدة شبكياً (أقل Latency) في التطبيقات الموزعة جغرافياً."
+            }
+          ],
+          "filename": "read-preference.mjs",
+          "code": "// ✅ توجيه تقرير تحليلات تقيل للـ Secondaries لحماية الـ Primary\nconst stats = await db.collection('orders')\n  .aggregate([{ $group: { _id: '$country', total: { $sum: '$amount' } } }], {\n    [[0|readPreference: 'secondaryPreferred']]\n  })\n  .toArray();",
+          "spots": [
+            {
+              "title": "secondaryPreferred للتحليلات",
+              "say": "بيبعد تقارير الـ Aggregation التقيلة عن الـ Primary عشان ما تبطّأش عمليات الشراء الحقيقية."
+            }
+          ],
+          "console": [
+            "Routed analytics query -> Secondary-2 (Primary CPU unaffected)"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s4-1",
+          "type": "match",
+          "prompt": "وصّل كل خيار من Read Concern / Read Preference بالدور الحقيقي بتاعه.",
+          "coach": "فرّق بين ضمان اتساق البيانات (Read Concern) وبين اختيار السيرفر اللي بتقرأ منه (Read Preference).",
+          "pairs": [
+            [
+              "readConcern: 'snapshot'",
+              "عزل لقطة زمنية متسقة لكل العمليات جوه المعاملة"
+            ],
+            [
+              "readConcern: 'majority'",
+              "يقرأ فقط البيانات المؤكدة من الأغلبية لمنع الـ Dirty Reads"
+            ],
+            [
+              "readPreference: 'secondaryPreferred'",
+              "يوجه تقارير التحليلات للـ Secondaries لتخفيف الحمل عن الـ Primary"
+            ],
+            [
+              "readPreference: 'primary'",
+              "يضمن أحدث قراءة وهو إجباري داخل Multi-Document Transactions"
+            ]
+          ]
+        },
+        {
+          "id": "s4-2",
+          "type": "choice",
+          "prompt": "عندك Dashboard إدارة بتشغّل Aggregation تقيلة كل دقيقة (ومش مشكلة لو البيانات متأخرة ثانية أو اتنين)، وعايز تحمي الـ Primary من البطء. تختار إيه؟",
+          "coach": "دور على الخيار اللي بيوجه القراءات للنسخ الثانوية بأمان مع fallback.",
+          "options": [
+            {
+              "t": "readPreference: 'secondaryPreferred'",
+              "why": "ممتاز! هتبعت تقارير الـ Dashboard للـ Secondaries عشان تحمي الـ Primary، ولو كل الـ Secondaries وقعوا هترجع للـ Primary تلقائياً."
+            },
+            {
+              "t": "readConcern: 'linearizable'",
+              "why": "linearizable بتضغط أكتر على الـ Primary وأبطأ حاجة — عكس اللي إنت عايزه تماماً!"
+            },
+            {
+              "t": "writeConcern: { w: 0 }",
+              "why": "Write Concern خاصة بالكتابة بس ومالهاش علاقة بتوجيه استعلامات القراءة."
+            },
+            {
+              "t": "تشغيلها جوه Multi-Document Transaction",
+              "why": "المعاملات بتشترط الـ Primary وبتضيف Overhead غير مبرر لتقرير قراءة فقط."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "s4-3",
+          "type": "buckets",
+          "prompt": "صنّف كل إعداد حسب وظيفته: متانة الكتابة، عزل القراءة، ولا توجيه العقدة؟",
+          "coach": "افتكر الثلاثي: Write Concern (متانة)، Read Concern (عزل)، Read Preference (توجيه).",
+          "layout": "columns",
+          "buckets": [
+            {
+              "id": "write",
+              "label": "Write Concern (متانة الكتابة)"
+            },
+            {
+              "id": "read",
+              "label": "Read Concern (عزل القراءة)"
+            },
+            {
+              "id": "pref",
+              "label": "Read Preference (توجيه العقدة)"
+            }
+          ],
+          "items": [
+            {
+              "t": "w: 'majority', j: true",
+              "b": "write",
+              "why": "يحدد تأكيد الأغلبية والكتابة في الـ Journal."
+            },
+            {
+              "t": "level: 'snapshot'",
+              "b": "read",
+              "why": "يحدد مستوى عزل القراءة داخل المعاملة."
+            },
+            {
+              "t": "'secondaryPreferred'",
+              "b": "pref",
+              "why": "يوجه الاستعلام لعقدة Secondary لتقليل الحمل عن الـ Primary."
+            },
+            {
+              "t": "wtimeout: 5000",
+              "b": "write",
+              "why": "مهلة انتظار تأكيد الـ Write Concern."
+            },
+            {
+              "t": "level: 'majority'",
+              "b": "read",
+              "why": "يمنع قراءة البيانات غير المؤكدة من الأغلبية."
+            },
+            {
+              "t": "'nearest'",
+              "b": "pref",
+              "why": "يختار أقرب عقدة شبكياً بأقل Latency."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "lvl-5",
+      "num": 5,
+      "title": "حد الـ 60 ثانية والأداء",
+      "en": "60-Second Limit, Lock Contention & Production Best Practices",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "حد الـ 60 ثانية والـ Overhead",
+          "heading": "ليه لازم المعاملة تكون قصيرة وسريعة جداً؟",
+          "body": [
+            "في MongoDB، فيه حد زمني افتراضي صارم اسمه <strong><bdi><code>transactionLifetimeLimitSeconds: 60</code></bdi></strong>: أي معاملة تقعد مفتوحة أكتر من <strong>60 ثانية</strong>، السيرفر بيقتلها فوراً ويعملها <bdi><code>Abort</code></bdi>!",
+            "ليه الصرامة دي؟ لأن طول ما المعاملة مفتوحة، هي حاجزة <strong>Write Locks</strong> على المستندات اللي عدلتها ومانعة أي عملية تانية تعدّل عليها (فبتزود أخطاء <bdi><code>WriteConflict</code></bdi>)، وكمان بتجبر محرك <strong>WiredTiger</strong> يحتفظ بنسخ قديمة في الـ Cache عشان الـ Snapshot Isolation، وده بيعمل <strong>Cache Pressure</strong> ممكن يبطّئ السيرفر كله!",
+            "القاعدة الهندسية: المعاملة الممتازة في الإنتاج مدتها <strong>أقل من 100 ملي ثانية</strong> وتعدّل عدد محدود من المستندات (مفيش Batch Updates لـ 50,000 مستند جوه معاملة واحدة!)."
+          ],
+          "callout": {
+            "kind": "warn",
+            "title": "ممنوع Batch ضخمة جوه Transaction 🚨",
+            "text": "لو حاولت تعدّل 100,000 مستند جوه معاملة واحدة، هتحرق ذاكرة WiredTiger وتخبط في حد الـ 60 ثانية وتوقف كل المستخدمين التانيين. قسّم الشغل لـ Batches صغيرة أو استخدم Idempotent Background Jobs."
+          },
+          "filename": "short-tx.mjs",
+          "code": "// ✅ معاملة مثالية: صغيرة وسريعة (< 50ms) وبفهارس جاهزة\nawait session.withTransaction(async () => {\n  await [[0|inventory.updateOne]]({ sku, qty: { $gte: 1 } }, { $inc: { qty: -1 } }, { session });\n  await [[1|orders.insertOne]]({ sku, userId, status: 'confirmed' }, { session });\n});",
+          "spots": [
+            {
+              "title": "Indexed Lookup جوه المعاملة",
+              "say": "اتأكد إن كل استعلام جوه المعاملة بيستخدم Index (IXSCAN) مش COLLSCAN عشان ما يطوّلش زمن القفل."
+            },
+            {
+              "title": "أقل عدد عمليات ممكن",
+              "say": "اعمل التحضير والتحقق من المدخلات بره المعاملة، وادخل المعاملة بالعمليات الحرجة بس."
+            }
+          ],
+          "console": [
+            "Transaction duration: 14ms (Well under 60,000ms limit)"
+          ]
+        },
+        {
+          "tab": "ممنوعات قاتلة جوه المعاملة",
+          "heading": "أبداً ما تحطش HTTP Calls أو إيميلات جوه withTransaction()!",
+          "body": [
+            "من أخطر أخطاء المطورين في الإنتاج إنه يحط <bdi><code>await stripe.charges.create(...)</code></bdi> أو <bdi><code>await sendEmail(...)</code></bdi> جوه <bdi><code>session.withTransaction()</code></bdi>!",
+            "ده بيسبب كارثتين مع بعض: أولاً، نداء الشبكة الخارجي بطيء وممكن ياخد 15-30 ثانية فيحبس أقفال الداتابيز ويكسر حد الـ 60 ثانية. ثانياً، لو حصل <bdi><code>TransientTransactionError</code></bdi> و <bdi><code>withTransaction()</code></bdi> عادت التنفيذ تلقائياً، <strong>هتخصم من كارت العميل مرتين وتبعتله الإيميل مرتين!</strong>",
+            "الحل الاحترافي: يا إما تبعت الإيميل/الإشعار <strong>بعد</strong> نجاح <bdi><code>withTransaction()</code></bdi>، يا إما للعمليات الحرجة جداً تستخدم <strong>Transactional Outbox Pattern</strong>: تكتب سجل <bdi><code>outbox_events</code></bdi> جوه المعاملة نفسها، و Worker منفصل في الخلفية يقرأه ويبعته بأمان!"
+          ],
+          "tip": "الـ Outbox Pattern بيجمع بين سرعة المعاملة (< 20ms) وضمان إن الإشعار أو الـ Webhook مش هيضيع حتى لو السيرفر وقع بعد الـ Commit!",
+          "filename": "outbox-pattern.mjs",
+          "code": "await session.withTransaction(async () => {\n  await orders.insertOne(order, { session });\n  // ✅ نسجل حدث في outbox جوه نفس المعاملة بدل نداء SMTP البطيء\n  await [[0|outbox.insertOne]](\n    { type: 'ORDER_PAID', orderId: order._id, sent: false },\n    { session }\n  );\n});\n// Worker في الخلفية يقرأ outbox ويبعت الإيميل بأمان بره المعاملة!",
+          "spots": [
+            {
+              "title": "Transactional Outbox",
+              "say": "كتابة سريعة جداً في MongoDB جوه نفس المعاملة، فتضمن إن الحدث اتسجل بالظبط مع الطلب من غير تعطيل الأقفال."
+            }
+          ],
+          "console": [
+            "Order + Outbox event committed in 11ms",
+            "Background Worker -> picks outbox event -> sends email safely"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s5-1",
+          "type": "bughunt",
+          "prompt": "في كود الـ Checkout ده غلطتين إنتاج قاتلتين جوه المعاملة — اصطادهم!",
+          "coach": "بص على أي نداءات خارجية بطيئة أو غير قابلة للـ Rollback جوه withTransaction.",
+          "code": "await session.withTransaction(async () => {\n  [[ok|await orders.insertOne(order, { session });]]\n  [[0|await stripe.charges.create({ amount: 500, source: tok });]]\n  [[ok|await inventory.updateOne({ _id: sku }, { $inc: { qty: -1 } }, { session });]]\n  [[1|await mailer.sendInvoiceEmail(user.email, order);]]\n});",
+          "bugs": [
+            {
+              "why": "نداء Stripe جوه withTransaction كارثة! لو حصل TransientTransactionError retry هتخصم من كارت العميل مرتين، وكمان هيحبس أقفال الداتابيز!"
+            },
+            {
+              "why": "إرسال الإيميل جوه المعاملة بيطوّل زمنها وممكن يتكرر مع الـ Retries؛ ابعته بعد نجاح الـ Commit أو بـ Outbox Pattern."
+            }
+          ]
+        },
+        {
+          "id": "s5-2",
+          "type": "choice",
+          "prompt": "إيه الحد الزمني الافتراضي لعمر المعاملة في MongoDB، وإيه اللي يحصل لو المعاملة عدّته؟",
+          "coach": "افتكر إعداد transactionLifetimeLimitSeconds وتأثير المعاملات الطويلة على WiredTiger.",
+          "options": [
+            {
+              "t": "60 ثانية؛ وبعدها MongoDB بتوقف المعاملة فوراً وتعملها Abort عشان تحمي الـ Cache والأقفال",
+              "why": "ممتاز! الحد الافتراضي 60 ثانية لمنع تراكم الأقفال وزيادة ضغط ذاكرة WiredTiger Cache."
+            },
+            {
+              "t": "24 ساعة؛ والمعاملة بتكمل في الخلفية عادي",
+              "why": "لأ خالص! 24 ساعة قفل هتوقّع السيرفر كله في ثواني."
+            },
+            {
+              "t": "10 ملي ثانية فقط",
+              "why": "ده قصير جداً؛ الحد الافتراضي هو 60 ثانية (وإن كان يفضل معاملتك تخلص في أقل من 100ms)."
+            },
+            {
+              "t": "مفيش أي حد زمني في MongoDB 8",
+              "why": "لا طبعاً، transactionLifetimeLimitSeconds موجودة ومضبوطة افتراضياً على 60 ثانية."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "s5-3",
+          "type": "slot",
+          "prompt": "رتّب كود الـ Outbox Pattern: سجّل الطلب وحدث الـ Outbox جوه المعاملة، وسيب الإرسال للـ Worker بره.",
+          "coach": "كل حاجة جوه withTransaction لازم تاخد { session } عشان تكون ذرية.",
+          "code": "await session.[[0]](async () => {\n  await orders.insertOne(order, { [[1]] });\n  await [[2]].insertOne({ type: 'EMAIL', id: order._id }, { session });\n});",
+          "tokens": [
+            "withTransaction",
+            "session",
+            "outbox",
+            "sendEmail",
+            "startTransaction"
+          ],
+          "answer": [
+            "withTransaction",
+            "session",
+            "outbox"
+          ],
+          "hint": "نبدأ بـ withTransaction، نمرر session، ونكتب الحدث في كوليكشن outbox.",
+          "why": "الـ Outbox Pattern بيحافظ على سرعة المعاملة (< 20ms) ويمنع تكرار الإيميلات عند الـ Retries."
+        }
+      ]
+    },
+    {
+      "id": "lvl-6",
+      "num": 6,
+      "title": "تحدي البوس",
+      "en": "Boss Exam: Distributed ACID Architect",
+      "boss": true,
+      "stages": [
+        {
+          "id": "b6-1",
+          "type": "choice",
+          "prompt": "سؤال إنترفيو Senior: ليه في الأنظمة عالية الأحمال بنصمم 90% من المخطط بـ Single-Document Atomicity ونحصر Multi-Document Transactions للعمليات المالية فقط؟",
+          "coach": "قارن بين تكلفة القفل والتنسيق الموزع في الحالتين.",
+          "options": [
+            {
+              "t": "لأن Single-Document Atomicity بتشتغل بـ 0% Overhead، أما Multi-Document Transactions فبتضيف أقفال وتنسيق عبر الـ Replica Set و WiredTiger Cache Overhead",
+              "why": "إجابة مهندس خبير! التضمين الذكي بيديك ACID ببلاش لمعظم النظام، ونستخدم Multi-Document Transactions فقط لما البيانات موزعة فعلاً على عدة Collections."
+            },
+            {
+              "t": "لأن MongoDB بتسمح بمعاملة واحدة بس في اليوم",
+              "why": "لأ طبعاً، تقدر تشغّل آلاف المعاملات، لكن تكلفتها أعلى من تعديل مستند واحد."
+            },
+            {
+              "t": "لأن Multi-Document Transactions ما بتدعمش $inc",
+              "why": "بالعكس بتدعم كل مشغلات CRUD العادية عادي جداً."
+            },
+            {
+              "t": "لأن Single-Document Atomicity مش محتاجة داتابيز",
+              "why": "بتتنفذ جوه محرك WiredTiger على مستوى المستند الواحد في الداتابيز."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "b6-2",
+          "type": "bughunt",
+          "prompt": "كود الـ Checkout ده هيضرب أو يبوظ المخزون في الإنتاج — اصطاد الغلطتين القاتلتين!",
+          "coach": "بص على الـ readPreference جوه المعاملة، وبص على تمرير { session }.",
+          "code": "await session.withTransaction(async () => {\n  [[ok|await wallets.updateOne({ _id: u }, { $inc: { bal: -100 } }, { session });]]\n  [[0|await products.updateOne({ _id: p }, { $inc: { stock: -1 } });]]\n}, {\n  [[1|readPreference: 'secondary']],\n  writeConcern: { w: 'majority', j: true }\n});",
+          "bugs": [
+            {
+              "why": "نسيت تمرر { session } لخصم المخزون! لو المعاملة اتلغت، المخزون هيفضل مخصوم بره المعاملة."
+            },
+            {
+              "why": "المعاملات متعددة المستندات بتشترط readPreference: 'primary'! تمرير 'secondary' هيخلي MongoDB ترفض المعاملة بـ Error فوراً."
+            }
+          ]
+        },
+        {
+          "id": "b6-3",
+          "type": "order",
+          "prompt": "رتّب تدفق عملية Checkout مالية احترافية من أول التحقق لحد إرسال الإيميل.",
+          "coach": "حضّر بره المعاملة، نفّذ الكتابات الحرجة جوه المعاملة، اقفل الجلسة، وابعت الإيميل بعد النجاح.",
+          "items": [
+            "التحقق من صحة المدخلات وحساب الإجمالي خارج المعاملة",
+            "بدء ClientSession وتنفيذ خصم المحفظة والمخزون وإنشاء الفاتورة بـ withTransaction",
+            "إغلاق الجلسة في finally عبر await session.endSession()",
+            "إرسال إيميل تأكيد الفاتورة للعميل بعد نجاح الـ Commit فقط"
+          ],
+          "why": "التدفق ده بيضمن معاملة قصيرة وسريعة، عدم تسريب جلسات، وعدم تكرار الإيميل لو حصل Transient Retry."
+        },
+        {
+          "id": "b6-4",
+          "type": "patch",
+          "prompt": "المهمة الأخيرة: اكتب دالة transferFunds كاملة بـ startSession و withTransaction مع { session } و writeConcern: { w: 'majority', j: true } و readConcern: { level: 'snapshot' } و finally { endSession() }.",
+          "coach": "راجع الـ 5 عناصر الأساسية في كل معاملة بنكية إنتاجية.",
+          "start": "export async function transferFunds(client, fromId, toId, amt) {\n  const wallets = client.db('bank').collection('wallets');\n  // اكتب المعاملة الكاملة هنا\n}\n",
+          "chips": [
+            "const session = client.startSession();",
+            "await session.withTransaction(async () => {",
+            "{ session }",
+            "readConcern: { level: 'snapshot' }",
+            "writeConcern: { w: 'majority', j: true }",
+            "finally { await session.endSession(); }"
+          ],
+          "checks": [
+            {
+              "regex": "client\\.startSession\\s*\\(\\s*\\)",
+              "fail": "ابدأ الجلسة باستخدام client.startSession()."
+            },
+            {
+              "regex": "session\\.withTransaction\\s*\\(",
+              "fail": "استخدم session.withTransaction() لإدارة الـ Commit والـ Retries تلقائياً."
+            },
+            {
+              "regex": "\\{\\s*session\\s*\\}",
+              "fail": "لازم تمرر { session } للعمليات جوه المعاملة!"
+            },
+            {
+              "regex": "w\\s*:\\s*['\"]majority['\"][\\s\\S]*j\\s*:\\s*true",
+              "fail": "اضبط writeConcern بـ w: 'majority' و j: true لضمان المتانة الكاملة."
+            },
+            {
+              "regex": "level\\s*:\\s*['\"]snapshot['\"]",
+              "fail": "اضبط readConcern: { level: 'snapshot' } لعزل اللقطة الزمنية."
+            },
+            {
+              "regex": "finally\\s*\\{[\\s\\S]*session\\.endSession\\s*\\(",
+              "fail": "اقفل الجلسة دايماً بـ await session.endSession() جوه finally."
+            }
+          ],
+          "solution": "export async function transferFunds(client, fromId, toId, amt) {\n  const wallets = client.db('bank').collection('wallets');\n  const session = client.startSession();\n  try {\n    await session.withTransaction(async () => {\n      await wallets.updateOne({ _id: fromId }, { $inc: { bal: -amt } }, { session });\n      await wallets.updateOne({ _id: toId }, { $inc: { bal: amt } }, { session });\n    }, {\n      readPreference: 'primary',\n      readConcern: { level: 'snapshot' },\n      writeConcern: { w: 'majority', j: true }\n    });\n  } finally {\n    await session.endSession();\n  }\n}"
+        }
+      ]
+    }
+  ],
+  "recall": [
+    {
+      "q": "ليه بنفضل Single-Document Atomicity (مع Embedding) على Multi-Document Transactions لما يكون ده متاح؟",
+      "a": "لأن تعديل مستند واحد في MongoDB ذري بطبيعته بـ 0% Overhead، أما Multi-Document Transactions فبتضيف أقفال وتنسيق عبر الـ Replica Set وضغط على WiredTiger Cache."
+    },
+    {
+      "q": "ليه Multi-Document Transactions ما بتشتغلش على خادم MongoDB Standalone؟",
+      "a": "لأن محرك المعاملات بيعتمد على سجل العمليات الموزع (Oplog) وبروتوكول الإجماع، وخادم Standalone مفهوش Oplog؛ فلازم Replica Set أو Sharded Cluster."
+    },
+    {
+      "q": "إيه ميزة session.withTransaction() مقارنة بـ startTransaction() و commitTransaction() اليدوي؟",
+      "a": "بتتعامل تلقائياً مع Commit و Abort والأهم إنها بتعيد المحاولة تلقائياً عند أخطاء TransientTransactionError و UnknownTransactionCommitResult."
+    },
+    {
+      "q": "إيه اللي يحصل لو نسيت تمرر { session } لعملية جوه withTransaction()؟",
+      "a": "العملية بتتنفذ فوراً كاستعلام مستقل خارج المعاملة من غير Error، ومش هيحصلها Rollback لو المعاملة فشلت وتلغت!"
+    },
+    {
+      "q": "إيه الفرق بين w: 1 و { w: 'majority', j: true }؟",
+      "a": "w: 1 بتأكد الكتابة على الـ Primary في الذاكرة بس وممكن تضيع لو الـ Primary وقع قبل النسخ؛ أما w: 'majority' مع j: true فبتأكد كتابة البيانات في الـ On-Disk Journal لدى أغلبية العقد لمنع فقدان البيانات تماماً."
+    },
+    {
+      "q": "إيه الفرق بين Read Concern local و majority و snapshot؟",
+      "a": "local أسرع بس ممكن يقرأ بيانات غير مؤكدة معرضة للـ Rollback؛ majority يقرأ المؤكد من الأغلبية فقط؛ snapshot بيجمد لقطة زمنية متسقة لعزل العمليات جوه المعاملة."
+    },
+    {
+      "q": "هل ينفع نستخدم readPreference: 'secondary' جوه Multi-Document Transaction؟",
+      "a": "لأ أبداً! المعاملات متعددة المستندات بتشترط readPreference: 'primary'، بينما secondaryPreferred مناسبة لقراءات التقارير والـ Dashboards بره المعاملات."
+    },
+    {
+      "q": "ليه ممنوع نحط نداءات HTTP خارجية أو إرسال إيميلات جوه withTransaction()؟",
+      "a": "لأنها بتطوّل عمر المعاملة وممكن تكسر حد الـ 60 ثانية وتحبس الأقفال، وكمان لو حصل Transient Retry تلقائي، النداء الخارجي هيتكرر أكتر من مرة (زي خصم الكارت مرتين)!"
+    }
+  ]
+}

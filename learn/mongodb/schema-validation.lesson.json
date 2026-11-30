@@ -1,0 +1,897 @@
+{
+  "id": "mongodb-schema-validation",
+  "title": "التحقق على مستوى الداتابيز: MongoDB JSON Schema Validation ($jsonSchema)",
+  "subtitle": "المستوى التالت — حماية سلامة البيانات بـ $jsonSchema و collMod و Defense-in-Depth في الإنتاج",
+  "accent": "#15808D",
+  "lang": "js",
+  "theme": "js",
+  "summary": [
+    "تفهم ليه Mongoose و Zod في طبقة التطبيق مش كفاية لوحدهم، وتطبّق معمارية Defense-in-Depth بحماية البيانات جوا محرك MongoDB نفسه.",
+    "تكتب قواعد $jsonSchema احترافية باستخدام bsonType و required و properties وتتجنب فخ additionalProperties: false مع حقل _id.",
+    "تفرض قيود دقيقة على النصوص والأرقام والمصفوفات بـ enum و pattern و minimum/maximum و minItems و uniqueItems و items.",
+    "تتحكم في سلوك الإنتاج بأمان عبر validationLevel ('strict' مقابل 'moderate') و validationAction ('error' مقابل 'warn').",
+    "تحدّث الـ Schema على Collections شغالة بـ collMod وتكتشف كل المستندات القديمة المخالفة بـ find({ $nor: [{ $jsonSchema }] }) قبل التشديد."
+  ],
+  "recall": [
+    {
+      "q": "ليه نحتاج $jsonSchema في MongoDB طالما عندنا Mongoose أو Zod في Node.js؟",
+      "a": "لأن أي خدمة تانية (Python/Go)، أو سكربت Migration، أو تعديل مباشر من mongosh/Compass، أو حتى Mongoose updateOne من غير runValidators: true بيعدّي من غير ما يمر على Validation التطبيق! $jsonSchema هو خط الدفاع الأخير (Defense-in-Depth) اللي محدش يقدر يتخطاه."
+    },
+    {
+      "q": "إيه الفرق بين bsonType و type جوا $jsonSchema؟",
+      "a": "type بيفهم أنواع JSON الأساسية بس (string, number, object, array, boolean, null). أما bsonType فبيفهم أنواع MongoDB الأصلية زي objectId و date و decimal و int و long — عشان كده دايماً استخدم bsonType."
+    },
+    {
+      "q": "إيه الفخ الشهير لما تضيف additionalProperties: false جوا $jsonSchema؟",
+      "a": "MongoDB بيضيف حقل _id تلقائياً لكل مستند جديد! لو حطيت additionalProperties: false ونسيت تعرّف _id جوا properties، كل عملية insertOne هتفشل فوراً بكود خطأ 121!"
+    },
+    {
+      "q": "إزاي تسمح لحقل إنه يقبل يا إما string يا إما null في $jsonSchema؟",
+      "a": "بتمرر مصفوفة لأنواع bsonType: مثلاً phone: { bsonType: ['string', 'null'] }. كده الحقل يقبل نص أو null ويرفض أي رقم أو كائن."
+    },
+    {
+      "q": "إيه الفرق بين validationLevel: 'strict' و 'moderate'؟",
+      "a": "strict (الافتراضي) بيفحص كل عمليات الـ Insert وكل الـ Updates حتى للمستندات القديمة البايظة. أما moderate فبيفحص الـ Inserts والـ Updates للمستندات السليمة بس، وبيسيب التعديل على المستندات القديمة المخالفة يعدي أثناء فترة الـ Migration."
+    },
+    {
+      "q": "إيه الفرق بين validationAction: 'error' و 'warn' في الإطلاق الإنتاجي؟",
+      "a": "error (الافتراضي) بيرفض أي كتابة مخالفة فوراً بكود 121. أما warn فبيسمح للكتابة تنجح لكن بيسجّل تحذير في Logs السيرفر — وده مثالي لما تطبق Schema جديدة على جدول شغال في الإنتاج عشان تكتشف الأخطاء من غير ما توقّع المستخدمين."
+    },
+    {
+      "q": "إزاي تعدّل الـ $jsonSchema على Collection موجودة وشغالة بالفعل؟",
+      "a": "باستخدام أمر db.runCommand({ collMod: 'collectionName', validator: { $jsonSchema: ... }, validationLevel: ..., validationAction: ... })."
+    },
+    {
+      "q": "إزاي تلاقي كل المستندات القديمة اللي بتخالف الـ $jsonSchema الجديدة قبل ما تحوّلها لـ strict + error؟",
+      "a": "الميزة الجامدة إن $jsonSchema شغالة كمشغل استعلام عادي! نفّذ db.coll.find({ $nor: [{ $jsonSchema: mySchema }] }) عشان تجيب كل المستندات المخالفة وتصلّحها بسكربت Backfill."
+    }
+  ],
+  "levels": [
+    {
+      "id": "lvl-1",
+      "num": 1,
+      "title": "ليه Validation على الداتابيز؟",
+      "en": "Why DB-Level Validation Matters (Defense-in-Depth)",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "فخ طبقة التطبيق لوحدها",
+          "heading": "ليه Mongoose و Zod لوحدهم مش كفاية؟",
+          "body": [
+            "سؤال بيتسأل في كل إنترفيو سينيور: «إحنا بنستخدم Zod على الـ API و Mongoose في Node.js، ليه نوجع دماغنا بـ <bdi><code>$jsonSchema</code></bdi> في MongoDB؟». الإجابة بتظهر أول ما المشروع يكبر ويدخل الإنتاج!",
+            "في الواقع، التطبيق بتاعك مش هو الوحيد اللي بيكتب في الداتابيز: عندك Microservice تانية مكتوبة بـ Python أو Go، سكربت Migration مستعجل، مهندس DevOps بيعمل Hotfix من <bdi><code>mongosh</code></bdi> أو Compass، أو حتى استعلام <bdi><code>Model.updateOne()</code></bdi> في Mongoose اللي بيتجاهل الـ Validators افتراضياً لو نسيت <bdi><code>runValidators: true</code></bdi>!",
+            "لو مستند واحد بس اتكتب برصيد سالب أو <bdi><code>price: '100'</code></bdi> (String بدل Number)، البيانات الفاسدة دي بتفضل عايشة سنين وبتوقّع تقارير الـ Aggregation والـ Frontend في أوقات غير متوقعة."
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "بوابة المطار مقابل أمن الطيارة ✈️",
+            "text": "الـ Validation في React و Node.js (Zod/Mongoose) زي فحص التذكرة عند بوابة المطار: سريع وبيطلّع رسايل لطيفة للمستخدم. أما <code>$jsonSchema</code> في MongoDB فهو أمن باب الطيارة نفسه — محدش بيطلع على متن الداتابيز من غير ما يعدّي منه!"
+          },
+          "filename": "bypass-risk.js",
+          "code": "// ❌ في Mongoose: updateOne بيتجاهل validators افتراضياً!\nawait User.updateOne(\n  { _id: userId },\n  { $set: { [[0|age: -50]], [[1|role: 'superhacker']] } }\n);\n\n// ✅ لكن مع $jsonSchema في MongoDB:\n// محرك الداتابيز نفسه بيرفضها فوراً بكود [[2|121]]!",
+          "spots": [
+            {
+              "title": "age: -50",
+              "say": "من غير DB-level validation، قيمة منطقياً مستحيلة زي عمر بالسالب هتتخزن في الداتابيز عادي جداً."
+            },
+            {
+              "title": "role: 'superhacker'",
+              "say": "أي قيمة خارج الـ enum المسموح هتتسرب وتعمل ثغرات أمنية أو أعطال في الصلاحيات."
+            },
+            {
+              "title": "Error Code 121",
+              "say": "كود الخطأ الرسمي في MongoDB (DocumentFailedValidation) اللي بيثبت إن الداتابيز صدّت الكتابة الفاسدة."
+            }
+          ],
+          "console": [
+            "MongoServerError[121]: Document failed validation (errInfo.details)"
+          ]
+        },
+        {
+          "tab": "معمارية Defense-in-Depth",
+          "heading": "التكامل الذكي بين التطبيق والداتابيز",
+          "body": [
+            "الهدف من <bdi><code>$jsonSchema</code></bdi> مش إنه يلغي Zod أو Mongoose! المعمارية الاحترافية بتطبّق مبدأ <strong>Defense-in-Depth (الدفاع المتعدد الطبقات)</strong> — كل طبقة ليها دور واضح:",
+            "1) <strong>طبقة التطبيق (Zod / Mongoose)</strong>: مسؤولة عن رسايل الخطأ المترجمة والمفهومة للمستخدم، التحقق من قواعد البيزنس المعقدة (زي التأكد إن الكوبون شغال في خدمة تانية)، وتنظيف المدخلات (<bdi><code>trim</code></bdi>, <bdi><code>toLowerCase</code></bdi>).",
+            "2) <strong>طبقة الداتابيز (<bdi><code>$jsonSchema</code></bdi>)</strong>: مسؤولة عن القواعد الثابتة للهيكل والأنواع والحدود (<bdi><code>bsonType</code></bdi>, <bdi><code>required</code></bdi>, <bdi><code>enum</code></bdi>, <bdi><code>minimum</code></bdi>) بحيث يستحيل تخزين بيانات مكسورة من أي مصدر."
+          ],
+          "table": {
+            "headers": ["الطبقة", "الأداة", "الدور الأساسي"],
+            "rows": [
+              ["API / App Layer", "Zod / Joi / Mongoose", "رسايل UX واضحة، Sanitization، وقواعد بيزنس مترابطة"],
+              ["Database Engine", "MongoDB <code>$jsonSchema</code>", "ضمان سلامة الأنواع والهيكل ضد كل المصادر والسكربتات"],
+              ["Indexes", "<code>unique: true</code>", "منع التكرار ذرياً على مستوى محرك WiredTiger"]
+            ]
+          },
+          "filename": "defense-depth.js",
+          "code": "// طبقة 1: Zod في Express لرسالة خطأ واضحة للـ Client\nconst body = orderZodSchema.[[0|parse]](req.body);\n\n// طبقة 2: MongoDB $jsonSchema كحارس نهائي داخل المحرك\ntry {\n  await db.collection('orders').[[1|insertOne]](body);\n} catch (err) {\n  if (err.code === [[2|121]]) console.error(err.errInfo.details);\n}",
+          "spots": [
+            {
+              "title": "طبقة التطبيق (Zod)",
+              "say": "بتمسك 99% من أخطاء المستخدمين بسرعة قبل حتى ما تبعت Request للداتابيز."
+            },
+            {
+              "title": "طبقة الداتابيز ($jsonSchema)",
+              "say": "الحارس الأخير اللي بيحمي الجدول حتى لو فيه Bug في الكود أو سكربت خارجي."
+            },
+            {
+              "title": "err.code === 121",
+              "say": "من أول MongoDB 5.0، كائن err.errInfo.details بيديك اسم الحقل المخالف بالظبط وسبب الرفض."
+            }
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s1-1",
+          "type": "explore",
+          "prompt": "افحص نمط Defense-in-Depth ده واعرف دور كل خطوة في حماية الداتابيز.",
+          "coach": "دوس على التلات علامات عشان تشوف إزاي الطبقتين بيكمّلوا بعض.",
+          "code": "const dto = userZod.[[0|parse]](req.body);\ntry {\n  await db.users.[[1|insertOne]](dto);\n} catch (e) {\n  if (e.code === [[2|121]]) logValidation(e.errInfo);\n}",
+          "spots": [
+            {
+              "title": "فحص طبقة التطبيق",
+              "say": "بيرفض المدخلات الغلط بدري ويرجع رسالة 400 واضحة للـ Frontend."
+            },
+            {
+              "title": "حارس الداتابيز ($jsonSchema)",
+              "say": "بيتأكد جوا محرك MongoDB إن المستند مطابق للأنواع والقيود قبل كتابته على القرص."
+            },
+            {
+              "title": "كود 121 (DocumentFailedValidation)",
+              "say": "بيقولك إن قاعدة $jsonSchema اشتغلت وصدّت مستند مخالف، و e.errInfo فيه التفاصيل."
+            }
+          ]
+        },
+        {
+          "id": "s1-2",
+          "type": "choice",
+          "prompt": "فريقك بيستخدم Mongoose في السيرفر الرئيسي، ومع ذلك لقيت في الإنتاج 300 مستند السعر فيها متخزن String بدل Number! إيه التفسير المنطقي لحدوث ده؟",
+          "coach": "افتكر مين غير Mongoose يقدر يكتب في الداتابيز وإيه ثغرات updateOne.",
+          "options": [
+            {
+              "t": "سكربت Migration أو تعديل من Compass أو Mongoose updateOne بدون runValidators: true عدّى من غير DB-level $jsonSchema",
+              "why": "بالظبط! أي عملية كتابة خارج مسار Mongoose save() بتتخطى فحص التطبيق لو مفيش $jsonSchema في الداتابيز."
+            },
+            {
+              "t": "MongoDB بيحوّل الأرقام لـ String تلقائياً لما الجدول يكبر",
+              "why": "غلط تماماً؛ MongoDB بيحافظ على أنواع BSON اللي بتتبعتله زي ما هي."
+            },
+            {
+              "t": "Mongoose مش بيدعم نوع Number أصلاً",
+              "why": "أكيد بيدعمه، المشكلة إن حماية التطبيق لوحدها سهلة التخطي."
+            },
+            {
+              "t": "السبب إننا ما عملناش TTL Index على حقل price",
+              "why": "TTL للحذف التلقائي بالتاريخ، مالوش أي علاقة بالتحقق من الأنواع."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "s1-3",
+          "type": "buckets",
+          "layout": "columns",
+          "prompt": "صنّف كل مسؤولية للمكان الصح بتاعها في معمارية Defense-in-Depth: طبقة التطبيق ولا طبقة الداتابيز ($jsonSchema).",
+          "coach": "اسحب كل مهمة للطبقة المسؤولة عنها.",
+          "buckets": [
+            { "id": "app", "label": "طبقة التطبيق (Zod / Mongoose)" },
+            { "id": "db", "label": "طبقة الداتابيز ($jsonSchema)" }
+          ],
+          "items": [
+            {
+              "t": "إرجاع رسايل خطأ عربية لطيفة لكل حقل في الفورم",
+              "b": "app",
+              "why": "طبقة التطبيق مسؤولة عن تجربة المستخدم والرسايل المترجمة."
+            },
+            {
+              "t": "منع أي سكربت خارجي من حفظ balance أقل من صفر",
+              "b": "db",
+              "why": "$jsonSchema بيفرض minimum: 0 على مستوى المحرك ضد كل المصادر."
+            },
+            {
+              "t": "عمل trim() و toLowerCase() للإيميل قبل الحفظ",
+              "b": "app",
+              "why": "$jsonSchema بتفحص بس ومش بتعدّل القيم؛ التنظيف بيتم في التطبيق."
+            },
+            {
+              "t": "ضمان إن حقل userId دايماً BSON objectId مش string",
+              "b": "db",
+              "why": "bsonType: 'objectId' في الداتابيز بيمنع تضارب الأنواع للأبد."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "lvl-2",
+      "num": 2,
+      "title": "تشريح $jsonSchema و bsonType",
+      "en": "$jsonSchema Syntax: bsonType vs type, required & properties",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "بناء validator أساسي",
+          "heading": "تعريف $jsonSchema وقت createCollection",
+          "body": [
+            "عشان تربط قواعد تحقق بـ Collection جديدة، بتمرّر خيار <bdi><code>validator</code></bdi> جوا <bdi><code>db.createCollection()</code></bdi> وبتحط جواه مشغل <bdi><code>$jsonSchema</code></bdi> المبني على معيار <strong>JSON Schema Draft 4</strong> مع إضافات MongoDB الخاصة.",
+            "الهيكل الأساسي بيتكون من 3 مفاتيح رئيسية: <bdi><code>bsonType: 'object'</code></bdi> (لأن المستند كائن)، <bdi><code>required: [...]</code></bdi> (مصفوفة أسماء الحقول الإجبارية)، و <bdi><code>properties: { ... }</code></bdi> (قواعد كل حقل على حدة).",
+            "خلي بالك من نقطة مهمة: لو عرّفت حقل جوا <bdi><code>properties</code></bdi> بس ما حطيتوش في <bdi><code>required</code></bdi>، يبقى الحقل ده <strong>اختياري</strong> — لكن لو المستخدم بعته، لازم يلتزم بالقواعد المكتوبة في <bdi><code>properties</code></bdi>!"
+          ],
+          "filename": "create-validator.js",
+          "code": "await db.createCollection('users', {\n  [[0|validator]]: {\n    [[1|$jsonSchema]]: {\n      bsonType: 'object',\n      [[2|required]]: ['email', 'role', 'createdAt'],\n      properties: {\n        email: { bsonType: 'string' },\n        role: { enum: ['user', 'admin'] },\n        createdAt: { bsonType: 'date' }\n      }\n    }\n  }\n});",
+          "spots": [
+            {
+              "title": "validator",
+              "say": "الخيار اللي بيقول لـ MongoDB افحص كل مستند قبل ما يتكتب في الـ Collection دي."
+            },
+            {
+              "title": "$jsonSchema",
+              "say": "مشغل JSON Schema الرسمي والموصى بيه في MongoDB لوصف شكل وأنواع المستندات."
+            },
+            {
+              "title": "required",
+              "say": "أي مستند جديد ناقص أي حقل من دول هيترفض فوراً بكود 121."
+            }
+          ]
+        },
+        {
+          "tab": "bsonType مقابل type",
+          "heading": "ليه bsonType أقوى بكتير من type؟",
+          "body": [
+            "في معيار JSON Schema العادي فيه كلمة <bdi><code>type</code></bdi>، لكن JSON نفسه ما يعرفش غير 6 أنواع بس (<bdi><code>string, number, object, array, boolean, null</code></bdi>). عشان كده MongoDB أضافت <bdi><code>bsonType</code></bdi> اللي بتفهم <strong>كل أنواع BSON الأصلية</strong>!",
+            "باستخدام <bdi><code>bsonType</code></bdi>، تقدر تفرض إن <bdi><code>_id</code></bdi> يكون <bdi><code>'objectId'</code></bdi>، وإن <bdi><code>createdAt</code></bdi> يكون <bdi><code>'date'</code></bdi>، وإن الأسعار المالية تكون <bdi><code>'decimal'</code></bdi> (Decimal128)، وإن الأعداد الصحيحة تكون <bdi><code>'int'</code></bdi> أو <bdi><code>'long'</code></bdi>.",
+            "وكمان تقدر تدي <bdi><code>bsonType</code></bdi> مصفوفة أنواع لو الحقل يقبل أكتر من نوع، زي <bdi><code>bsonType: ['string', 'null']</code></bdi> لحقل <bdi><code>phone</code></bdi> ممكن يبقى نص أو <bdi><code>null</code></bdi>، أو <bdi><code>['int', 'double', 'decimal']</code></bdi> لأي رقم."
+          ],
+          "table": {
+            "headers": ["قيمة bsonType", "النوع المقابل في MongoDB / JS", "مثال استخدام"],
+            "rows": [
+              ["<code>'objectId'</code>", "<code>new ObjectId()</code>", "المعرفات <code>_id</code> و <code>userId</code>"],
+              ["<code>'date'</code>", "<code>new Date()</code> (ISODate)", "تواريخ الإنشاء وانتهاء الصلاحية"],
+              ["<code>'decimal'</code>", "<code>Decimal128</code>", "الأرصدة المالية والأسعار الدقيقة"],
+              ["<code>'int'</code> / <code>'double'</code>", "أرقام صحيحة / عشرية", "الكمية <code>qty</code> أو التقييم <code>rating</code>"],
+              ["<code>['string', 'null']</code>", "نص أو قيمة فارغة null", "حقول اختيارية قابلة للتصفير"]
+            ]
+          },
+          "filename": "bson-types.js",
+          "code": "properties: {\n  _id: { [[0|bsonType: 'objectId']] },\n  price: { [[1|bsonType: 'decimal']] },\n  bio: { [[2|bsonType]]: ['string', 'null'] },\n  createdAt: { bsonType: 'date' }\n}",
+          "spots": [
+            {
+              "title": "bsonType: 'objectId'",
+              "say": "يضمن إن المعرّف BSON ObjectId حقيقي ومش نص عشوائي."
+            },
+            {
+              "title": "bsonType: 'decimal'",
+              "say": "يمنع أخطاء الفاصلة العائمة (0.1 + 0.2 !== 0.3) في الحسابات المالية."
+            },
+            {
+              "title": "Nullable Field",
+              "say": "تمرير مصفوفة ['string', 'null'] بيسمح بتخزين نص أو null ويرفض الأرقام والكائنات."
+            }
+          ]
+        },
+        {
+          "tab": "فخ additionalProperties: false",
+          "heading": "احذر من نسيان _id لما تقفل الحقول الإضافية!",
+          "body": [
+            "افتراضياً في <bdi><code>$jsonSchema</code></bdi>، قيمة <bdi><code>additionalProperties</code></bdi> هي <bdi><code>true</code></bdi> — يعني مسموح تضيف حقول زيادة غير اللي في <bdi><code>properties</code></bdi>. لو عايز تقفل المستند بشكل صارم وتمنع أي حقل غريب (لحماية الداتابيز من Mass Assignment أو أخطاء الإملاء في أسماء الحقول)، بتحط <bdi><code>additionalProperties: false</code></bdi>.",
+            "<strong>بس هنا فيه فخ بيوقع فيه 90% من المطورين أول مرة!</strong>",
+            "MongoDB بيضيف حقل <bdi><code>_id</code></bdi> تلقائياً لكل مستند قبل ما يشغّل الـ Validator! فلو كتبت <bdi><code>additionalProperties: false</code></bdi> ونسيت تكتب <bdi><code>_id: { bsonType: 'objectId' }</code></bdi> جوا <bdi><code>properties</code></bdi>، الـ Validator هيعتبر <bdi><code>_id</code></bdi> حقل إضافي ممنوع و<strong>هيرفض كل عمليات الإدخال في الجدول بنسبة 100%</strong>!"
+          ],
+          "callout": {
+            "kind": "warn",
+            "title": "القاعدة الذهبية لـ additionalProperties: false 🚨",
+            "text": "أول ما تكتب <code>additionalProperties: false</code> في جذر الـ <code>$jsonSchema</code>، لازم فوراً تعرّف <code>_id: { bsonType: 'objectId' }</code> جوا <code>properties</code> (وكمان <code>__v</code> لو بتستخدم Mongoose!)."
+          },
+          "filename": "additional-props-trap.js",
+          "code": "{\n  $jsonSchema: {\n    bsonType: 'object',\n    required: ['email'],\n    [[0|additionalProperties: false]],\n    properties: {\n      [[1|_id: { bsonType: 'objectId' }]], // إجباري عشان الإدخال ما يفشلش!\n      [[2|email: { bsonType: 'string' }]]\n    }\n  }\n}",
+          "spots": [
+            {
+              "title": "additionalProperties: false",
+              "say": "بيمنع تخزين أي حقل مش متعرّف صراحة جوا properties (مثلاً لو حد غلط وكتب emial بدل email هيترفض!)."
+            },
+            {
+              "title": "تعريف _id إجباري هنا!",
+              "say": "لو شلت السطر ده، MongoDB هيضيف _id تلقائياً وبعدين الـ Validator يرفضه كحقل غير مصرح بيه!"
+            },
+            {
+              "title": "email",
+              "say": "مذكور في required وفي properties، فمسموح وإجباري ولازم يكون string."
+            }
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s2-1",
+          "type": "slot",
+          "prompt": "كمّل تعريف $jsonSchema صارم لجدول wallets يقبل بس _id و userId و balance.",
+          "coach": "املأ الكلمات الصح وخلي بالك من أنواع BSON.",
+          "code": "{\n  [[0]]: {\n    bsonType: 'object',\n    [[1]]: ['userId', 'balance'],\n    additionalProperties: false,\n    properties: {\n      _id: { bsonType: [[2]] },\n      userId: { bsonType: 'objectId' },\n      balance: { bsonType: 'decimal' }\n    }\n  }\n}",
+          "tokens": [
+            "$jsonSchema",
+            "required",
+            "'objectId'",
+            "$schema",
+            "'string'"
+          ],
+          "answer": [
+            "$jsonSchema",
+            "required",
+            "'objectId'"
+          ],
+          "hint": "المشغل $jsonSchema، مصفوفة الإجباري required، ونوع _id هو 'objectId'.",
+          "why": "$jsonSchema بيبدأ القاعدة، required بيحدد الحقول الإجبارية، وتعريف _id كـ 'objectId' ضروري مع additionalProperties: false."
+        },
+        {
+          "id": "s2-2",
+          "type": "bughunt",
+          "prompt": "زميلك كتب الـ $jsonSchema ده لجدول products بس كل عمليات insertOne بتفشل! اصطاد الغلطتين اللي فيه.",
+          "coach": "بص على additionalProperties وعلى نوع السعر والتاريخ.",
+          "code": "{\n  $jsonSchema: {\n    bsonType: 'object',\n    required: ['name', 'createdAt'],\n    [[0|additionalProperties: false]],\n    properties: {\n      [[ok|name: { bsonType: 'string' }]],\n      createdAt: { [[1|type: 'date']] }\n    }\n  }\n}",
+          "bugs": [
+            {
+              "why": "حط additionalProperties: false ونسي يعرّف حقل _id جوا properties! كده أي insertOne هيفشل لأن MongoDB بيضيف _id تلقائياً."
+            },
+            {
+              "why": "استخدم type: 'date' بدل bsonType: 'date'! كلمة type بتاعة JSON العادي ما تعرفش نوع date وهترمي خطأ."
+            }
+          ]
+        },
+        {
+          "id": "s2-3",
+          "type": "choice",
+          "prompt": "في $jsonSchema، عرّفت حقل discount جوا properties كـ { bsonType: 'int', minimum: 0 } بس ما حطيتوش في مصفوفة required. إيه اللي هيحصل لو دخلت مستند مفيهوش حقل discount أصلاً؟",
+          "coach": "فرّق بين وجود الحقل في properties وبين وجوده في required.",
+          "options": [
+            {
+              "t": "المستند هيتقبل بنجاح! ولو اتبعت discount بعد كده لازم يكون int >= 0",
+              "why": "بالظبط! الحقل اللي مش في required بيكون اختياري، بس لو اتبعت لازم يحترم شروط properties."
+            },
+            {
+              "t": "المستند هيترفض فوراً بكود 121",
+              "why": "لأ، الرفض لغياب الحقل بيحصل بس لو اسمه مكتوب جوا مصفوفة required."
+            },
+            {
+              "t": "MongoDB هيضيف discount: 0 تلقائياً للمستند",
+              "why": "$jsonSchema بتعمل Validation بس، مش بتحط Default Values زي Mongoose."
+            },
+            {
+              "t": "المستند هيتقبل بس MongoDB هيمسح القاعدة من الـ Schema",
+              "why": "طبعاً لأ، القاعدة بتفضل موجودة وتطبق على أي مستند فيه الحقل."
+            }
+          ],
+          "answer": 0
+        }
+      ]
+    },
+    {
+      "id": "lvl-3",
+      "num": 3,
+      "title": "قيود القيم والمصفوفات والكائنات المتداخلة",
+      "en": "Constraints: enum, minimum/maximum, pattern & Arrays",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "enum و pattern و الحدود",
+          "heading": "تحكم دقيق في النصوص والأرقام والقيم المسموحة",
+          "body": [
+            "بعد ما تحدد نوع الحقل بـ <bdi><code>bsonType</code></bdi>، تقدر تفرض قيود قوية على القيمة نفسها:",
+            "- للنصوص: <bdi><code>minLength</code></bdi> و <bdi><code>maxLength</code></bdi> للطول، و <bdi><code>pattern</code></bdi> لكتابة Regular Expression (مثلاً للتأكد من صيغة إيميل أو كود منتج زي <bdi><code>'^SKU-[0-9]{4}$'</code></bdi>).",
+            "- للأرقام: <bdi><code>minimum</code></bdi> و <bdi><code>maximum</code></bdi> (وكمان <bdi><code>exclusiveMinimum: true</code></bdi> لو عايز أكبر من من غير يساوي).",
+            "- للقيم الثابتة: <bdi><code>enum: ['pending', 'paid', 'refunded']</code></bdi> بيمنع أي حالة غير دول. ودايماً أضف حقل <bdi><code>description</code></bdi> لكل property عشان يظهر بوضوح في تفاصيل خطأ 121!"
+          ],
+          "filename": "field-constraints.js",
+          "code": "properties: {\n  email: {\n    bsonType: 'string',\n    [[0|pattern]]: '^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$',\n    description: 'لازم يكون إيميل صحيح'\n  },\n  status: {\n    [[1|enum]]: ['pending', 'paid', 'cancelled']\n  },\n  amount: {\n    bsonType: 'double',\n    [[2|minimum: 1]],\n    maximum: 100000\n  }\n}",
+          "spots": [
+            {
+              "title": "pattern (Regex)",
+              "say": "بيطابق النص مع تعبير نمطي قياسي (PCRE). خلي بالك إنه بيتكتب كـ String مش /regex/."
+            },
+            {
+              "title": "enum",
+              "say": "بيحصر القيمة في قائمة مغلقة من الاختيارات؛ أي قيمة خارجها بتترفض فوراً."
+            },
+            {
+              "title": "minimum & maximum",
+              "say": "بيمنع تخزين مبالغ صفرية أو سالبة أو مبالغ خيالية غير منطقية في الداتابيز."
+            }
+          ]
+        },
+        {
+          "tab": "المصفوفات (Arrays)",
+          "heading": "التحقق من طول المصفوفة وتفرد عناصرها ومحتواها",
+          "body": [
+            "لو عندك حقل مصفوفة زي <bdi><code>tags</code></bdi> أو <bdi><code>items</code></bdi> جوا الطلب، <bdi><code>$jsonSchema</code></bdi> بتديك تحكم كامل فيها:",
+            "- <bdi><code>bsonType: 'array'</code></bdi> للتأكد إنها مصفوفة.\n- <bdi><code>minItems: 1</code></bdi> و <bdi><code>maxItems: 50</code></bdi> لمنع الطلبات الفاضية ومنع <strong>Unbounded Arrays</strong> اللي بتفجّر حد الـ 16MB!\n- <bdi><code>uniqueItems: true</code></bdi> لمنع تكرار نفس العنصر جوا المصفوفة.",
+            "- <bdi><code>items: { ... }</code></bdi> لتطبيق Schema كاملة على <strong>كل عنصر</strong> جوا المصفوفة — سواء كان نص عادي أو كائن متداخل (<bdi><code>Subdocument</code></bdi>) ليه <bdi><code>required</code></bdi> و <bdi><code>properties</code></bdi> الخاصة بيه!"
+          ],
+          "filename": "array-validation.js",
+          "code": "items: {\n  bsonType: 'array',\n  [[0|minItems: 1]],\n  maxItems: 50,\n  [[1|items]]: {\n    bsonType: 'object',\n    required: ['sku', 'qty'],\n    properties: {\n      sku: { bsonType: 'string' },\n      qty: { bsonType: 'int', [[2|minimum: 1]] }\n    }\n  }\n}",
+          "spots": [
+            {
+              "title": "minItems & maxItems",
+              "say": "بيضمن إن الطلب فيه منتج واحد على الأقل وما يعدّيش 50 منتج لحماية حجم المستند."
+            },
+            {
+              "title": "items (Element Schema)",
+              "say": "بيفحص كل عنصر جوا مصفوفة items عشان يتأكد إن فيه sku و qty بالنوع الصح."
+            },
+            {
+              "title": "qty: minimum 1",
+              "say": "حماية مالية ممتازة: بيمنع ثغرة الكمية السالبة (Negative Quantity Price Tampering) في الداتابيز نفسها!"
+            }
+          ]
+        },
+        {
+          "tab": "الكائنات المتداخلة و description",
+          "heading": "التحقق من الـ Embedded Subdocuments وتوضيح الأخطاء",
+          "body": [
+            "في MongoDB بنحب التضمين (<bdi><code>Embedding</code></bdi>) زي كائن <bdi><code>address</code></bdi> جوا المستخدم. تقدر تعرّف <bdi><code>bsonType: 'object'</code></bdi> متداخل جوا <bdi><code>properties</code></bdi> وتحطله <bdi><code>required</code></bdi> و <bdi><code>additionalProperties: false</code></bdi> خاصة بيه (وهنا مش محتاج <bdi><code>_id</code></bdi> لأنه كائن فرعي مش جذر المستند!).",
+            "وإضافة <bdi><code>description</code></bdi> لكل حقل مش مجرد تعليق — MongoDB بيدمجها في تقرير الخطأ <bdi><code>errInfo.details</code></bdi> فبتسهّل الـ Debugging جداً في الإنتاج."
+          ],
+          "tip": "لو عندك حقل فرعي اختياري زي <code>shippingAddress</code>، لما تحطله <code>bsonType: 'object'</code> مع <code>required: ['city', 'street']</code>، لو المستند مفيهوش <code>shippingAddress</code> هيعدّي؛ بس لو فيه لازم يحتوي على <code>city</code> و <code>street</code>.",
+          "filename": "nested-object.js",
+          "code": "address: {\n  [[0|bsonType: 'object']],\n  required: ['city', 'zip'],\n  [[1|additionalProperties: false]],\n  properties: {\n    city: { bsonType: 'string', minLength: 2 },\n    zip: { bsonType: 'string', [[2|pattern]]: '^[0-9]{5}$' }\n  }\n}",
+          "spots": [
+            {
+              "title": "كائن متداخل",
+              "say": "تقدر تبني شجرة validation كاملة لأي عمق من الـ Embedded Documents."
+            },
+            {
+              "title": "additionalProperties جوا الفرعي",
+              "say": "هنا مش محتاج تعرّف _id لأن MongoDB بيضيف _id على المستند الجذري بس مش الكائنات الفرعية."
+            },
+            {
+              "title": "pattern لكود البريد",
+              "say": "بيضمن إن الكود البريدي 5 أرقام بالظبط ومفيش حروف."
+            }
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s3-1",
+          "type": "explore",
+          "prompt": "افحص قاعدة التحقق على مصفوفة tags دي واعرف كل قيد بيحمي من إيه.",
+          "coach": "دوس على التلات قيود المتعلّمة.",
+          "code": "tags: {\n  bsonType: 'array',\n  [[0|minItems: 1]],\n  [[1|uniqueItems: true]],\n  [[2|items]]: { bsonType: 'string', maxLength: 30 }\n}",
+          "spots": [
+            {
+              "title": "minItems: 1",
+              "say": "يمنع حفظ مصفوفة tags فاضية [] — لازم عنصر واحد على الأقل."
+            },
+            {
+              "title": "uniqueItems: true",
+              "say": "يمنع تكرار نفس الـ tag مرتين جوا نفس المصفوفة."
+            },
+            {
+              "title": "items",
+              "say": "بيفرض إن كل عنصر جوا المصفوفة يكون نص طوله ما يزيدش عن 30 حرف."
+            }
+          ]
+        },
+        {
+          "id": "s3-2",
+          "type": "match",
+          "prompt": "وصّل كل كلمة مفتاحية في $jsonSchema بالوظيفة بتاعتها.",
+          "coach": "اختار المفتاح مع الوصف اللي بيطابقه.",
+          "pairs": [
+            ["enum", "حصر قيمة الحقل في قائمة اختيارات ثابتة محددة"],
+            ["pattern", "التحقق من مطابقة النص لتعبير نمطي (Regex)"],
+            ["uniqueItems: true", "منع تكرار العناصر داخل نفس المصفوفة"],
+            ["maxItems", "تحديد سقف لعدد عناصر المصفوفة لمنع تضخم المستند"]
+          ]
+        },
+        {
+          "id": "s3-3",
+          "type": "patch",
+          "prompt": "أضف قيود على حقل rating (أقل قيمة 1 وأقصى قيمة 5) وعلى حقل status (يقبل فقط 'draft' أو 'published').",
+          "coach": "استخدم minimum و maximum للـ rating و enum للـ status.",
+          "start": "properties: {\n  rating: {\n    bsonType: 'int'\n  },\n  status: {\n    bsonType: 'string'\n  }\n}",
+          "chips": [
+            "minimum: 1, maximum: 5",
+            "enum: ['draft', 'published']"
+          ],
+          "checks": [
+            {
+              "regex": "minimum\\s*:\\s*1",
+              "fail": "أضف minimum: 1 لحقل rating."
+            },
+            {
+              "regex": "maximum\\s*:\\s*5",
+              "fail": "أضف maximum: 5 لحقل rating."
+            },
+            {
+              "regex": "enum\\s*:\\s*\\[\\s*['\"]draft['\"]\\s*,\\s*['\"]published['\"]\\s*\\]",
+              "fail": "أضف enum: ['draft', 'published'] لحقل status."
+            }
+          ],
+          "solution": "properties: {\n  rating: {\n    bsonType: 'int',\n    minimum: 1,\n    maximum: 5\n  },\n  status: {\n    bsonType: 'string',\n    enum: ['draft', 'published']\n  }\n}"
+        }
+      ]
+    },
+    {
+      "id": "lvl-4",
+      "num": 4,
+      "title": "validationLevel و validationAction للإنتاج",
+      "en": "validationLevel: strict vs moderate & validationAction: error vs warn",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "strict مقابل moderate",
+          "heading": "إزاي تتعامل مع المستندات القديمة (Legacy Docs)؟",
+          "body": [
+            "لما تطبق <bdi><code>$jsonSchema</code></bdi> على Collection جديدة فاضية، الموضوع سهل. لكن التحدي الحقيقي لما تضيف Schema على جدول شغال في الإنتاج بقاله 3 سنين وفيه آلاف المستندات القديمة اللي مش مطابقة للقاعدة الجديدة!",
+            "هنا خيار <strong>validationLevel</strong> بيديك اختيارين:",
+            "- <bdi><code>'strict'</code></bdi> (الافتراضي): بيفحص <strong>كل</strong> عمليات الإدخال (<bdi><code>insert</code></bdi>) و<strong>كل</strong> عمليات التحديث (<bdi><code>update</code></bdi>) — يعني حتى لو حد حاول يحدّث مستند قديم مخالف في حقل تاني خالص، التحديث هيفشل إلا لو صلّح المستند بالكامل!",
+            "- <bdi><code>'moderate'</code></bdi>: بيفحص كل الـ <bdi><code>inserts</code></bdi>، وبيفحص الـ <bdi><code>updates</code></bdi> للمستندات اللي <strong>سليمة أصلاً</strong> (عشان محدش يبوّظها)، لكنه <strong>بيعدّي التحديثات على المستندات القديمة المخالفة</strong> من غير ما يعطّل المستخدمين لحد ما تخلص الـ Backfill Migration!"
+          ],
+          "table": {
+            "headers": ["العملية", "validationLevel: 'strict'", "validationLevel: 'moderate'"],
+            "rows": [
+              ["Insert مستند جديد", "يُفحص بالكامل ✅", "يُفحص بالكامل ✅"],
+              ["Update لمستند سليم أصلاً", "يُفحص بالكامل ✅", "يُفحص بالكامل ✅"],
+              ["Update لمستند قديم مخالف", "يُفحص (ويرفض لو لسه مخالف) 🚫", "يُسمح بالتحديث (لا يعطّل الإنتاج) 🟡"]
+            ]
+          },
+          "filename": "validation-level.js",
+          "code": "await db.runCommand({\n  collMod: 'users',\n  validator: { $jsonSchema: userSchema },\n  [[0|validationLevel: 'moderate']], // حماية أثناء الـ Migration\n  [[1|validationAction: 'error']]\n});",
+          "spots": [
+            {
+              "title": "validationLevel: 'moderate'",
+              "say": "بيمنع دخول أي بيانات جديدة فاسدة، وفي نفس الوقت مش بيكسر تحديثات المستندات القديمة لحد ما نصلّحها."
+            },
+            {
+              "title": "validationAction: 'error'",
+              "say": "بيرفض العمليات المخالفة اللي ينطبق عليها مستوى الفحص."
+            }
+          ]
+        },
+        {
+          "tab": "error مقابل warn",
+          "heading": "إطلاق Schema جديدة في الإنتاج بدون Downtime!",
+          "body": [
+            "الخيار التاني الحاسم في الإنتاج هو <strong>validationAction</strong>:",
+            "- <bdi><code>'error'</code></bdi> (الافتراضي): أي كتابة مخالفة بتترفض فوراً وبيرجع <bdi><code>Error 121</code></bdi>.",
+            "- <bdi><code>'warn'</code></bdi>: الكتابة <strong>بتنجح عادي</strong> ومش بتوقّع الـ API، لكن MongoDB بيكتب تحذير مفصّل في ملف الـ <strong>Server Logs</strong> يقولك المستند الفلاني خالف القاعدة الفلانية!",
+            "ليه <bdi><code>'warn'</code></bdi> ده كنز للمهندسين الكبار؟ لأنك قبل ما تفعّل <bdi><code>'error'</code></bdi> على جدول حساس في الإنتاج، بتنزّل الـ Schema الأول بـ <bdi><code>validationAction: 'warn'</code></bdi> لمدة أسبوع وتراقب الـ Logs! لو فيه Microservice قديمة بتبعت شكل غلط هتكتشفها وتصلّحها في هدوء من غير ما تخسر ولا طلب واحد من العملاء!"
+          ],
+          "callout": {
+            "kind": "tip",
+            "title": "خطة الإطلاق الآمن في 4 خطوات (Zero-Downtime Rollout) 🚀",
+            "text": "1) طبّق الـ Schema بـ <code>moderate</code> + <code>warn</code> وراقب الـ Logs. 2) صلّح الكود اللي بيطلع تحذيرات. 3) صلّح الداتا القديمة (Backfill). 4) اقلبها لـ <code>strict</code> + <code>error</code> وأنت مطمئن 100%!"
+          },
+          "filename": "validation-action.js",
+          "code": "// المرحلة الأولى في الإنتاج: مراقبة بدون كسر أي Request\nawait db.runCommand({\n  collMod: 'orders',\n  validator: { $jsonSchema: orderSchema },\n  [[0|validationLevel: 'moderate']],\n  [[1|validationAction: 'warn']]\n});\n// راقب mongod.log للتحذيرات قبل التحويل لـ 'error'",
+          "spots": [
+            {
+              "title": "moderate",
+              "say": "بيفحص الجديد والمستندات السليمة بس من غير ما يزعج المستندات القديمة."
+            },
+            {
+              "title": "warn (Shadow Mode)",
+              "say": "بيسمح بالكتابة ويسجل تحذير في Logs السيرفر عشان تكتشف أي Bug في تطبيقاتك قبل المنع الفعلي."
+            }
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s4-1",
+          "type": "buckets",
+          "layout": "columns",
+          "prompt": "صنّف كل وصف للخيار الصحيح: strict ولا moderate ولا warn ولا error.",
+          "coach": "اسحب كل سلوك للإعداد اللي بيعمله.",
+          "buckets": [
+            { "id": "strict", "label": "level: strict" },
+            { "id": "mod", "label": "level: moderate" },
+            { "id": "warn", "label": "action: warn" },
+            { "id": "err", "label": "action: error" }
+          ],
+          "items": [
+            {
+              "t": "بيفحص كل الـ Inserts وكل الـ Updates حتى على المستندات القديمة المخالفة",
+              "b": "strict",
+              "why": "strict هو الوضع الأشد اللي بيشمل كل المستندات قديمة وجديدة."
+            },
+            {
+              "t": "بيسمح بتعديل المستندات القديمة المخالفة أثناء فترة الـ Migration",
+              "b": "mod",
+              "why": "moderate بيطبق القواعد على الجديد والمستندات السليمة بس."
+            },
+            {
+              "t": "بيسمح للكتابة تنجح ويسجل تحذير في MongoDB Server Logs",
+              "b": "warn",
+              "why": "warn ممتاز للمراقبة الآمنة قبل المنع الفعلي في الإنتاج."
+            },
+            {
+              "t": "بيرفض المستند المخالف فوراً ويرجع كود خطأ 121",
+              "b": "err",
+              "why": "error هو السلوك الافتراضي اللي بيمنع حفظ أي بيانات فاسدة."
+            }
+          ]
+        },
+        {
+          "id": "s4-2",
+          "type": "choice",
+          "prompt": "عندك جدول orders فيه 2 مليون طلب قديم (بعضها ناقص حقل currency)، وعايز تنزّل $jsonSchema جديدة في الإنتاج من غير ما توقّف ولا عملية شراء واحدة لو فيه خدمة قديمة لسه مش محدثة. إيه أنسب إعدادات تبدأ بيها؟",
+          "coach": "افتكر خطة الـ Zero-Downtime Rollout.",
+          "options": [
+            {
+              "t": "validationLevel: 'strict' و validationAction: 'error'",
+              "why": "خطر! ده هيرفض أي تحديث للطلبات القديمة وأي طلب من خدمة مش محدثة وهيعمل Downtime."
+            },
+            {
+              "t": "validationLevel: 'moderate' و validationAction: 'warn'",
+              "why": "ممتاز! كده هتراقب كل المخالفات في الـ Logs من غير ما تكسر أي Request، وبعد ما تصلّح الكود والداتا تقلبها strict + error."
+            },
+            {
+              "t": "validationLevel: 'off' و validationAction: 'error'",
+              "why": "لو level بـ off مفيش فحص أصلاً ولا حتى Logs تراقبها."
+            },
+            {
+              "t": "تحذف الجدول وتعمله من جديد بـ createCollection",
+              "why": "كارثة! محدش بيمسح 2 مليون طلب في الإنتاج."
+            }
+          ],
+          "answer": 1
+        },
+        {
+          "id": "s4-3",
+          "type": "order",
+          "prompt": "رتّب خطوات إطلاق $jsonSchema جديدة على Collection شغالة في الإنتاج بدون Downtime.",
+          "coach": "ابدأ بالمراقبة الآمنة، وانتهي بالتشديد الكامل.",
+          "items": [
+            "طبّق الـ Schema بـ collMod مع validationLevel: 'moderate' و validationAction: 'warn'",
+            "راقب Logs السيرفر وصلّح أي خدمة أو API بتبعت بيانات مخالفة",
+            "ابحث عن المستندات القديمة المخالفة وصلّحها بسكربت Backfill",
+            "حوّل الإعدادات بـ collMod إلى validationLevel: 'strict' و validationAction: 'error'"
+          ],
+          "why": "التدرّج من warn/moderate للـ Backfill ثم strict/error بيضمن صفر أعطال للعملاء مع أعلى أمان للبيانات."
+        }
+      ]
+    },
+    {
+      "id": "lvl-5",
+      "num": 5,
+      "title": "تحديث الـ Schema على جدول شغال بـ collMod",
+      "en": "Updating Existing Schemas with collMod & Auditing Legacy Data",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "أمر collMod",
+          "heading": "إضافة وتعديل الـ Validator على Collection موجودة",
+          "body": [
+            "أمر <bdi><code>createCollection()</code></bdi> بيشتغل مرة واحدة بس وقت إنشاء الـ Collection. طب لو الـ Collection موجودة بالفعل وعايز تضيف عليها <bdi><code>$jsonSchema</code></bdi> أو تعدّل قاعدة موجودة (زي إضافة قيمة جديدة في <bdi><code>enum</code></bdi>)؟",
+            "بتستخدم أمر <bdi><code>db.runCommand({ collMod: 'collectionName', ... })</code></bdi>! وتقدر في أي وقت تشوف الـ Validator الحالي المطبق على أي جدول باستخدام <bdi><code>db.getCollectionInfos({ name: 'orders' })</code></bdi>.",
+            "خلي بالك: لما تبعت <bdi><code>validator</code></bdi> جديد في <bdi><code>collMod</code></bdi>، ده <strong>بيستبدل</strong> الـ Validator القديم بالكامل (مش بيعمل Merge)! فلازم دايماً تخزّن ملف الـ Schema بتاعك في Git كـ Source of Truth وتبعت الـ Schema الكاملة في كل Migration."
+          ],
+          "filename": "collmod-update.js",
+          "code": "// تحديث الـ Schema على Collection شغالة بـ collMod\nawait db.[[0|runCommand]]({\n  [[1|collMod: 'orders']],\n  validator: {\n    $jsonSchema: {\n      bsonType: 'object',\n      required: ['userId', 'status'],\n      properties: {\n        userId: { bsonType: 'objectId' },\n        status: { enum: ['pending', 'paid', 'shipped', 'refunded'] }\n      }\n    }\n  },\n  [[2|validationLevel: 'strict']],\n  validationAction: 'error'\n});",
+          "spots": [
+            {
+              "title": "db.runCommand()",
+              "say": "بيبعت أوامر إدارية مباشرة لقاعدة البيانات، ومنها collMod لتعديل خصائص الـ Collection."
+            },
+            {
+              "title": "collMod: 'orders'",
+              "say": "اسم الـ Collection اللي عايزين نحدّث الـ Validator أو الـ validationLevel عليها."
+            },
+            {
+              "title": "تشديد القاعدة",
+              "say": "بعد ما تأكدنا إن الداتا القديمة نظيفة، نقدر نقلب لـ strict + error في نفس أمر collMod."
+            }
+          ]
+        },
+        {
+          "tab": "كشف الداتا المخالفة بـ $nor",
+          "heading": "ازاي تلاقي المستندات القديمة المخالفة قبل التشديد؟",
+          "body": [
+            "فيه ميزة عبقريّة في MongoDB كتير من المطورين ما يعرفوهاش: مشغل <bdi><code>$jsonSchema</code></bdi> مش شغال في الـ <bdi><code>validator</code></bdi> بس — ده شغال جوا <strong><bdi><code>find()</code></bdi> و <bdi><code>countDocuments()</code></bdi> و <bdi><code>$match</code></bdi></strong> كمان!",
+            "ده معناه إنك قبل ما تحوّل جدول لـ <bdi><code>strict</code></bdi> + <bdi><code>error</code></bdi>، تقدر تمرّر نفس الـ Schema بالظبط جوا <bdi><code>{ $nor: [{ $jsonSchema: mySchema }] }</code></bdi> عشان MongoDB يجيبلك قائمة بكل المستندات القديمة اللي <strong>بتخالف</strong> القاعدة دي!",
+            "ساعتها بتعدّهم، تفحص سبب مخالفتهم، تشغّل سكربت Migration (Backfill) يصلّحهم، وتتأكد إن عدد المخالفات بقى <strong>0</strong> قبل ما تقفل القفل!"
+          ],
+          "callout": {
+            "kind": "tip",
+            "title": "استعلام التدقيق الذهبي ($nor + $jsonSchema) 🔍",
+            "text": "نفّذ <code>db.orders.countDocuments({ $nor: [{ $jsonSchema: mySchema }] })</code>. أول ما الناتج يبقى <code>0</code>، تقدر تفعّل <code>strict + error</code> بثقة تامة!"
+          },
+          "filename": "audit-legacy.js",
+          "code": "// 1. إيجاد المستندات القديمة المخالفة للـ Schema الجديدة\nconst invalidCount = await db.orders.[[0|countDocuments]]({\n  [[1|$nor]]: [{ [[2|$jsonSchema]]: orderSchema }]\n});\n\nconsole.log('Legacy docs needing backfill:', invalidCount);\n\n// 2. عرض عينة من المخالفات لتشخيصها\nconst sample = await db.orders\n  .find({ $nor: [{ $jsonSchema: orderSchema }] })\n  .limit(5).toArray();",
+          "spots": [
+            {
+              "title": "countDocuments()",
+              "say": "بيديك العدد الدقيق للمستندات القديمة اللي لسه محتاجة إصلاح قبل التشديد."
+            },
+            {
+              "title": "$nor",
+              "say": "بيجيب المستندات اللي ما حققتش الشرط جواه (يعني المستندات المخالفة للـ Schema)."
+            },
+            {
+              "title": "$jsonSchema كـ Query Operator",
+              "say": "نفس كائن الـ Schema اللي هتديه لـ collMod تقدر تستخدمه مباشرة في find() و $match!"
+            }
+          ],
+          "console": [
+            "Legacy docs needing backfill: 142"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s5-1",
+          "type": "explore",
+          "prompt": "افحص أمر التدقيق والتحديث ده وشوف إزاي بنضمن إن الجدول نظيف قبل التشديد.",
+          "coach": "دوس على التلات أجزاء المتعلّمة.",
+          "code": "const bad = await db.users.countDocuments({\n  [[0|$nor]]: [{ $jsonSchema: schema }]\n});\nif (bad === 0) {\n  await db.runCommand({\n    [[1|collMod: 'users']],\n    validator: { $jsonSchema: schema },\n    [[2|validationLevel: 'strict']],\n    validationAction: 'error'\n  });\n}",
+          "spots": [
+            {
+              "title": "$nor + $jsonSchema",
+              "say": "بيعد المستندات اللي بتخالف الـ Schema الجديدة. لو الناتج 0 يبقى الداتا كلها مطابقة."
+            },
+            {
+              "title": "collMod: 'users'",
+              "say": "بيطبق التعديل على Collection موجودة بالفعل بدون حذفها."
+            },
+            {
+              "title": "التحويل لـ strict + error",
+              "say": "خطوة آمنة 100% لأننا اتأكدنا الأول إن bad === 0."
+            }
+          ]
+        },
+        {
+          "id": "s5-2",
+          "type": "bughunt",
+          "prompt": "السكربت ده المفروض يلاقي المستندات المخالفة في جدول invoices وبعدين يحدّث الـ Validator عليها. فيه غلطتين! اصطادهم.",
+          "coach": "بص على استعلام البحث عن المخالفات وعلى أمر التعديل.",
+          "code": "// جلب المستندات المخالفة للـ Schema\nconst badDocs = await db.invoices.find(\n  { [[0|$jsonSchema: invoiceSchema]] }\n).toArray();\n\n// تحديث الـ Validator على جدول موجود بالفعل\nawait db.[[1|createCollection]]('invoices', {\n  validator: { [[ok|$jsonSchema: invoiceSchema]] }\n});",
+          "bugs": [
+            {
+              "why": "find({ $jsonSchema: invoiceSchema }) بيجيب المستندات السليمة مش المخالفة! عشان تجيب المخالفة لازم { $nor: [{ $jsonSchema: invoiceSchema }] }."
+            },
+            {
+              "why": "createCollection() بيفشل لو الجدول موجود بالفعل! عشان تعدّل Validator على جدول شغال لازم db.runCommand({ collMod: 'invoices', ... })."
+            }
+          ]
+        },
+        {
+          "id": "s5-3",
+          "type": "patch",
+          "prompt": "عدّل الكود عشان يستخدم db.runCommand مع collMod على جدول 'products' ويضبطه على وضع المراقبة الآمن (moderate + warn).",
+          "coach": "استخدم collMod: 'products' و validationLevel: 'moderate' و validationAction: 'warn'.",
+          "start": "await db.runCommand({\n  collMod: '',\n  validator: { $jsonSchema: productSchema },\n  validationLevel: 'strict',\n  validationAction: 'error'\n});",
+          "chips": [
+            "collMod: 'products'",
+            "validationLevel: 'moderate'",
+            "validationAction: 'warn'"
+          ],
+          "checks": [
+            {
+              "regex": "collMod\\s*:\\s*['\"]products['\"]",
+              "fail": "لازم تحدد collMod: 'products'."
+            },
+            {
+              "regex": "validationLevel\\s*:\\s*['\"]moderate['\"]",
+              "fail": "غيّر validationLevel إلى 'moderate'."
+            },
+            {
+              "regex": "validationAction\\s*:\\s*['\"]warn['\"]",
+              "fail": "غيّر validationAction إلى 'warn' للمراقبة الآمنة."
+            }
+          ],
+          "solution": "await db.runCommand({\n  collMod: 'products',\n  validator: { $jsonSchema: productSchema },\n  validationLevel: 'moderate',\n  validationAction: 'warn'\n});"
+        }
+      ]
+    },
+    {
+      "id": "lvl-6",
+      "num": 6,
+      "title": "اختبار البوس: مهندس سلامة البيانات",
+      "en": "Boss Exam: Production $jsonSchema Mastery",
+      "boss": true,
+      "stages": [
+        {
+          "id": "b6-1",
+          "type": "choice",
+          "prompt": "فعلت additionalProperties: false على Collection اسمها payments وعرّفت فيها amount و currency فقط، وفجأة كل عمليات insertOne فشلت بكود 121! إيه السبب؟",
+          "coach": "افتكر الحقل اللي MongoDB بيضيفه أوتوماتيك لكل مستند.",
+          "options": [
+            {
+              "t": "نسيت تعرّف حقل _id جوا properties، فـ MongoDB أضاف _id والـ Validator رفضه كحقل إضافي ممنوع",
+              "why": "صح 100%! ده أشهر فخ مع additionalProperties: false؛ لازم دايماً تضيف _id: { bsonType: 'objectId' }."
+            },
+            {
+              "t": "additionalProperties: false ممنوعة في MongoDB 7+",
+              "why": "لأ، مدعومة بالكامل ومفيدة جداً لو عرّفت _id."
+            },
+            {
+              "t": "لازم تكتب additionalProperties: 'none' بدل false",
+              "why": "قيمتها Boolean (true أو false) مش نص."
+            },
+            {
+              "t": "لازم تحط currency قبل amount بالترتيب الأبجدي",
+              "why": "ترتيب المفاتيح جوا properties مالوش أي تأثير."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "b6-2",
+          "type": "bughunt",
+          "prompt": "راجع الـ $jsonSchema ده لحسابات البنوك قبل ما يتنفّذ في الإنتاج! فيه غلطتين هيسمحوا بكوارث أو هيكسروا الإدخال. اصطادهم.",
+          "coach": "بص على نوع الحقل وعلى قيود الكمية/الرصيد.",
+          "code": "{\n  $jsonSchema: {\n    bsonType: 'object',\n    required: ['ownerId', 'balance'],\n    properties: {\n      ownerId: { [[0|type: 'objectId']] },\n      balance: {\n        [[ok|bsonType: 'decimal']],\n        [[1|maximum: 0]]\n      }\n    }\n  }\n}",
+          "bugs": [
+            {
+              "why": "لازم bsonType: 'objectId' مش type: 'objectId'! لأن type ما بتدعمش أنواع BSON الخاصة بـ MongoDB."
+            },
+            {
+              "why": "maximum: 0 معناها الرصيد لازم يكون صفر أو سالب! عشان تمنع الرصيد السالب لازم minimum: 0."
+            }
+          ]
+        },
+        {
+          "id": "b6-3",
+          "type": "slot",
+          "prompt": "كمّل استعلام تدقيق الداتا القديمة عشان تجيب عدد المستندات المخالفة للـ Schema، وبعدين تعدّل الـ Collection.",
+          "coach": "افتكر مشغل النفي وأمر التعديل ونوع الحقل القابل لـ null.",
+          "code": "const bad = await db.users.countDocuments({\n  [[0]]: [{ $jsonSchema: userSchema }]\n});\nawait db.runCommand({\n  [[1]]: 'users',\n  validator: { $jsonSchema: userSchema },\n  [[2]]: 'warn'\n});",
+          "tokens": [
+            "$nor",
+            "collMod",
+            "validationAction",
+            "$and",
+            "validationLevel"
+          ],
+          "answer": [
+            "$nor",
+            "collMod",
+            "validationAction"
+          ],
+          "hint": "$nor للمستندات المخالفة، collMod لتحديث الجدول، و validationAction لـ 'warn'.",
+          "why": "$nor مع $jsonSchema بيكشف المخالفات، collMod بيحدّث الجدول الشغال، و validationAction: 'warn' بيفعّل المراقبة الآمنة."
+        },
+        {
+          "id": "b6-4",
+          "type": "order",
+          "prompt": "رتّب خطوات بناء وإطلاق $jsonSchema صارم في مشروع حقيقي بمعمارية Defense-in-Depth.",
+          "coach": "فكّر من التصميم للتجربة الآمنة للتشديد.",
+          "items": [
+            "حدّد أنواع BSON الدقيقة (bsonType) والـ required والـ enum وعرّف _id لو هتستخدم additionalProperties: false",
+            "طبّق الـ Validator بـ collMod مع validationLevel: 'moderate' و validationAction: 'warn'",
+            "افحص الداتا القديمة بـ find({ $nor: [{ $jsonSchema }] }) وصلّح المخالفات بسكربت Backfill",
+            "اقلب الـ Collection لـ validationLevel: 'strict' و validationAction: 'error' مع إبقاء Zod/Mongoose في التطبيق"
+          ],
+          "why": "ده البروتوكول الاحترافي الكامل: تصميم BSON دقيق -> إطلاق آمن بـ warn/moderate -> تدقيق وإصلاح الداتا القديمة -> تشديد كامل مع Defense-in-Depth."
+        },
+        {
+          "id": "b6-5",
+          "type": "patch",
+          "prompt": "المهمة الأخيرة: كمّل الـ $jsonSchema الصارم ده لجدول coupons: عرّف حقل _id كـ 'objectId' عشان additionalProperties: false ما يفشلش، واجعل حقل percent بين 1 و 100.",
+          "coach": "أضف _id: { bsonType: 'objectId' } وحدد minimum: 1 و maximum: 100 لـ percent.",
+          "start": "{\n  $jsonSchema: {\n    bsonType: 'object',\n    required: ['code', 'percent'],\n    additionalProperties: false,\n    properties: {\n      code: { bsonType: 'string' },\n      percent: { bsonType: 'int' }\n    }\n  }\n}",
+          "chips": [
+            "_id: { bsonType: 'objectId' },",
+            "minimum: 1, maximum: 100"
+          ],
+          "checks": [
+            {
+              "regex": "_id\\s*:\\s*\\{\\s*bsonType\\s*:\\s*['\"]objectId['\"]\\s*\\}",
+              "fail": "لازم تعرّف _id: { bsonType: 'objectId' } جوا properties عشان additionalProperties: false ما يرفضش الإدخال."
+            },
+            {
+              "regex": "minimum\\s*:\\s*1",
+              "fail": "أضف minimum: 1 لحقل percent."
+            },
+            {
+              "regex": "maximum\\s*:\\s*100",
+              "fail": "أضف maximum: 100 لحقل percent."
+            }
+          ],
+          "solution": "{\n  $jsonSchema: {\n    bsonType: 'object',\n    required: ['code', 'percent'],\n    additionalProperties: false,\n    properties: {\n      _id: { bsonType: 'objectId' },\n      code: { bsonType: 'string' },\n      percent: { bsonType: 'int', minimum: 1, maximum: 100 }\n    }\n  }\n}"
+        }
+      ]
+    }
+  ]
+}
