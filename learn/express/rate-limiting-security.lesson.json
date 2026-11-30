@@ -1,0 +1,781 @@
+{
+  "id": "express-rate-limiting-security",
+  "title": "تأمين الـ API: Rate Limiting و CORS و Helmet",
+  "subtitle": "حماية سيرفر Express من هجمات DDoS و Brute Force وثغرات الـ CORS و XSS — شرح وتطبيق عملي",
+  "accent": "#15808D",
+  "theme": "js",
+  "lang": "js",
+  "summary": [
+    "استخدم Rate Limiting مع Redis Store عشان تمنع Brute Force و DDoS حتى لو عندك أكتر من سيرفر وراء Load Balancer.",
+    "فعّل app.set('trust proxy', 1) لما يكون سيرفرك وراء Nginx أو Cloudflare عشان تقرأ IP العميل الحقيقي مش IP البروكسي.",
+    "الـ CORS حماية بيفرضها المتصفح مش Postman، وأوعى تجمع origin: '*' مع credentials: true أبداً.",
+    "استخدم Dynamic Origin Whitelist عشان تسمح بس بدومينات الفرونت إند الموثوقة.",
+    "ركّب Helmet في أول الـ Middleware Chain عشان تحصّن السيرفر بـ CSP و HSTS و X-Frame-Options."
+  ],
+  "levels": [
+    {
+      "id": "lvl-1",
+      "num": 1,
+      "title": "معدل الطلبات وخوارزميات الـ Rate Limiting",
+      "en": "Rate Limiting & Algorithms",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "ليه Rate Limiting؟",
+          "heading": "حماية السيرفر من Brute Force و DDoS",
+          "body": [
+            "أي <bdi>API</bdi> مفتوح على الإنترنت عرضة لسكربت بسيط يبعت 100,000 طلب تسجيل دخول في الدقيقة عشان يخمّن الباسورد (<bdi>Brute Force</bdi>) أو يغرّق الداتابيز بالاستعلامات ويوقّع الخدمة (<bdi>DoS / DDoS</bdi>).",
+            "طبقة الـ <bdi>Rate Limiting</bdi> بتحط سقف واضح لعدد الطلبات المسموحة لكل <bdi>IP</bdi> أو مستخدم خلال نافذة زمنية، ولو اتجاوز السقف السيرفر يرد فوراً بكود <bdi>429 Too Many Requests</bdi> مع هيدر <bdi>Retry-After</bdi>."
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "فكّر فيها زي بوابة المترو 🚇",
+            "text": "لو 500 واحد هجموا على البوابة في نفس الثانية هتتكسر. البوابة بتعدّي عدد محدد في الدقيقة والباقي يستنى دوره عشان المحطة كلها متقفش."
+          },
+          "tip": "ابعت هيدرز الـ <bdi>IETF</bdi> القياسية (<bdi>RateLimit-Limit</bdi>، <bdi>RateLimit-Remaining</bdi>، <bdi>RateLimit-Reset</bdi>) عشان تطبيقات الموبايل والفرونت إند تعرف فاضلها كام طلب.",
+          "filename": "rate-response.js",
+          "code": "if (count > maxLimit) {\n  res.set([[0|'Retry-After']], '60');\n  return res.status([[1|429]]).json({\n    error: 'Too many requests, wait 60s'\n  });\n}\nres.set([[2|'RateLimit-Remaining']], String(maxLimit - count));",
+          "spots": [
+            {
+              "title": "Retry-After Header",
+              "say": "بيقول للعميل يستنى كام ثانية بالظبط قبل ما يبعت طلب تاني."
+            },
+            {
+              "title": "429 Too Many Requests",
+              "say": "كود HTTP القياسي اللي معناه إن العميل عدّى الحد المسموح للطلبات."
+            },
+            {
+              "title": "RateLimit-Remaining",
+              "say": "بيعرّف العميل فاضله كام طلب متاح قبل ما يتعمله بلوك."
+            }
+          ],
+          "console": [
+            "HTTP/1.1 429 Too Many Requests",
+            "Retry-After: 60",
+            "{\"error\":\"Too many requests, wait 60s\"}"
+          ]
+        },
+        {
+          "tab": "خوارزميات العد",
+          "heading": "Fixed Window vs Token Bucket vs Sliding Window",
+          "body": [
+            "مش كل خوارزميات الـ <bdi>Rate Limiting</bdi> بنفس الدقة. <bdi>Fixed Window</bdi> سهلة جداً لكن فيها ثغرة عند حافة النافذة (<bdi>Burst Attack</bdi>): المهاجم يقدر يبعت 100 طلب في الثانية 59 و100 طلب في الثانية 61، فيعدّي 200 طلب في ثانيتين!",
+            "عشان كده في الأنظمة الإنتاجية بنعتمد على <bdi>Sliding Window Counter</bdi> (بتوزن النافذة السابقة مع الحالية وتمنع التكثيف عند الحواف) أو <bdi>Token Bucket</bdi> (بتسمح بدفعات بسيطة مضبوطة مع إعادة تعبئة منتظمة)."
+          ],
+          "table": {
+            "headers": ["الخوارزمية", "نقطة القوة", "نقطة الضعف / الاستخدام"],
+            "rows": [
+              ["<bdi>Fixed Window</bdi>", "بسيطة وسريعة جداً", "ضعيفة ضد هجمات الحافة <bdi>Burst</bdi>"],
+              ["<bdi>Token Bucket</bdi>", "مرنة مع دفعات طبيعية", "مناسبة للـ <bdi>APIs</bdi> اللي بتسمح بـ <bdi>Bursts</bdi>"],
+              ["<bdi>Sliding Window</bdi>", "دقيقة وتمنع <bdi>Edge Bursts</bdi>", "الأفضل لحماية مسارات اللوجن والدفع"]
+            ]
+          },
+          "filename": "sliding-window.js",
+          "code": "function isAllowed(timestamps, limit, windowMs) {\n  const now = Date.now();\n  const cutoff = [[0|now - windowMs]];\n  const fresh = timestamps.filter(t => [[1|t > cutoff]]);\n  if (fresh.length >= limit) return false;\n  fresh.push(now);\n  return true;\n}",
+          "spots": [
+            {
+              "title": "بداية النافذة المنزلقة",
+              "say": "بنحسب اللحظة الحالية ناقص مدة النافذة عشان نشيل أي طلبات قديمة."
+            },
+            {
+              "title": "تنظيف الطلبات القديمة",
+              "say": "بنحتفظ بس بالطلبات اللي حصلت جوا النافذة الزمنية الحالية."
+            }
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s1-1",
+          "type": "explore",
+          "prompt": "افحص كود الـ Sliding Window واضغط على الأجزاء المهمة عشان تفهم إزاي بيمنع الهجمات عند حافة النافذة.",
+          "coach": "اضغط على كل جزء متحدد تحت الخط عشان الكابتن يشرحلك دوره.",
+          "hint": "اضغط على الـ 3 علامات المتحددة في الكود.",
+          "code": "const cutoff = [[0|now - windowMs]];\nconst active = times.filter(t => [[1|t > cutoff]]);\nif (active.length >= limit) {\n  return res.status([[2|429]]).end();\n}",
+          "spots": [
+            {
+              "title": "نقطة القطع (Cutoff)",
+              "say": "بتتحرك مع كل طلب جديد بدل ما تستنى الدقيقة تخلص، وده سر النافذة المنزلقة."
+            },
+            {
+              "title": "الطلبات الفعّالة فقط",
+              "say": "بنتجاهل أي طلب قديم عدّى وقته وبنعد بس الطلبات جوا النافذة."
+            },
+            {
+              "title": "حظر فوري بكود 429",
+              "say": "أول ما العداد يوصل للحد المسموح بنرجّع 429 Too Many Requests قبل ما نلمس الداتابيز."
+            }
+          ]
+        },
+        {
+          "id": "s1-2",
+          "type": "choice",
+          "prompt": "عميل عدّى الحد المسموح للطلبات على الـ API بتاعك. إيه الكود والهيدر القياسيين اللي المفروض السيرفر يرجعهم؟",
+          "coach": "فكّر في الكود اللي بيقول للعميل هدّي السرعة والهيدر اللي بيقوله يستنى قد إيه.",
+          "hint": "الكود في فئة 4xx ومخصص للطلبات الكتيرة، والهيدر بيحدد وقت الانتظار.",
+          "options": [
+            {
+              "t": "429 Too Many Requests + هيدر Retry-After",
+              "why": "مظبوط! كود 429 معناه تجاوز الحد، و Retry-After بيحدد للعميل عدد الثواني قبل المحاولة التانية."
+            },
+            {
+              "t": "403 Forbidden + هيدر Cache-Control",
+              "why": "لأ، 403 معناه مفيش صلاحية أصلاً، مش إنك بعت طلبات كتيرة مؤقتاً."
+            },
+            {
+              "t": "500 Internal Server Error + هيدر X-Powered-By",
+              "why": "غلط! 500 معناه إن السيرفر وقع بسبب خطأ برمجي، مش إنه بيحمي نفسه."
+            },
+            {
+              "t": "401 Unauthorized + هيدر Authorization",
+              "why": "لأ، 401 خاص بفشل تسجيل الدخول أو التوكن، مش بتحديد معدل الطلبات."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "s1-3",
+          "type": "buckets",
+          "layout": "columns",
+          "prompt": "صنّف كل وصف أو ميزة حسب خوارزمية الـ Rate Limiting المناسبة ليها.",
+          "coach": "اسحب كل كارت (أو اضغط عليه ثم اضغط على العمود المناسب).",
+          "hint": "Fixed Window فيها مشكلة الحواف، Token Bucket فيها رصيد للدفعات، Sliding Window بتوزن النافذتين.",
+          "buckets": [
+            { "id": "fixed", "label": "Fixed Window" },
+            { "id": "token", "label": "Token Bucket" },
+            { "id": "sliding", "label": "Sliding Window" }
+          ],
+          "items": [
+            {
+              "t": "ضعيفة ضد هجمة 200 طلب عند حافة الدقيقة (Edge Burst)",
+              "b": "fixed",
+              "why": "في Fixed Window العداد بيصفّر فجأة مع بداية الدقيقة الجديدة فيسمح بضعف الحد عند الحافة."
+            },
+            {
+              "t": "بسيطة جداً وبتحتاج عداد واحد لكل نافذة ثابتة",
+              "b": "fixed",
+              "why": "ده سبب بساطة Fixed Window لكنها أقل دقة."
+            },
+            {
+              "t": "بتسمح بدفعات قصيرة (Bursts) طول ما في رصيد متجمع",
+              "b": "token",
+              "why": "Token Bucket بيجمع توكنز بمعدل ثابت ويسمح بصرفهم في دفعة سريعة عند الحاجة."
+            },
+            {
+              "t": "بتوزن عداد النافذة السابقة مع الحالية لمنع التلاعب بالحواف",
+              "b": "sliding",
+              "why": "Sliding Window Counter بتحسّب المتوسط المرجّح بين النافذتين فتقفل ثغرة الحواف."
+            },
+            {
+              "t": "أدق خيار لحماية مسارات تسجيل الدخول والدفع الحساسة",
+              "b": "sliding",
+              "why": "لأنها بتمنع أي هجمات مكثفة عند حدود الدقائق بدقة عالية."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "lvl-2",
+      "num": 2,
+      "title": "التوزيع بـ Redis وإعداد express-rate-limit",
+      "en": "Distributed Redis Store & Proxy Setup",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "ليه Redis Store؟",
+          "heading": "الذاكرة المحلية بتقع وراء الـ Load Balancer",
+          "body": [
+            "لو عندك 5 سيرفرات <bdi>Node.js</bdi> شغالين وراء <bdi>Load Balancer</bdi> ومستخدم الـ <bdi>In-Memory Store</bdi> الافتراضي، المهاجم لو بعت 20 طلب لكل سيرفر فكل سيرفر هيفتكر إنه 20 بس، مع إن المجموع 100 طلب!",
+            "الحل المعماري في الإنتاج هو مخزن مركزي مشترك بـ <bdi>Redis</bdi> (<bdi>Distributed Rate Limiting</bdi>) بيستخدم أوامر ذرّية (<bdi>Atomic</bdi>) زي <bdi>INCR</bdi> و <bdi>EXPIRE</bdi> في أجزاء من الميلي ثانية لكل السيرفرات سوا."
+          ],
+          "callout": {
+            "kind": "warn",
+            "title": "فخ الـ Reverse Proxy و Cloudflare ⚠️",
+            "text": "لو سيرفرك وراء <bdi>Nginx</bdi> أو <bdi>Cloudflare</bdi> من غير <bdi>app.set('trust proxy', 1)</bdi>، كل الطلبات هتبان جاية من نفس الـ <bdi>IP</bdi> بتاع البروكسي، وهتعمل بلوك لكل مستخدمين الموقع مع بعض!"
+          },
+          "filename": "redis-limiter.js",
+          "code": "import rateLimit from 'express-rate-limit';\nimport { RedisStore } from 'rate-limit-redis';\n\n[[0|app.set('trust proxy', 1)]];\n\nconst apiLimiter = rateLimit({\n  windowMs: 15 * 60 * 1000,\n  limit: 100,\n  standardHeaders: [[1|'draft-7']],\n  legacyHeaders: false,\n  store: new [[2|RedisStore]]({ sendCommand: (...a) => redis.call(...a) })\n});",
+          "spots": [
+            {
+              "title": "trust proxy",
+              "say": "بيخلي Express يثق في هيدر X-Forwarded-For من البروكسي ويقرأ IP المستخدم الحقيقي."
+            },
+            {
+              "title": "standardHeaders: 'draft-7'",
+              "say": "بيبعت هيدرز IETF RateLimit القياسية الجديدة ويلغي الهيدرز القديمة X-RateLimit."
+            },
+            {
+              "title": "RedisStore",
+              "say": "بيشارك العدادات بين كل سيرفرات الـ Node.js عشان المهاجم ميضحكش على الـ Load Balancer."
+            }
+          ]
+        },
+        {
+          "tab": "قواعد مخصصة للمسارات",
+          "heading": "Targeted Limits: مش كل المسارات زي بعض",
+          "body": [
+            "غلطة شائعة إنك تحط نفس الحد لكل الـ <bdi>Endpoints</bdi>. مسارات التصفح العادية (<bdi>GET /api/products</bdi>) محتاجة مرونة (مثلاً 1000 طلب في الساعة)، لكن مسار <bdi>POST /api/auth/login</bdi> لازم يكون صارم جداً (مثلاً 5 محاولات كل 15 دقيقة).",
+            "تقدر تركّب <bdi>Global Limiter</bdi> خفيف على التطبيق كله، وتركّب <bdi>Auth Limiter</bdi> صارم على مسارات اللوجن وإعادة تعيين الباسورد بس."
+          ],
+          "cards": [
+            {
+              "title": "مسارات التصفح (Public GET)",
+              "code": "limit: 1000 / hour",
+              "desc": "حد مرن عشان المستخدم العادي يتصفح <bdi>API</bdi> براحته من غير ما يتحظر."
+            },
+            {
+              "title": "مسارات المصادقة (Login / OTP)",
+              "code": "limit: 5 / 15 min",
+              "desc": "حد صارم جداً بيوقف أي <bdi>Brute Force</bdi> على كلمات المرور أو أكواد التحقق."
+            }
+          ],
+          "filename": "targeted-limits.js",
+          "code": "const authLimiter = rateLimit({\n  windowMs: 15 * 60 * 1000,\n  limit: 5,\n  message: { error: 'Too many login attempts' }\n});\n\napp.use('/api', apiLimiter);\napp.post('/api/auth/login', authLimiter, loginHandler);"
+        }
+      ],
+      "stages": [
+        {
+          "id": "s2-1",
+          "type": "bughunt",
+          "prompt": "السيرفر شغال وراء Nginx على 4 حاويات Docker، بس المهاجم بيعدّي الحد والناس بتتحظر جماعياً! اصطاد الغلطتين في الكود.",
+          "coach": "اضغط على السطرين اللي فيهم مشكلة أمنية أو معمارية.",
+          "hint": "بص على trust proxy وعلى نوع الـ store المستخدم.",
+          "code": "[[0|app.set('trust proxy', false);]]\nconst loginLimiter = rateLimit({\n  [[ok|windowMs: 15 * 60 * 1000,]]\n  [[ok|limit: 5,]]\n  [[1|store: new MemoryStore()]]\n});\napp.post('/login', loginLimiter, login);",
+          "bugs": [
+            {
+              "why": "تعطيل trust proxy وراء Nginx بيخلي كل المستخدمين يظهروا بنفس IP البروكسي ويتحظروا مع بعض!"
+            },
+            {
+              "why": "MemoryStore محلي جوا كل حاوية Docker بس؛ لازم RedisStore مشترك عشان الـ 4 سيرفرات يشوفوا نفس العداد."
+            }
+          ]
+        },
+        {
+          "id": "s2-2",
+          "type": "slot",
+          "prompt": "كمّل إعدادات express-rate-limit عشان تسمح بـ 5 محاولات بس كل 15 دقيقة وتبعت الهيدرز القياسية.",
+          "coach": "اسحب كل قطعة للمكان الصح في الكود.",
+          "hint": "اسم الخاصية للحد هو limit، وللهيدرز القياسية standardHeaders، والوسيط بيتحط قبل loginHandler.",
+          "code": "const authLimiter = rateLimit({\n  windowMs: 15 * 60 * 1000,\n  [[0]]: 5,\n  [[1]]: 'draft-7'\n});\napp.post('/login', [[2]], loginHandler);",
+          "tokens": ["limit", "standardHeaders", "authLimiter", "legacyHeaders", "maxBytes"],
+          "answer": ["limit", "standardHeaders", "authLimiter"],
+          "why": "limit بيحدد عدد المحاولات، standardHeaders بيبعت هيدرز IETF، و authLimiter لازم يتنفذ قبل loginHandler."
+        },
+        {
+          "id": "s2-3",
+          "type": "order",
+          "prompt": "رتّب خطوات مرور الطلب في نظام Rate Limiting موزع وراء Reverse Proxy من أول ما يخرج من العميل لحد الرد.",
+          "coach": "رتّب الخطوات من الأول للآخر باستخدام السحب أو أزرار الأسهم.",
+          "hint": "البروكسي بيضيف IP العميل الأول، بعدين Express يقرأه بـ trust proxy، بعدين يسأل Redis.",
+          "items": [
+            "الـ Reverse Proxy يضيف IP العميل الحقيقي في هيدر X-Forwarded-For",
+            "Express يقرأ IP العميل بفضل إعداد app.set('trust proxy', 1)",
+            "وسيط Rate Limiter يزوّد العداد ذرّياً في Redis باستخدام INCR و EXPIRE",
+            "لو العداد عدّى الحد السيرفر يرد فوراً بـ 429 مع Retry-After، وإلا يكمل للـ Route"
+          ],
+          "why": "الترتيب ده بيضمن إننا نعرف هوية العميل الصح ونشترك في العداد عبر كل السيرفرات قبل ما نلمس الداتابيز."
+        }
+      ]
+    },
+    {
+      "id": "lvl-3",
+      "num": 3,
+      "title": "سياسة نفس المصدر (SOP) والـ CORS و Preflight",
+      "en": "Same-Origin Policy, CORS & Preflight OPTIONS",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "SOP و CORS",
+          "heading": "إزاي المتصفح بيحمي المستخدم بـ CORS؟",
+          "body": [
+            "المتصفحات بتفرض سياسة صارمة اسمها <bdi>Same-Origin Policy (SOP)</bdi>: أي كود جافاسكريبت في صفحة مش مسموحله يقرأ رد <bdi>API</bdi> من مصدر مختلف. المصدر (<bdi>Origin</bdi>) بيتكون من 3 حاجات لازم يتطابقوا سوا: البروتوكول (<bdi>https</bdi>) + الدومين (<bdi>codehub.dev</bdi>) + البورت (<bdi>443</bdi>).",
+            "نظام <bdi>CORS</bdi> هو الطريقة الآمنة اللي السيرفر بيقول بيها للمتصفح: «أنا موافق إن الدومين الفلاني يقرأ الرد ده». وخلي بالك: الـ <bdi>CORS</bdi> بيتطبق في المتصفح بس — أدوات زي <bdi>Postman</bdi> أو <bdi>cURL</bdi> مش بتطبقه!"
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "فكّر فيها زي تصريح دخول مبنى 🏢",
+            "text": "المتصفح هو فرد الأمن اللي واقف على الباب. لو موقع مشبوه حاول يقرأ بيانات حسابك من سيرفر البنك، المتصفح بيسأل البنك: الموقع ده معاه تصريح؟ لو لأ، المتصفح بيمنع الكود إنه يشوف الرد."
+          },
+          "cards": [
+            {
+              "title": "نفس الـ Origin ✅",
+              "code": "https://app.com/a -> https://app.com/b",
+              "desc": "نفس البروتوكول والدومين والبورت؛ مسموح تلقائياً."
+            },
+            {
+              "title": "Origin مختلف ❌",
+              "code": "http://localhost:3000 -> http://localhost:5000",
+              "desc": "اختلاف البورت بس كفاية إن المتصفح يعتبره <bdi>Cross-Origin</bdi> ويطلب <bdi>CORS</bdi>."
+            }
+          ],
+          "filename": "origin-check.js",
+          "code": "// Origin = protocol + host + port\nconst frontend = 'https://app.codehub.dev:443';\nconst api      = 'https://api.codehub.dev:443';\n// Different subdomain => Cross-Origin!\n// Browser checks Access-Control-Allow-Origin"
+        },
+        {
+          "tab": "Preflight OPTIONS",
+          "heading": "إمتى المتصفح بيبعت طلب الفحص المسبق؟",
+          "body": [
+            "قبل ما المتصفح يبعت طلب «غير بسيط» (<bdi>Non-Simple Request</bdi>) زي <bdi>PUT</bdi> أو <bdi>DELETE</bdi> أو <bdi>PATCH</bdi> أو أي طلب فيه <bdi>Content-Type: application/json</bdi> أو هيدر <bdi>Authorization</bdi>، المتصفح بيبعت تلقائياً طلب استكشافي نوعه <bdi>OPTIONS</bdi> اسمه <bdi>Preflight</bdi>.",
+            "السيرفر بيرد على الـ <bdi>OPTIONS</bdi> بهيدرز بتوضح الميثودز والهيدرز المسموحة، وساعتها بس المتصفح بيبعت الطلب الفعلي. وتقدر تضيف <bdi>Access-Control-Max-Age</bdi> عشان المتصفح يكاش نتيجة الفحص وميبعتش <bdi>OPTIONS</bdi> كل شوية."
+          ],
+          "filename": "preflight-headers.js",
+          "code": "// Browser sends: OPTIONS /api/orders\n// Server responds 204 No Content:\nres.set({\n  [[0|'Access-Control-Allow-Origin']]: 'https://app.codehub.dev',\n  [[1|'Access-Control-Allow-Methods']]: 'GET,POST,PUT,DELETE',\n  [[2|'Access-Control-Allow-Headers']]: 'Content-Type,Authorization',\n  'Access-Control-Max-Age': '86400'\n});",
+          "spots": [
+            {
+              "title": "Allow-Origin",
+              "say": "بيحدد الدومين المسموحله يقرأ الرد."
+            },
+            {
+              "title": "Allow-Methods",
+              "say": "بيحدد الميثودز المسموحة زي PUT و DELETE."
+            },
+            {
+              "title": "Allow-Headers",
+              "say": "بيسمح بهيدرز مخصصة زي Authorization و Content-Type."
+            }
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s3-1",
+          "type": "match",
+          "prompt": "وصّل كل مصطلح أو هيدر في الـ CORS بدوره الحقيقي.",
+          "coach": "اضغط على عنصر من اليمين وبعدين وصّله بالمعنى الصح من الشمال.",
+          "hint": "SOP هي السياسة الأساسية، و OPTIONS هو طلب الفحص المسبق.",
+          "pairs": [
+            ["Same-Origin Policy (SOP)", "سياسة المتصفح لمنع قراءة ردود من دومين أو بورت مختلف"],
+            ["Preflight OPTIONS", "طلب استكشافي قبل PUT أو DELETE أو هيدر Authorization"],
+            ["Access-Control-Allow-Headers", "بيحدد الهيدرز المخصصة المسموح للعميل يبعتها"],
+            ["Access-Control-Max-Age", "بيكاش نتيجة الـ Preflight في المتصفح لتقليل طلبات OPTIONS"]
+          ]
+        },
+        {
+          "id": "s3-2",
+          "type": "choice",
+          "prompt": "إمتى المتصفح بيبعت طلب Preflight OPTIONS تلقائياً قبل الطلب الفعلي؟",
+          "coach": "افتكر الفرق بين الطلبات البسيطة والطلبات غير البسيطة.",
+          "hint": "الطلبات اللي بتغير بيانات بـ PUT/DELETE أو فيها JSON أو Authorization.",
+          "options": [
+            {
+              "t": "لما تستخدم ميثود زي PUT/DELETE أو هيدر Authorization أو Content-Type: application/json",
+              "why": "صح 100%! دي طلبات غير بسيطة فالمتصفح لازم يتأكد من موافقة السيرفر بـ OPTIONS الأول."
+            },
+            {
+              "t": "في كل طلب HTTP بيخرج من المتصفح حتى الصور والـ CSS",
+              "why": "لأ، تحميل الصور والطلبات البسيطة مش بتعمل Preflight OPTIONS."
+            },
+            {
+              "t": "لما تبعت الطلب من Postman أو cURL بس",
+              "why": "بالعكس! Postman و cURL مش بيطبقوا CORS ولا بيبعتوا Preflight أصلاً."
+            },
+            {
+              "t": "لما يكون الفرونت إند والباك إند على نفس الدومين ونفس البورت",
+              "why": "نفس الدومين والبورت والبروتوكول يعني Same-Origin ومش محتاج CORS أصلاً."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "s3-3",
+          "type": "explore",
+          "prompt": "افحص رد السيرفر على طلب Preflight OPTIONS واضغط على الـ 3 هيدرز عشان تراجع وظيفة كل واحد.",
+          "coach": "اضغط على كل هيدر متحدد في الكود.",
+          "hint": "افتح الـ 3 علامات في رد الـ OPTIONS.",
+          "code": "app.options('/api/items', (req, res) => {\n  res.set([[0|'Access-Control-Allow-Origin']], 'https://shop.dev');\n  res.set([[1|'Access-Control-Allow-Methods']], 'PATCH,DELETE');\n  res.set([[2|'Access-Control-Max-Age']], '3600');\n  res.sendStatus(204);\n});",
+          "spots": [
+            {
+              "title": "تصريح الدومين",
+              "say": "بيأكد للمتصفح إن https://shop.dev مسموحله يتعامل مع المسار ده."
+            },
+            {
+              "title": "تصريح الميثودز",
+              "say": "بيسمح للمتصفح يبعت طلبات PATCH و DELETE بعد الفحص."
+            },
+            {
+              "title": "كاش الفحص المسبق",
+              "say": "المتصفح هيحفظ النتيجة لمدة ساعة (3600 ثانية) ومش هيبعت OPTIONS تاني خلال الفترة دي."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "lvl-4",
+      "num": 4,
+      "title": "القائمة البيضاء للـ CORS وكارثة النجمة *",
+      "en": "Dynamic Whitelist & Wildcard Trap",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "كارثة * مع الكوكيز",
+          "heading": "ليه origin: '*' مع credentials: true ممنوع؟",
+          "body": [
+            "أكتر غلطة بتوقع مشاريع حقيقية إن المطور يحاول يحل خطأ الـ <bdi>CORS</bdi> بسرعة بـ <bdi>cors({ origin: '*', credentials: true })</bdi>. معايير الـ <bdi>W3C</bdi> بتمنع ده صراحة والمتصفح بيرفض الرد فوراً!",
+            "ليه؟ لأن <bdi>credentials: true</bdi> معناه إن المتصفح هيبعت الكوكيز أو هيدر الـ <bdi>Authorization</bdi>. لو سمحت لكل المواقع (<bdi>*</bdi>) تقرأ الرد ده، أي موقع خبيث يقدر يسرق بيانات جلسة المستخدم."
+          ],
+          "callout": {
+            "kind": "warn",
+            "title": "أوعى تعكس req.headers.origin عمياني! 🚨",
+            "text": "في ناس بتكتب <bdi>origin: true</bdi> وده بيخلي السيرفر يرد بأي <bdi>Origin</bdi> يجيله كأنه موثوق! ده أسوأ من <bdi>*</bdi> لأنه بيعدّي مع <bdi>credentials: true</bdi> ويفتح ثغرة سرقة جلسات مباشرة."
+          },
+          "filename": "cors-trap.js",
+          "code": "// WRONG: Browser blocks wildcard + credentials!\napp.use(cors({ origin: '*', credentials: true }));\n\n// SAFE: Explicit allowlist only\napp.use(cors({\n  origin: ['https://app.codehub.dev'],\n  credentials: true\n}));"
+        },
+        {
+          "tab": "Dynamic Whitelist",
+          "heading": "التحقق الديناميكي من الدومينات المسموحة",
+          "body": [
+            "في المشاريع الحقيقية بيكون عندك أكتر من دومين مسموح (الـ <bdi>Production</bdi>، الـ <bdi>Staging</bdi>، و <bdi>localhost</bdi> وقت التطوير). ساعتها بنمرر دالة <bdi>origin(reqOrigin, cb)</bdi> تتحقق هل الدومين موجود في القائمة البيضاء (<bdi>Set</bdi> أو مصفوفة من <bdi>process.env</bdi>).",
+            "ولو الطلب جاي من غير <bdi>Origin</bdi> (زي طلبات <bdi>Server-to-Server</bdi> أو <bdi>Health Check</bdi>) بنقرر حسب سياسة التطبيق نسمحله أو نرفضه."
+          ],
+          "filename": "cors-whitelist.js",
+          "code": "const allowed = new Set([\n  'https://app.codehub.dev',\n  'https://admin.codehub.dev'\n]);\n\napp.use(cors({\n  origin(origin, cb) {\n    if (!origin || [[0|allowed.has(origin)]]) {\n      return cb(null, [[1|true]]);\n    }\n    cb(new Error('Not allowed by CORS'));\n  },\n  credentials: [[2|true]]\n}));",
+          "spots": [
+            {
+              "title": "فحص القائمة البيضاء",
+              "say": "بنتأكد بدقة إن الدومين اللي بعت الطلب موجود فعلاً في الـ Set الموثوقة."
+            },
+            {
+              "title": "الموافقة على الأصل",
+              "say": "بنرجع cb(null, true) عشان مكتبة cors تحط الدومين المحدد ده في الهيدر."
+            },
+            {
+              "title": "السماح بالكوكيز بأمان",
+              "say": "دلوقتي credentials: true آمنة 100% لأن الأصل محدد وموثوق."
+            }
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s4-1",
+          "type": "bughunt",
+          "prompt": "الكود ده فيه غلطتين خطيرتين في إعداد الـ CORS هيخلوا المتصفح يرفض الكوكيز أو يفتح ثغرة. اصطاد الغلطتين!",
+          "coach": "بص على قيمة origin وقيمة methods في إعدادات cors.",
+          "hint": "مينفعش '*' مع credentials: true، ومينفعش نسيب الدومين مفتوح.",
+          "code": "import cors from 'cors';\napp.use(cors({\n  [[0|origin: '*',]]\n  [[ok|credentials: true,]]\n  [[1|allowedHeaders: '*']]\n}));",
+          "bugs": [
+            {
+              "why": "المتصفح بيرفض origin: '*' مع credentials: true؛ لازم تحدد قائمة بيضاء صريحة للدومينات."
+            },
+            {
+              "why": "استخدام '*' في allowedHeaders مع credentials غير مدعوم ومش آمن؛ لازم تحدد الهيدرز بالاسم زي Content-Type و Authorization."
+            }
+          ]
+        },
+        {
+          "id": "s4-2",
+          "type": "patch",
+          "lang": "js",
+          "prompt": "صلّح إعداد الـ CORS في السيرفر ده عشان يسمح بس للدومين https://app.codehub.dev مع تفعيل credentials: true.",
+          "coach": "غيّر قيمة origin من النجمة لقائمة فيها الدومين الموثوق وتأكد من credentials.",
+          "hint": "بدّل '*' بـ ['https://app.codehub.dev'] وخلي credentials: true.",
+          "start": "import cors from 'cors';\napp.use(cors({\n  origin: '*',\n  credentials: false\n}));",
+          "chips": [
+            "['https://app.codehub.dev']",
+            "credentials: true",
+            "methods: ['GET', 'POST']"
+          ],
+          "checks": [
+            {
+              "label": "إزالة النجمة '*' من origin",
+              "notRegex": "origin\\s*:\\s*['\"]\\*['\"]",
+              "fail": "لسه سايب origin: '*'! لازم تستبدلها بالدومين الموثوق."
+            },
+            {
+              "label": "إضافة الدومين الموثوق https://app.codehub.dev",
+              "regex": "https://app\\.codehub\\.dev",
+              "fail": "ضيف الدومين https://app.codehub.dev في إعداد origin."
+            },
+            {
+              "label": "تفعيل credentials: true",
+              "regex": "credentials\\s*:\\s*true",
+              "fail": "فعّل credentials: true عشان الكوكيز تتبعت بأمان مع الدومين المحدد."
+            }
+          ],
+          "solution": "import cors from 'cors';\napp.use(cors({\n  origin: ['https://app.codehub.dev'],\n  credentials: true\n}));",
+          "why": "تحديد الدومين صراحة مع credentials: true هو المعيار الأمني الوحيد اللي المتصفح بيقبله."
+        },
+        {
+          "id": "s4-3",
+          "type": "slot",
+          "prompt": "كمّل دالة الـ Dynamic Origin Whitelist عشان تسمح بس بالدومينات الموجودة في whitelist.",
+          "coach": "اسحب القطع المناسبة لكل فراغ في دالة الفحص.",
+          "hint": "بنفحص بـ whitelist.has(origin)، وبنوافق بـ cb(null, true)، وبنرفض بـ new Error.",
+          "code": "const corsOpts = {\n  origin(origin, cb) {\n    if ([[0]]) return cb(null, [[1]]);\n    cb([[2]]);\n  },\n  credentials: true\n};",
+          "tokens": [
+            "whitelist.has(origin)",
+            "true",
+            "new Error('Blocked')",
+            "origin === '*'",
+            "false"
+          ],
+          "answer": ["whitelist.has(origin)", "true", "new Error('Blocked')"],
+          "why": "لو الدومين في الـ Set بنوافق بـ cb(null, true)، ولو مش موجود بنرفض الطلب بـ Error واضح."
+        }
+      ]
+    },
+    {
+      "id": "lvl-5",
+      "num": 5,
+      "title": "تحصين الـ Headers بـ Helmet و CSP",
+      "en": "Helmet Hardening & Content Security Policy",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "مكتبة Helmet",
+          "heading": "15 هيدر أمني في سطر واحد",
+          "body": [
+            "بشكل افتراضي، <bdi>Express</bdi> بيبعت هيدر <bdi>X-Powered-By: Express</bdi> اللي بيعلن للمهاجم إنت شغال بإيه، ومش بيبعت هيدرز الحماية الأساسية للمتصفح.",
+            "مكتبة <bdi>helmet</bdi> بتضيف 15 هيدر أمني قياسي أوتوماتيكياً بمجرد ما تركب <bdi>app.use(helmet())</bdi> في أول الـ <bdi>Middleware Chain</bdi>، فتحمي تطبيقك من <bdi>XSS</bdi> و <bdi>Clickjacking</bdi> و <bdi>MIME Sniffing</bdi> و <bdi>HTTPS Downgrade</bdi>."
+          ],
+          "table": {
+            "headers": ["الهيدر الأمني", "الهجمة اللي بيمنعها"],
+            "rows": [
+              ["<bdi>Content-Security-Policy</bdi>", "حقن أكواد <bdi>XSS</bdi> والـ <bdi>Inline Scripts</bdi>"],
+              ["<bdi>Strict-Transport-Security</bdi>", "إجبار المتصفح على <bdi>HTTPS</bdi> فقط (<bdi>HSTS</bdi>)"],
+              ["<bdi>X-Frame-Options: DENY</bdi>", "منع <bdi>Clickjacking</bdi> داخل <bdi>&lt;iframe&gt;</bdi>"],
+              ["<bdi>X-Content-Type-Options: nosniff</bdi>", "منع المتصفح من تخمين نوع الملف (<bdi>MIME Sniffing</bdi>)"]
+            ]
+          },
+          "filename": "helmet-setup.js",
+          "code": "import express from 'express';\nimport helmet from 'helmet';\n\nconst app = express();\napp.disable('x-powered-by');\napp.use(helmet());"
+        },
+        {
+          "tab": "قوة الـ CSP",
+          "heading": "تخصيص Content-Security-Policy ضد XSS",
+          "body": [
+            "أقوى خط دفاع ضد <bdi>XSS</bdi> في المتصفح هو هيدر <bdi>Content-Security-Policy (CSP)</bdi>. بيحدد بدقة النطاقات المسموح للمتصفح يحمل منها سكريبتات (<bdi>scriptSrc</bdi>) أو صور أو خطوط.",
+            "بمجرد ما تضبط <bdi>scriptSrc: [\"'self'\"]</bdi>، المتصفح بيمنع تنفيذ أي سكريبت خارجي مجهول أو <bdi>Inline Script</bdi> محقون، إلا لو معاه بصمة مشفرة فريدة (<bdi>Nonce</bdi>) بتتولد مع كل طلب."
+          ],
+          "callout": {
+            "kind": "tip",
+            "title": "نصيحة عملية للـ CSP 💡",
+            "text": "تقدر تبدأ بوضع <bdi>reportOnly: true</bdi> في الإنتاج عشان تراقب المخالفات من غير ما تكسّر شاشات المستخدمين، وبعدين تفعّل المنع الكامل."
+          },
+          "filename": "helmet-csp.js",
+          "code": "app.use(helmet.contentSecurityPolicy({\n  directives: {\n    defaultSrc: [\"'self'\"],\n    scriptSrc: [\"'self'\", 'https://cdn.codehub.dev'],\n    frameAncestors: [\"'none'\"]\n  }\n}));"
+        }
+      ],
+      "stages": [
+        {
+          "id": "s5-1",
+          "type": "match",
+          "prompt": "وصّل كل هيدر أمني بيضيفه Helmet بالهجمة اللي بيحمي التطبيق منها.",
+          "coach": "اربط كل هيدر بالتهديد اللي بيوقفه.",
+          "hint": "CSP للـ XSS، و X-Frame-Options للـ Clickjacking، و HSTS للـ HTTPS.",
+          "pairs": [
+            ["Content-Security-Policy (CSP)", "منع تنفيذ أكواد XSS والسكربتات المحقونة"],
+            ["X-Frame-Options: DENY", "منع Clickjacking وتضمين الصفحة في iframe خبيث"],
+            ["Strict-Transport-Security (HSTS)", "إجبار المتصفح على الاتصال بـ HTTPS فقط"],
+            ["X-Content-Type-Options: nosniff", "منع MIME Sniffing وتفسير ملف نصي كسكربت"]
+          ]
+        },
+        {
+          "id": "s5-2",
+          "type": "patch",
+          "lang": "js",
+          "prompt": "حصّن سيرفر Express ده: عطّل هيدر x-powered-by وركّب helmet() في بداية الـ middlewares.",
+          "coach": "استخدم الأزرار السريعة أو اكتب الكود مباشرة فوق الـ route.",
+          "hint": "استخدم app.disable('x-powered-by') و app.use(helmet()).",
+          "start": "import express from 'express';\nimport helmet from 'helmet';\nconst app = express();\n\n// أضف التحصين هنا\n\napp.get('/health', (req, res) => res.json({ ok: true }));",
+          "chips": [
+            "app.disable('x-powered-by');",
+            "app.use(helmet());"
+          ],
+          "checks": [
+            {
+              "label": "إخفاء هيدر x-powered-by",
+              "regex": "app\\.disable\\s*\\(\\s*['\"]x-powered-by['\"]\\s*\\)",
+              "fail": "أضف app.disable('x-powered-by') عشان متكشفش نوع السيرفر للمهاجم."
+            },
+            {
+              "label": "تفعيل middleware الـ helmet()",
+              "regex": "app\\.use\\s*\\(\\s*helmet\\s*\\(",
+              "fail": "فعّل app.use(helmet()) عشان السيرفر يبعت الـ 15 هيدر أمني."
+            }
+          ],
+          "solution": "import express from 'express';\nimport helmet from 'helmet';\nconst app = express();\napp.disable('x-powered-by');\napp.use(helmet());\napp.get('/health', (req, res) => res.json({ ok: true }));",
+          "why": "تشغيل helmet() وتعطيل x-powered-by في بداية السلسلة بيضمن إن كل رد خارج من السيرفر متحصّن."
+        },
+        {
+          "id": "s5-3",
+          "type": "choice",
+          "prompt": "سؤال إنترفيو: إزاي تحمي تطبيقك من حقن Inline Scripts في هجمات XSS باستخدام CSP؟",
+          "coach": "فكّر في الطريقة اللي بتمنع الـ Inline Scripts غير المصرّح بيها بس.",
+          "hint": "بصمة مشفرة فريدة بتتولد مع كل طلب مع script-src 'self'.",
+          "options": [
+            {
+              "t": "تحديد script-src 'self' مع منع Inline Scripts إلا اللي شايلة Nonce مشفر بيتولد مع كل طلب",
+              "why": "إجابة سينيور ممتازة! الـ Nonce الفريد لكل طلب بيخلي أي سكريبت محقون يترفض فوراً في المتصفح."
+            },
+            {
+              "t": "تفعيل script-src 'unsafe-inline' '*' عشان السكربتات متقفش",
+              "why": "كارثة أمنية! unsafe-inline مع * بيلغي حماية الـ CSP تماماً."
+            },
+            {
+              "t": "حذف هيدر Content-Type من كل الردود",
+              "why": "لأ، حذف Content-Type بيعمل مشاكل MIME Sniffing ومش بيمنع XSS."
+            },
+            {
+              "t": "تقليل Rate Limit لـ 10 طلبات في الدقيقة",
+              "why": "الـ Rate Limit بيحمي من DDoS و Brute Force، مش من حقن XSS في المتصفح."
+            }
+          ],
+          "answer": 0
+        }
+      ]
+    },
+    {
+      "id": "lvl-6",
+      "num": 6,
+      "title": "امتحان الزعيم: تحصين الـ API",
+      "en": "Final Boss: API Hardening",
+      "boss": true,
+      "stages": [
+        {
+          "id": "b-1",
+          "type": "choice",
+          "prompt": "ليه بنختار Redis كمخزن للـ Rate Limiting لما يكون عندنا أكتر من سيرفر Node.js؟",
+          "coach": "افتكر مشكلة الذاكرة المحلية مع الـ Load Balancer.",
+          "hint": "عمليات ذرّية سريعة ومشتركة بين كل السيرفرات.",
+          "options": [
+            {
+              "t": "بيوفّر عمليات ذرّية سريعة جداً في الذاكرة (INCR/EXPIRE) ومشتركة بين كل السيرفرات",
+              "why": "برافو! كده كل السيرفرات بتشوف نفس العداد في أجزاء من الميلي ثانية."
+            },
+            {
+              "t": "لأن Node.js مفيهوش كائن Map أو Object في الذاكرة",
+              "why": "لأ، Node.js فيه Map، المشكلة إنها معزولة جوا كل سيرفر لوحده."
+            },
+            {
+              "t": "لأن Redis بيمنع أخطاء CORS تلقائياً في المتصفح",
+              "why": "ملوش علاقة! CORS ده هيدرز متصفح مش Rate Limiting."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "b-2",
+          "type": "choice",
+          "prompt": "إزاي بتمنع خوارزمية Sliding Window Counter هجمات التكثيف عند حواف النوافذ (Burst Attacks)؟",
+          "coach": "افتكر إزاي بتحسب العداد بين النافذة القديمة والجديدة.",
+          "hint": "بترجّح عداد النافذة السابقة بنسبة الوقت المتبقي مع النافذة الحالية.",
+          "options": [
+            {
+              "t": "بتوزن عداد النافذة السابقة بالنسبة للوقت اللي عدّى من النافذة الحالية",
+              "why": "مظبوط! الترجيح ده بينعّم الانتقال بين النوافذ ويقفل ثغرة الحواف."
+            },
+            {
+              "t": "بتقفل السيرفر لمدة 10 ثواني عند بداية كل دقيقة",
+              "why": "لأ طبعاً، ده يوقّع الخدمة عن المستخدمين الحقيقيين."
+            },
+            {
+              "t": "بتسمح بكل الطلبات وبعدين تحظرهم تاني يوم",
+              "why": "ده مش Rate Limiting أصلاً."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "b-3",
+          "type": "choice",
+          "prompt": "إيه اللي بيحصل في المتصفح لو السيرفر بعت Access-Control-Allow-Origin: * مع Access-Control-Allow-Credentials: true؟",
+          "coach": "افتكر قاعدة W3C الصارمة مع الكوكيز.",
+          "hint": "المتصفح بيرفض الرد تماماً.",
+          "options": [
+            {
+              "t": "المتصفح بيرفض الرد تماماً لأن المعايير بتمنع النجمة * مع الكوكيز",
+              "why": "صح! لازم تحدد Origin صريح وموثوق لما تستخدم credentials: true."
+            },
+            {
+              "t": "المتصفح بيبعت الكوكيز لأي موقع في العالم عادي",
+              "why": "لأ، المتصفح بيحمي المستخدم وبيرفض التركيبة دي فوراً."
+            },
+            {
+              "t": "الطلب بيتحول تلقائياً لـ GET بدون كوكيز",
+              "why": "المتصفح مش بيغير الميثود؛ هو بيمنع الكود من قراءة الرد."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "b-4",
+          "type": "choice",
+          "prompt": "سيرفرك وراء Cloudflare وكل المستخدمين اتعملهم بلوك 429 مع بعض! إيه السبب الأرجح؟",
+          "coach": "فكّر في الـ IP اللي Express شايفه.",
+          "hint": "إعداد مهم جداً في Express لما يكون وراء Reverse Proxy.",
+          "options": [
+            {
+              "t": "نسيت تفعل app.set('trust proxy', 1) فكل الطلبات ظاهرة بنفس IP البروكسي",
+              "why": "مظبوط! من غير trust proxy، Express بيشوف IP الـ Reverse Proxy بس ويحسب كل الناس شخص واحد."
+            },
+            {
+              "t": "نسيت تثبت مكتبة Helmet",
+              "why": "Helmet بتضيف هيدرز أمنية، ملهاش علاقة بقراءة IP العميل."
+            },
+            {
+              "t": "استخدمت كود 204 في رد الـ Preflight OPTIONS",
+              "why": "204 هو الرد الطبيعي والسليم لـ Preflight OPTIONS."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "b-5",
+          "type": "choice",
+          "prompt": "إيه الدور الأساسي لمكتبة Helmet في تطبيقات Express؟",
+          "coach": "افتكر الهيدرز الـ 15 اللي بتضيفهم.",
+          "hint": "تحصين HTTP response headers ضد هجمات الويب الشائعة.",
+          "options": [
+            {
+              "t": "ضبط هيدرز HTTP الأمنية (CSP و HSTS و X-Frame-Options و nosniff) لحماية السيرفر",
+              "why": "ممتاز! Helmet هي خط الدفاع الأول للـ HTTP Response Headers في Express."
+            },
+            {
+              "t": "تشفير كلمات المرور قبل حفظها في MongoDB",
+              "why": "ده دور bcrypt أو argon2 مش Helmet."
+            },
+            {
+              "t": "توزيع الضغط بين عدة سيرفرات Node.js",
+              "why": "ده دور Load Balancer زي Nginx مش Helmet."
+            }
+          ],
+          "answer": 0
+        }
+      ]
+    }
+  ],
+  "recall": [
+    {
+      "q": "إيه كود HTTP القياسي والهيدر اللي بنرجعهم لما العميل يعدّي الـ Rate Limit؟",
+      "a": "كود 429 Too Many Requests مع هيدر Retry-After لتحديد وقت الانتظار بالثواني."
+    },
+    {
+      "q": "ليه In-Memory Rate Limiter مش مناسب للأنظمة الموزعة وراء Load Balancer؟",
+      "a": "لأن كل سيرفر بيبقى ليه عداد معزول في ذاكرته، فالمهاجم بيضرب الحد في عدد السيرفرات؛ الحل هو Redis Store مشترك."
+    },
+    {
+      "q": "ليه لازم نفعل app.set('trust proxy', 1) وراء Nginx أو Cloudflare؟",
+      "a": "عشان Express يقرأ IP العميل الحقيقي من X-Forwarded-For بدل ما يشوف كل المستخدمين بنفس IP البروكسي."
+    },
+    {
+      "q": "فين بتتطبق سياسة الـ CORS؟ وهل Postman بيطبقها؟",
+      "a": "الـ CORS حماية بيفرضها متصفح المستخدم فقط؛ أدوات زي Postman و cURL مش بتطبقها."
+    },
+    {
+      "q": "إمتى المتصفح بيبعت طلب Preflight OPTIONS؟",
+      "a": "قبل أي طلب غير بسيط زي PUT أو DELETE أو PATCH أو طلب فيه Authorization أو Content-Type: application/json."
+    },
+    {
+      "q": "هل ينفع تجمع origin: '*' مع credentials: true؟",
+      "a": "لأ أبداً! المتصفح بيرفضها صراحة؛ لازم قائمة بيضاء (Whitelist) تحدد الدومين الموثوق بالاسم."
+    },
+    {
+      "q": "إزاي هيدر Content-Security-Policy (CSP) بيحمي من XSS؟",
+      "a": "بيحدد المصادر المسموح تحميل السكربتات منها (زي script-src 'self') ويمنع Inline Scripts غير الموقّعة بـ Nonce."
+    }
+  ]
+}

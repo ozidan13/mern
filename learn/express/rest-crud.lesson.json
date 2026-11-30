@@ -1,0 +1,380 @@
+{
+  "id": "express-rest-crud",
+  "title": "تصميم REST CRUD API احترافي والتحقق من البيانات",
+  "subtitle": "استوديو تفاعلي بالعامية المصرية — معمارية REST وأفعال HTTP وأكواد الحالة والـ Idempotency وحماية الإنتاج",
+  "accent": "#15808D",
+  "theme": "js",
+  "lang": "js",
+  "summary": [
+    "فهمنا قواعد تسمية موارد REST بالأسماء الجمع فقط بدون أفعال مثل /api/v1/books بدل /getBooks.",
+    "ربطنا كل عملية CRUD بفعل HTTP الصح وكود الحالة الدقيق: 200 و 201 مع Location و 204 للـ DELETE.",
+    "فرقنا بين PUT (استبدال كامل ومحايد Idempotent) و PATCH (تحديث جزئي) و POST (إنشاء غير محايد).",
+    "طبقنا التحقق المبكر من البيانات عند حدود الـ API مع رد 400/422 واضح قبل لمس الداتابيز.",
+    "منعنا ثغرة Mass Assignment عبر اختيار الحقول المسموحة صراحةً وتجنبنا تسريب حقول داخلية في الرد."
+  ],
+  "levels": [
+    {
+      "id": "lvl-1",
+      "num": 1,
+      "title": "فلسفة REST وتسمية الموارد",
+      "en": "REST Philosophy & Resource Naming",
+      "docs": [
+        {
+          "tab": "أسماء مش أفعال",
+          "heading": "المسار بيوصف المورد.. والفعل بيجي من HTTP",
+          "body": [
+            "الغلط الأشهر عند أي مبتدئ إنه يكتب مسارات شبه أسماء الدوال: <bdi><code>/getAllUsers</code></bdi> أو <bdi><code>/createNewProduct</code></bdi>. كده إنت رميت قوة بروتوكول HTTP في الزبالة!",
+            "في معمارية <bdi><strong>REST</strong></bdi>، المسار بيمثّل <strong>المورد (Resource)</strong> كاسم جمع بحروف صغيرة (<bdi><code>/api/v1/books</code></bdi>)، وفعل <bdi>HTTP</bdi> (<bdi><code>GET</code></bdi> / <bdi><code>POST</code></bdi> / <bdi><code>PATCH</code></bdi> / <bdi><code>DELETE</code></bdi>) هو اللي بيحدد العملية."
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "تشبيه رفوف المكتبة 📚",
+            "text": "المسار <bdi><code>/books/42</code></bdi> هو عنوان الكتاب على الرف، أما <bdi><code>GET</code></bdi> فمعناها «اقرأه»، و<bdi><code>DELETE</code></bdi> معناها «شيله من الرف». مش محتاج تغيّر عنوان الرف عشان تغيّر اللي هتعمله!"
+          },
+          "filename": "rest-routes.js",
+          "code": "[[0|app.get('/api/v1/books', listBooks);]]\n[[1|app.post('/api/v1/books', createBook);]]\n[[2|app.get('/api/v1/books/:id', getBook);]]\n[[3|app.patch('/api/v1/books/:id', updateBook);]]\n[[4|app.delete('/api/v1/books/:id', deleteBook);]]",
+          "spots": [
+            { "title": "جلب القائمة GET", "say": "نفس المسار الجمع /books مع GET بيرجع قائمة الكتب (وغالباً معاها pagination)." },
+            { "title": "إنشاء مورد POST", "say": "نفس المسار الجمع /books مع POST بينشئ كتاب جديد ويرجع 201 Created." },
+            { "title": "جلب عنصر واحد", "say": "إضافة :id للمسار بتحدد مورد واحد بعينه، ولو مش موجود بنرجع 404." },
+            { "title": "تعديل جزئي PATCH", "say": "PATCH بتعدّل الحقول اللي العميل بعتها بس من غير ما تمسح باقي الحقول." },
+            { "title": "حذف مورد DELETE", "say": "DELETE بتمسح المورد المحدد وبترجع 204 No Content في الأغلب." }
+          ]
+        },
+        {
+          "tab": "المسارات المتداخلة",
+          "heading": "العلاقات بين الموارد والإصدار v1",
+          "body": [
+            "لما يكون فيه علاقة ملكية واضحة (زي تعليقات مقال معين)، بنعبّر عنها بمسار متداخل بعمق لا يزيد عن مستويين: <bdi><code>/api/v1/posts/:postId/comments</code></bdi>.",
+            "وإضافة البادئة <bdi><code>/api/v1/</code></bdi> من أول يوم بتحميك في المستقبل لما تحتاج تعمل تغييرات جذرية في <bdi><code>v2</code></bdi> من غير ما تكسّر تطبيقات الموبايل القديمة."
+          ],
+          "table": {
+            "headers": ["السيء (RPC-style)", "الصح (RESTful)", "السبب"],
+            "rows": [
+              ["<code>POST /createOrder</code>", "<code>POST /api/v1/orders</code>", "المسار اسم جمع والفعل في HTTP"],
+              ["<code>GET /getUser?id=5</code>", "<code>GET /api/v1/users/5</code>", "المعرف جزء من المسار مش query"],
+              ["<code>POST /deleteBook/9</code>", "<code>DELETE /api/v1/books/9</code>", "استخدام فعل DELETE الصريح"]
+            ]
+          },
+          "tip": "استخدم <bdi>kebab-case</bdi> للمسارات اللي من كلمتين زي <bdi><code>/api/v1/order-items</code></bdi> وابعد عن الحروف الكبيرة عشان الـ URLs حساسة لحالة الأحرف."
+        }
+      ],
+      "stages": [
+        {
+          "id": "s1-1",
+          "type": "explore",
+          "prompt": "دوس على كل جزء متظلل في جدول مسارات Express عشان تفهم دوره في معمارية REST.",
+          "coach": "لاحظ إن المسار نفسه /api/v1/books بيتكرر بس الفعل هو اللي بيغيّر المعنى.",
+          "code": "import express from 'express';\nconst router = express.Router();\n\n[[0|router.get('/api/v1/books', listBooks);]]\n[[1|router.post('/api/v1/books', createBook);]]\n[[2|router.delete('/api/v1/books/:id', deleteBook);]]",
+          "spots": [
+            { "title": "مسار القراءة GET", "say": "بيقرأ مجموعة الموارد من غير ما يغيّر أي حالة في السيرفر (Safe & Idempotent)." },
+            { "title": "مسار الإنشاء POST", "say": "بيضيف مورد جديد للمجموعة؛ كل استدعاء جديد بينشئ سجل جديد." },
+            { "title": "مسار الحذف DELETE", "say": "بيستهدف مورد محدد عن طريق :id ويمسحه ويرجع 204 No Content." }
+          ]
+        },
+        {
+          "id": "s1-2",
+          "type": "buckets",
+          "layout": "columns",
+          "prompt": "صنّف كل مسار: هل ده تصميم RESTful سليم ولا أسلوب RPC غلط؟",
+          "coach": "افتكر القاعدة الدهبية: أسماء جمع بحروف صغيرة، وممنوع الأفعال في الـ URL.",
+          "buckets": [
+            { "id": "good", "label": "RESTful سليم" },
+            { "id": "bad", "label": "تصميم غلط" }
+          ],
+          "items": [
+            { "t": "GET /api/v1/products", "b": "good", "why": "اسم جمع بحروف صغيرة وفعل GET صريح." },
+            { "t": "POST /api/v1/createProduct", "b": "bad", "why": "ممنوع كتابة فعل create داخل المسار." },
+            { "t": "PATCH /api/v1/orders/42", "b": "good", "why": "تعديل جزئي لمورد محدد بالمعرف 42." },
+            { "t": "GET /api/v1/deleteUser/7", "b": "bad", "why": "GET للقراءة بس، والحذف لازم يكون بفعل DELETE بدون أفعال في الرابط." },
+            { "t": "GET /api/v1/posts/10/comments", "b": "good", "why": "مسار متداخل سليم يعبّر عن علاقة التعليقات بالمقال." },
+            { "t": "POST /api/v1/GetAllBooks", "b": "bad", "why": "حروف كبيرة وفعل في المسار واستخدام POST للقراءة!" }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "lvl-2",
+      "num": 2,
+      "title": "مصفوفة CRUD وأكواد الحالة",
+      "en": "CRUD Matrix & HTTP Status Codes",
+      "docs": [
+        {
+          "tab": "أكواد الحالة الدقيقة",
+          "heading": "كل عملية ليها كود حالة يعبّر عن النتيجة الحقيقية",
+          "body": [
+            "إرجاع <bdi><code>200 OK</code></bdi> مع كل رد (حتى لما يحصل خطأ أو إنشاء جديد!) بيخلي الفرونت إند والـ Monitoring مش عارفين إيه اللي حصل فعلاً.",
+            "لما تنشئ مورد بـ <bdi><code>POST</code></bdi>، الصح ترجع <bdi><code>201 Created</code></bdi> ومعاه هيدر <bdi><code>Location</code></bdi> بيشاور على عنوان المورد الجديد. ولما تحذف بـ <bdi><code>DELETE</code></bdi>، رجّع <bdi><code>204 No Content</code></bdi> بدون جسم رد."
+          ],
+          "filename": "create-delete.js",
+          "code": "app.post('/api/v1/books', async (req, res) => {\n  const book = await Book.create(req.body);\n  [[0|res.status(201)]]\n    [[1|.location(`/api/v1/books/${book.id}`)]]\n    .json({ data: book });\n});\n\napp.delete('/api/v1/books/:id', async (req, res) => {\n  const ok = await Book.deleteById(req.params.id);\n  if (!ok) return [[2|res.status(404).json({ error: 'Not found' });]]\n  [[3|res.status(204).end();]]\n});",
+          "spots": [
+            { "title": "201 Created", "say": "بيبلغ العميل صراحةً إن مورد جديد اتخزن بنجاح في السيرفر." },
+            { "title": "هيدر Location", "say": "معيار REST بيوصي تبعت رابط المورد الجديد في الهيدر Location." },
+            { "title": "404 Not Found", "say": "لو المعرف مش موجود أصلاً، بنوقف بكلمة return ونرجع 404." },
+            { "title": "204 No Content", "say": "الحذف تم ومفيش جسم للرد؛ بننهي بـ .end() مش .json()." }
+          ]
+        },
+        {
+          "tab": "أكواد الأخطاء 4xx",
+          "heading": "الفرق بين 400 و 404 و 409 و 422",
+          "body": [
+            "مش كل خطأ من العميل هو <bdi><code>400</code></bdi>! اختيار الكود الدقيق بيخلي تطبيق الفرونت يعرض رسالة ذكية للمستخدم تلقائياً."
+          ],
+          "cards": [
+            { "title": "400 Bad Request", "code": "400", "desc": "صيغة الطلب أو الـ JSON مكسورة أو باراميتر ناقص." },
+            { "title": "404 Not Found", "code": "404", "desc": "المورد اللي العميل بيدور عليه بالـ <code>:id</code> مش موجود." },
+            { "title": "409 Conflict", "code": "409", "desc": "تعارض في البيانات زي تسجيل إيميل أو SKU موجود بالفعل." },
+            { "title": "422 Unprocessable", "code": "422", "desc": "الـ JSON سليم شكلاً بس فشل في قواعد التحقق الدلالية (زي سعر سالب)." }
+          ],
+          "warning": "أوعى ترجّع <bdi><code>200 OK</code></bdi> وجواه <code>{ ok: false, error: 'Not found' }</code> — ده بيكسر الكاش وبرامج مراقبة الـ API!"
+        }
+      ],
+      "stages": [
+        {
+          "id": "s2-1",
+          "type": "match",
+          "prompt": "اربط كل سيناريو في الـ REST API بكود حالة HTTP الأدق ليه.",
+          "coach": "افتكر: الإنشاء 201، الحذف بدون جسم 204، التكرار 409، والمورد المفقود 404.",
+          "pairs": [
+            ["تم إنشاء كتاب جديد بنجاح", "201 Created"],
+            ["تم حذف التعليق بنجاح بدون رد", "204 No Content"],
+            ["الإيميل مسجّل مسبقاً في الداتابيز", "409 Conflict"],
+            ["طلب كتاب بمعرف غير موجود", "404 Not Found"]
+          ]
+        },
+        {
+          "id": "s2-2",
+          "type": "slot",
+          "prompt": "كمّل الفراغات عشان مسار POST يرجّع كود الإنشاء الصح وهيدر Location.",
+          "coach": "الإنشاء بياخد كود 201 وبعدين بنضبط هيدر Location بعنوان المورد الجديد.",
+          "code": "app.post('/api/v1/tasks', async (req, res) => {\n  const task = await Task.create(req.body);\n  res.status([[0]])\n    .[[1]](`/api/v1/tasks/${task.id}`)\n    .json({ data: task });\n});",
+          "tokens": ["201", "location", "200", "204", "redirect"],
+          "answer": ["201", "location"],
+          "hint": "كود الإنشاء هو 201 ودالة الهيدر في Express اسمها location.",
+          "why": "res.status(201).location(...) هو النمط القياسي في REST عند إنشاء مورد جديد."
+        }
+      ]
+    },
+    {
+      "id": "lvl-3",
+      "num": 3,
+      "title": "PUT ضد PATCH والـ Idempotency",
+      "en": "PUT vs PATCH & Idempotency",
+      "docs": [
+        {
+          "tab": "المحايدة Idempotency",
+          "heading": "إيه اللي يحصل لو نفس الطلب اتبعت مرتين بسبب ضعف النت؟",
+          "body": [
+            "عملية <bdi><strong>Idempotent</strong></bdi> معناها إنك لو بعتّ نفس الطلب مرة أو عشر مرات، حالة السيرفر النهائية بتفضل واحدة. ده مهم جداً في الموبايل لما الشبكة تقطع والعميل يعيد المحاولة (<bdi>Retry</bdi>).",
+            "<bdi><code>GET</code></bdi> و <bdi><code>PUT</code></bdi> و <bdi><code>DELETE</code></bdi> محايدين (<bdi>Idempotent</bdi>)، أما <bdi><code>POST</code></bdi> فغير محايد: لو اتبعت مرتين هينشئ طلبين دفع أو سجلين مكررين إلا لو استخدمت <bdi><code>Idempotency-Key</code></bdi>."
+          ],
+          "table": {
+            "headers": ["الفعل", "Safe (قراءة فقط)؟", "Idempotent؟", "السلوك"],
+            "rows": [
+              ["<code>GET</code>", "نعم", "نعم", "قراءة بدون تعديل"],
+              ["<code>POST</code>", "لا", "لا", "إنشاء مورد جديد كل مرة"],
+              ["<code>PUT</code>", "لا", "نعم", "استبدال كامل للمورد"],
+              ["<code>PATCH</code>", "لا", "حسب التنفيذ", "تعديل جزئي لحقول محددة"],
+              ["<code>DELETE</code>", "لا", "نعم", "المورد بيتشال حتى لو اتكرر"]
+            ]
+          }
+        },
+        {
+          "tab": "PUT vs PATCH",
+          "heading": "امتى أستخدم PUT وامتى PATCH؟",
+          "body": [
+            "لو العميل بعت <bdi><code>PUT /books/5</code></bdi> وفيه حقل <bdi><code>title</code></bdi> بس ونسي <bdi><code>price</code></bdi>، منطق <bdi><code>PUT</code></bdi> بيستبدل السجل بالكامل. أما <bdi><code>PATCH</code></bdi> فبتعدّل <bdi><code>title</code></bdi> وتسيب <bdi><code>price</code></bdi> زي ما هو!"
+          ],
+          "filename": "patch-handler.js",
+          "code": "app.patch('/api/v1/books/:id', async (req, res) => {\n  const updates = {};\n  if (req.body.title !== undefined) updates.title = req.body.title;\n  if (req.body.price !== undefined) updates.price = req.body.price;\n  const book = await Book.update(req.params.id, updates);\n  if (!book) return res.status(404).json({ error: 'Not found' });\n  res.status(200).json({ data: book });\n});",
+          "tip": "في عمليات الدفع والطلبات اللي بـ <bdi><code>POST</code></bdi>، اقبل هيدر <bdi><code>Idempotency-Key</code></bdi> وخزّن النتيجة في Redis عشان لو العميل أعاد الإرسال ما يتخصمش منه مرتين."
+        }
+      ],
+      "stages": [
+        {
+          "id": "s3-1",
+          "type": "choice",
+          "prompt": "المستخدم عايز يغيّر اسمه بس في البروفايل من غير ما يبعت الإيميل والصورة والعنوان تاني. أي فعل HTTP هو الأنسب؟",
+          "coach": "اسأل نفسك: هل ده استبدال كامل للسجل ولا تعديل جزئي لحقل واحد؟",
+          "options": [
+            { "t": "PATCH /api/v1/users/12", "why": "بالظبط! PATCH مخصصة للتحديث الجزئي فبتعدّل الاسم وتسيب باقي الحقول سليمة." },
+            { "t": "PUT /api/v1/users/12", "why": "PUT معناها استبدال كامل للسجل؛ الحقول الناقصة بتتمسح أو بتترفض." },
+            { "t": "POST /api/v1/users/12/updateName", "why": "ده أسلوب RPC مش RESTful وفيه فعل updateName جوه الرابط." },
+            { "t": "GET /api/v1/users/12?name=Ali", "why": "GET للقراءة الآمنة بس وممنوع تعدّل بيانات في الداتابيز!" }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "s3-2",
+          "type": "order",
+          "prompt": "رتّب خطوات تنفيذ طلب PATCH /api/v1/books/:id بالترتيب الهندسي السليم.",
+          "coach": "التحقق الأول، بعدين اختيار الحقول المسموحة، بعدين الداتابيز، وأخيراً فحص الوجود والرد.",
+          "items": [
+            "التحقق من صحة الحقول المبعوتة في req.body",
+            "استخراج الحقول المسموح بتعديلها فقط (Whitelist)",
+            "تنفيذ التحديث الجزئي في قاعدة البيانات عبر :id",
+            "إرجاع 404 لو المورد مش موجود وإلا 200 مع البيانات المحدّثة"
+          ],
+          "why": "التحقق المبكر وتحديد الحقول المسموحة قبل لمس الداتابيز بيحميك من البيانات الفاسدة والـ Mass Assignment."
+        }
+      ]
+    },
+    {
+      "id": "lvl-4",
+      "num": 4,
+      "title": "التحقق المبكر وحماية Mass Assignment",
+      "en": "Early Validation & Mass Assignment Defense",
+      "docs": [
+        {
+          "tab": "ثغرة Mass Assignment",
+          "heading": "أوعى تمرر req.body مباشرة للداتابيز!",
+          "body": [
+            "تخيل إنك كتبت <bdi><code>await User.create(req.body)</code></bdi> مباشرة! أي مهاجم يقدر يبعت في الـ JSON حقل إضافي زي <bdi><code>\"role\": \"admin\"</code></bdi> أو <bdi><code>\"isVerified\": true</code></bdi> وياخد صلاحيات أدمن في ثانية!",
+            "الحل الاحترافي: استخدم طبقة تحقق (زي <bdi>Zod</bdi> أو دالة <bdi>Whitelist</bdi>) ترجع كائن نضيف فيه الحقول المسموحة بس، وترمي أي حقل غريب قبل ما يوصل للداتابيز."
+          ],
+          "callout": {
+            "kind": "warn",
+            "title": "ثغرة خطيرة في الإنتاج 🚨",
+            "text": "تمرير <bdi><code>req.body</code></bdi> الخام لـ <bdi><code>create()</code></bdi> أو <bdi><code>update()</code></bdi> مصنّف ضمن أخطر ثغرات <bdi>OWASP API Security</bdi> (Mass Assignment / BOPLA)."
+          },
+          "filename": "safe-create.js",
+          "code": "app.post('/api/v1/users', async (req, res) => {\n  [[0|const { name, email } = req.body;]]\n  if (!name || !email) {\n    return res.status(400).json({ error: 'name و email مطلوبين' });\n  }\n  [[1|const user = await User.create({ name, email, role: 'user' });]]\n  [[2|res.status(201).json({ id: user.id, name: user.name });]]\n});",
+          "spots": [
+            { "title": "انتقاء صريح للحقول", "say": "بناخد name و email بس ونتجاهل أي حقل خطير زي role أو balance." },
+            { "title": "تعيين الدور من السيرفر", "say": "الدور الافتراضي role: 'user' بيتحدد من السيرفر مش من طلب العميل." },
+            { "title": "تصفية الرد DTO", "say": "ما بنرجّعش passwordHash ولا حقول داخلية للعميل — بنرجّع الحقول العامة بس." }
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s4-1",
+          "type": "bughunt",
+          "prompt": "في الكود ده ثغرتين أمنيتين (Mass Assignment وتسريب بيانات حساسة)! دوس على الجزئين الغلط.",
+          "coach": "بص فين req.body دخل مباشرة للداتابيز، وفين كائن user كله اتبعت في الرد.",
+          "code": "app.post('/api/v1/users', async (req, res) => {\n  [[ok|const { name, email } = req.body;]]\n  [[ok|if (!name || !email) return res.status(400).end();]]\n  const user = await User.create([[0|req.body]]);\n  return res.status(201).json([[1|user]]);\n});",
+          "bugs": [
+            { "why": "تمرير req.body كامل للداتابيز بيفتح ثغرة Mass Assignment — مرّر { name, email } فقط!" },
+            { "why": "إرجاع user بالكامل ممكن يسرّب حقول حساسة زي passwordHash — رجّع DTO نضيف!" }
+          ]
+        },
+        {
+          "id": "s4-2",
+          "type": "patch",
+          "prompt": "عدّل الكود بحيث يمرر { name, email } فقط لـ User.create ويرجع كود 201 بدون تمرير req.body.",
+          "coach": "بدّل req.body بـ { name, email } وغيّر 200 إلى 201.",
+          "start": "app.post('/api/v1/users', async (req, res) => {\n  const { name, email } = req.body;\n  const user = await User.create(req.body);\n  res.status(200).json({ id: user.id, name: user.name });\n});",
+          "chips": ["{ name, email }", "201"],
+          "checks": [
+            { "regex": "User\\.create\\(\\s*\\{\\s*name\\s*,\\s*email\\s*\\}\\s*\\)", "fail": "مرر { name, email } فقط لـ User.create لمنع Mass Assignment." },
+            { "regex": "res\\.status\\(\\s*201\\s*\\)", "fail": "استخدم كود 201 Created عند إنشاء مورد جديد." },
+            { "notRegex": "User\\.create\\(\\s*req\\.body\\s*\\)", "fail": "لا تترك User.create(req.body) مفتوحة!" }
+          ],
+          "solution": "app.post('/api/v1/users', async (req, res) => {\n  const { name, email } = req.body;\n  const user = await User.create({ name, email });\n  res.status(201).json({ id: user.id, name: user.name });\n});"
+        }
+      ]
+    },
+    {
+      "id": "lvl-5",
+      "num": 5,
+      "title": "هيكلة المشروع وحارس الـ 404",
+      "en": "404 Catch-All, Router Modularity & Production Patterns",
+      "docs": [
+        {
+          "tab": "تقسيم الكود",
+          "heading": "فصل Route عن Controller عن Service + حارس 404",
+          "body": [
+            "في المشاريع الحقيقية بنفصل كل مورد في وحدة مستقلة (<bdi><code>books.routes.js</code></bdi>, <bdi><code>books.controller.js</code></bdi>, <bdi><code>books.service.js</code></bdi>).",
+            "وفي آخر التطبيق بعد كل الراوترز، بنضيف حارس <bdi><code>404 Catch-All</code></bdi> يرجّع JSON منظم بدل صفحة HTML الافتراضية، ودايماً نحدد <bdi><code>express.json({ limit: '50kb' })</code></bdi> لحماية الذاكرة."
+          ],
+          "filename": "app-structure.js",
+          "code": "app.use(express.json({ limit: '50kb' }));\n[[0|app.use('/api/v1/books', booksRouter);]]\n[[1|app.use('/api/v1/orders', ordersRouter);]]\n\n// 404 Catch-All للمسارات غير المعرّفة\n[[2|app.use((req, res) => {]]\n  res.status(404).json({ error: 'Route not found' });\n});",
+          "spots": [
+            { "title": "تركيب راوتر الكتب", "say": "كل مسارات الكتب متجمعة في booksRouter ومربوطة تحت /api/v1/books." },
+            { "title": "تركيب راوتر الطلبات", "say": "فصل كل مورد في راوتر مستقل بيسهّل الشغل الجماعي والصيانة." },
+            { "title": "حارس 404 في الآخر", "say": "لو مفيش أي مسار طابق الطلب، الميدلوير ده بيرجع JSON 404 بدل صفحة HTML." }
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s5-1",
+          "type": "slot",
+          "prompt": "كمّل كود تهيئة التطبيق عشان يحدد حجم الـ JSON ويركب راوتر الكتب ويرجع 404 JSON لأي مسار مجهول.",
+          "coach": "بنحدد limit للـ JSON، وفي الآخر نرجّع كود 404.",
+          "code": "app.use(express.json({ [[0]]: '50kb' }));\napp.use('/api/v1/books', booksRouter);\napp.use((req, res) => {\n  res.status([[1]]).json({ error: 'Route not found' });\n});",
+          "tokens": ["limit", "404", "maxSize", "500", "204"],
+          "answer": ["limit", "404"],
+          "hint": "خاصية حد الحجم في express.json اسمها limit، وكود المسار غير الموجود هو 404.",
+          "why": "تحديد limit بيحمي الذاكرة من هجمات DoS، وحارس 404 في الآخر بيضمن رد JSON منظم بدل HTML."
+        },
+        {
+          "id": "s5-2",
+          "type": "choice",
+          "prompt": "لو حطيت ميدلوير الـ 404 Catch-All قبل app.use('/api/v1/books', booksRouter)، إيه اللي هيحصل؟",
+          "coach": "افتكر إن Express بينفّذ المسارات والميدلويرز من فوق لتحت بالترتيب!",
+          "options": [
+            { "t": "كل طلبات /api/v1/books هترجع 404 ومش هتوصل للراوتر أصلاً", "why": "صح! ميدلوير 404 بدون مسار بيطابق كل الطلبات، فلازم يتحط بعد كل المسارات." },
+            { "t": "Express هيرتّبه أوتوماتيكياً وينزله لآخر الملف", "why": "لا، Express بينفّذ بالترتيب الحرفي اللي سجلت بيه الميدلويرز." },
+            { "t": "هيشتغل عادي مع GET بس وهيفشل مع POST", "why": "app.use بيطابق كل الأفعال (GET/POST/PATCH/DELETE) بنفس الشكل." },
+            { "t": "السيرفر هيرفض يشتغل ويرمي SyntaxError", "why": "مفيش خطأ نحوي، بس ده خطأ منطقي هيوقف كل المسارات اللي تحته." }
+          ],
+          "answer": 0
+        }
+      ]
+    },
+    {
+      "id": "lvl-6",
+      "num": 6,
+      "boss": true,
+      "title": "امتحان الكابتن: بناء REST API إنتاجي",
+      "en": "Boss Challenge: Production REST API",
+      "stages": [
+        {
+          "id": "b6-1",
+          "type": "choice",
+          "prompt": "عميل الموبايل ضغط «ادفع» فالشبكة قطعت قبل ما الرد يوصله، فالتطبيق أعاد إرسال نفس طلب POST /api/v1/payments. إزاي تمنع خصم الفلوس مرتين؟",
+          "coach": "POST غير محايد بطبيعته — إيه الآلية القياسية اللي بتخليه آمن عند إعادة المحاولة؟",
+          "options": [
+            { "t": "استقبال هيدر Idempotency-Key وتخزين نتيجة أول طلب لإرجاعها لو اتكرر", "why": "ممتاز! Idempotency-Key بيضمن إن تكرار الطلب بنفس المفتاح ما ينفّذش الخصم مرتين." },
+            { "t": "تحويل مسار الدفع من POST إلى GET", "why": "غلط خطير! GET للقراءة الآمنة بس وممنوع تعدّل حالة أو تعمل دفع." },
+            { "t": "إرجاع كود 204 بدل 201 في كل مرة", "why": "تغيير كود الحالة ما بيمنعش السيرفر من تنفيذ الخصم مرتين." },
+            { "t": "تجاهل أي طلبين جايين من نفس الـ IP في نفس الدقيقة", "why": "هتوقف مستخدمين كتير ورا نفس شبكة الواي فاي أو NAT!" }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "b6-2",
+          "type": "bughunt",
+          "prompt": "دوس على الجزء اللي هيسبب خطأ ERR_HTTP_HEADERS_SENT لو الكتاب مش موجود في الداتابيز.",
+          "coach": "بص على جملة if (!book) — هل وقفت الدالة بعد ما بعتت 404؟",
+          "code": "app.get('/api/v1/books/:id', async (req, res) => {\n  [[ok|const book = await Book.findById(req.params.id);]]\n  [[0|if (!book) res.status(404).json({ error: 'Not found' });]]\n  [[ok|res.status(200).json({ data: book });]]\n});",
+          "bugs": [
+            { "why": "ناقص كلمة return قبل res.status(404)! بدونها الكود هيكمل ويبعت رد 200 تاني فيضرب ERR_HTTP_HEADERS_SENT." }
+          ]
+        },
+        {
+          "id": "b6-3",
+          "type": "slot",
+          "prompt": "كمّل مسار الحذف بحيث يرجّع 404 لو العنصر مش موجود و 204 لو اتحذف بنجاح.",
+          "coach": "افتكر كلمة return مع 404 وكود 204 مع .end().",
+          "code": "app.delete('/api/v1/notes/:id', async (req, res) => {\n  const deleted = await Note.remove(req.params.id);\n  if (!deleted) [[0]] res.status(404).json({ error: 'Missing' });\n  res.status([[1]]).end();\n});",
+          "tokens": ["return", "204", "break", "200", "409"],
+          "answer": ["return", "204"],
+          "hint": "بنوقف التنفيذ بـ return وبنرجع 204 No Content لما الحذف ينجح.",
+          "why": "return تمنع تكملة التنفيذ، و 204 مع .end() هي الاستجابة القياسية لـ DELETE بدون محتوى."
+        }
+      ]
+    }
+  ],
+  "recall": [
+    { "q": "إيه القاعدة الذهبية في تسمية مسارات REST؟", "a": "استخدم أسماء جمع بحروف صغيرة للموارد (/api/v1/books) وسيب الفعل لـ HTTP Method بدون أفعال في الـ URL." },
+    { "q": "إيه كود الحالة والهيدر القياسي عند إنشاء مورد جديد بـ POST؟", "a": "201 Created مع هيدر Location بيشاور على رابط المورد الجديد." },
+    { "q": "إيه الفرق العملي بين PUT و PATCH؟", "a": "PUT بتستبدل المورد بالكامل (Idempotent)، أما PATCH فبتعدّل الحقول اللي اتبعتت بس وتسيب الباقي." },
+    { "q": "ليه POST غير محايد (Not Idempotent) وإزاي بنأمنه في الدفع؟", "a": "لأن تكراره بينشئ سجل جديد كل مرة؛ وبنأمنه بهيدر Idempotency-Key لحفظ نتيجة أول طلب." },
+    { "q": "إيه ثغرة Mass Assignment وإزاي بنمنعها في Express؟", "a": "تمرير req.body مباشرة للداتابيز بيسمح للمهاجم يحقن حقول زي role: 'admin'. بنمنعها بالتحقق واختيار الحقول المسموحة صراحةً." },
+    { "q": "إمتى نستخدم 409 Conflict بدل 400 Bad Request؟", "a": "نستخدم 409 لما يكون الطلب سليم شكلاً لكنه يتعارض مع حالة المورد الحالية زي تسجيل إيميل موجود بالفعل." },
+    { "q": "ليه حارس الـ 404 Catch-All لازم يتحط بعد كل المسارات؟", "a": "لأن Express بيمر على الميدلويرز بالترتيب؛ لو اتحط قبل المسارات هيبلع كل الطلبات ويرجع 404." }
+  ]
+}

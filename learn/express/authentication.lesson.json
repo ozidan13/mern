@@ -1,0 +1,882 @@
+{
+  "id": "express-authentication",
+  "title": "معمارية المصادقة — Authentication, JWT & HttpOnly Cookies",
+  "subtitle": "من تشريح الـ JWT وتأمين الباسوردات لحد Refresh Rotation والقائمة السوداء بـ Redis",
+  "accent": "#15808D",
+  "theme": "js",
+  "lang": "js",
+  "summary": [
+    "رموز JWT بتتكون من Header.Payload.Signature — الـ Payload متشفّر بـ Base64URL بس (مقروء لأي حد)، والتوقيع بيحمي من التزوير مش الإخفاء.",
+    "استراتيجية الرمز المزدوج بتفصل بين Access Token قصير (15 دقيقة) للطلبات السريعة و Refresh Token طويل (7 أيام) جوا HttpOnly Cookie.",
+    "آلية Refresh Token Rotation بتبدّل رمز التحديث مع كل تجديد، ولو اتعاد استخدام رمز قديم بتكشف السرقة وتدمر كل جلسات المستخدم فوراً.",
+    "الإلغاء الفوري لـ JWT قبل انتهاء وقته بيتم بتخزين معرّف الرمز jti في Redis Blacklist مع TTL مطابق للوقت المتبقي.",
+    "في المايكروسيرفس، خوارزميات RS256/EdDSA بتفصل التوقيع (Private Key) عن التحقق (Public Key عبر JWKS) عشان تسريب سيرفر واحد ما يوقعش المنظومة."
+  ],
+  "levels": [
+    {
+      "id": "lvl-1",
+      "num": 1,
+      "title": "تشريح الـ JWT والفرق بين التوقيع والتشفير",
+      "en": "JWT Anatomy: Stateless Auth & Signing vs Encryption",
+      "docs": [
+        {
+          "tab": "ليه Stateless JWT؟",
+          "heading": "من الـ Sessions التقليدية لرموز الـ JWT",
+          "body": [
+            "زمان كانت الـ <bdi>Sessions</bdi> بتتخزن في ذاكرة السيرفر (<bdi>Stateful</bdi>). أول ما تطبيقك يكبر ويتوزع على 10 سيرفرات، سيرفر رقم 2 ما يعرفش جلسة المستخدم اللي سجّل دخول على سيرفر رقم 1!",
+            "رموز <bdi>JSON Web Tokens (JWT)</bdi> حلّت المشكلة دي بمعمارية <bdi>Stateless</bdi>: السيرفر بيوقّع الرمز رياضياً ويبعته للعميل، وفي كل طلب أي سيرفر بيتحقق من التوقيع في <bdi>0.1ms</bdi> من غير ما يلمس قاعدة البيانات.",
+            "أي <bdi>JWT</bdi> بيتكوّن من 3 أجزاء مفصولة بنقطة: <bdi>Header.Payload.Signature</bdi>."
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "فكّر فيها زي تذكرة المهرجان المختومة 🎫",
+            "text": "الـ <bdi>Header</bdi> نوع الختم، والـ <bdi>Payload</bdi> اسمك ورقم مقعدك، والـ <bdi>Signature</bdi> الختم السري بتاع المنظّم. أي بوابة تقدر تقرأ التذكرة وتتأكد من الختم من غير ما تكلم مكتب الحجز!"
+          },
+          "cards": [
+            {
+              "title": "Header",
+              "code": "{ alg: \"HS256\", typ: \"JWT\" }",
+              "desc": "بيحدد خوارزمية التوقيع (<bdi>HS256</bdi> أو <bdi>RS256</bdi>) ونوع الرمز."
+            },
+            {
+              "title": "Payload",
+              "code": "{ sub: \"u_42\", role: \"user\", exp: 17300 }",
+              "desc": "بيشيل المعرّفات العامة (<bdi>Claims</bdi>) زي <bdi>sub</bdi> و <bdi>exp</bdi> و <bdi>jti</bdi>."
+            },
+            {
+              "title": "Signature",
+              "code": "HMACSHA256(header + \".\" + payload, secret)",
+              "desc": "توقيع رياضي يضمن إن مفيش حد عدّل حرف واحد في الـ <bdi>Payload</bdi>."
+            }
+          ],
+          "filename": "jwt-create.js",
+          "code": "import crypto from \"node:crypto\";\n\nfunction signJwt(payload, secret, ttlSec = 900) {\n  const [[0|header]] = toB64({ alg: \"HS256\", typ: \"JWT\" });\n  const [[1|body]] = toB64({\n    ...payload,\n    exp: Math.floor(Date.now() / 1000) + ttlSec\n  });\n  const [[2|sig]] = crypto\n    .createHmac(\"sha256\", secret)\n    .update(`${header}.${body}`)\n    .digest(\"base64url\");\n  return `${header}.${body}.${sig}`;\n}",
+          "spots": [
+            {
+              "title": "الجزء الأول: Header",
+              "say": "بيتحول لـ Base64URL ويحدد إن الخوارزمية HS256 عشان السيرفر يعرف يتحقق إزاي."
+            },
+            {
+              "title": "الجزء التاني: Payload + exp",
+              "say": "بيحمل بيانات المستخدم العامة مع وقت انتهاء الصلاحية exp بالثواني (900 ثانية = 15 دقيقة)."
+            },
+            {
+              "title": "الجزء التالت: Signature",
+              "say": "توقيع HMAC-SHA256 باستخدام المفتاح السري. لو مهاجم غيّر role من user لـ admin، التوقيع هيفشل فوراً."
+            }
+          ],
+          "console": [
+            "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ1XzQyIiwiZXhwIjoxNzMwMH0.9kX_s8..."
+          ]
+        },
+        {
+          "tab": "التوقيع مش تشفير!",
+          "heading": "أشهر غلطة أمنية: حطّيت أسرار جوا الـ Payload!",
+          "body": [
+            "ناس كتير فاكرة إن شكل الـ <bdi>JWT</bdi> العشوائي معناه إنه متشفّر ومخفي — وده غلط قاتل! الـ <bdi>Payload</bdi> معمول له <bdi>Base64URL Encoding</bdi> بس، يعني أي حد معاه الرمز يقدر يفكه ويقرأه في ثانية على موقع <bdi>jwt.io</bdi>.",
+            "التوقيع الرقمي (<bdi>Signing</bdi>) بيضمن السلامة (<bdi>Integrity</bdi>) إن محدش عدّل البيانات، لكنه مش بيخفيها (<bdi>Confidentiality</bdi>).",
+            "عشان كده ممنوع نهائياً تحط كلمة المرور، رقم كارت البنك، أو بيانات حساسة جوا الـ <bdi>JWT Payload</bdi>."
+          ],
+          "warning": "أي بيانات تتحط في <bdi>JWT Payload</bdi> اعتبرها مكتوبة على لوحة إعلانات في الشارع — الكل شايفها لكن محدش يقدر يعدّلها من غير المفتاح السري!",
+          "table": {
+            "headers": [
+              "الخاصية",
+              "التوقيع (Signed JWT)",
+              "التشفير (Encryption)"
+            ],
+            "rows": [
+              [
+                "هل العميل يقرأ المحتوى؟",
+                "أيوه بـ <bdi>Base64URL</bdi> فوراً",
+                "لأ، مخفي تماماً"
+              ],
+              [
+                "هل العميل يقدر يعدّله؟",
+                "لأ، التوقيع بيكشف التلاعب",
+                "لأ، مع التشفير الموثّق"
+              ],
+              [
+                "الاستخدام الصح",
+                "<bdi>sub</bdi>, <bdi>role</bdi>, <bdi>exp</bdi>, <bdi>jti</bdi>",
+                "أسرار أو <bdi>JWE</bdi> عند اللزوم"
+              ]
+            ]
+          },
+          "filename": "decode-demo.js",
+          "code": "const token = \"eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ1XzEifQ.sig\";\nconst parts = token.split(\".\");\n\n// أي شخص يقدر يفك الـ Payload من غير المفتاح السري!\nconst [[0|raw]] = Buffer.from(parts.at(1), \"base64url\").toString();\nconsole.log(JSON.parse(raw));\n\n// لكن لو عدّل حرف واحد، jwt.verify هترفضه:\n// [[1|JsonWebTokenError: invalid signature]]",
+          "spots": [
+            {
+              "title": "فك الـ Payload بدون مفتاح",
+              "say": "الـ Base64URL مجرد ترميز مش تشفير؛ المتصفح أو أي وسيط يقدر يقرأه في سطر كود واحد."
+            },
+            {
+              "title": "حماية التوقيع من التلاعب",
+              "say": "السيرفر بيعيد حساب التوقيع بالمفتاح السري؛ لو الناتج مختلف عن الجزء التالت، بيرمي invalid signature."
+            }
+          ],
+          "console": [
+            "{ sub: 'u_1' }",
+            "Error: invalid signature (upon tampering)"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s1-1",
+          "type": "explore",
+          "prompt": "افحص أجزاء توقيع الـ JWT في الكود واضغط على الـ 3 نقاط المضيئة عشان تعرف وظيفة كل جزء.",
+          "coach": "ركّز على الفرق بين اللي بيتقرأ بـ Base64URL واللي بيتحسب بالمفتاح السري.",
+          "hint": "اضغط على header و expPayload و signature في الكود.",
+          "code": "const [[0|header]] = toB64({ alg: \"HS256\", typ: \"JWT\" });\nconst [[1|expPayload]] = toB64({ sub: \"u_7\", exp: now + 900 });\nconst [[2|signature]] = crypto\n  .createHmac(\"sha256\", process.env.JWT_SECRET)\n  .update(`${header}.${expPayload}`)\n  .digest(\"base64url\");",
+          "spots": [
+            {
+              "title": "Header",
+              "say": "بيحدد خوارزمية التوقيع HS256 ونوع التوكن JWT."
+            },
+            {
+              "title": "Payload + Expiration",
+              "say": "بيحمل معرّف المستخدم sub ووقت الانتهاء exp — مقروء لأي حد فممنوع فيه الأسرار."
+            },
+            {
+              "title": "HMAC Signature",
+              "say": "الختم الرياضي اللي بيمنع أي مهاجم يعدّل الـ Payload من ورا السيرفر."
+            }
+          ]
+        },
+        {
+          "id": "s1-2",
+          "type": "buckets",
+          "layout": "columns",
+          "prompt": "صنّف البيانات دي: إيه اللي ينفع يتحط في JWT Payload وإيه اللي ممنوع نهائياً؟",
+          "coach": "افتكر دايماً: أي حد معاه التوكن يقدر يفك الـ Payload بـ Base64URL!",
+          "hint": "المعرّفات العامة وتاريخ الانتهاء آمنة، لكن الباسورد والبطاقات البنكية كارثة.",
+          "buckets": [
+            {
+              "id": "safe",
+              "label": "مسموح في الـ Payload"
+            },
+            {
+              "id": "danger",
+              "label": "ممنوع نهائياً في الـ Payload"
+            }
+          ],
+          "items": [
+            {
+              "t": "sub: \"user_4821\"",
+              "b": "safe",
+              "why": "معرّف المستخدم العام مناسب جداً للتعريف بالهوية من غير كشف أسرار."
+            },
+            {
+              "t": "passwordHash أو الباسورد الصريح",
+              "b": "danger",
+              "why": "الـ Payload مكشوف بـ Base64URL؛ تسريب الباسورد أو حتى الـ hash بتاعه خطر أمني كبير."
+            },
+            {
+              "t": "exp: 1735000900",
+              "b": "safe",
+              "why": "تاريخ الانتهاء claim قياسي ولازم يكون موجود عشان السيرفر يرفض التوكن المنتهي."
+            },
+            {
+              "t": "creditCardNumber",
+              "b": "danger",
+              "why": "بيانات الدفع الحساسة ممنوع تخرج في توكن غير مشفّر؛ ده خرق مباشر لمعايير الأمان."
+            },
+            {
+              "t": "jti: \"tok_9f3a\"",
+              "b": "safe",
+              "why": "معرّف التوكن الفريد jti ضروري عشان تقدر تلغيه في Redis Blacklist وقت الحاجة."
+            }
+          ]
+        },
+        {
+          "id": "s1-3",
+          "type": "choice",
+          "prompt": "مهاجم لقى JWT بتاع مستخدم عادي، فكّه بـ Base64URL، غيّر role من user لـ admin، ورجّع بعته للسيرفر. إيه اللي هيحصل؟",
+          "coach": "فكّر في وظيفة الجزء التالت (Signature) لحظة التحقق على السيرفر.",
+          "hint": "هل المهاجم معاه المفتاح السري بتاع السيرفر عشان يعيد التوقيع؟",
+          "options": [
+            {
+              "t": "السيرفر هيرفضه فوراً لأن التوقيع مش مطابق للـ Payload المعدّل",
+              "why": "بالظبط! السيرفر بيعيد حساب الـ Signature بالمفتاح السري، وأي تعديل بحرف واحد بيخلي التوقيع يفشل."
+            },
+            {
+              "t": "السيرفر هيقبله كـ admin لأن الـ JWT Stateless",
+              "why": "Stateless مش معناها بنثق في النص! السيرفر بيتحقق من التوقيع الرياضي الأول قبل ما يقرأ role."
+            },
+            {
+              "t": "المهاجم أصلاً مش هيقدر يقرأ الـ Payload لأنه مشفّر بـ AES-256",
+              "why": "الـ JWT القياسي موقّع بس ومش مشفّر؛ المهاجم يقدر يقرأه بـ Base64URL لكن ما يقدرش يزوّر توقيعه."
+            }
+          ],
+          "answer": 0
+        }
+      ]
+    },
+    {
+      "id": "lvl-2",
+      "num": 2,
+      "title": "تأمين الباسوردات ووسيط verifyAuth",
+      "en": "Password Hashing & Express Auth Middleware",
+      "docs": [
+        {
+          "tab": "تخزين الباسورد بأمان",
+          "heading": "إياك تخزّن الباسورد كنص صريح (Plaintext)!",
+          "body": [
+            "قبل ما تصدر أي <bdi>JWT</bdi>، لازم تتحقق من كلمة مرور المستخدم. القاعدة الذهبية: الباسورد عمره ما يتخزّن صريح في قاعدة البيانات، ولا حتى بـ <bdi>MD5</bdi> أو <bdi>SHA-256</bdi> السريعة لأن المهاجم يقدر يجرّب مليارات التخمينات في الثانية.",
+            "بنستخدم خوارزميات بطيئة عمداً زي <bdi>scrypt</bdi> (مدمجة في <bdi>node:crypto</bdi>) أو <bdi>argon2</bdi> أو <bdi>bcrypt</bdi> مع <bdi>Salt</bdi> عشوائي فريد لكل مستخدم عشان لو اتنين عندهم نفس الباسورد يطلع لهم <bdi>Hash</bdi> مختلف تماماً.",
+            "وعند المقارنة، بنستخدم <bdi>crypto.timingSafeEqual</bdi> عشان نمنع هجمات التوقيت (<bdi>Timing Attacks</bdi>)."
+          ],
+          "tip": "خوارزمية <bdi>scrypt</bdi> موجودة أصلاً جوا <bdi>node:crypto</bdi> في Node.js 24 من غير ما تنزّل مكتبات خارجية، ومقاومة لهجمات الـ GPU!",
+          "filename": "password-hash.js",
+          "code": "import crypto from \"node:crypto\";\n\nexport function hashPassword(password) {\n  const [[0|salt]] = crypto.randomBytes(16).toString(\"hex\");\n  const [[1|derived]] = crypto\n    .scryptSync(password, salt, 64)\n    .toString(\"hex\");\n  return `${salt}:${derived}`;\n}\n\nexport function verifyPassword(password, stored) {\n  const [salt, keyHex] = stored.split(\":\");\n  const keyBuf = Buffer.from(keyHex, \"hex\");\n  const derived = crypto.scryptSync(password, salt, 64);\n  return crypto.[[2|timingSafeEqual]](keyBuf, derived);\n}",
+          "spots": [
+            {
+              "title": "Salt عشوائي لكل مستخدم",
+              "say": "بيمنع هجمات Rainbow Tables وبيخلي نفس الباسورد يدي Hash مختلف لكل حساب."
+            },
+            {
+              "title": "scrypt البطيء عمداً",
+              "say": "بيستهلك وقت وذاكرة محسوبة فبيكسر هجمات التخمين السريع (Brute Force)."
+            },
+            {
+              "title": "timingSafeEqual",
+              "say": "بيقارن البايتات في وقت ثابت عشان المهاجم ما يستنتجش أي حرف صح من زمن الرد."
+            }
+          ],
+          "console": [
+            "salt:hash => a9f1...e2:7c4d...0b",
+            "verifyPassword('secret', stored) => true"
+          ]
+        },
+        {
+          "tab": "وسيط verifyAuth",
+          "heading": "تشريح الـ Auth Middleware في Express 5",
+          "body": [
+            "لما العميل يبعت طلب لمسار محمي، بيحط الـ <bdi>Access Token</bdi> في هيدر <bdi>Authorization</bdi> بصيغة <bdi>Bearer &lt;token&gt;</bdi>.",
+            "الوسيط <bdi>verifyAuth</bdi> بيعمل 4 خطوات بالترتيب: يقرأ الهيدر ويتأكد إنه بيبدأ بـ <bdi>Bearer </bdi>، يستخرج التوكن، يتحقق من التوقيع بـ <bdi>jwt.verify</bdi>، وبعدين يحقن النتيجة في <bdi>req.user</bdi> وينادي <bdi>next()</bdi>.",
+            "لو الهيدر ناقص أو التوكن منتهي أو مزوّر، لازم ترجّع <bdi>401 Unauthorized</bdi> مع <bdi>return</bdi> عشان الطلب يقف وما يكملش للـ Controller!"
+          ],
+          "filename": "verify-auth.js",
+          "code": "import jwt from \"jsonwebtoken\";\n\nexport const verifyAuth = (req, res, next) => {\n  const [[0|authHeader]] = req.headers.authorization;\n  if (!authHeader?.startsWith(\"Bearer \")) {\n    return res.status(401).json({ error: \"Missing token\" });\n  }\n  const token = authHeader.split(\" \").at(1);\n  try {\n    const decoded = [[1|jwt.verify]](token, process.env.JWT_ACCESS_SECRET);\n    [[2|req.user]] = decoded;\n    next();\n  } catch {\n    return res.status(401).json({ error: \"Invalid or expired\" });\n  }\n};",
+          "spots": [
+            {
+              "title": "قراءة Authorization Header",
+              "say": "بنفحص وجوده وبدايته بـ Bearer قبل ما نحاول نقسّم النص عشان ما نعملش crash."
+            },
+            {
+              "title": "jwt.verify(token, secret)",
+              "say": "بتتحقق من التوقيع الرياضي ومن تاريخ الانتهاء exp مع بعض، وبترمي Error لو فيه أي مشكلة."
+            },
+            {
+              "title": "حقن req.user",
+              "say": "بنحط بيانات المستخدم المفكوكة على req عشان كل الـ routes اللي بعد الوسيط تعرف مين الطالب."
+            }
+          ],
+          "console": [
+            "GET /api/me (valid Bearer) => 200 { user: 'u_42' }",
+            "GET /api/me (no header)    => 401 { error: 'Missing token' }"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s2-1",
+          "type": "slot",
+          "prompt": "كمّل وسيط verifyAuth عشان يتحقق من Bearer Token ويحقن المستخدم في req.user.",
+          "coach": "اسحب أو اضغط على الكلمات المناسبة في الأماكن الفاضية.",
+          "hint": "نبدأ بـ Bearer ثم نستخدم jwt.verify ثم نخزّن النتيجة في req.user.",
+          "code": "export const verifyAuth = (req, res, next) => {\n  const h = req.headers.authorization;\n  if (!h?.startsWith([[0]])) {\n    return res.status(401).json({ error: \"Denied\" });\n  }\n  const token = h.split(\" \").at(1);\n  try {\n    [[1]] = jwt.[[2]](token, process.env.JWT_SECRET);\n    next();\n  } catch {\n    return res.status(401).json({ error: \"Expired\" });\n  }\n};",
+          "tokens": [
+            "\"Bearer \"",
+            "req.user",
+            "verify",
+            "decode",
+            "res.user"
+          ],
+          "answer": [
+            "\"Bearer \"",
+            "req.user",
+            "verify"
+          ],
+          "why": "jwt.verify هي اللي بتفحص التوقيع والانتهاء (عكس jwt.decode اللي بتقرأ من غير تحقق!)، والنتيجة بتتحط في req.user."
+        },
+        {
+          "id": "s2-2",
+          "type": "bughunt",
+          "prompt": "الوسيط ده فيه ثغرتين خطيرتين في المصادقة! اصطاد السطرين الغلط قبل ما يطلع Production.",
+          "coach": "بص كويس على دالة التحقق وعلى إيه اللي بيحصل لما الهيدر يكون ناقص.",
+          "hint": "واحدة منهم بتتخطى التحقق من التوقيع، والتانية ناسية توقف التنفيذ بـ return.",
+          "code": "export const verifyAuth = (req, res, next) => {\n  const h = [[ok|req.headers.authorization]];\n  if (!h?.startsWith(\"Bearer \")) {\n    [[0|res.status(401).json({ error: \"Missing\" });]]\n  }\n  const token = h.split(\" \").at(1);\n  const decoded = [[1|jwt.decode(token)]];\n  [[ok|req.user = decoded;]]\n  next();\n};",
+          "bugs": [
+            {
+              "why": "ناقص return! من غير return الكود هيكمل لتحت، يعمل crash عند h.split أو ينادي next() بعد ما بعت 401."
+            },
+            {
+              "why": "jwt.decode بتفك Base64URL من غير ما تتحقق من التوقيع ولا الانتهاء! أي مهاجم يزوّر توكن هيدخل. الصح jwt.verify."
+            }
+          ]
+        },
+        {
+          "id": "s2-3",
+          "type": "order",
+          "prompt": "رتّب خطوات معالجة طلب محمي جوا Express Auth Middleware من الأول للآخر.",
+          "coach": "فكّر خطوة بخطوة: إمتى نرفض الطلب وإمتى نسمح له يكمل للـ Controller؟",
+          "hint": "اقرأ الهيدر الأول، استخرج التوكن، تحقّق بالتوقيع، وبعدين احقن req.user.",
+          "items": [
+            "قراءة هيدر Authorization والتأكد إنه بيبدأ بـ Bearer",
+            "استخراج التوكن الصافي بعد مسافة Bearer",
+            "التحقق من التوقيع وتاريخ الانتهاء باستخدام jwt.verify",
+            "حقن بيانات المستخدم في req.user واستدعاء next()"
+          ],
+          "why": "الترتيب ده بيضمن إن مفيش أي طلب غير موثّق يوصل للـ Controller أو يعمل crash قبل الفحص."
+        }
+      ]
+    },
+    {
+      "id": "lvl-3",
+      "num": 3,
+      "title": "الرمز المزدوج وتأمين الـ HttpOnly Cookies",
+      "en": "Dual-Token Strategy & HttpOnly Cookies",
+      "docs": [
+        {
+          "tab": "ليه Access 15 دقيقة بس؟",
+          "heading": "معضلة التوكن المسروق وحل الـ Dual-Token",
+          "body": [
+            "لو أصدرت <bdi>JWT</bdi> بصلاحية 30 يوم وحطيته في <bdi>localStorage</bdi> واتسرق بهجمة <bdi>XSS</bdi>، المهاجم هيفضل جوا حساب الضحية شهر كامل وإنت مش عارف توقفه!",
+            "الحل المعماري العالمي هو <bdi>Dual-Token Architecture</bdi>: بنصدر <bdi>Access Token</bdi> قصير الأجل (<bdi>15m</bdi>) بيتحفظ في الذاكرة (<bdi>RAM</bdi>) لطلبات الـ API السريعة، ومعاه <bdi>Refresh Token</bdi> طويل الأجل (<bdi>7d</bdi>) وظيفته الوحيدة تجديد الـ Access Token لما يخلص.",
+            "بالطريقة دي لو الـ Access Token اتسرق، نافذة الخطر بتتقزم لـ 15 دقيقة بس بدل 30 يوم."
+          ],
+          "warning": "إياك تخزّن الـ <bdi>Refresh Token</bdi> في <bdi>localStorage</bdi> — أي سطر JavaScript خبيث (<bdi>XSS</bdi>) يقدر يقرأ <bdi>localStorage</bdi> ويسرق الجلسة في لحظة!",
+          "filename": "dual-tokens.js",
+          "code": "import crypto from \"node:crypto\";\nimport jwt from \"jsonwebtoken\";\n\nexport function issueTokens(user) {\n  const [[0|accessToken]] = jwt.sign(\n    { sub: user.id, role: user.role, jti: crypto.randomUUID() },\n    process.env.JWT_ACCESS_SECRET,\n    { expiresIn: \"15m\" }\n  );\n  const [[1|refreshToken]] = jwt.sign(\n    { sub: user.id, jti: crypto.randomUUID() },\n    process.env.JWT_REFRESH_SECRET,\n    { expiresIn: \"7d\" }\n  );\n  return { accessToken, refreshToken };\n}",
+          "spots": [
+            {
+              "title": "Access Token قصير (15m)",
+              "say": "بيشيل role و jti، مدته ربع ساعة بس عشان لو اتسرب يموت بسرعة، وموقّع بمفتاح خاص بيه."
+            },
+            {
+              "title": "Refresh Token طويل (7d)",
+              "say": "موقّع بمفتاح سري مختلف (JWT_REFRESH_SECRET) ومعاه jti فريد عشان نتتبعه في التدوير."
+            }
+          ],
+          "console": [
+            "accessToken  => expires in 15m (memory only)",
+            "refreshToken => expires in 7d  (HttpOnly cookie)"
+          ]
+        },
+        {
+          "tab": "تأمين HttpOnly Cookie",
+          "heading": "إزاي تحبس الـ Refresh Token في خزنة المتصفح؟",
+          "body": [
+            "المكان الآمن للـ <bdi>Refresh Token</bdi> هو <bdi>HttpOnly Cookie</bdi>. الفلاج <bdi>httpOnly: true</bdi> بيمنع JavaScript (<bdi>document.cookie</bdi>) من قراءته تماماً، فحتى لو حصلت <bdi>XSS</bdi> المهاجم ما يقدرش يسرقه.",
+            "كمان بنضيف <bdi>secure: true</bdi> عشان الكوكي ما تتبعتش غير على <bdi>HTTPS</bdi>، و <bdi>sameSite: \"strict\"</bdi> عشان نحميها من هجمات <bdi>CSRF</bdi>.",
+            "والحركة الاحترافية: نحدد <bdi>path: \"/api/auth/refresh\"</bdi> عشان المتصفح ما يبعتش الكوكي الحساسة دي غير لمسار التجديد بس!"
+          ],
+          "callout": {
+            "kind": "tip",
+            "title": "مفتاحين سريين منفصلين 🔑",
+            "text": "استخدم <bdi>JWT_ACCESS_SECRET</bdi> منفصل تماماً عن <bdi>JWT_REFRESH_SECRET</bdi>، عشان محدش يقدر يبعت الـ Refresh Token كأنه Access Token في هيدر الـ Authorization!"
+          },
+          "filename": "set-cookie.js",
+          "code": "res.cookie(\"refreshToken\", refreshToken, {\n  [[0|httpOnly: true]],\n  [[1|secure: true]],\n  [[2|sameSite: \"strict\"]],\n  path: \"/api/auth/refresh\",\n  maxAge: 7 * 24 * 60 * 60 * 1000\n});\n\nres.json({ accessToken });",
+          "spots": [
+            {
+              "title": "httpOnly: true",
+              "say": "بيمنع JavaScript في المتصفح من قراءة الكوكي، وده خط الدفاع الأول ضد سرقة التوكن بـ XSS."
+            },
+            {
+              "title": "secure: true",
+              "say": "بيجبر المتصفح يبعت الكوكي فقط عبر اتصال HTTPS مشفّر."
+            },
+            {
+              "title": "sameSite: \"strict\"",
+              "say": "بيمنع إرسال الكوكي في طلبات جاية من مواقع خارجية (حماية ضد CSRF)."
+            }
+          ],
+          "console": [
+            "Set-Cookie: refreshToken=...; HttpOnly; Secure; SameSite=Strict; Path=/api/auth/refresh"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s3-1",
+          "type": "match",
+          "prompt": "وصّل كل إعداد أمني بالخطر اللي بيحميك منه في معمارية Dual-Token.",
+          "coach": "كل فلاج في الكوكي أو مدة التوكن ليه وظيفة أمنية محددة.",
+          "hint": "httpOnly للـ XSS، و sameSite للـ CSRF، و secure للـ HTTPS.",
+          "pairs": [
+            [
+              "httpOnly: true",
+              "يمنع JavaScript من قراءة الكوكي (حماية ضد XSS)"
+            ],
+            [
+              "sameSite: \"strict\"",
+              "يمنع إرسال الكوكي من مواقع خارجية (حماية ضد CSRF)"
+            ],
+            [
+              "secure: true",
+              "يضمن إرسال الكوكي عبر HTTPS المشفّر فقط"
+            ],
+            [
+              "expiresIn: \"15m\"",
+              "يقلّص نافذة الخطر لو اتسرب الـ Access Token"
+            ]
+          ]
+        },
+        {
+          "id": "s3-2",
+          "type": "patch",
+          "lang": "js",
+          "prompt": "أمّن إعدادات الكوكي دي للـ Refresh Token: فعّل httpOnly و secure و sameSite strict وحدد path لمسار التجديد.",
+          "coach": "استخدم الـ chips السريعة أو اكتب الخصائص جوا object الكوكي.",
+          "hint": "تأكد من إضافة httpOnly: true و secure: true و sameSite: \"strict\" و path: \"/api/auth/refresh\".",
+          "start": "res.cookie(\"refreshToken\", token, {\n  maxAge: 7 * 24 * 60 * 60 * 1000\n});",
+          "chips": [
+            "httpOnly: true,",
+            "secure: true,",
+            "sameSite: \"strict\",",
+            "path: \"/api/auth/refresh\","
+          ],
+          "checks": [
+            {
+              "label": "تفعيل httpOnly لمنع XSS",
+              "regex": "httpOnly\\s*:\\s*true",
+              "fail": "لازم تضيف httpOnly: true عشان JavaScript ما يقرأش التوكن."
+            },
+            {
+              "label": "تفعيل secure للـ HTTPS",
+              "regex": "secure\\s*:\\s*true",
+              "fail": "لازم تضيف secure: true عشان الكوكي ما تتبعتش على HTTP عادي."
+            },
+            {
+              "label": "تفعيل sameSite strict ضد CSRF",
+              "regex": "sameSite\\s*:\\s*[\"']strict[\"']",
+              "fail": "ضيف sameSite: \"strict\" لحماية الكوكي من طلبات المواقع الخارجية."
+            },
+            {
+              "label": "تقييد path لمسار التجديد",
+              "regex": "path\\s*:\\s*[\"']/api/auth/refresh[\"']",
+              "fail": "حدّد path: \"/api/auth/refresh\" عشان الكوكي ما تتبعتش مع كل طلب عادي."
+            }
+          ],
+          "solution": "res.cookie(\"refreshToken\", token, {\n  httpOnly: true,\n  secure: true,\n  sameSite: \"strict\",\n  path: \"/api/auth/refresh\",\n  maxAge: 7 * 24 * 60 * 60 * 1000\n});",
+          "why": "الرباعي ده (httpOnly + secure + sameSite + path) بيحوّل الـ Refresh Token لخزنة محمية ضد XSS و CSRF والتنصت."
+        },
+        {
+          "id": "s3-3",
+          "type": "choice",
+          "prompt": "ليه بنختار عمر قصير جداً للـ Access Token (10-15 دقيقة) بدل 30 يوم؟",
+          "coach": "فكّر إيه اللي بيحصل لو الـ Access Token اتسرب في الشبكة.",
+          "hint": "الـ Access Token بيتحقق منه Stateless بدون قاعدة بيانات.",
+          "options": [
+            {
+              "t": "عشان يقلل نافذة الخطر لدقايق معدودة لو التوكن اتسرب أو اتسرق",
+              "why": "ممتاز! بما إنه Stateless، العمر القصير بيضمن إن أي توكن مسروق يموت لوحده خلال ربع ساعة."
+            },
+            {
+              "t": "عشان يقلل حجم التوكن بالبايتس",
+              "why": "قيمة exp مجرد رقم timestamp؛ سواء 15 دقيقة أو 30 يوم حجمه واحد بالظبط."
+            },
+            {
+              "t": "عشان متصفح Chrome بيرفض أي توكن أطول من 15 دقيقة",
+              "why": "المتصفح مالوش علاقة بعمر الـ JWT؛ ده قرار أمني من السيرفر نفسه."
+            }
+          ],
+          "answer": 0
+        }
+      ]
+    },
+    {
+      "id": "lvl-4",
+      "num": 4,
+      "title": "تدوير رموز التحديث وكشف السرقة",
+      "en": "Refresh Token Rotation & Theft Detection",
+      "docs": [
+        {
+          "tab": "إزاي التدوير شغّال؟",
+          "heading": "كل تجديد = توكن جديد + حرق القديم فوراً",
+          "body": [
+            "مع <bdi>Refresh Token Rotation</bdi>، الـ <bdi>Refresh Token</bdi> بيتستخدم مرة واحدة بس! أول ما العميل يطلب <bdi>POST /api/auth/refresh</bdi>، السيرفر بيتحقق من التوكن، يعلم عليه إنه <bdi>used</bdi> (أو يحذفه من الجلسات النشطة)، ويصدر زوج جديد تماماً (<bdi>Access + Refresh</bdi>).",
+            "كل سلسلة تجديد بتاخد <bdi>familyId</bdi> واحد في قاعدة البيانات أو <bdi>Redis</bdi> عشان نعرف نربط كل التوكنز اللي طلعت من نفس تسجيل الدخول."
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "زي مفتاح الفندق اللي بيتغيّر كل ما تفتح الباب 🔑",
+            "text": "لو إنت استلمت مفتاح رقم 2 وحرقت رقم 1، وأي حد حاول يفتح الباب بمفتاح رقم 1 القديم — الأمن بيعرف فوراً إن فيه نسخة مسروقة وبيقفل الأوضة كلها!"
+          },
+          "filename": "refresh-rotate.js",
+          "code": "app.post(\"/api/auth/refresh\", async (req, res) => {\n  const token = req.cookies.refreshToken;\n  const data = jwt.verify(token, process.env.JWT_REFRESH_SECRET);\n  const record = await TokenStore.find(data.jti);\n\n  if (!record || [[0|record.used]]) {\n    // كشف سرقة! دمر كل جلسات العائلة دي فوراً\n    await [[1|TokenStore.revokeFamily]](data.familyId);\n    return res.status(403).json({ error: \"Token reuse detected\" });\n  }\n\n  await [[2|TokenStore.markUsed]](data.jti);\n  const nextPair = await issueRotatedPair(data.sub, data.familyId);\n  res.json({ accessToken: nextPair.accessToken });\n});",
+          "spots": [
+            {
+              "title": "كشف إعادة الاستخدام (Reuse)",
+              "say": "لو التوكن ده اتصرف قبل كده، ده دليل إن فيه مهاجم (أو الضحية بعد المهاجم) بيستخدم نسخة مسروقة."
+            },
+            {
+              "title": "تدمير العائلة بالكامل",
+              "say": "بنلغي كل التوكنز التابعة لنفس الـ familyId فوراً، فالمهاجم والضحية يخرجوا والمستخدم يسجل دخول بأمان."
+            },
+            {
+              "title": "حرق التوكن القديم",
+              "say": "بنعلم على التوكن الحالي إنه مستهلك قبل إصدار التوكن الجديد عشان ما يتعادش استخدامه."
+            }
+          ],
+          "console": [
+            "Refresh #1 (jti_1) => OK, issued jti_2 (jti_1 marked used)",
+            "Replay jti_1       => 403 BREACH! Family revoked"
+          ]
+        },
+        {
+          "tab": "سيناريو السرقة خطوة بخطوة",
+          "heading": "إزاي بنقفش المهاجم حتى لو سرق الـ Refresh Token؟",
+          "body": [
+            "تخيّل إن مهاجم سرق <bdi>Refresh Token #1</bdi> من جهاز المستخدم. لو المهاجم استخدمه الأول وجدّد بيه، السيرفر هيديله <bdi>Token #2</bdi> ويحرق <bdi>Token #1</bdi>.",
+            "بعد 15 دقيقة، المستخدم الحقيقي هيحاول يجدد بـ <bdi>Token #1</bdi> اللي معاه. السيرفر يلاقي إن <bdi>Token #1</bdi> مستهلك بالفعل! في لحظتها يطلق إنذار <bdi>Theft Detection</bdi> ويلغي العائلة كلها بما فيها <bdi>Token #2</bdi> اللي مع المهاجم.",
+            "والعكس برضه شغّال: لو المستخدم جدّد الأول والمهاجم حاول يستخدم <bdi>Token #1</bdi> بعده، السيرفر هيكشفه فوراً ويدمّر الجلسة."
+          ],
+          "tip": "سجّل حدث <bdi>Token Reuse</bdi> في الـ Security Logs وابعت تنبيه للمستخدم عشان يغيّر الباسورد بتاعه فوراً."
+        }
+      ],
+      "stages": [
+        {
+          "id": "s4-1",
+          "type": "order",
+          "prompt": "رتّب سيناريو Refresh Token Rotation وكشف السرقة لما مهاجم يحاول يعيد استخدام توكن قديم.",
+          "coach": "تتبّع التوكن من لحظة التجديد السليم لحد لحظة كشف الاختراق.",
+          "hint": "الأول التحقق من التوكن، وبعدين فحص هل استُخدم قبل كده، ولو آه ندمّر العائلة.",
+          "items": [
+            "استقبال الـ Refresh Token من الـ HttpOnly Cookie والتحقق من توقيعه",
+            "فحص حالة التوكن (jti) في الـ TokenStore هل استُخدم قبل كده ولا لأ",
+            "اكتشاف إن التوكن مستهلك مسبقاً (Reuse Detected)",
+            "إلغاء جميع جلسات العائلة (revokeFamily) وإرجاع 403"
+          ],
+          "why": "الترتيب ده بيحوّل إعادة استخدام أي توكن قديم لإنذار فوري يطرد المهاجم من كل الجلسات."
+        },
+        {
+          "id": "s4-2",
+          "type": "explore",
+          "prompt": "افحص مسار التجديد ده واضغط على الـ 3 نقاط المضيئة لفهم حماية الـ Token Family.",
+          "coach": "لاحظ إن كل توكن جديد بياخد نفس الـ familyId عشان نربطهم سوا.",
+          "hint": "اضغط على النقاط التلاتة في الكود.",
+          "code": "const rec = await store.get(payload.jti);\nif ([[0|rec?.used]]) {\n  await [[1|store.revokeFamily(payload.familyId)]];\n  return res.status(403).json({ error: \"Breach\" });\n}\nawait store.markUsed(payload.jti);\nconst next = issuePair(payload.sub, [[2|payload.familyId]]);",
+          "spots": [
+            {
+              "title": "فحص الاستهلاك المسبق",
+              "say": "لو التوكن اتصرف قبل كده، معناها فيه طرفين بيستخدموا نفس السلسلة — يعني سرقة مؤكدة."
+            },
+            {
+              "title": "تدمير السلسلة كلها",
+              "say": "إلغاء الـ familyId بيبطل التوكن اللي مع المهاجم فوراً حتى لو كان لسه جديد."
+            },
+            {
+              "title": "توريث نفس الـ familyId",
+              "say": "التوكن الجديد بيورث نفس العائلة عشان لو اتسرق بعدين نقدر نربط السلسلة كلها."
+            }
+          ]
+        },
+        {
+          "id": "s4-3",
+          "type": "bughunt",
+          "prompt": "في مسار التجديد ده غلطتين بيخلّوا الـ Rotation مالوش أي لازمة! اصطادهم.",
+          "coach": "بص: هل التوكن القديم اتحرق؟ وهل لو اتعاد استخدامه بنلغي الجلسات كلها؟",
+          "hint": "بص على سطر reuse وعلى السطر اللي قبل إصدار التوكن الجديد.",
+          "code": "app.post(\"/api/auth/refresh\", async (req, res) => {\n  const d = [[ok|jwt.verify(req.cookies.rt, REFRESH_SECRET)]];\n  const rec = await store.get(d.jti);\n  if (rec.used) {\n    [[0|return res.status(401).json({ error: \"Old token\" });]]\n  }\n  [[1|// نسيب التوكن القديم شغال احتياطي]]\n  const pair = issuePair(d.sub, d.familyId);\n  res.json({ accessToken: pair.accessToken });\n});",
+          "bugs": [
+            {
+              "why": "رجّع 401 وساب باقي توكنز العائلة شغالة! لازم ننادي store.revokeFamily(d.familyId) عشان نطرد المهاجم فوراً."
+            },
+            {
+              "why": "لو ما علمناش على التوكن القديم إنه used (markUsed)، المهاجم يقدر يستخدمه للأبد من غير ما ينكشف!"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "lvl-5",
+      "num": 5,
+      "title": "القائمة السوداء بـ Redis و RS256 في المايكروسيرفس",
+      "en": "Redis Token Blacklist & Asymmetric RS256/EdDSA",
+      "docs": [
+        {
+          "tab": "Redis Blacklist الفوري",
+          "heading": "إزاي تلغي Access Token شغّال قبل ما الـ 15 دقيقة تخلص؟",
+          "body": [
+            "لو المستخدم ضغط <bdi>Logout</bdi> أو غيّر الباسورد بتاعه، مش منطقي نسيب الـ <bdi>Access Token</bdi> شغّال لحد ما الـ 15 دقيقة تخلص!",
+            "الحل السريع جداً هو <bdi>Redis Token Blacklist</bdi>: كل <bdi>Access Token</bdi> بياخد معرّف فريد <bdi>jti</bdi>. وقت الـ Logout بنحسب الوقت المتبقي على انتهائه (<bdi>ttl = exp - now</bdi>) ونحطه في <bdi>Redis</bdi> مع <bdi>EX ttl</bdi>.",
+            "فحص <bdi>Redis</bdi> بياخد أقل من <bdi>1ms</bdi>، وبمجرد ما وقت التوكن ينتهي طبيعي، <bdi>Redis</bdi> بيمسحه لوحده تلقائياً فالقائمة عمرها ما بتتضخم!"
+          ],
+          "filename": "redis-blacklist.js",
+          "code": "export async function revokeAccessToken(decoded) {\n  const now = Math.floor(Date.now() / 1000);\n  const [[0|ttl]] = decoded.exp - now;\n  if (ttl > 0) {\n    await redis.set(`bl:${decoded.jti}`, \"1\", { [[1|EX: ttl]] });\n  }\n}\n\nexport async function isRevoked(jti) {\n  const hit = await redis.get([[2|`bl:${jti}`]]);\n  return hit !== null;\n}",
+          "spots": [
+            {
+              "title": "حساب الوقت المتبقي (TTL)",
+              "say": "بنخزن التوكن الملغى فقط للوقت الباقي من عمره؛ لو خلص أصلاً مفيش داعي نحطه في Redis."
+            },
+            {
+              "title": "تنظيف تلقائي بـ EX",
+              "say": "Redis هيحذف المفتاح أوتوماتيك بعد ttl ثانية، فحجم الذاكرة يفضل صغير جداً."
+            },
+            {
+              "title": "فحص سريع بـ jti",
+              "say": "فحص مفتاح واحد في Redis بياخد أقل من 1ms ويوقف أي توكن ملغى فوراً."
+            }
+          ],
+          "console": [
+            "SET bl:tok_9f3a 1 EX 540 => OK",
+            "isRevoked('tok_9f3a')    => true (0.4ms)"
+          ]
+        },
+        {
+          "tab": "HS256 ضد RS256 / EdDSA",
+          "heading": "سؤال الإنترفيو الكبير: أي خوارزمية للمايكروسيرفس؟",
+          "body": [
+            "في <bdi>HS256</bdi> (<bdi>Symmetric</bdi>): نفس المفتاح السري بيوقّع ويتحقق. ده ممتاز لو عندك سيرفر واحد (<bdi>Monolith</bdi>)، لكن في معمارية <bdi>Microservices</bdi> هتضطر توزّع المفتاح السري على 20 سيرفر — لو سيرفر واحد اتخترق، المهاجم يقدر يزوّر توكنز للمنظومة كلها!",
+            "في <bdi>RS256</bdi> أو <bdi>EdDSA</bdi> (<bdi>Asymmetric</bdi>): سيرفر المصادقة بس معاه الـ <bdi>Private Key</bdi> للتوقيع، وباقي السيرفرات بتاخد الـ <bdi>Public Key</bdi> من <bdi>JWKS Endpoint</bdi> للتحقق فقط من غير أي قدرة على التزوير."
+          ],
+          "table": {
+            "headers": [
+              "المعيار",
+              "HS256 (Symmetric)",
+              "RS256 / EdDSA (Asymmetric)"
+            ],
+            "rows": [
+              [
+                "المفاتيح",
+                "مفتاح سري واحد مشترك",
+                "<bdi>Private Key</bdi> للتوقيع + <bdi>Public Key</bdi> للتحقق"
+              ],
+              [
+                "لو سيرفر فرعي اتخترق",
+                "يقدر يزوّر توكنز لكل النظام!",
+                "ما يقدرش يزوّر أي توكن (معاه <bdi>Public</bdi> بس)"
+              ],
+              [
+                "أفضل استخدام",
+                "تطبيق واحد (<bdi>Monolith</bdi>)",
+                "<bdi>Microservices</bdi> و <bdi>OAuth / OIDC</bdi>"
+              ]
+            ]
+          }
+        }
+      ],
+      "stages": [
+        {
+          "id": "s5-1",
+          "type": "slot",
+          "prompt": "كمّل دالة إلغاء الـ Access Token في Redis Blacklist بـ TTL تلقائي.",
+          "coach": "احسب الوقت المتبقي من exp وخزّن jti مع خيار EX.",
+          "hint": "نستخدم decoded.exp لحساب ttl و decoded.jti كمفتاح في Redis.",
+          "code": "export async function logoutToken(decoded) {\n  const now = Math.floor(Date.now() / 1000);\n  const ttl = decoded.[[0]] - now;\n  if (ttl > 0) {\n    await redis.set(`bl:${decoded.[[1]]}`, \"1\", { [[2]]: ttl });\n  }\n}",
+          "tokens": [
+            "exp",
+            "jti",
+            "EX",
+            "sub",
+            "TTL"
+          ],
+          "answer": [
+            "exp",
+            "jti",
+            "EX"
+          ],
+          "why": "بنطرح الوقت الحالي من exp عشان نجيب الثواني المتبقية، ونخزّن jti في Redis مع EX عشان يتمسح لوحده."
+        },
+        {
+          "id": "s5-2",
+          "type": "buckets",
+          "layout": "columns",
+          "prompt": "فرّق بين التوقيع المتماثل (HS256) وغير المتماثل (RS256 / EdDSA).",
+          "coach": "افتكر مين معاه إيه في معمارية المايكروسيرفس.",
+          "hint": "HS256 مفتاح واحد مشترك؛ RS256 مفتاحين Private و Public عبر JWKS.",
+          "buckets": [
+            {
+              "id": "hs",
+              "label": "HS256 (Symmetric)"
+            },
+            {
+              "id": "rs",
+              "label": "RS256 / EdDSA (Asymmetric)"
+            }
+          ],
+          "items": [
+            {
+              "t": "نفس المفتاح السري للتوقيع والتحقق",
+              "b": "hs",
+              "why": "التشفير المتماثل بيستخدم Secret واحد مشترك للطرفين."
+            },
+            {
+              "t": "نشر الـ Public Key عبر JWKS Endpoint",
+              "b": "rs",
+              "why": "الخدمات الفرعية بتسحب المفتاح العام للتحقق فقط من غير ما تلمس المفتاح الخاص."
+            },
+            {
+              "t": "اختراق خدمة فرعية يسمح بتزوير توكنز",
+              "b": "hs",
+              "why": "لأن المفتاح السري متشارك مع كل الخدمات في HS256."
+            },
+            {
+              "t": "المعيار القياسي للمايكروسيرفس الكبرى",
+              "b": "rs",
+              "why": "فصل التوقيع عن التحقق بيحصر الـ Private Key في Auth Service بس."
+            }
+          ]
+        },
+        {
+          "id": "s5-3",
+          "type": "patch",
+          "lang": "js",
+          "prompt": "أضف فحص الـ Redis Blacklist جوا وسيط المصادقة عشان يرفض أي توكن jti بتاعه ملغى بـ 401.",
+          "coach": "استخدم await redis.get على المفتاح bl:${decoded.jti} وارجع 401 لو موجود.",
+          "hint": "افحص if (await redis.get(...)) ورجّع res.status(401).",
+          "start": "export const verifyAuth = async (req, res, next) => {\n  const decoded = jwt.verify(token, SECRET);\n  // أضف فحص Redis Blacklist هنا\n  req.user = decoded;\n  next();\n};",
+          "chips": [
+            "const revoked = await redis.get(`bl:${decoded.jti}`);",
+            "if (revoked) return res.status(401).json({ error: \"Revoked\" });"
+          ],
+          "checks": [
+            {
+              "label": "الاستعلام من Redis باستخدام jti",
+              "regex": "redis\\.get\\(.*jti",
+              "fail": "استعلم من Redis باستخدام decoded.jti عشان تعرف التوكن اتلغى ولا لأ."
+            },
+            {
+              "label": "إرجاع 401 مع return لو التوكن ملغى",
+              "regex": "return\\s+res\\.status\\(401\\)",
+              "fail": "لو التوكن موجود في القائمة السوداء لازم ترجّع return res.status(401)."
+            }
+          ],
+          "solution": "export const verifyAuth = async (req, res, next) => {\n  const decoded = jwt.verify(token, SECRET);\n  const revoked = await redis.get(`bl:${decoded.jti}`);\n  if (revoked) return res.status(401).json({ error: \"Revoked\" });\n  req.user = decoded;\n  next();\n};",
+          "why": "كده أي توكن اتعمل له Logout بيتوقف في أقل من 1ms حتى لو لسه فاضل في عمره دقايق."
+        }
+      ]
+    },
+    {
+      "id": "lvl-6",
+      "num": 6,
+      "title": "اختبار الكابتن النهائي — معمارية المصادقة",
+      "en": "Final Boss: Authentication Architecture",
+      "boss": true,
+      "stages": [
+        {
+          "id": "boss-1",
+          "type": "choice",
+          "prompt": "هل البيانات اللي جوا الـ Payload في رمز JWT القياسي مشفّرة ومخفية عن العميل؟",
+          "coach": "اختبار الكابتن! 3 قلوب — ركّز في الفرق بين التوقيع والتشفير.",
+          "hint": "الـ Payload معمول له Base64URL بس.",
+          "options": [
+            {
+              "t": "لأ، معمول لها Base64URL ومقروءة لأي حد؛ التوقيع بيضمن عدم التلاعب بس",
+              "why": "ممتاز! التوقيع بيحمي سلامة البيانات (Integrity) لكنه مش بيخفيها."
+            },
+            {
+              "t": "أيوه، متشفّرة بـ AES-256 تلقائياً",
+              "why": "الـ JWT القياسي (JWS) موقّع بس ومش مشفّر بـ AES."
+            },
+            {
+              "t": "مخفية فقط لو الاتصال شغّال على HTTPS",
+              "why": "HTTPS بيحمي النقل في الشبكة، لكن العميل نفسه لسه يقدر يفك الـ Payload بـ Base64URL."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "boss-2",
+          "type": "choice",
+          "prompt": "إيه الخطر الأمني اللي بتعالجه آلية Refresh Token Rotation؟",
+          "coach": "فكّر إيه اللي بيحصل لما توكن تحديث قديم يتعاد استخدامه.",
+          "hint": "التدوير بيكشف السرقة ويدمر الجلسات فوراً.",
+          "options": [
+            {
+              "t": "بتكشف سرقة الرموز: لو اتعاد استخدام رمز قديم مستهلك، بتدمر كل جلسات العائلة فوراً",
+              "why": "بالظبط! ده بيحوّل إعادة استخدام أي Refresh Token مسروق لإنذار فوري يطرد المهاجم."
+            },
+            {
+              "t": "بتمنع سقوط قاعدة البيانات تحت الضغط",
+              "why": "التدوير آلية أمنية لكشف سرقة التوكنز مش لتحسين أداء قاعدة البيانات."
+            },
+            {
+              "t": "بتشفّر باسوردات المستخدمين في الـ Database",
+              "why": "تشفير الباسورد شغلة scrypt/argon2 مش الـ Refresh Token Rotation."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "boss-3",
+          "type": "choice",
+          "prompt": "إزاي تلغي صلاحية Stateless JWT قبل تاريخ انتهائه فورياً في نظام Production عالي الأحمال؟",
+          "coach": "عايزين حل يشتغل في أقل من 1ms وما يملاش الذاكرة.",
+          "hint": "فكّر في jti + Redis + TTL.",
+          "options": [
+            {
+              "t": "تخزين معرّف الرمز jti في Redis Blacklist مع TTL مطابق للوقت المتبقي",
+              "why": "صح 100%! فحص Redis بياخد أقل من 1ms والـ TTL بينضف القائمة تلقائياً."
+            },
+            {
+              "t": "مسح حساب المستخدم من قاعدة البيانات",
+              "why": "مسح الحساب بيدمّر بيانات المستخدم ومش حل للـ Logout!"
+            },
+            {
+              "t": "عمل Restart لكل السيرفرات بعد كل Logout",
+              "why": "إعادة تشغيل السيرفرات بتوقع النظام وتفصل كل المستخدمين!"
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "boss-4",
+          "type": "choice",
+          "prompt": "في نظام Microservices كبير (20 خدمة)، ليه بنفضل RS256 / EdDSA على HS256؟",
+          "coach": "آخر سؤال في اختبار الكابتن — سؤال إنترفيو سينيور!",
+          "hint": "مين المفروض يقدر يوقّع التوكنز ومين يتحقق منها بس؟",
+          "options": [
+            {
+              "t": "لأن Auth Service بس بتوقّع بـ Private Key والباقي بيتحقق بـ Public Key (JWKS) من غير قدرة على التزوير",
+              "why": "برافو! كده لو خدمة فرعية اتخترقت، المهاجم ما يقدرش يزوّر توكن واحد للنظام."
+            },
+            {
+              "t": "لأن HS256 مش شغالة في Node.js 24",
+              "why": "HS256 شغالة عادي، لكنها بتجبرك تشارك نفس الـ Secret مع كل الخدمات."
+            },
+            {
+              "t": "لأن RS256 بتخفي محتوى الـ Payload عن المتصفح",
+              "why": "الاتنين Signing بس — الـ Payload لسه مقروء بـ Base64URL في الحالتين."
+            }
+          ],
+          "answer": 0
+        }
+      ]
+    }
+  ],
+  "recall": [
+    {
+      "q": "إيه هي الـ 3 أجزاء بتاعة الـ JWT؟",
+      "a": "Header (الخوارزمية) + Payload (البيانات العامة زي sub و exp و jti) + Signature (التوقيع الرياضي)."
+    },
+    {
+      "q": "هل الـ JWT Payload مشفّر؟",
+      "a": "لأ! معمول له Base64URL بس ومقروء لأي حد؛ التوقيع بيمنع التعديل لكنه مش بيخفي البيانات."
+    },
+    {
+      "q": "ليه بنستخدم jwt.verify مش jwt.decode في الـ Middleware؟",
+      "a": "jwt.decode بتفك النص من غير فحص التوقيع ولا الانتهاء؛ jwt.verify بتتحقق من التوقيع و exp وترمي Error لو مزوّر."
+    },
+    {
+      "q": "إيه هي استراتيجية Dual-Token؟",
+      "a": "Access Token قصير (15 دقيقة) للطلبات السريعة + Refresh Token طويل (7 أيام) محبوس في HttpOnly Cookie للتجديد."
+    },
+    {
+      "q": "إيه أهم 4 إعدادات لـ HttpOnly Cookie بتاعة الـ Refresh Token؟",
+      "a": "httpOnly: true (ضد XSS)، secure: true (HTTPS فقط)، sameSite: 'strict' (ضد CSRF)، و path: '/api/auth/refresh'."
+    },
+    {
+      "q": "إزاي Refresh Token Rotation بيكشف سرقة التوكن؟",
+      "a": "كل تجديد بيحرق التوكن القديم ويصدر جديد؛ لو اتعاد استخدام توكن مستهلك، السيرفر بيدمّر كل جلسات الـ familyId فوراً."
+    },
+    {
+      "q": "إزاي بنلغي Access Token فوراً قبل ما الـ 15 دقيقة تخلص؟",
+      "a": "بنخزّن معرّفه jti في Redis Blacklist مع TTL بيساوي (exp - now)، فالفحص بياخد أقل من 1ms ويتمسح لوحده."
+    }
+  ]
+}

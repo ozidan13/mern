@@ -1,0 +1,314 @@
+{
+  "id": "express-file-uploads",
+  "title": "رفع الملفات بالبث: Multer والتخزين السحابي S3/R2 وفحص Magic Bytes",
+  "subtitle": "استوديو تفاعلي بالعامية المصرية — multipart/form-data، حدود الذاكرة والقرص، فحص البصمة الحقيقية للملف، والـ Presigned URLs",
+  "accent": "#15808D",
+  "theme": "js",
+  "lang": "js",
+  "summary": [
+    "عرفنا ليه express.json() ما بيفهمش الملفات، وليه بنحتاج Multer لفك صيغة multipart/form-data عبر Streams.",
+    "فرقنا بين memoryStorage (خطر OOM في الملفات الكبيرة) و diskStorage والرفع السحابي المباشر لـ S3/R2.",
+    "حمينا السيرفر من تزوير الامتدادات والـ MIME Type بفحص البصمة الثنائية الحقيقية للملف (Magic Bytes).",
+    "قفلنا ثغرة Path Traversal بإعادة تسمية كل ملف بـ UUID عشوائي وعدم استخدام originalname أبداً.",
+    "صممنا معمارية Presigned URLs عشان العميل يرفع الملفات الكبيرة مباشرة على S3/R2 من غير ما يخنق سيرفر Express."
+  ],
+  "levels": [
+    {
+      "id": "lvl-1",
+      "num": 1,
+      "title": "كيف يعمل multipart/form-data و Multer؟",
+      "en": "Multipart Streams & Multer Architecture",
+      "docs": [
+        {
+          "tab": "ليه مش express.json()؟",
+          "heading": "رفع الملفات بيستخدم صيغة multipart/form-data",
+          "body": [
+            "لما تبعت صورة أو PDF من المتصفح، الـ JSON مش مناسب للبيانات الثنائية (<bdi>Binary</bdi>). المتصفح بيبعت الطلب بصيغة <bdi><code>multipart/form-data</code></bdi> كـ <bdi><strong>Stream</strong></bdi>.",
+            "مكتبة <bdi><strong>Multer</strong></bdi> بتقرأ الـ Stream ده وتفصل الحقول النصية في <bdi><code>req.body</code></bdi> والملف المرفوع في <bdi><code>req.file</code></bdi>."
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "تشبيه حزام الحقائب 🧳",
+            "text": "بدل ما تستنى الطيارة كلها تفرّغ الشنط في أوضة صغيرة (<bdi>RAM</bdi>) وتنفجر، الـ <bdi>Stream</bdi> بينقل الشنط قطعة قطعة على السير المتحرك مباشرة لمخزنها."
+          },
+          "filename": "multer-basic.js",
+          "code": "import multer from 'multer';\n\n[[0|const upload = multer({]]\n  storage: multer.memoryStorage(),\n  [[1|limits: { fileSize: 2 * 1024 * 1024, files: 1 }]]\n});\n\napp.post('/api/v1/avatar', [[2|upload.single('avatar')]], saveAvatar);",
+          "spots": [
+            { "title": "تهيئة Multer", "say": "بنضبط مكان التخزين والحدود الصارمة قبل ربطه بالمسار." },
+            { "title": "حد أقصى للحجم (2MB)", "say": "ممنوع تسيب limits فاضية! بدون fileSize مهاجم يرفع ملف 10GB يوقع السيرفر." },
+            { "title": "ميدلوير ملف واحد", "say": "upload.single('avatar') بيدور على حقل اسمه avatar ويحط نتيجته في req.file." }
+          ]
+        },
+        {
+          "tab": "memory vs disk vs cloud",
+          "heading": "أوعى تحط ملفات كبيرة في الـ RAM!",
+          "body": [
+            "<bdi><code>memoryStorage()</code></bdi> بتخزّن الملف كامل كـ <bdi><code>Buffer</code></bdi> في الرام — مناسبة للصور الصغيرة بس (≤ 2MB). لكن لو 100 مستخدم رفعوا فيديو 50MB في نفس اللحظة، السيرفر هياخد <bdi><strong>5GB RAM</strong></bdi> ويقع بـ <bdi><code>OOM Killer</code></bdi>!"
+          ],
+          "table": {
+            "headers": ["الاستراتيجية", "مناسبة لـ", "الخطر"],
+            "rows": [
+              ["<code>memoryStorage</code>", "صور صغيرة (≤ 2MB) للمعالجة الفورية", "استهلاك RAM و OOM عند التزامن"],
+              ["<code>diskStorage</code>", "ملفات مؤقتة على سيرفر واحد", "لا تتشارك بين سيرفرات متعددة (Stateless)"],
+              ["S3 / R2 Presigned URL", "فيديوهات وملفات كبيرة في الإنتاج", "محتاجة توقيع صلاحية وتأكيد بعد الرفع"]
+            ]
+          }
+        }
+      ],
+      "stages": [
+        {
+          "id": "s1-1",
+          "type": "explore",
+          "prompt": "دوس على الأجزاء المتظللة عشان تفهم دور كل خيار في حماية مسار الرفع.",
+          "coach": "بص على limits و upload.single و req.file.",
+          "code": "const upload = multer({\n  [[0|storage: multer.memoryStorage(),]]\n  [[1|limits: { fileSize: 5 * 1024 * 1024 }]]\n});\napp.post('/upload', [[2|upload.single('doc')]], (req, res) => {\n  res.json({ size: req.file.size });\n});",
+          "spots": [
+            { "title": "تخزين مؤقت بالرام", "say": "بيوفر req.file.buffer لفحص البصمة أو الرفع لـ S3 — بس لازم يكون معاه حد حجم صغير." },
+            { "title": "حماية الذاكرة limits", "say": "بيرفض أي ملف أكبر من 5MB فوراً بخطأ MulterError (LIMIT_FILE_SIZE)." },
+            { "title": "استقبال حقل doc", "say": "لازم اسم الحقل في FormData يطابق 'doc' بالظبط وإلا Multer هيرمي خطأ." }
+          ]
+        },
+        {
+          "id": "s1-2",
+          "type": "choice",
+          "prompt": "تطبيقك بيسمح برفع فيديوهات حجمها 200MB ومشغّل multer.memoryStorage(). إيه اللي هيحصل لو 20 مستخدم رفعوا فيديوهات في نفس الوقت؟",
+          "coach": "احسب 20 × 200MB في الـ RAM!",
+          "options": [
+            { "t": "السيرفر هيستهلك ~4GB RAM فجأة وغالباً يقع بـ Out Of Memory (OOM)", "why": "صح! memoryStorage بتحجز الملف كامل في الـ RAM، فالرفع المتزامن لملفات كبيرة يقتل السيرفر." },
+            { "t": "Node.js هتحوّلهم تلقائياً لـ S3 بدون إعدادات", "why": "Node.js مش بتتصل بـ S3 تلقائياً بدون كود و SDK." },
+            { "t": "Multer هيكتبهم على القرص تلقائياً لو الرام اتملت", "why": "لا، memoryStorage بتفضل تحجز في الرام لحد ما العملية تنهار." },
+            { "t": "المتصفح هيضغط الفيديوهات لـ 1MB قبل الإرسال", "why": "المتصفح بيبعت الملف زي ما هو بدون ضغط سحري." }
+          ],
+          "answer": 0
+        }
+      ]
+    },
+    {
+      "id": "lvl-2",
+      "num": 2,
+      "title": "فحص البصمة الحقيقية (Magic Bytes) وأمان الأسماء",
+      "en": "Magic Bytes Validation & Path Traversal Defense",
+      "docs": [
+        {
+          "tab": "لا تثق في الامتداد ولا MIME Type",
+          "heading": "المهاجم يقدر يغيّر shell.exe لـ photo.jpg في ثانية!",
+          "body": [
+            "خاصية <bdi><code>file.originalname</code></bdi> وهيدر <bdi><code>file.mimetype</code></bdi> جايين من العميل — سهل جداً تزويرهم! الأمان الحقيقي هو فحص <strong>البصمة الثنائية (<bdi>Magic Bytes</bdi>)</strong> من أول بايتات الملف بـ <bdi><code>file-type</code></bdi>، وتوليد اسم عشوائي بـ <bdi><code>crypto.randomUUID()</code></bdi> لقفل ثغرة <bdi>Path Traversal</bdi>."
+          ],
+          "filename": "magic-bytes.js",
+          "code": "import { fileTypeFromBuffer } from 'file-type';\nimport crypto from 'node:crypto';\n\nconst ALLOWED = new Set(['image/png', 'image/jpeg', 'image/webp']);\n\nexport async function inspectAndName(buffer) {\n  [[0|const detected = await fileTypeFromBuffer(buffer);]]\n  if (!detected || !ALLOWED.has(detected.mime)) {\n    throw new AppError('نوع الملف غير مسموح', 415);\n  }\n  [[1|return `${crypto.randomUUID()}.${detected.ext}`;]]\n}",
+          "spots": [
+            { "title": "قراءة البصمة الحقيقية", "say": "بتفحص أول بايتات من الـ Buffer نفسه مش الامتداد اللي كتبه المستخدم." },
+            { "title": "توليد اسم آمن UUID", "say": "تسمية عشوائية بـ crypto.randomUUID() + الامتداد الموثّق تقفل Path Traversal تماماً." }
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s2-1",
+          "type": "bughunt",
+          "prompt": "في الكود ده ثغرتين خطيرتين (ثقة عمياء في mimetype و Path Traversal). دوس على الجزئين اللي فيهم الثغرات.",
+          "coach": "بص على طريقة فحص نوع الملف، وطريقة بناء مسار الحفظ على القرص.",
+          "code": "app.post('/upload', [[ok|upload.single('pic')]], async (req, res) => {\n  if ([[0|req.file.mimetype !== 'image/png']]) return res.status(400).end();\n  const target = path.join('uploads', [[1|req.file.originalname]]);\n  [[ok|await fs.writeFile(target, req.file.buffer);]]\n  res.status(201).json({ ok: true });\n});",
+          "bugs": [
+            { "why": "الاعتماد على req.file.mimetype بس بيتزوّر بسهولة! لازم نفحص Magic Bytes بـ fileTypeFromBuffer." },
+            { "why": "استخدام req.file.originalname في path.join بيفتح ثغرة Path Traversal زي ../../.env — استخدم randomUUID()!" }
+          ]
+        },
+        {
+          "id": "s2-2",
+          "type": "slot",
+          "prompt": "كمّل الكود عشان يفحص البصمة الثنائية للـ Buffer ويولّد اسم فريد بالـ UUID.",
+          "coach": "استخدم fileTypeFromBuffer و randomUUID.",
+          "code": "const info = await [[0]](req.file.buffer);\nif (!info || !ALLOWED.has(info.mime)) {\n  return res.status(415).json({ error: 'Unsupported file' });\n}\nconst safeName = `${crypto.[[1]]()}.${info.ext}`;",
+          "tokens": ["fileTypeFromBuffer", "randomUUID", "originalname", "mimetype", "hash"],
+          "answer": ["fileTypeFromBuffer", "randomUUID"],
+          "hint": "دالة فحص البصمة هي fileTypeFromBuffer وتوليد الاسم العشوائي بـ randomUUID.",
+          "why": "الجمع بين Magic Bytes و UUID بيقفل تزوير الأنواع و Path Traversal بضربة واحدة."
+        }
+      ]
+    },
+    {
+      "id": "lvl-3",
+      "num": 3,
+      "title": "التخزين السحابي S3/R2 ومعمارية Presigned URLs",
+      "en": "Cloud S3/R2 & Direct Presigned URL Uploads",
+      "docs": [
+        {
+          "tab": "معمارية Presigned URLs",
+          "heading": "ارفع مباشرة من المتصفح لـ S3 بدون خنق Express!",
+          "body": [
+            "القرص المحلي في Docker/Cloud مؤقت (<bdi>Ephemeral</bdi>) ولا يتشارك بين السيرفرات. أفضل نمط إنتاجي للملفات الكبيرة: Express يولّد <bdi><strong>Presigned PUT URL</strong></bdi> بصلاحية دقيقتين، والعميل يرفع الملف مباشرة لـ <bdi>S3/R2</bdi> ثم يؤكد للباك إند."
+          ],
+          "filename": "presigned-url.js",
+          "code": "import { PutObjectCommand } from '@aws-sdk/client-s3';\nimport { getSignedUrl } from '@aws-sdk/s3-request-presigner';\n\nconst cmd = new PutObjectCommand({\n  Bucket: process.env.S3_BUCKET,\n  Key: `avatars/${crypto.randomUUID()}.webp`,\n  ContentType: 'image/webp'\n});\n[[0|const uploadUrl = await getSignedUrl(s3, cmd, { expiresIn: 120 });]]",
+          "spots": [
+            { "title": "رابط موقّع بصلاحية دقيقتين", "say": "expiresIn: 120 ثانية بتدي العميل تصريح مؤقت لرفع ملف واحد بس على Key محدد." }
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s3-1",
+          "type": "order",
+          "prompt": "رتّب الخطوات الـ 4 لرفع ملف كبير من المتصفح لـ S3 بأمان بدون ما يعدي على سيرفر Express.",
+          "coach": "طلب الإذن -> توقيع الرابط -> الرفع المباشر لـ S3 -> تأكيد وحفظ في الداتابيز.",
+          "items": [
+            "العميل يطلب من Express إذن رفع (مع نوع وحجم الملف)",
+            "Express يتحقق من الصلاحية ويولّد Presigned PUT URL بصلاحية دقيقتين",
+            "العميل يرفع الملف مباشرة إلى S3/R2 عبر PUT على الرابط الموقّع",
+            "العميل يخطر Express بإتمام الرفع لحفظ مفتاح الملف في الداتابيز"
+          ],
+          "why": "المعمارية دي بتشيل حمل الباندويدث والذاكرة تماماً من على سيرفر Express وتديك سرعة رفع عالية."
+        },
+        {
+          "id": "s3-2",
+          "type": "buckets",
+          "layout": "columns",
+          "prompt": "صنّف كل خاصية: هل تصف التخزين على القرص المحلي للسيرفر أم Object Storage (S3/R2)؟",
+          "coach": "القرص المحلي مؤقت ومرتبط بسيرفر واحد؛ السحابي دائم ومشترك.",
+          "buckets": [
+            { "id": "local", "label": "القرص المحلي (Local Disk)" },
+            { "id": "cloud", "label": "السحابة (S3 / R2)" }
+          ],
+          "items": [
+            { "t": "الملفات بتتمسح مع إعادة بناء الـ Container", "b": "local", "why": "قرص الـ Container مؤقت (Ephemeral)." },
+            { "t": "مشاركة الملفات تلقائياً بين كل نسخ السيرفر", "b": "cloud", "why": "كل النسخ بتشاور على نفس الـ Bucket." },
+            { "t": "دعم Presigned URLs للرفع المباشر من المتصفح", "b": "cloud", "why": "ميزة أصلية في S3 و R2 لتخفيف الحمل على Express." },
+            { "t": "مشكلة لو المستخدم رفع على سيرفر 1 وطلب من سيرفر 2", "b": "local", "why": "الملف بيكون محبوس على قرص سيرفر واحد." },
+            { "t": "ربط مباشر بـ CDN لسرعة التوزيع العالمية", "b": "cloud", "why": "S3/R2 بتتربط بـ CloudFront أو Cloudflare CDN بسهولة." }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "lvl-4",
+      "num": 4,
+      "title": "معالجة أخطاء Multer وتحسين الصور بـ Sharp",
+      "en": "Multer Error Handling & Sharp Processing",
+      "docs": [
+        {
+          "tab": "التقاط أخطاء Multer",
+          "heading": "تحويل LIMIT_FILE_SIZE لـ 413 وحذف EXIF بـ Sharp",
+          "body": [
+            "في حارس الأخطاء المركزي، بنمسك <bdi><code>multer.MulterError</code></bdi> بكود <bdi><code>LIMIT_FILE_SIZE</code></bdi> ونرجّع <bdi><code>413 Payload Too Large</code></bdi>. وتمرير الصور على <bdi><code>sharp</code></bdi> بيحذف بيانات <bdi>EXIF</bdi> (زي إحداثيات GPS) ويحوّلها لـ <bdi><code>WebP</code></bdi> خفيفة."
+          ],
+          "filename": "multer-errors.js",
+          "code": "if (err instanceof multer.MulterError) {\n  if (err.code === 'LIMIT_FILE_SIZE') {\n    return res.status(413).json({ error: 'حجم الملف أكبر من المسموح' });\n  }\n  return res.status(400).json({ error: err.message });\n}"
+        }
+      ],
+      "stages": [
+        {
+          "id": "s4-1",
+          "type": "match",
+          "prompt": "اربط كل حالة خطأ أثناء رفع الملفات بكود HTTP الأنسب.",
+          "coach": "حجم كبير 413، نوع غير مدعوم 415، مفيش ملف 400.",
+          "pairs": [
+            ["الملف أكبر من fileSize المسموح (LIMIT_FILE_SIZE)", "413 Payload Too Large"],
+            ["البصمة الثنائية مش من الأنواع المسموحة", "415 Unsupported Media Type"],
+            ["العميل بعت الطلب من غير إرفاق ملف أصلاً", "400 Bad Request"],
+            ["تم رفع الملف وتخزينه بنجاح", "201 Created"]
+          ]
+        },
+        {
+          "id": "s4-2",
+          "type": "patch",
+          "prompt": "عدّل الكود عشان يرجّع كود 413 لما err.code === 'LIMIT_FILE_SIZE' بدل 500.",
+          "coach": "أضف شرط err.code === 'LIMIT_FILE_SIZE' يرجّع res.status(413).",
+          "start": "app.use((err, req, res, next) => {\n  if (err instanceof multer.MulterError) {\n    return res.status(500).json({ error: err.code });\n  }\n  next(err);\n});",
+          "chips": ["if (err.code === 'LIMIT_FILE_SIZE')", "res.status(413)"],
+          "checks": [
+            { "regex": "LIMIT_FILE_SIZE", "fail": "افحص err.code === 'LIMIT_FILE_SIZE'." },
+            { "regex": "413", "fail": "رجّع كود 413 Payload Too Large لخطأ حجم الملف." }
+          ],
+          "solution": "app.use((err, req, res, next) => {\n  if (err instanceof multer.MulterError) {\n    const code = err.code === 'LIMIT_FILE_SIZE' ? 413 : 400;\n    return res.status(code).json({ error: err.code });\n  }\n  next(err);\n});"
+        }
+      ]
+    },
+    {
+      "id": "lvl-5",
+      "num": 5,
+      "title": "تقديم الملفات بأمان وعزل الدومين",
+      "en": "Safe File Delivery & Origin Isolation",
+      "docs": [
+        {
+          "tab": "منع تنفيذ الملفات في المتصفح",
+          "heading": "nosniff و Content-Disposition وعزل الدومين",
+          "body": [
+            "أضف دايماً <bdi><code>X-Content-Type-Options: nosniff</code></bdi> و <bdi><code>Content-Disposition: attachment</code></bdi> للمرفقات، وقدّم ملفات المستخدمين من دومين منفصل (زي <bdi><code>cdn.myapp-static.com</code></bdi>) لحماية كوكيز الدومين الرئيسي."
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s5-1",
+          "type": "choice",
+          "prompt": "ليه الشركات الكبيرة (زي GitHub مع githubusercontent.com) بتعرض ملفات المستخدمين المرفوعة من دومين مختلف عن دومين التطبيق الرئيسي؟",
+          "coach": "فكّر في الـ Same-Origin Policy وكوكيز الجلسة!",
+          "options": [
+            { "t": "عشان لو ملف مرفوع قدر ينفّذ XSS، ما يقدرش يسرق كوكيز أو جلسة الدومين الرئيسي", "why": "ممتاز! عزل ملفات المستخدمين على Origin منفصل هو طبقة حماية عميقة ضد Stored XSS." },
+            { "t": "لأن Express ما يقدرش يقدّم صور من نفس الدومين", "why": "Express يقدر عادي، لكن السبب أمني بحت (Same-Origin Policy)." },
+            { "t": "عشان يلغي الحاجة للـ HTTPS", "why": "الدومين المنفصل برضه شغال بـ HTTPS." },
+            { "t": "عشان المتصفح يمنع الكاش على الدومين الرئيسي", "why": "الكاش شغال على أي دومين؛ العزل هدفه حماية الجلسة والكوكيز." }
+          ],
+          "answer": 0
+        }
+      ]
+    },
+    {
+      "id": "lvl-6",
+      "num": 6,
+      "boss": true,
+      "title": "امتحان الكابتن: هندسة رفع الملفات الآمنة",
+      "en": "Boss Challenge: Production File Uploads",
+      "stages": [
+        {
+          "id": "b6-1",
+          "type": "choice",
+          "prompt": "مهاجم غيّر اسم ملف virus.exe إلى photo.jpg وبعت هيدر Content-Type: image/jpeg. إيه الطريقة الأكيدة اللي تكشفه على السيرفر؟",
+          "coach": "الامتداد والـ Header بيتزوروا في ثانية — إيه اللي جوه الملف نفسه؟",
+          "options": [
+            { "t": "فحص البصمة الثنائية للملف (Magic Bytes) من أول بايتات الـ Buffer", "why": "صح! البصمة الثنائية بتكشف نوع الملف الحقيقي بغض النظر عن الاسم أو الهيدر." },
+            { "t": "التأكد إن الاسم ينتهي بـ .jpg باستخدام endsWith()", "why": "الاسم بينتهي فعلاً بـ .jpg فالفحص ده هينخدع!" },
+            { "t": "التأكد إن req.file.mimetype === 'image/jpeg'", "why": "المهاجم زوّر Content-Type فعلاً فـ mimetype هيكون image/jpeg!" },
+            { "t": "التأكد إن حجم الملف أقل من 5MB", "why": "حجم الملف ما يثبتش إنه صورة سليمة." }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "b6-2",
+          "type": "slot",
+          "prompt": "كمّل إعدادات Multer عشان يقبل ملف واحد بحد أقصى 3MB.",
+          "coach": "الخاصية اسمها limits وجواها fileSize و files.",
+          "code": "const upload = multer({\n  storage: multer.memoryStorage(),\n  [[0]]: { [[1]]: 3 * 1024 * 1024, files: 1 }\n});",
+          "tokens": ["limits", "fileSize", "maxBytes", "constraints", "size"],
+          "answer": ["limits", "fileSize"],
+          "hint": "في Multer بنمرر كائن limits وجواه خاصية fileSize بالبايت.",
+          "why": "تحديد limits.fileSize و limits.files بيحمي السيرفر من هجمات استهلاك الذاكرة والقرص."
+        },
+        {
+          "id": "b6-3",
+          "type": "choice",
+          "prompt": "منصة تعليمية عايزة المدرسين يرفعوا فيديوهات 500MB وهي شغالة على 4 حاويات Docker. إيه أنسب معمارية؟",
+          "coach": "لا للقرص المحلي ولا للرام — عايزين السيرفر يوقّع تصريح والرفع يروح للسحابة مباشرة.",
+          "options": [
+            { "t": "توليد Presigned URL من Express ورفع الفيديو مباشرة من المتصفح إلى S3/R2", "why": "ممتاز! بيحافظ على سيرفرات Express خفيفة و Stateless ويديك سرعة رفع عالية." },
+            { "t": "استخدام multer.memoryStorage() مع limit 600MB", "why": "فيديوهين في نفس اللحظة هيبلعوا 1.2GB RAM ويوقعوا الحاوية بـ OOM!" },
+            { "t": "حفظ الفيديوهات في مجلد ./uploads على قرص الـ Container", "why": "قرص Docker مؤقت وهتضيع الفيديوهات مع أول إعادة تشغيل أو Deploy." },
+            { "t": "تحويل الفيديو لـ Base64 وبعته جوه JSON", "why": "Base64 بيزوّد الحجم 33% وبيحمّل الـ Event Loop بتحليل JSON ضخم." }
+          ],
+          "answer": 0
+        }
+      ]
+    }
+  ],
+  "recall": [
+    { "q": "ليه express.json() ما يقدرش يستقبل الملفات المرفوعة؟", "a": "لأن الملفات بتتبعت بصيغة multipart/form-data الثنائية عبر Streams، ودي بتحتاج Parser زي Multer." },
+    { "q": "إمتى memoryStorage في Multer بتكون خطيرة؟", "a": "مع الملفات الكبيرة أو التزامن العالي لأنها بتحط الملفات كاملة في الـ RAM وممكن توقّع السيرفر بـ OOM." },
+    { "q": "إيه هي Magic Bytes وليه أهم من فحص الامتداد؟", "a": "هي أول بايتات ثنائية بتحدد النوع الحقيقي للملف؛ لأن الامتداد والـ mimetype سهل جداً تزويرهم من العميل." },
+    { "q": "إزاي نقفل ثغرة Path Traversal في حفظ الملفات؟", "a": "ما نستخدمش req.file.originalname أبداً في المسار، ونولّد اسم عشوائي بـ crypto.randomUUID()." },
+    { "q": "ليه Presigned URLs هي الحل المثالي لرفع الملفات الكبيرة؟", "a": "لأن العميل بيرفع مباشرة على S3/R2 بتصريح مؤقت من Express من غير ما يستهلك رام أو باندويدث السيرفر." },
+    { "q": "إيه كود HTTP الأنسب لخطأ Multer LIMIT_FILE_SIZE؟", "a": "413 Payload Too Large." },
+    { "q": "إيه فايدة تمرير صور المستخدمين على مكتبة sharp قبل التخزين؟", "a": "حذف بيانات EXIF الحساسة (زي GPS)، تقليل الحجم وتحويلها لـ WebP، وإزالة أي بيانات خبيثة مخفية." }
+  ]
+}

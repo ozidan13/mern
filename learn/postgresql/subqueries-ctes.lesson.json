@@ -1,0 +1,990 @@
+{
+  "id": "postgresql-subqueries-ctes",
+  "title": "SQL المتقدمة: Subqueries و CTEs و Recursive CTEs و Window Functions",
+  "subtitle": "من فخ NULL في NOT IN لحد CTE Inlining والشجر بـ WITH RECURSIVE وتحليلات OVER (PARTITION BY) في PostgreSQL 16+",
+  "accent": "#15808D",
+  "theme": "sql",
+  "lang": "sql",
+  "summary": [
+    "فرّقنا بين Scalar و Correlated Subqueries، وعرفنا ليه NOT EXISTS أأمن وأسرع من NOT IN مع وجود قيم NULL.",
+    "كتبنا CTEs نضيفة بـ WITH، وفهمنا CTE Inlining وفرق MATERIALIZED عن NOT MATERIALIZED في PostgreSQL 12+، واستخدمنا Writable CTEs مع RETURNING.",
+    "بنينا استعلامات شجرية بـ WITH RECURSIVE للـ Org Charts والـ Categories، ومنعنا الـ Infinite Loops بفحص الـ Path وخاصية CYCLE.",
+    "أتقنّا Window Functions مع OVER (PARTITION BY ... ORDER BY ...) وميّزنا بين ROW_NUMBER و RANK و DENSE_RANK لعمل Top-N لكل مجموعة من غير ما نفقد الصفوف.",
+    "حسبنا الـ MoM Growth بـ LAG/LEAD وبنينا Running Totals و Moving Averages باستخدام Window Frames زي ROWS BETWEEN وتفادينا فخ LAST_VALUE."
+  ],
+  "levels": [
+    {
+      "id": "lvl-1",
+      "num": 1,
+      "title": "الاستعلامات الفرعية وفخ الـ NULL",
+      "en": "Subqueries, Correlated Traps, EXISTS vs IN & NOT IN NULL Trap",
+      "docs": [
+        {
+          "tab": "أنواع الـ Subqueries",
+          "heading": "Scalar و Table و Correlated Subquery — ومشكلة N+1 جوا SQL",
+          "body": [
+            "الـ <bdi>Subquery</bdi> هو استعلام <bdi>SELECT</bdi> جوا استعلام تاني. لما يرجّع قيمة واحدة بس (صف واحد وعمود واحد) بنسميه <bdi>Scalar Subquery</bdi>، ولما يرجّع جدول مؤقت جوا <bdi>FROM</bdi> بنسميه <bdi>Derived Table</bdi> (ولازم تديله <bdi>Alias</bdi> في PostgreSQL!).",
+            "الخطورة الحقيقية بتيجي مع الـ <bdi>Correlated Subquery</bdi> — يعني استعلام فرعي بيقرأ عمود من الاستعلام الخارجي. لو حطيته جوا <bdi>SELECT</bdi> على جدول فيه 100 ألف عميل، محرك الداتابيز ممكن يضطر ينفّذ الاستعلام الفرعي 100 ألف مرة (زي <bdi>N+1 Query</bdi> بالظبط) إلا لو الـ Planner قدر يحوّله لـ <bdi>Hash Join</bdi>.",
+            "الأفضل دايماً في التجميعات إنك تكتب <bdi>LEFT JOIN</bdi> مع <bdi>GROUP BY</bdi> أو تجمع في <bdi>CTE</bdi> الأول، وتخلي الـ Subqueries للاستخدامات اللي الـ Planner بيحولها لـ <bdi>Semi-Join</bdi> زي <bdi>EXISTS</bdi>."
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "تشبيه الموظف والملفات 🗂️",
+            "text": "الـ <bdi>Correlated Subquery</bdi> عامل زي موظف بيقرأ اسم كل عميل في كشف، ويقوم يمشي لحد الأرشيف يعدّ طلباته ويرجع يكتب الرقم، وبعدين يقوم تاني للعميل اللي بعده! الـ <bdi>JOIN</bdi> بيلمّ الأرشيف كله مرة واحدة ويطابقهم على المكتب."
+          },
+          "warning": "في PostgreSQL، أي <bdi>Derived Table</bdi> جوا جملة <bdi>FROM (SELECT ...)</bdi> من غير <bdi>Alias</bdi> هيرمي Syntax Error فوراً: <bdi><code>subquery in FROM must have an alias</code></bdi>.",
+          "filename": "subquery-types.sql",
+          "code": "-- 1) Scalar Subquery (قيمة واحدة: متوسط السعر)\nSELECT name, price\nFROM products\nWHERE price > [[0|(SELECT AVG(price) FROM products)]];\n\n-- 2) Correlated Subquery (بطيء لو الجدول كبير)\nSELECT c.name,\n  [[1|(SELECT COUNT(*) FROM orders o WHERE o.customer_id = c.id)]] AS cnt\nFROM customers c;\n\n-- 3) Derived Table مع Alias إجباري\nSELECT dept, avg_sal\nFROM (SELECT dept, AVG(salary) AS avg_sal FROM emp GROUP BY dept) [[2|AS d]]\nWHERE avg_sal > 15000;",
+          "spots": [
+            {
+              "title": "Scalar Subquery",
+              "say": "بيتقاس مرة واحدة بس لأنه مش معتمد على الاستعلام الخارجي، وبيرجع رقم واحد للمقارنة."
+            },
+            {
+              "title": "Correlated Subquery",
+              "say": "بيشاور على c.id من الاستعلام الخارجي، فبيتكرر تقييمه لكل صف في customers."
+            },
+            {
+              "title": "Mandatory Alias",
+              "say": "في PostgreSQL لازم تدي اسم مستعار (Alias) لأي Subquery مكتوب بعد FROM."
+            }
+          ],
+          "console": [
+            "Scalar Subquery -> InitPlan 1 (runs once)",
+            "Correlated Subquery -> SubPlan 1 (runs per outer row!)"
+          ]
+        },
+        {
+          "tab": "EXISTS vs IN",
+          "heading": "إمتى تستخدم EXISTS وإمتى IN؟ سر الـ Semi-Join",
+          "body": [
+            "الاتنين بيحلّوا نفس السؤال: «هاتلي العملاء اللي عملوا طلبات». لكن طريقة التفكير مختلفة: <code>IN</code> بتجمع قائمة قيم وتقارن العمود بيها، بينما <code>EXISTS</code> بتسأل سؤال منطقي واحد: «هل فيه على الأقل صف واحد بيحقق الشرط؟» وبتعمل <bdi>Short-Circuit</bdi> أول ما تلاقي أول مطابقة!",
+            "المفاجأة الحلوة إن <bdi>PostgreSQL Planner</bdi> ذكي جداً وبيحوّل كتير من استعلامات <code>IN</code> و <code>EXISTS</code> لنفس الخطة الفيزيائية (<bdi>Hash Semi Join</bdi> أو <bdi>Nested Loop Semi Join</bdi>). لكن <code>EXISTS</code> بتتفوق بوضوح لما الجدول الفرعي يكون ضخم وفيه <bdi>Index</bdi> على مفتاح الربط، أو لما تحتاج تقارن أكتر من عمود سوا.",
+            "وملاحظة مهمة: جوا <code>EXISTS (SELECT 1 FROM ...)</code> القيمة اللي بعد <code>SELECT</code> ملهاش أي تأثير على الأداء — سواء كتبت <code>SELECT 1</code> أو <code>SELECT *</code>، بوستجريس بيتجاهل الأعمدة وبيشوف بس هل فيه صف راجع ولا لأ."
+          ],
+          "tip": "لو الجدول الفرعي ضخم ومفهرس على <bdi><code>customer_id</code></bdi>، استعمل <bdi><code>EXISTS</code></bdi> عشان يقف عند أول صف مطابق وميضيعش وقت يكمّل باقي طلبات العميل.",
+          "cards": [
+            {
+              "title": "EXISTS",
+              "code": "Short-Circuit",
+              "desc": "بيقف أول ما يلاقي صف واحد مطابق، ومش بيتأثر بقيم <bdi><code>NULL</code></bdi>."
+            },
+            {
+              "title": "IN",
+              "code": "Value List",
+              "desc": "ممتاز لقوائم ثابتة صغيرة زي <bdi><code>status IN ('paid','shipped')</code></bdi>."
+            }
+          ],
+          "filename": "exists-vs-in.sql",
+          "code": "-- ✅ EXISTS: بيقف عند أول طلب يلاقيه للعميل\nSELECT c.id, c.name\nFROM customers c\nWHERE [[0|EXISTS]] (\n  SELECT 1\n  FROM orders o\n  WHERE [[1|o.customer_id = c.id]]\n    AND o.status = 'paid'\n);\n\n-- ✅ IN: مثالي لقائمة قيم صغيرة وثابتة\nSELECT id, total\nFROM orders\nWHERE status [[2|IN ('paid', 'shipped')]];",
+          "spots": [
+            {
+              "title": "EXISTS Operator",
+              "say": "بيرجّع TRUE بمجرد وجود أول صف مطابق، حتى لو العميل عنده 10 آلاف طلب."
+            },
+            {
+              "title": "Indexed Correlation",
+              "say": "الربط ده بيستخدم الفهرس على orders(customer_id) لتحويله لـ Semi-Join سريع."
+            },
+            {
+              "title": "Static IN List",
+              "say": "مع القيم الثابتة IN واضحة جداً وبوستجريس بيحولها داخلياً لـ = ANY(ARRAY...)."
+            }
+          ],
+          "console": [
+            "Hash Semi Join (cost=14.20..42.10 rows=320)",
+            "Execution Time: 0.84 ms"
+          ]
+        },
+        {
+          "tab": "فخ NULL في NOT IN",
+          "heading": "ليه NOT IN بيرجع 0 صفوف فجأة في الإنتاج؟",
+          "body": [
+            "دي واحدة من أشهر الكوارث الصامتة في <bdi>SQL</bdi>، وبتيجي في كل إنترفيو سينيور تقريباً! تخيّل عايز تجيب كل الموظفين اللي مش مديرين، فكتبت <code>WHERE id NOT IN (SELECT manager_id FROM employees)</code>. الاستعلام هيشتغل من غير أي Error... بس هيرجّع **0 صفوف**!",
+            "السبب هو منطق <bdi>SQL</bdi> ثلاثي القيم (<bdi>3-Valued Logic</bdi>: <code>TRUE</code>, <code>FALSE</code>, <code>UNKNOWN</code>). جملة <code>x NOT IN (1, 2, NULL)</code> بتتفك داخلياً إلى <code>x != 1 AND x != 2 AND x != NULL</code>. وأي مقارنة مع <code>NULL</code> نتيجتها <code>UNKNOWN</code>، و <code>TRUE AND UNKNOWN</code> نتيجتها <code>UNKNOWN</code>، فـ <code>WHERE</code> بترفض كل صف في الجدول!",
+            "الحل الاحترافي والأأمن دايماً هو استخدام <code>NOT EXISTS</code> (اللي بيتحول في PostgreSQL لـ <bdi>Hash Anti Join</bdi> سريع جداً)، أو لو مضطر لـ <code>NOT IN</code> لازم تضيف <code>WHERE manager_id IS NOT NULL</code> جوا الاستعلام الفرعي."
+          ],
+          "callout": {
+            "kind": "warn",
+            "title": "قاعدة ذهبية في الإنتاج ⚠️",
+            "text": "لو العمود اللي جوا الـ Subquery معليهوش قيد <bdi><code>NOT NULL</code></bdi>، **ممنوع** تستخدم <bdi><code>NOT IN</code></bdi>! استخدم <bdi><code>NOT EXISTS</code></bdi> وهتضمن صحة النتيجة وأداء <bdi>Anti-Join</bdi> أسرع."
+          },
+          "table": {
+            "headers": ["المقارنة", "لو فيه NULL في النتيجة", "خطة PostgreSQL"],
+            "rows": [
+              ["<code>NOT IN (subquery)</code>", "يرجّع 0 صفوف! (كارثة صامتة)", "غالباً SubPlan بطيء"],
+              ["<code>NOT EXISTS (subquery)</code>", "شغال صح 100% بيتجاهل الـ NULL", "Hash Anti Join سريع"],
+              ["<code>LEFT JOIN ... IS NULL</code>", "شغال صح 100%", "Hash Anti Join سريع"]
+            ]
+          },
+          "filename": "not-in-null-trap.sql",
+          "code": "-- ❌ فخ قاتل: لو manager_id فيه قيمة NULL واحدة يرجّع 0 صفوف!\nSELECT name FROM employees\nWHERE id [[0|NOT IN (SELECT manager_id FROM employees)]];\n\n-- ✅ الحل الآمن والأسرع: NOT EXISTS (Anti-Join)\nSELECT e.name\nFROM employees e\nWHERE [[1|NOT EXISTS]] (\n  SELECT 1\n  FROM employees sub\n  WHERE [[2|sub.manager_id = e.id]]\n);",
+          "spots": [
+            {
+              "title": "The NULL Trap",
+              "say": "المدير العام (CEO) عنده manager_id = NULL، فشرط e.id != NULL بيبقى UNKNOWN لكل الموظفين!"
+            },
+            {
+              "title": "NOT EXISTS Anti-Join",
+              "say": "NOT EXISTS بيدور على مطابقة حقيقية، ولو sub.manager_id كان NULL فالمقارنة بتفشل بأمان للسطر ده بس."
+            },
+            {
+              "title": "Safe Join Predicate",
+              "say": "الشرط ده بيخلي بوستجريس يشغّل Hash Anti Join أو Index Scan من غير أي تأثير للـ NULL."
+            }
+          ],
+          "console": [
+            "NOT IN query     -> 0 rows returned! (BUG)",
+            "NOT EXISTS query -> 42 non-manager employees (OK)"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s1-1",
+          "type": "explore",
+          "prompt": "اكشف الـ 3 أجزاء في الاستعلام ده عشان تعرف إزاي PostgreSQL بيتعامل مع Subqueries و EXISTS.",
+          "coach": "اضغط على كل جزء متلوّن في الكود وشوف الفرق بين Scalar Subquery و EXISTS و Derived Table.",
+          "code": "SELECT c.name, [[0|(SELECT MAX(total) FROM orders)]] AS top_order\nFROM customers c\nWHERE [[1|EXISTS]] (\n  SELECT 1 FROM orders o WHERE o.customer_id = c.id\n)\nAND c.tier IN (SELECT tier FROM [[2|(SELECT 'vip' AS tier) AS t]]);",
+          "spots": [
+            {
+              "title": "Scalar Subquery",
+              "say": "مستقل عن الاستعلام الخارجي، فبيتقاس مرة واحدة بس ويرجّع أعلى قيمة في جدول الطلبات."
+            },
+            {
+              "title": "EXISTS Semi-Join",
+              "say": "بيقف أول ما يلاقي أول طلب للعميل، ومش بيهتم بعدد الطلبات الباقية."
+            },
+            {
+              "title": "Derived Table Alias",
+              "say": "الـ Alias (AS t) إجباري في PostgreSQL لأي Subquery جوا FROM."
+            }
+          ]
+        },
+        {
+          "id": "s1-2",
+          "type": "choice",
+          "prompt": "جدول products فيه 500 منتج، وجدول order_items فيه عمود product_id بيقبل NULL وفيه صف واحد بس قيمته NULL. إيه نتيجة الاستعلام ده؟",
+          "coach": "افتكر منطق SQL ثلاثي القيم: x != NULL بتساوي إيه؟",
+          "code": "SELECT id, name\nFROM products\nWHERE id NOT IN (\n  SELECT product_id FROM order_items\n);",
+          "options": [
+            {
+              "t": "بيرجّع كل المنتجات اللي متباعتش ويتجاهل الصف اللي فيه NULL",
+              "why": "لأ! NOT IN مش بيتجاهل الـ NULL؛ وجود NULL واحد بيقلّب الشرط كله لـ UNKNOWN."
+            },
+            {
+              "t": "بيرجّع 0 صفوف بالظبط (نتيجة فاضية تماماً)",
+              "why": "صح 100%! لأن id != NULL نتيجتها UNKNOWN، فـ AND مع باقي القيم بيطلع UNKNOWN و WHERE بترفض كل الصفوف."
+            },
+            {
+              "t": "PostgreSQL بيرمي Runtime Error بسبب الـ NULL",
+              "why": "للأسف مش بيرمي Error — دي مصيبتها إنها بتعدّي بسكات وترجّع 0 صفوف في الإنتاج!"
+            },
+            {
+              "t": "بيرجّع كل الـ 500 منتج من غير فلترة",
+              "why": "لأ، WHERE بتقبل الصفوف اللي شرطها TRUE فقط، ومش بتقبل UNKNOWN."
+            }
+          ],
+          "answer": 1
+        },
+        {
+          "id": "s1-3",
+          "type": "bughunt",
+          "prompt": "الاستعلام ده فيه غلطتين خطيرتين في PostgreSQL (واحدة Syntax وواحدة فخ منطقي). اصطاد الاتنين!",
+          "coach": "بص كويس على الـ Derived Table اللي بعد FROM، وبص على الـ NOT IN مع عمود بيقبل NULL.",
+          "code": "SELECT u.name, stats.cnt\nFROM [[ok|users u]]\nJOIN (\n  SELECT user_id, COUNT(*) AS cnt\n  FROM orders GROUP BY user_id\n[[0|)]] ON stats.user_id = u.id\nWHERE u.id [[1|NOT IN (SELECT banned_user_id FROM bans)]];",
+          "bugs": [
+            {
+              "why": "ناقص Alias للـ Derived Table! في PostgreSQL لازم تكتب ) AS stats قبل ON وإلا هيطلع Syntax Error."
+            },
+            {
+              "why": "فخ الـ NULL في NOT IN! لو banned_user_id فيه قيمة NULL واحدة الاستعلام هيرجّع 0 صفوف. استبدلها بـ NOT EXISTS."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "lvl-2",
+      "num": 2,
+      "title": "الـ CTEs والـ Inlining والـ Writable CTEs",
+      "en": "WITH CTEs, MATERIALIZED vs NOT MATERIALIZED (PG12+) & Writable CTEs",
+      "docs": [
+        {
+          "tab": "تشريح WITH CTE",
+          "heading": "قسّم الاستعلام الوحش لخطوات منطقية نضيفة بـ WITH",
+          "body": [
+            "الـ <bdi>Common Table Expression (CTE)</bdi> هي جملة مؤقتة بتتكتب في أول الاستعلام بكلمة <code>WITH</code> وتعيش بس طول مدة تنفيذ الاستعلام ده. بدل ما تدفن 4 <bdi>Subqueries</bdi> جوا بعض وتقعد تقرا الكود من جوا لبرّه، الـ CTE بتخليك تقرا الكود من فوق لتحت زي خط إنتاج (<bdi>Pipeline</bdi>).",
+            "تقدر تربط أكتر من CTE ورا بعض بفصلة <code>,</code>، وكل CTE تقدر تقرأ من اللي قبلها مباشرة! ده بيسهّل الصيانة ومراجعة الكود (<bdi>Code Review</bdi>) وبيمنع تكرار نفس الـ Subquery أكتر من مرة."
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "زي خطوات وصفة الأكل 🍳",
+            "text": "بدل ما تقول «اقلي (اللي هتقطعه من (اللي غسلته من الخضار))»، الـ <bdi>CTE</bdi> بتقولك: خطوة 1: اغسل وقطّع الخضار (<bdi><code>cleaned</code></bdi>)، خطوة 2: احسب التتبيلة (<bdi><code>seasoned</code></bdi>)، خطوة 3: اطبخ وقدّم (<bdi><code>SELECT</code></bdi>)."
+          },
+          "filename": "chained-ctes.sql",
+          "code": "WITH [[0|monthly_sales]] AS (\n  SELECT customer_id, SUM(total) AS spent\n  FROM orders\n  WHERE created_at >= CURRENT_DATE - INTERVAL '30 days'\n  GROUP BY customer_id\n),\n[[1|vip_customers]] AS (\n  SELECT customer_id, spent\n  FROM monthly_sales\n  WHERE spent >= 5000\n)\nSELECT c.name, v.spent\nFROM vip_customers v\nJOIN customers c ON c.id = v.customer_id\nORDER BY v.spent DESC;",
+          "spots": [
+            {
+              "title": "First CTE",
+              "say": "بتحسب إنفاق كل عميل آخر 30 يوم وتديه اسم واضح monthly_sales."
+            },
+            {
+              "title": "Chained CTE",
+              "say": "بتقرأ مباشرة من monthly_sales اللي قبلها وتفلتر عملاء الـ VIP بس."
+            }
+          ],
+          "console": [
+            "name         | spent",
+            "-------------+---------",
+            "Nadia Hassan | 14250.00"
+          ]
+        },
+        {
+          "tab": "MATERIALIZED vs PG12+",
+          "heading": "التغيير الثوري في PostgreSQL 12+: الـ CTE Inlining",
+          "body": [
+            "قبل <bdi>PostgreSQL 12</bdi>، الـ CTE كانت دايماً «حاجز تحسين» (<bdi>Optimization Fence</bdi>): بوستجريس كان ينفّذ الـ CTE كلها الأول ويحط نتيجتها في الذاكرة (<bdi>Materialize</bdi>)، وبعدين يطبّق الـ <code>WHERE</code> بتاع الاستعلام الخارجي. ده كان كارثة لو الـ CTE بترجّع مليون صف والاستعلام الخارجي عايز صف واحد بس!",
+            "من أول <bdi>PostgreSQL 12+</bdi>، بقى الوضع الافتراضي هو <bdi>CTE Inlining</bdi> (لو الـ CTE مش Recursive ومش بتتنده أكتر من مرة ومفيهاش تعديل بيانات): الـ Planner بيدمجها جوا الاستعلام الرئيسي ويزقّ شرط الـ <code>WHERE</code> لجوا (<bdi>Predicate Pushdown</bdi>) عشان يستخدم الفهارس!",
+            "ولو إنت عايز تتحكم بإيدك، بوستجريس أدّاك كلمتين سحريتين: <code>AS MATERIALIZED</code> عشان تجبره يحسبها مرة واحدة ويخزنها مؤقتاً (ممتاز لو فيها دالة تقيلة أو <bdi>Volatile</bdi> زي <code>random()</code>)، أو <code>AS NOT MATERIALIZED</code> عشان تجبره يعملها Inlining حتى لو اتندهت أكتر من مرة."
+          ],
+          "table": {
+            "headers": ["الاختيار", "سلوك PostgreSQL 12+", "إمتى تستخدمه؟"],
+            "rows": [
+              ["الافتراضي (بدون كلمة)", "Inlining لو اتندهت مرة واحدة، Materialize لو أكتر", "95% من الحالات اليومية"],
+              ["<code>AS MATERIALIZED</code>", "ينفّذها مرة واحدة ويخزنها في Temp Buffer", "دوال تقيلة/Volatile أو تمنع خطة سيئة للـ Planner"],
+              ["<code>AS NOT MATERIALIZED</code>", "يجبر الدمج و Predicate Pushdown", "CTE بتتنده مرتين بس كل مرة بـ WHERE مختلفة ومفهرسة"]
+            ]
+          },
+          "filename": "cte-materialized.sql",
+          "code": "-- 1) إجبار الحساب مرة واحدة عشان random() متتغيرش\nWITH [[0|picked AS MATERIALIZED]] (\n  SELECT id, random() AS score FROM products\n)\nSELECT * FROM picked WHERE score > 0.9;\n\n-- 2) إجبار الـ Inlining لاستخدام الـ Index على created_at\nWITH [[1|recent_orders AS NOT MATERIALIZED]] (\n  SELECT * FROM orders WHERE status = 'paid'\n)\nSELECT * FROM recent_orders\nWHERE created_at >= '2026-01-01';",
+          "spots": [
+            {
+              "title": "AS MATERIALIZED",
+              "say": "بيمنع الـ Planner من دمج الـ CTE، فدالة random() بتتنفذ مرة واحدة لكل صف وتتثبّت في النتيجة."
+            },
+            {
+              "title": "AS NOT MATERIALIZED",
+              "say": "بيزقّ شرط created_at لجوا recent_orders عشان المحرك يضرب الـ Index فوراً بدل Seq Scan."
+            }
+          ],
+          "console": [
+            "MATERIALIZED     -> CTE Scan on picked (evaluated once)",
+            "NOT MATERIALIZED -> Index Scan using idx_orders_created_at"
+          ]
+        },
+        {
+          "tab": "Writable CTEs",
+          "heading": "نقل وأرشفة البيانات في ضربة واحدة ذرّية (Atomic)",
+          "body": [
+            "ميزة خرافية في <bdi>PostgreSQL</bdi> مش موجودة في كل قواعد البيانات: تقدر تكتب <code>INSERT</code> أو <code>UPDATE</code> أو <code>DELETE</code> جوا الـ CTE وتستخدم <code>RETURNING *</code> عشان تبعت الصفوف اللي اتعدلت أو اتمسحت مباشرة للاستعلام اللي بعده!",
+            "تخيّل عايز تمسح الطلبات القديمة من جدول <code>orders</code> وتنقلها لجدول <code>orders_archive</code>. بدل ما تعمل استعلامين منفصلين وتخاف حاجة تتغير بينهم، الـ <bdi>Writable CTE</bdi> بتعمل الاتنين في **Statement واحدة ذرّية (<bdi>Atomic</bdi>)** وعلى نفس الـ <bdi>MVCC Snapshot</bdi>!",
+            "خد بالك بس من قاعدة مهمة: كل الأجزاء في Writable CTE بتشوف نفس لقطة البيانات (<bdi>Snapshot</bdi>) اللي كانت موجودة قبل بداية الجملة، ومينفعش تعدل نفس الصف مرتين في جملة واحدة."
+          ],
+          "tip": "استعمل <bdi>Writable CTE</bdi> في عمليات الأرشفة (<code>DELETE ... RETURNING</code> -> <code>INSERT</code>) أو حجز المهام في طابور (<bdi>Job Queue</bdi>) بـ <code>UPDATE ... FOR UPDATE SKIP LOCKED RETURNING *</code>.",
+          "filename": "writable-cte.sql",
+          "code": "-- نقل الطلبات الملغية لجدول الأرشيف في Statement واحدة ذرّية\nWITH [[0|moved_rows AS]] (\n  DELETE FROM orders\n  WHERE status = 'cancelled'\n    AND created_at < CURRENT_DATE - INTERVAL '1 year'\n  [[1|RETURNING *]]\n)\n[[2|INSERT INTO orders_archive]]\nSELECT * FROM moved_rows;",
+          "spots": [
+            {
+              "title": "Data-Modifying CTE",
+              "say": "الـ DELETE بتتنفذ جوا الـ CTE وتفضل النتيجة في الذاكرة لحد ما الـ INSERT ياخدها."
+            },
+            {
+              "title": "RETURNING *",
+              "say": "بيرجّع الصفوف اللي اتمسحت فعلياً كأنها جدول مؤقت اسمه moved_rows."
+            },
+            {
+              "title": "Atomic Archive Insert",
+              "say": "لو الـ INSERT فشل لأي سبب، الـ DELETE كلها بتعمل Rollback تلقائياً ومفيش صف يضيع!"
+            }
+          ],
+          "console": [
+            "DELETE 1420 -> INSERT 0 1420 (1 atomic statement)"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s2-1",
+          "type": "slot",
+          "prompt": "كمّل الـ Writable CTE دي عشان تمسح السجلات المنتهية من sessions وتنقلها لجدول sessions_archive في جملة واحدة.",
+          "coach": "الـ CTE بتبدأ بكلمة WITH، ومحتاجة RETURNING * عشان تسلّم الصفوف الممسوحة للـ INSERT.",
+          "code": "[[0]] expired AS (\n  DELETE FROM sessions\n  WHERE expires_at < NOW()\n  [[1]]\n)\nINSERT INTO sessions_archive\nSELECT * FROM [[2]];",
+          "tokens": ["WITH", "RETURNING *", "expired", "SELECT *", "MATERIALIZED"],
+          "answer": ["WITH", "RETURNING *", "expired"],
+          "hint": "ابدأ بـ WITH، ورجّع الصفوف الممسوحة بـ RETURNING *، واقرأ من اسم الـ CTE.",
+          "why": "WITH بتعرّف الـ Writable CTE، و RETURNING * بترجع الصفوف الممسوحة للـ INSERT اللي بيقرأ من expired في عملية ذرّية واحدة."
+        },
+        {
+          "id": "s2-2",
+          "type": "buckets",
+          "prompt": "صنّف كل سيناريو: هل الأنسب ليه MATERIALIZED ولا NOT MATERIALIZED في PostgreSQL 12+؟",
+          "coach": "فكّر: هل عايزين الـ CTE تتنفّذ مرة واحدة وتتحفظ، ولا تندمج عشان الـ Planner يزق الـ WHERE ويستخدم الـ Index؟",
+          "layout": "columns",
+          "buckets": [
+            { "id": "mat", "label": "AS MATERIALIZED" },
+            { "id": "inline", "label": "AS NOT MATERIALIZED" }
+          ],
+          "items": [
+            {
+              "t": "CTE فيها استدعاء دالة random() ومحتاج القيمة متتغيرش",
+              "b": "mat",
+              "why": "الدوال الـ Volatile زي random() لازم تتحسب مرة واحدة وتتحفظ عشان متتعدش تقييمها."
+            },
+            {
+              "t": "CTE بترجّع كل الطلبات والاستعلام الخارجي بيفلتر على id مفهرس",
+              "b": "inline",
+              "why": "الـ Inlining بيسمح بـ Predicate Pushdown فيستخدم الـ Index على id فوراً."
+            },
+            {
+              "t": "CTE فيها حسابات إحصائية تقيلة بتتنده 3 مرات في الاستعلام الرئيسي",
+              "b": "mat",
+              "why": "حسابها مرة واحدة وتخزينها في Buffer أوفر بكتير من تكرار نفس الحساب التقيل 3 مرات."
+            },
+            {
+              "t": "CTE بتتنده مرتين بس كل مرة بفلتر تاريخ مختلف عليه B-Tree Index",
+              "b": "inline",
+              "why": "إجبار NOT MATERIALIZED بيخلي كل استدعاء يضرب الـ Index بفلتر التاريخ الخاص بيه."
+            }
+          ]
+        },
+        {
+          "id": "s2-3",
+          "type": "order",
+          "prompt": "رتّب خطوات تنفيذ الاستعلام اللي فيه Chained CTEs مع Inlining في PostgreSQL 12+ من الأول للآخر.",
+          "coach": "فكّر الـ Query Planner بيعمل إيه قبل ما يقرأ من الديسك ويدمج الشروط.",
+          "items": [
+            "تحليل الجملة وفحص هل الـ CTE قابلة للـ Inlining (غير Recursive وبدون تعديل بيانات)",
+            "دمج جسم الـ CTE جوا الاستعلام الرئيسي وتمرير شروط WHERE للداخل (Predicate Pushdown)",
+            "اختيار أسرع خطة فيزيائية (Index Scan أو Hash Join) على الجداول الأصلية",
+            "تنفيذ الخطة وإرجاع الصفوف النهائية بعد الفرز بـ ORDER BY"
+          ],
+          "why": "في PostgreSQL 12+ الـ Planner بيقرر الـ Inlining الأول، بعدين يزق الشروط لجوا عشان يقدر يختار Index Scan بدل ما يخزن الجدول كله في الذاكرة."
+        }
+      ]
+    },
+    {
+      "id": "lvl-3",
+      "num": 3,
+      "title": "الاستعلامات التكرارية الشجرية WITH RECURSIVE",
+      "en": "Recursive CTEs for Trees, Org Charts, Graphs & Cycle Prevention",
+      "docs": [
+        {
+          "tab": "تشريح WITH RECURSIVE",
+          "heading": "إزاي SQL بتلفّ على شجرة عمقها غير معروف؟",
+          "body": [
+            "لو عندك جدول <code>categories</code> فيه <code>parent_id</code> (قسم جوا قسم جوا قسم لعمق غير معروف)، أو هيكل موظفين (<bdi>Org Chart</bdi>)، أو تعليقات متفرعة (<bdi>Threaded Comments</bdi>) — الـ <code>JOIN</code> العادي مش هينفع لأنك متعرفش هتحتاج كام <code>JOIN</code>!",
+            "هنا بتيجي قوة <code>WITH RECURSIVE</code>. بتتكوّن من نصّين ثابتين مربوطين بـ <code>UNION ALL</code> (أو <code>UNION</code>): النص الأول هو الـ <bdi>Anchor / Base Term</bdi> (نقطة البداية، مثلاً المدير العام اللي <code>manager_id IS NULL</code>)، والنص التاني هو الـ <bdi>Recursive Term</bdi> اللي بيعمل <code>JOIN</code> مع اسم الـ CTE نفسها عشان يجيب المستوى اللي بعده.",
+            "المحرك بيشتغل بآلية الـ <bdi>Working Table</bdi>: بينفّذ الـ Anchor ويحط نتيجته في الجدول المؤقت، بعدين يكرر تنفيذ الـ Recursive Term على الصفوف الجديدة بس في كل لفة، ويضيفها للنتيجة النهائية، وبيقف أوتوماتيك أول ما اللفة الجديدة ترجّع **0 صفوف**."
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "تشبيه شجرة العيلة 🌳",
+            "text": "أول خطوة تجيب «الجد الأكبر» (<bdi>Anchor</bdi>). الخطوة التانية تسأل: مين ولاده؟ تحطهم في الورقة. الخطوة التالتة تسأل: مين ولاد اللي لسه كاتبهم؟ وهكذا لحد ما توصل لجيل معندوش ولاد — هنا الـ <bdi>Working Table</bdi> بتفضى واللفّة بتقف!"
+          },
+          "filename": "recursive-org-chart.sql",
+          "code": "WITH RECURSIVE org_tree AS (\n  -- 1) Anchor Term: نقطة البداية (الـ CEO)\n  SELECT id, name, manager_id, [[0|1 AS depth]]\n  FROM employees\n  WHERE manager_id IS NULL\n\n  [[1|UNION ALL]]\n\n  -- 2) Recursive Term: هات اللي مديرهم في اللفة اللي فاتت\n  SELECT e.id, e.name, e.manager_id, t.depth + 1\n  FROM employees e\n  JOIN [[2|org_tree t]] ON e.manager_id = t.id\n)\nSELECT * FROM org_tree ORDER BY depth, name;",
+          "spots": [
+            {
+              "title": "Anchor Term & Depth",
+              "say": "بيجيب الجذر (Root) ويديله عمق 1. لازم أنواع الأعمدة هنا تطابق الـ Recursive Term بالظبط."
+            },
+            {
+              "title": "UNION ALL",
+              "say": "أسرع من UNION لأنه مش بيعمل Deduplication؛ استعمل UNION بس لو عايز تشيل التكرار في Graphs."
+            },
+            {
+              "title": "Self-Reference",
+              "say": "هنا الـ CTE بتعمل JOIN مع نفسها (مع صفوف اللفة الأخيرة في الـ Working Table)."
+            }
+          ],
+          "console": [
+            "depth=1 | CEO: Omar",
+            "depth=2 | CTO: Salma, CFO: Karim",
+            "depth=3 | Lead: Youssef"
+          ]
+        },
+        {
+          "tab": "المسار والـ Breadcrumb",
+          "heading": "بناء مسار الشجرة الكامل (Path) بالـ Arrays",
+          "body": [
+            "في المتاجر الإلكترونية (زي <code>Electronics > Laptops > Gaming</code>)، مش كفاية تعرف الـ <code>depth</code> بس — إنت محتاج المسار الكامل (<bdi>Breadcrumb Path</bdi>) عشان تعرضه للمستخدم أو ترتّب الشجرة صح.",
+            "في PostgreSQL أسهل وأنظف طريقة هي استخدام مصفوفة أصلية (<bdi>Native Array</bdi>): تبدأ في الـ Anchor بـ <code>ARRAY[name]</code> (أو <code>ARRAY[id]</code>)، وفي كل لفة تكرارية تضيف العنصر الجديد بمشغل الدمج <code>||</code> زي <code>t.path || c.name</code>.",
+            "خد بالك من غلطة شائعة في الـ Types: لو عمود <code>name</code> نوعه <code>VARCHAR(50)</code> ممكن PostgreSQL يشتكي من فرق الطول مع <code>TEXT</code>؛ فدايماً اعمل Cast صريح <code>name::TEXT</code> في الـ Anchor!"
+          ],
+          "tip": "لو عايز تعرض المسار كنص جاهز للـ UI، استخدم <bdi><code>array_to_string(path, ' > ')</code></bdi> في الـ <bdi><code>SELECT</code></bdi> النهائي.",
+          "filename": "recursive-breadcrumb.sql",
+          "code": "WITH RECURSIVE cat_tree AS (\n  SELECT id, name, parent_id,\n         ARRAY[ [[0|name::TEXT]] ] AS path\n  FROM categories\n  WHERE parent_id IS NULL\n  UNION ALL\n  SELECT c.id, c.name, c.parent_id,\n         [[1|t.path || c.name::TEXT]]\n  FROM categories c\n  JOIN cat_tree t ON c.parent_id = t.id\n)\nSELECT id, [[2|array_to_string(path, ' > ')]] AS breadcrumb\nFROM cat_tree\nORDER BY path;",
+          "spots": [
+            {
+              "title": "Initial Path Array",
+              "say": "بنبدأ بمصفوفة فيها اسم القسم الرئيسي بس مع Cast صريح لـ TEXT."
+            },
+            {
+              "title": "Array Append ||",
+              "say": "في كل مستوى بنضيف اسم القسم الفرعي لنهاية المسار عشان نبني التسلسل الكامل."
+            },
+            {
+              "title": "UI Breadcrumb",
+              "say": "بتحوّل المصفوفة لنص مقروء زي Electronics > Laptops > Gaming."
+            }
+          ],
+          "console": [
+            "1 | Electronics",
+            "4 | Electronics > Laptops",
+            "9 | Electronics > Laptops > Gaming"
+          ]
+        },
+        {
+          "tab": "منع الـ Infinite Loops",
+          "heading": "إزاي تحمي السيرفر من الحلقات المفرغة (Cycles)؟",
+          "body": [
+            "تخيّل بالغلط حد عدّل في الداتابيز وخلى الموظف A مديره B، والموظف B مديره A! لو شغّلت <code>WITH RECURSIVE</code> بـ <code>UNION ALL</code> من غير حماية، الاستعلام هيلفّ للأبد (<bdi>Infinite Loop</bdi>) لحد ما يملى الـ Disk أو يضرب <bdi>statement_timeout</bdi>!",
+            "فيه طريقتين احترافيتين في PostgreSQL لمنع الكارثة دي: الطريقة الكلاسيكية هي تخزين <code>id</code> في مصفوفة <code>path</code> والتأكد في الـ <code>WHERE</code> إن العقدة الجديدة متزارتش قبل كده: <code>WHERE NOT (e.id = ANY(t.path))</code>.",
+            "والطريقة الأحدث والأنظف في <bdi>PostgreSQL 14+</bdi> هي جملة <code>CYCLE</code> القياسية: بتكتب <code>CYCLE id SET is_cycle USING path</code> بعد قوس الـ CTE مباشرة، وبوستجريس لوحده بيكتشف الحلقة ويوقف التكرار أوتوماتيك! ومع أي استعلام شجري، يُفضّل كمان تحط حد أقصى للعمق زي <code>WHERE t.depth < 20</code> كطبقة أمان إضافية."
+          ],
+          "warning": "أبداً متسيبش <bdi><code>WITH RECURSIVE</code></bdi> على بيانات ممكن فيها <bdi>Cycles</bdi> (زي Social Graph أو Routes) من غير شرط <bdi><code>CYCLE</code></bdi> أو <bdi><code>NOT (id = ANY(path))</code></bdi> وحد أقصى للعمق!",
+          "filename": "recursive-cycle-guard.sql",
+          "code": "-- الطريقة الحديثة في PostgreSQL 14+ بكلمة CYCLE\nWITH RECURSIVE graph AS (\n  SELECT id, next_id, 1 AS depth\n  FROM nodes WHERE id = 1\n  UNION ALL\n  SELECT n.id, n.next_id, g.depth + 1\n  FROM nodes n\n  JOIN graph g ON n.id = g.next_id\n  WHERE [[0|g.depth < 20]]\n)\n[[1|CYCLE id SET is_cycle USING path]]\nSELECT id, depth, is_cycle\nFROM graph\nWHERE [[2|NOT is_cycle]];",
+          "spots": [
+            {
+              "title": "Max Depth Guard",
+              "say": "صمّام أمان إضافي بيمنع التوغل أكتر من 20 مستوى حتى لو مفيش Cycle."
+            },
+            {
+              "title": "PG 14+ CYCLE Clause",
+              "say": "بوستجريس بيتتبع الـ id في path أوتوماتيك، ولو لقى id مكرر بيعلّم is_cycle = true ويوقف التفرع."
+            },
+            {
+              "title": "Filter Out Cycle Row",
+              "say": "بنستبعد صف الحلقة المكرر من النتيجة النهائية عشان نرجّع عقد نظيفة بس."
+            }
+          ],
+          "console": [
+            "id=1, depth=1, is_cycle=f",
+            "id=2, depth=2, is_cycle=f (stopped safely before loop!)"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s3-1",
+          "type": "explore",
+          "prompt": "افحص الاستعلام التكراري ده واكشف الـ 3 عناصر اللي بتخليه يمشي على الشجرة ويقف بأمان.",
+          "coach": "اضغط على كل جزء متلوّن عشان تفهم الـ Anchor والـ Recursive Term وحماية الـ Cycle.",
+          "code": "WITH RECURSIVE tree AS (\n  SELECT id, parent_id, ARRAY[ [[0|id]] ] AS path\n  FROM folders WHERE parent_id IS NULL\n  UNION ALL\n  SELECT f.id, f.parent_id, t.path || f.id\n  FROM folders f\n  JOIN [[1|tree t]] ON f.parent_id = t.id\n  WHERE [[2|NOT (f.id = ANY(t.path))]]\n)\nSELECT * FROM tree;",
+          "spots": [
+            {
+              "title": "Path Initialization",
+              "say": "بنبدأ بتسجيل id الجذر في مصفوفة path عشان نراقب العقد اللي زرناها."
+            },
+            {
+              "title": "Recursive Self-Join",
+              "say": "بيربط جدول folders بنتائج اللفة اللي فاتت عشان يجيب المجلدات الفرعية."
+            },
+            {
+              "title": "Cycle Prevention",
+              "say": "لو المجلد ده اتزار قبل كده في نفس المسار، الشرط بيوقّف التكرار ويمنع Infinite Loop."
+            }
+          ]
+        },
+        {
+          "id": "s3-2",
+          "type": "order",
+          "prompt": "رتّب خطوات تنفيذ WITH RECURSIVE جوا محرك PostgreSQL بالترتيب الصح.",
+          "coach": "فكّر: إيه اللي بيتنفذ الأول، وإمتى الـ Working Table بتتحدّث، وإمتى المحرك بيقف؟",
+          "items": [
+            "تنفيذ الـ Anchor Term ووضع نتائجه في النتيجة النهائية وفي الـ Working Table",
+            "تنفيذ الـ Recursive Term باستخدام صفوف الـ Working Table الحالية",
+            "إضافة الصفوف الجديدة للنتيجة النهائية واستبدال الـ Working Table بيها",
+            "تكرار الخطوتين السابقتين لحد ما الـ Working Table تبقى فاضية (0 صفوف)"
+          ],
+          "why": "دي بالظبط آلية عمل WITH RECURSIVE في بوستجريس: Anchor الأول، بعدين لفات متتالية على الـ Working Table لحد ما اللفة ترجّع 0 صفوف."
+        },
+        {
+          "id": "s3-3",
+          "type": "patch",
+          "prompt": "صلّح الـ Recursive CTE دي: ناقصها كلمة RECURSIVE، وناقصها شرط يوقف الـ Cycle بعد عمق 10 (g.depth < 10) أو جملة CYCLE.",
+          "coach": "أضف RECURSIVE بعد WITH، وأضف شرط g.depth < 10 أو CYCLE id SET is_cycle USING path.",
+          "start": "WITH nav AS (\n  SELECT id, parent_id, 1 AS depth\n  FROM menu WHERE parent_id IS NULL\n  UNION ALL\n  SELECT m.id, m.parent_id, g.depth + 1\n  FROM menu m\n  JOIN nav g ON m.parent_id = g.id\n)\nSELECT * FROM nav;",
+          "chips": ["RECURSIVE ", "WHERE g.depth < 10", "CYCLE id SET is_cycle USING path"],
+          "checks": [
+            {
+              "regex": "WITH\\s+RECURSIVE\\s+nav",
+              "fail": "لازم تكتب WITH RECURSIVE عشان الـ CTE تقدر تنادي نفسها!"
+            },
+            {
+              "regex": "(g\\.depth\\s*<\\s*10|CYCLE\\s+id\\s+SET)",
+              "fail": "أضف حماية من اللانهائية: إما WHERE g.depth < 10 أو جملة CYCLE id SET is_cycle USING path."
+            }
+          ],
+          "solution": "WITH RECURSIVE nav AS (\n  SELECT id, parent_id, 1 AS depth\n  FROM menu WHERE parent_id IS NULL\n  UNION ALL\n  SELECT m.id, m.parent_id, g.depth + 1\n  FROM menu m\n  JOIN nav g ON m.parent_id = g.id\n  WHERE g.depth < 10\n)\nSELECT * FROM nav;"
+        }
+      ]
+    },
+    {
+      "id": "lvl-4",
+      "num": 4,
+      "title": "دوال النوافذ والترتيب Window Functions",
+      "en": "OVER (PARTITION BY ... ORDER BY ...), ROW_NUMBER, RANK, DENSE_RANK & Top-N",
+      "docs": [
+        {
+          "tab": "GROUP BY vs OVER()",
+          "heading": "احسب تجميعات لكل مجموعة من غير ما تضغط الصفوف!",
+          "body": [
+            "لما تستخدم <code>GROUP BY dept</code>، بوستجريس بيضغط 50 موظف في القسم لصف واحد بس — فبتفقد تفاصيل كل موظف (اسمه، مرتبه، تاريخ تعيينه). طب لو عايز تعرض **كل موظف** وجنبه متوسط مرتب قسمه والفرق بين مرتبه والمتوسط؟",
+            "هنا بتظهر عظمة الـ <bdi>Window Functions</bdi> مع جملة <code>OVER (...)</code>. الـ Window Function بتبص على «نافذة» من الصفوف المرتبطة بالصف الحالي (متقسمة بـ <code>PARTITION BY</code> ومترتبة بـ <code>ORDER BY</code>) وتحسب النتيجة **من غير ما تقلل عدد الصفوف**!",
+            "ولو كتبت <code>OVER ()</code> فاضية من غير <code>PARTITION BY</code>، فالنافذة بتبقى الجدول كله — ممتازة لحساب نسبة كل منتج من إجمالي المبيعات (<code>amount * 100.0 / SUM(amount) OVER ()</code>)."
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "تشبيه الشباك 🪟",
+            "text": "<bdi><code>GROUP BY</code></bdi> بيحط كل قسم في أوضة مقفولة ويطلّعلك ورقة واحدة فيها المجموع بس. أما <bdi><code>OVER (PARTITION BY dept)</code></bdi> فبيسيب كل موظف على مكتبه، بس بيفتحله شباك يشوف منه باقي زمايله في نفس القسم ويحسب المتوسط وهو قاعد مكانه!"
+          },
+          "filename": "window-basics.sql",
+          "code": "SELECT\n  name,\n  dept,\n  salary,\n  [[0|ROUND(AVG(salary) OVER (PARTITION BY dept), 2)]] AS dept_avg,\n  [[1|salary - AVG(salary) OVER (PARTITION BY dept)]] AS diff_from_avg,\n  [[2|ROUND(salary * 100.0 / SUM(salary) OVER (), 2)]] AS pct_of_company\nFROM employees;",
+          "spots": [
+            {
+              "title": "PARTITION BY dept",
+              "say": "بيحسب متوسط المرتب لكل قسم لوحده ويرجّعه جنب كل موظف من غير ما يضغط الصفوف."
+            },
+            {
+              "title": "Row vs Group Comparison",
+              "say": "تقدر تطرح نتيجة الـ Window Function من عمود الصف الحالي مباشرة في نفس السطر!"
+            },
+            {
+              "title": "Empty OVER ()",
+              "say": "لما OVER() تكون فاضية، بتجمع الجدول كله لحساب نسبة مرتب الموظف من إجمالي الشركة."
+            }
+          ],
+          "console": [
+            "name  | dept | salary | dept_avg | pct_of_company",
+            "------+------+--------+----------+---------------",
+            "Ali   | Eng  | 24000  | 20000.00 | 18.46"
+          ]
+        },
+        {
+          "tab": "ROW_NUMBER vs RANK",
+          "heading": "الفرق الدقيق بين ROW_NUMBER و RANK و DENSE_RANK",
+          "body": [
+            "التلات دوال دول بيرتّبوا الصفوف جوا كل Partition، والفرق بينهم بيظهر فوراً لما يكون فيه **تعادل (<bdi>Tie</bdi>)** في قيمة الـ <code>ORDER BY</code> (مثلاً موظفين الاتنين مرتبهم 20,000):",
+            "• <code>ROW_NUMBER()</code>: بيدي أرقام فريدة متتالية دايماً (<code>1, 2, 3, 4</code>) — حتى لو فيه تعادل بيكسر التعادل عشوائياً (عشان كده ضيف عمود تاني زي <code>id</code> في <code>ORDER BY</code> عشان الترتيب يبقى <bdi>Deterministic</bdi>).\n• <code>RANK()</code>: بيدي المتعادلين نفس الرقم، بس **بيسيب فجوة** بعدهم (<code>1, 2, 2, 4</code> — زي الأولمبياد).\n• <code>DENSE_RANK()</code>: بيدي المتعادلين نفس الرقم **من غير فجوات** (<code>1, 2, 2, 3</code> — ممتاز لما تقول «هاتلي أعلى 3 شرائح مرتبات»)."
+          ],
+          "table": {
+            "headers": ["المرتب", "ROW_NUMBER()", "RANK()", "DENSE_RANK()"],
+            "rows": [
+              ["25,000", "1", "1", "1"],
+              ["20,000", "2", "2", "2"],
+              ["20,000 (تعادل)", "3", "2", "2"],
+              ["18,000", "4", "4 (فجوة!)", "3 (بدون فجوة)"]
+            ]
+          },
+          "filename": "ranking-top-n.sql",
+          "code": "-- أشهر باترن في المقابلات: أعلى 3 موظفين في كل قسم (Top-N per group)\nWITH ranked AS (\n  SELECT name, dept, salary,\n         [[0|DENSE_RANK() OVER (PARTITION BY dept ORDER BY salary DESC)]] AS rnk\n  FROM employees\n)\nSELECT name, dept, salary, rnk\nFROM ranked\nWHERE [[1|rnk <= 3]]\nORDER BY dept, rnk;",
+          "spots": [
+            {
+              "title": "DENSE_RANK per Dept",
+              "say": "بيبدأ العد من 1 لكل قسم لوحده، ولو فيه اتنين متعادلين بياخدوا نفس الرتبة من غير فجوة."
+            },
+            {
+              "title": "Filtering in Outer Query",
+              "say": "مينفعش تكتب DENSE_RANK() <= 3 جوا WHERE مباشرة؛ لازم تلفّها في CTE أو Subquery!"
+            }
+          ],
+          "console": [
+            "Eng | Omar  | 25000 | rnk=1",
+            "Eng | Salma | 20000 | rnk=2",
+            "Eng | Tarek | 20000 | rnk=2"
+          ]
+        },
+        {
+          "tab": "ترتيب التنفيذ و NTILE",
+          "heading": "ليه WHERE بترفض Window Functions؟ وإيه هي NTILE()؟",
+          "body": [
+            "سؤال إنترفيو كلاسيكي: ليه لو كتبت <code>SELECT name FROM emp WHERE ROW_NUMBER() OVER (...) = 1</code> بوستجريس هيرمي Error؟ السبب هو **ترتيب التنفيذ المنطقي في SQL**: جملة <code>WHERE</code> و <code>GROUP BY</code> و <code>HAVING</code> بيتنفذوا **قبل** الـ Window Functions (اللي بتتحسب في مرحلة <code>SELECT</code>)!",
+            "عشان كده في PostgreSQL بنحط الـ Window Function جوا <code>CTE</code> وبعدين نفلتر في الـ <code>WHERE</code> بتاع الاستعلام الخارجي (لاحظ إن PostgreSQL لحد الإصدار 17 مفيهاش كلمة <code>QUALIFY</code> زي BigQuery أو DuckDB، فالـ CTE هي الطريقة القياسية).",
+            "ودالة <code>NTILE(n)</code> بتقسّم الصفوف المرتّبة لـ <code>n</code> مجموعات متساوية تقريباً (زي <code>NTILE(4)</code> لتقسيم العملاء لأرباع: <bdi>Quartiles</bdi> أو <code>NTILE(100)</code> للـ <bdi>Percentiles</bdi>)."
+          ],
+          "tip": "لو عايز تتجنب تكرار نفس جملة <bdi><code>OVER (PARTITION BY dept ORDER BY salary DESC)</code></bdi> في 3 أعمدة، استخدم جملة <bdi><code>WINDOW w AS (PARTITION BY dept ORDER BY salary DESC)</code></bdi> بعد الـ <bdi><code>WHERE</code></bdi> واكتب <code>OVER w</code>!",
+          "filename": "named-window-ntile.sql",
+          "code": "-- تقسيم العملاء لـ 4 شرائح إنفاق مع Named WINDOW\nSELECT\n  customer_id,\n  total_spent,\n  [[0|NTILE(4) OVER w]] AS spending_quartile,\n  [[1|ROW_NUMBER() OVER w]] AS overall_rank\nFROM customer_totals\n[[2|WINDOW w AS (ORDER BY total_spent DESC)]];",
+          "spots": [
+            {
+              "title": "NTILE(4) Quartiles",
+              "say": "بيقسّم كل العملاء لـ 4 شرائح متساوية: شريحة 1 فيها أعلى 25% إنفاقاً."
+            },
+            {
+              "title": "Reusing Window w",
+              "say": "استخدام WINDOW w بيمنع تكرار تعريف النافذة ويخلي PostgreSQL يعمل Sort واحد بس!"
+            },
+            {
+              "title": "Named WINDOW Clause",
+              "say": "بتتكتب بعد WHERE/HAVING وقبل ORDER BY لتعريف نافذة قابلة لإعادة الاستخدام."
+            }
+          ],
+          "console": [
+            "cust=101 | 54000 | quartile=1 | rank=1",
+            "cust=204 | 12000 | quartile=3 | rank=52"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s4-1",
+          "type": "match",
+          "prompt": "وصّل كل Window Function بالوظيفة الصح بتاعتها مع وجود تعادل (Ties).",
+          "coach": "ركّز في الفرق بين الفجوات في RANK وعدم وجود فجوات في DENSE_RANK.",
+          "pairs": [
+            ["ROW_NUMBER()", "أرقام فريدة متتالية (1, 2, 3, 4) دايماً حتى مع التعادل"],
+            ["RANK()", "نفس الرقم للمتعادلين مع ترك فجوة بعدهم (1, 2, 2, 4)"],
+            ["DENSE_RANK()", "نفس الرقم للمتعادلين بدون فجوات (1, 2, 2, 3)"],
+            ["NTILE(4)", "تقسيم الصفوف المرتّبة إلى 4 شرائح متساوية تقريباً"]
+          ]
+        },
+        {
+          "id": "s4-2",
+          "type": "choice",
+          "prompt": "ليه الاستعلام ده بيرمي Error في PostgreSQL؟",
+          "coach": "افتكر ترتيب التنفيذ المنطقي في SQL: مين بيتنفذ قبل مين؟",
+          "code": "SELECT id, dept, salary\nFROM employees\nWHERE ROW_NUMBER() OVER (PARTITION BY dept ORDER BY salary DESC) = 1;",
+          "options": [
+            {
+              "t": "لأن ROW_NUMBER() مينفعش تشتغل مع PARTITION BY",
+              "why": "لأ، ROW_NUMBER() بتشتغل ممتاز مع PARTITION BY."
+            },
+            {
+              "t": "لأن WHERE بتتنفذ قبل حساب Window Functions، فلازم نلفّها في CTE أو Subquery",
+              "why": "بالظبط! WHERE بتشتغل قبل مرحلة SELECT اللي بتتحسب فيها Window Functions، فالـ CTE هي الحل."
+            },
+            {
+              "t": "لأن ORDER BY لازم تكون ASC مش DESC جوا OVER",
+              "why": "لأ، DESC شغالة عادي جداً جوا OVER."
+            },
+            {
+              "t": "لأن ناقص GROUP BY dept في آخر الاستعلام",
+              "why": "لأ، Window Functions مش محتاجة GROUP BY أصلاً — دي ميزتها الأساسية!"
+            }
+          ],
+          "answer": 1
+        },
+        {
+          "id": "s4-3",
+          "type": "slot",
+          "prompt": "كمّل الاستعلام ده عشان يجيب أعلى 2 منتجات مبيعاً في كل category باستخدام CTE و ROW_NUMBER.",
+          "coach": "قسّم النافذة بـ PARTITION BY category ورتّب بـ sales DESC، بعدين فلتر في الـ WHERE الخارجية.",
+          "code": "WITH ranked AS (\n  SELECT name, category, sales,\n         ROW_NUMBER() [[0]] ([[1]] category ORDER BY sales DESC) AS rn\n  FROM products\n)\nSELECT name, category, sales\nFROM ranked\nWHERE [[2]];",
+          "tokens": ["OVER", "PARTITION BY", "rn <= 2", "GROUP BY", "HAVING rn <= 2"],
+          "answer": ["OVER", "PARTITION BY", "rn <= 2"],
+          "hint": "أي Window Function لازم بعدها OVER، والتقسيم جواها بـ PARTITION BY، والفلترة على rn في WHERE.",
+          "why": "OVER (PARTITION BY category ORDER BY sales DESC) بتدّي ترتيب لكل قسم، والـ CTE بتسمحلنا نفلتر بـ WHERE rn <= 2."
+        }
+      ]
+    },
+    {
+      "id": "lvl-5",
+      "num": 5,
+      "title": "تحليلات LAG/LEAD وإطارات النوافذ Window Frames",
+      "en": "LAG, LEAD, Running Totals, Moving Averages & ROWS vs RANGE Trap",
+      "docs": [
+        {
+          "tab": "LAG و LEAD",
+          "heading": "قارن الصف الحالي بالصف اللي قبله أو اللي بعده من غير Self-Join!",
+          "body": [
+            "عايز تحسب نسبة النمو الشهري (<bdi>Month-over-Month Growth</bdi>)؟ أو تعرف الفرق الزمني بين كل نقرة والتانية لنفس المستخدم (<bdi>Sessionization</bdi>)؟ زمان كنا بنعمل <bdi>Self-Join</bdi> معقّد وبطيء؛ دلوقتي عندك <code>LAG()</code> و <code>LEAD()</code>!",
+            "دالة <code>LAG(col, offset, default)</code> بتبص على الصف اللي **قبل** الحالي بعدد <code>offset</code> صفوف (الافتراضي 1)، ولو مفيش صف قبله (زي أول شهر) بترجّع قيمة <code>default</code> (الافتراضي <code>NULL</code>). ودالة <code>LEAD()</code> عكسها تماماً: بتبص على الصف اللي **بعد** الحالي.",
+            "ميزة تانية خطيرة: تقدر تحسب التغيّر مباشرة في سطر واحد وتستخدم <code>NULLIF(prev_rev, 0)</code> عشان تحمي نفسك من القسمة على صفر!"
+          ],
+          "filename": "lag-lead-growth.sql",
+          "code": "WITH monthly AS (\n  SELECT month, revenue,\n    [[0|LAG(revenue, 1, 0) OVER (ORDER BY month)]] AS prev_rev,\n    [[1|LEAD(revenue) OVER (ORDER BY month)]] AS next_rev\n  FROM monthly_revenue\n)\nSELECT month, revenue, prev_rev,\n  [[2|ROUND((revenue - prev_rev) * 100.0 / NULLIF(prev_rev, 0), 1)]] AS mom_pct\nFROM monthly;",
+          "spots": [
+            {
+              "title": "LAG with Default 0",
+              "say": "بيجيب إيراد الشهر اللي فات، ولو ده أول شهر يرجّع 0 بدل NULL."
+            },
+            {
+              "title": "LEAD Lookahead",
+              "say": "بيبص على إيراد الشهر اللي جاي؛ وفي آخر شهر يرجّع NULL لأننا محددناش default."
+            },
+            {
+              "title": "Safe Division (NULLIF)",
+              "say": "NULLIF(prev_rev, 0) بتحوّل الصفر لـ NULL عشان متضربش Division by Zero Error!"
+            }
+          ],
+          "console": [
+            "2026-01 | 10000 | prev=0     | mom_pct=NULL",
+            "2026-02 | 12500 | prev=10000 | mom_pct=25.0"
+          ]
+        },
+        {
+          "tab": "Running Totals & Frames",
+          "heading": "الـ Running Total والـ Moving Average بـ ROWS BETWEEN",
+          "body": [
+            "جوا الـ Window Function تقدر تحدد بالظبط «إطار النافذة» (<bdi>Window Frame</bdi>) اللي الدالة بتجمع عليه لكل صف، باستخدام صيغة: <code>ROWS BETWEEN &lt;start&gt; AND &lt;end&gt;</code>.",
+            "الحدود المتاحة واضحة جداً: <code>UNBOUNDED PRECEDING</code> (من أول صف في الـ Partition)، <code>n PRECEDING</code> (قبل الصف الحالي بـ n صفوف)، <code>CURRENT ROW</code> (الصف الحالي)، <code>n FOLLOWING</code> (بعد الحالي بـ n صفوف)، و <code>UNBOUNDED FOLLOWING</code> (لحد آخر صف في الـ Partition).",
+            "عشان تعمل **مجموع تراكمي (<bdi>Running Total</bdi>)** لرصيد محفظة، بتكتب <code>ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW</code>. وعشان تعمل **متوسط متحرك لآخر 7 أيام (<bdi>7-Day Moving Average</bdi>)**، بتكتب <code>ROWS BETWEEN 6 PRECEDING AND CURRENT ROW</code> (الصف الحالي + الـ 6 اللي قبله = 7 صفوف!)."
+          ],
+          "tip": "لو عايز متوسط متحرك لآخر 7 أيام حقيقية في التقويم حتى لو فيه أيام مفيهاش مبيعات، استخدم <bdi><code>RANGE BETWEEN INTERVAL '6 days' PRECEDING AND CURRENT ROW</code></bdi> (ميزة مدعومة في PostgreSQL 11+)!",
+          "filename": "running-total-moving-avg.sql",
+          "code": "SELECT\n  day,\n  revenue,\n  SUM(revenue) OVER (\n    ORDER BY day\n    [[0|ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW]]\n  ) AS running_total,\n  ROUND(AVG(revenue) OVER (\n    ORDER BY day\n    [[1|ROWS BETWEEN 6 PRECEDING AND CURRENT ROW]]\n  ), 2) AS moving_avg_7d\nFROM daily_sales;",
+          "spots": [
+            {
+              "title": "Running Total Frame",
+              "say": "بيجمع الإيرادات من أول يوم في الجدول لحد الصف الحالي بالظبط."
+            },
+            {
+              "title": "7-Row Moving Average",
+              "say": "6 صفوف سابقة + الصف الحالي = نافذة متحركة من 7 صفوف بتنعّم تذبذب المبيعات."
+            }
+          ],
+          "console": [
+            "2026-03-01 | 100 | running=100 | avg_7d=100.00",
+            "2026-03-02 | 200 | running=300 | avg_7d=150.00"
+          ]
+        },
+        {
+          "tab": "فخ RANGE و LAST_VALUE",
+          "heading": "ليه LAST_VALUE بيرجّع قيمة الصف الحالي بدل آخر صف؟",
+          "body": [
+            "ده أشهر فخ في الـ Window Functions كلها! أول ما تكتب <code>ORDER BY</code> جوا <code>OVER (...)</code> من غير ما تكتب Frame صريح، PostgreSQL بيطبّق الإطار الافتراضي ده من ورا ضهرك: <code>RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW</code>!",
+            "الفخ الأول في الكلمة <code>RANGE</code>: لو عندك صفّين بنفس التاريخ (تعادل في <code>ORDER BY</code>)، <code>RANGE</code> بيجمع الصفّين سوا في الـ Running Total حتى على الصف الأول منهم! لو عايز جمع صف بصف بدقة، لازم تكتب <code>ROWS</code> صراحة.",
+            "والفخ التاني القاتل هو <code>LAST_VALUE(col) OVER (ORDER BY ...)</code>: لأن الإطار الافتراضي بيقف عند <code>CURRENT ROW</code>، فآخر صف شايفاه الدالة هو الصف الحالي نفسه! عشان <code>LAST_VALUE</code> تشوف آخر صف حقيقي في الـ Partition، لازم تكتب <code>ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING</code>."
+          ],
+          "callout": {
+            "kind": "warn",
+            "title": "فخ LAST_VALUE الشهير 🚨",
+            "text": "لو كتبت <bdi><code>LAST_VALUE(price) OVER (PARTITION BY cat ORDER BY price)</code></bdi> من غير <bdi><code>UNBOUNDED FOLLOWING</code></bdi>، هترجّعلك سعر الصف الحالي نفسه! الحل يا إما تضيف الـ Frame الكامل، يا إما تعكس الترتيب وتستخدم <bdi><code>FIRST_VALUE(price) OVER (PARTITION BY cat ORDER BY price DESC)</code></bdi>!"
+          },
+          "filename": "last-value-trap.sql",
+          "code": "SELECT name, dept, salary,\n  -- ❌ فخ: الإطار الافتراضي بيقف عند CURRENT ROW\n  [[0|LAST_VALUE(name) OVER (PARTITION BY dept ORDER BY salary)]] AS buggy_top,\n\n  -- ✅ صح: فتح الإطار لحد UNBOUNDED FOLLOWING\n  LAST_VALUE(name) OVER (\n    PARTITION BY dept ORDER BY salary\n    [[1|ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING]]\n  ) AS true_top_earner\nFROM employees;",
+          "spots": [
+            {
+              "title": "Default Frame Bug",
+              "say": "الإطار الافتراضي بينتهي عند CURRENT ROW، فـ buggy_top هترجّع اسم كل موظف نفسه!"
+            },
+            {
+              "title": "Full Partition Frame",
+              "say": "UNBOUNDED FOLLOWING بتخلي LAST_VALUE تشوف لحد آخر صف في القسم وترجّع أعلى مرتب صح."
+            }
+          ],
+          "console": [
+            "Ali  | 15000 | buggy_top=Ali  | true_top_earner=Omar",
+            "Omar | 25000 | buggy_top=Omar | true_top_earner=Omar"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s5-1",
+          "type": "explore",
+          "prompt": "اكشف أجزاء استعلام الـ Analytics ده عشان تشوف إزاي LAG و ROWS BETWEEN بيشتغلوا سوا.",
+          "coach": "اضغط على كل جزء متلوّن ولاحظ الفرق بين LAG والـ Running Total والـ Moving Average.",
+          "code": "SELECT day, amount,\n  amount - [[0|LAG(amount, 1, 0) OVER (ORDER BY day)]] AS daily_delta,\n  SUM(amount) OVER (\n    ORDER BY day [[1|ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW]]\n  ) AS running_sum,\n  AVG(amount) OVER (\n    ORDER BY day [[2|ROWS BETWEEN 2 PRECEDING AND CURRENT ROW]]\n  ) AS avg_3d\nFROM sales;",
+          "spots": [
+            {
+              "title": "Daily Delta with LAG",
+              "say": "بيطرح مبيعات امبارح من النهارده، وفي أول يوم بيستخدم 0 كقيمة افتراضية."
+            },
+            {
+              "title": "Exact Row Running Sum",
+              "say": "استخدام ROWS بيضمن جمع صف بصف من غير ما يتلخبط لو فيه تاريخين متكررين."
+            },
+            {
+              "title": "3-Day Moving Window",
+              "say": "بيحسب متوسط الصف الحالي + الصفّين اللي قبله (3 صفوف إجمالاً)."
+            }
+          ]
+        },
+        {
+          "id": "s5-2",
+          "type": "bughunt",
+          "prompt": "الاستعلام ده فيه غلطتين في الـ Window Functions: واحدة هتخلّي LAST_VALUE ترجّع نتيجة غلط، والتانية هتضرب القسمة على صفر! اصطادهم.",
+          "coach": "بص على إطار LAST_VALUE وعلى المقام في حساب النسبة المئوية.",
+          "code": "SELECT day, sales,\n  [[ok|LAG(sales, 1, 0) OVER (ORDER BY day)]] AS prev_sales,\n  (sales - LAG(sales, 1, 0) OVER (ORDER BY day)) * 100.0\n    / [[0|LAG(sales, 1, 0) OVER (ORDER BY day)]] AS pct,\n  [[1|LAST_VALUE(sales) OVER (ORDER BY day)]] AS final_day_sales\nFROM daily_sales;",
+          "bugs": [
+            {
+              "why": "في أول يوم LAG بيرجّع 0 فالقسمة هتضرب Division by Zero! لازم تلف المقام في NULLIF(..., 0)."
+            },
+            {
+              "why": "من غير ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING، دالة LAST_VALUE بتقف عند CURRENT ROW وترجّع مبيعات اليوم الحالي نفسه!"
+            }
+          ]
+        },
+        {
+          "id": "s5-3",
+          "type": "patch",
+          "prompt": "عدّل الاستعلام ده عشان يحسب متوسط متحرك لآخر 7 صفوف (6 صفوف سابقة + الحالي) باستخدام ROWS BETWEEN.",
+          "coach": "أضف جملة ROWS BETWEEN 6 PRECEDING AND CURRENT ROW جوا OVER بعد ORDER BY day.",
+          "start": "SELECT\n  day,\n  revenue,\n  AVG(revenue) OVER (\n    ORDER BY day\n  ) AS moving_avg_7d\nFROM daily_sales;",
+          "chips": ["ROWS BETWEEN 6 PRECEDING AND CURRENT ROW", "PARTITION BY store_id "],
+          "checks": [
+            {
+              "regex": "ROWS\\s+BETWEEN\\s+6\\s+PRECEDING\\s+AND\\s+CURRENT\\s+ROW",
+              "fail": "لازم تضيف ROWS BETWEEN 6 PRECEDING AND CURRENT ROW جوا OVER (6 سابقة + الحالي = 7 صفوف)."
+            },
+            {
+              "regex": "ORDER\\s+BY\\s+day",
+              "fail": "حافظ على ORDER BY day عشان الترتيب الزمني يفضل مظبوط."
+            }
+          ],
+          "solution": "SELECT\n  day,\n  revenue,\n  AVG(revenue) OVER (\n    ORDER BY day\n    ROWS BETWEEN 6 PRECEDING AND CURRENT ROW\n  ) AS moving_avg_7d\nFROM daily_sales;"
+        }
+      ]
+    },
+    {
+      "id": "lvl-6",
+      "num": 6,
+      "title": "امتحان البوس — مهندس SQL التحليلية",
+      "en": "Boss Exam: Production Subqueries, CTEs, Recursion & Window Functions",
+      "boss": true,
+      "stages": [
+        {
+          "id": "b6-1",
+          "type": "choice",
+          "prompt": "عندك جدول comments فيه 2 مليون صف وعمود parent_id. كتبت WITH c AS (SELECT * FROM comments) SELECT * FROM c WHERE id = 42 على PostgreSQL 16. إيه اللي هيحصل؟",
+          "coach": "افتكر قاعدة CTE Inlining اللي دخلت في PostgreSQL 12+.",
+          "options": [
+            {
+              "t": "بوستجريس هينسخ الـ 2 مليون صف في الذاكرة الأول وبعدين يدور على id = 42",
+              "why": "ده كان السلوك القديم قبل PG 12! من أول PG 12 بوستجريس بيعمل Inlining تلقائياً."
+            },
+            {
+              "t": "بوستجريس هيعمل CTE Inlining ويزق WHERE id = 42 لجوا عشان يعمل Index Scan فوري",
+              "why": "صح 100%! لأن الـ CTE غير Recursive واتندهت مرة واحدة ومفيهاش MATERIALIZED، فالـ Planner بيدمجها."
+            },
+            {
+              "t": "الاستعلام هيرمي Error لأننا محددناش NOT MATERIALIZED صراحة",
+              "why": "لأ، NOT MATERIALIZED هو السلوك الافتراضي للـ CTE اللي بتتنده مرة واحدة من غير تعديل بيانات."
+            },
+            {
+              "t": "بوستجريس هيحوّلها أوتوماتيك لـ WITH RECURSIVE",
+              "why": "لأ طبعاً، الـ Recursion بيشتغل بس لما تكتب WITH RECURSIVE صراحة."
+            }
+          ],
+          "answer": 1
+        },
+        {
+          "id": "b6-2",
+          "type": "slot",
+          "prompt": "كمّل الاستعلام ده لحساب الـ Top Earner الحقيقي في كل قسم والفرق بينه وبين مرتب كل موظف بـ FIRST_VALUE.",
+          "coach": "استخدم FIRST_VALUE مع ORDER BY salary DESC جوا OVER (PARTITION BY dept ...).",
+          "code": "SELECT name, dept, salary,\n  [[0]](salary) [[1]] (PARTITION BY dept ORDER BY salary [[2]]) - salary AS gap_to_top\nFROM employees;",
+          "tokens": ["FIRST_VALUE", "OVER", "DESC", "LAST_VALUE", "ASC"],
+          "answer": ["FIRST_VALUE", "OVER", "DESC"],
+          "hint": "FIRST_VALUE مع DESC بتتفادى فخ LAST_VALUE من غير ما تحتاج تكتب UNBOUNDED FOLLOWING!",
+          "why": "FIRST_VALUE(salary) OVER (PARTITION BY dept ORDER BY salary DESC) بتجيب أعلى مرتب في القسم فوراً من أول صف في الإطار الافتراضي."
+        },
+        {
+          "id": "b6-3",
+          "type": "bughunt",
+          "prompt": "الاستعلام الإنتاجي ده فيه غلطتين: واحدة هترجّع 0 صفوف بسبب NULL، والتانية هترمي Error بسبب ترتيب تنفيذ SQL. اصطاد الاتنين!",
+          "coach": "راجع NOT IN مع عمود nullable، وراجع مكان الـ Window Function.",
+          "code": "SELECT c.id, c.name,\n  [[ok|SUM(o.total) OVER (PARTITION BY c.country)]] AS country_rev\nFROM customers c\nJOIN orders o ON o.customer_id = c.id\nWHERE c.id [[0|NOT IN (SELECT customer_id FROM fraud_flags)]]\n  AND [[1|ROW_NUMBER() OVER (ORDER BY o.total DESC) <= 10]];",
+          "bugs": [
+            {
+              "why": "فخ الـ NULL في NOT IN! لو fraud_flags.customer_id فيه NULL واحد الاستعلام هيرجّع 0 صفوف. استبدلها بـ NOT EXISTS."
+            },
+            {
+              "why": "ممنوع تكتب Window Function زي ROW_NUMBER() جوا WHERE! لازم تتحسب في CTE الأول وتفلتر في الـ WHERE الخارجية."
+            }
+          ]
+        },
+        {
+          "id": "b6-4",
+          "type": "buckets",
+          "prompt": "وزّع كل أداة SQL على المهمة الهندسية الأنسب ليها في الإنتاج.",
+          "coach": "فرّق بين الأرشفة الذرّية، الشجر المتداخل، منع فخ NULL، وتحليل المقارنات بين الصفوف.",
+          "layout": "columns",
+          "buckets": [
+            { "id": "cte", "label": "Writable / Recursive CTE" },
+            { "id": "win", "label": "Window Functions" },
+            { "id": "sub", "label": "EXISTS / Anti-Join" }
+          ],
+          "items": [
+            {
+              "t": "مسح الطلبات القديمة ونقلها للأرشيف في جملة واحدة ذرّية",
+              "b": "cte",
+              "why": "Writable CTE بـ DELETE ... RETURNING * مع INSERT بتعملها ذرّياً في Snapshot واحد."
+            },
+            {
+              "t": "جلب كل الفروع تحت مدير معين بعمق غير معروف ومنع الـ Cycles",
+              "b": "cte",
+              "why": "WITH RECURSIVE مع جملة CYCLE هي الأداة القياسية للشجر والـ Org Charts."
+            },
+            {
+              "t": "حساب Month-over-Month Growth ومتوسط متحرك 7 أيام",
+              "b": "win",
+              "why": "LAG() و AVG() OVER (ROWS BETWEEN 6 PRECEDING AND CURRENT ROW) مبنيين مخصوص لده."
+            },
+            {
+              "t": "جلب المنتجات اللي متباعتش أبداً بأمان رغم وجود NULLs",
+              "b": "sub",
+              "why": "NOT EXISTS بيتحول لـ Hash Anti Join وآمن 100% ضد قيم الـ NULL."
+            },
+            {
+              "t": "ترتيب أعلى 3 موظفين في كل قسم من غير ما نضغط الصفوف",
+              "b": "win",
+              "why": "DENSE_RANK() أو ROW_NUMBER() OVER (PARTITION BY dept ...) بيحافظ على تفاصيل كل صف."
+            }
+          ]
+        },
+        {
+          "id": "b6-5",
+          "type": "patch",
+          "prompt": "تحدي البوس الأخير: حوّل الـ NOT IN الخطرة دي لـ NOT EXISTS آمنة، وأضف دالة DENSE_RANK() OVER (PARTITION BY dept ORDER BY salary DESC) AS rnk.",
+          "coach": "بدّل NOT IN بـ NOT EXISTS مع ربط sub.emp_id = e.id، وأضف عمود rnk في الـ SELECT.",
+          "start": "SELECT e.name, e.dept, e.salary\nFROM employees e\nWHERE e.id NOT IN (SELECT emp_id FROM terminated_emps);",
+          "chips": ["NOT EXISTS (SELECT 1 FROM terminated_emps t WHERE t.emp_id = e.id)", "DENSE_RANK() OVER (PARTITION BY e.dept ORDER BY e.salary DESC) AS rnk"],
+          "checks": [
+            {
+              "notRegex": "NOT\\s+IN",
+              "fail": "لسه فيه NOT IN! شيّلها واستخدم NOT EXISTS عشان تتفادى فخ الـ NULL."
+            },
+            {
+              "regex": "NOT\\s+EXISTS\\s*\\(\\s*SELECT",
+              "fail": "لازم تستخدم NOT EXISTS (SELECT 1 FROM terminated_emps ...)."
+            },
+            {
+              "regex": "DENSE_RANK\\s*\\(\\s*\\)\\s+OVER\\s*\\([^)]*PARTITION\\s+BY[^)]*ORDER\\s+BY[^)]*DESC",
+              "fail": "أضف DENSE_RANK() OVER (PARTITION BY ... ORDER BY ... DESC) في الـ SELECT."
+            }
+          ],
+          "solution": "SELECT e.name, e.dept, e.salary,\n  DENSE_RANK() OVER (PARTITION BY e.dept ORDER BY e.salary DESC) AS rnk\nFROM employees e\nWHERE NOT EXISTS (\n  SELECT 1 FROM terminated_emps t WHERE t.emp_id = e.id\n);"
+        }
+      ]
+    }
+  ],
+  "recall": [
+    {
+      "q": "ليه WHERE id NOT IN (SELECT manager_id FROM emp) بيرجّع 0 صفوف لو فيه NULL واحد بس؟",
+      "a": "بسبب منطق SQL ثلاثي القيم: المقارنة id != NULL نتيجتها UNKNOWN، وأي TRUE AND UNKNOWN بيبقى UNKNOWN فـ WHERE بترفض كل الصفوف. الحل الآمن دايماً هو NOT EXISTS."
+    },
+    {
+      "q": "إيه الفرق في PostgreSQL 12+ بين WITH x AS (...) و WITH x AS MATERIALIZED (...)؟",
+      "a": "من PG 12+، الـ CTE اللي مش Recursive وبتتنده مرة واحدة بيحصلها Inlining تلقائياً (Predicate Pushdown للاستفادة من الفهارس). أما AS MATERIALIZED فبتجبر المحرك يحسبها مرة واحدة ويخزنها في Temp Buffer."
+    },
+    {
+      "q": "إزاي Writable CTE بتحقق الأمان الذرّي (Atomicity) في نقل البيانات؟",
+      "a": "بتنفّذ DELETE ... RETURNING * أو UPDATE ... RETURNING * جوا الـ CTE وتمرّر الصفوف لـ INSERT في Statement واحدة وعلى نفس الـ MVCC Snapshot؛ فلو الـ INSERT فشل العملية كلها بتعمل Rollback."
+    },
+    {
+      "q": "إزاي بتمنع الـ Infinite Loop في WITH RECURSIVE لو البيانات فيها Cycles؟",
+      "a": "إما بتسجيل العقد في مصفوفة path وفحص NOT (id = ANY(path))، أو باستخدام جملة CYCLE id SET is_cycle USING path في PostgreSQL 14+ مع حد أقصى للعمق."
+    },
+    {
+      "q": "إيه الفرق بين ROW_NUMBER و RANK و DENSE_RANK لما يكون فيه تعادل (25k, 20k, 20k, 18k)؟",
+      "a": "ROW_NUMBER بيدي (1,2,3,4)، و RANK بيدي (1,2,2,4) بفجوة، و DENSE_RANK بيدي (1,2,2,3) من غير فجوات."
+    },
+    {
+      "q": "ليه مينفعش نكتب Window Function مباشرة جوا جملة WHERE؟",
+      "a": "لأن ترتيب التنفيذ المنطقي في SQL بيشغّل WHERE و GROUP BY و HAVING قبل حساب الـ Window Functions (اللي بتتحسب في مرحلة SELECT). الحل هو لفّها في CTE أو Subquery والفلترة برّاها."
+    },
+    {
+      "q": "إيه فخ LAST_VALUE() OVER (ORDER BY ...) وإزاي تحله؟",
+      "a": "الإطار الافتراضي مع ORDER BY هو RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW، فـ LAST_VALUE بترجّع الصف الحالي! الحل تضيف ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING أو تستخدم FIRST_VALUE بترتيب DESC."
+    },
+    {
+      "q": "إيه الفرق بين ROWS و RANGE في جملة Window Frame؟",
+      "a": "ROWS بيعدّ صفوف فيزيائية بالظبط (صف بصف)، بينما RANGE بيجمع كل الصفوف المتعادلة في قيمة ORDER BY سوا، وبيسمح كمان بـ INTERVAL الزمني في PG 11+."
+    }
+  ]
+}

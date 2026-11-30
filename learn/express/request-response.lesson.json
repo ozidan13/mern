@@ -1,0 +1,864 @@
+{
+  "id": "express-request-response",
+  "title": "دورة حياة الطلب والاستجابة وتحليل البيانات",
+  "subtitle": "Headers و Content Negotiation و Secure Cookies و ETag و Body Parsing بـ Zod",
+  "accent": "#15808D",
+  "theme": "js",
+  "lang": "js",
+  "summary": [
+    "اقرأ الرؤوس القياسية بـ req.get() وقدّم نفس المسار بأكثر من صيغة (JSON / HTML / CSV) عبر req.accepts().",
+    "احمِ كوكيز الجلسات بـ httpOnly: true ضد XSS و sameSite: 'strict' ضد CSRF و secure: true للـ HTTPS.",
+    "وفّر الباندويث بالكاش الذكي ETag / 304 Not Modified وابعت الملفات الضخمة بـ stream.pipe(res) بدون استهلاك الرام.",
+    "حدّد سقف حجم جسم الطلب بـ express.json({ limit: '50kb' }) لمنع هجمات الـ DoS وتجميد السيرفر.",
+    "ابنِ وسيط تحقق مركزي بـ Zod (safeParseAsync) عشان يطهّر الحقول الزائدة تلقائياً ويقفل ثغرة Mass Assignment."
+  ],
+  "levels": [
+    {
+      "id": "lvl-1",
+      "num": 1,
+      "title": "الرؤوس والتفاوض على المحتوى",
+      "en": "HTTP Headers & Content Negotiation (req.accepts)",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "قراءة الرؤوس بـ req.get()",
+          "heading": "ما تعاملش Express كصندوق أسود!",
+          "body": [
+            "ناس كتير فاكرة إن إكسبريس مجرد <bdi><code>res.json(data)</code></bdi> وخلاص؛ لكن في الأنظمة الإنتاجية، كل طلب <bdi>HTTP</bdi> بيمر برحلة دقيقة بتبدأ بقراءة الرؤوس (<bdi>Headers</bdi>) زي <bdi><code>Authorization</code></bdi> و <bdi><code>Content-Type</code></bdi> و <bdi><code>Accept</code></bdi>.",
+            "عشان تقرأ أي رأس بأمان بدون ما تقلق من الحروف الكبيرة والصغيرة (<bdi>Case-Insensitive</bdi>)، استخدم <bdi><code>req.get(\"Authorization\")</code></bdi>، ولضبط رأس في الرد استخدم <bdi><code>res.set()</code></bdi>."
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "الرؤوس زي بطاقة الهوية والظرف الخارجي ✉️",
+            "text": "قبل ما تفتح الجواب وتقرأ الكلام اللي جواه (<bdi>Body</bdi>)، بتبص على الظرف من بره (<bdi>Headers</bdi>): مين اللي باعته؟ إيه لغته؟ وعايز الرد بأي صيغة؟"
+          },
+          "filename": "routes/headers-demo.js",
+          "code": "app.get(\"/me\", (req, res) => {\n  [[0|const auth = req.get(\"Authorization\");]]\n  [[1|const clientLang = req.get(\"Accept-Language\") || \"ar\";]]\n  [[2|res.set(\"X-Request-Source\", \"codehub-api\");]]\n  res.json({ hasAuth: Boolean(auth), lang: clientLang });\n});",
+          "spots": [
+            {
+              "title": "req.get() غير حساس لحالة الحروف",
+              "say": "سواء كتبت Authorization أو authorization، req.get() بيقرأها صح دايماً."
+            },
+            {
+              "title": "قراءة تفضيل اللغة بقيمة افتراضية",
+              "say": "لو العميل مبعتش رأس Accept-Language، بندي قيمة افتراضية 'ar'."
+            },
+            {
+              "title": "تعيين رأس مخصص في الاستجابة",
+              "say": "res.set() بيضيف أو يعدّل رأس في الرد قبل إرسال البيانات."
+            }
+          ],
+          "console": [
+            "GET /me (Accept-Language: ar)",
+            "X-Request-Source: codehub-api -> 200 OK"
+          ]
+        },
+        {
+          "tab": "التفاوض بـ req.accepts()",
+          "heading": "مسار واحد يرجّع JSON أو CSV أو HTML!",
+          "body": [
+            "التفاوض على المحتوى (<bdi>Content Negotiation</bdi>) معناه إن نفس الـ <bdi>Endpoint</bdi> يفحص رأس <bdi><code>Accept</code></bdi> اللي جاي من العميل، ويرد عليه بالصيغة اللي يفضلها.",
+            "بـ <bdi><code>req.accepts([\"json\", \"csv\"])</code></bdi> (أو <bdi><code>res.format()</code></bdi>) تقدر تخدم تطبيق الموبايل بـ <bdi>JSON</bdi> وتصدّر شيت <bdi>CSV</bdi> للوحة الإدارة من نفس المسار، ولو الصيغة غير مدعومة ترجع <bdi><code>406 Not Acceptable</code></bdi>."
+          ],
+          "tip": "استخدم <bdi><code>res.type(\"text/csv\")</code></bdi> قبل إرسال النص عشان المتصفح يعرف إن الرد ملف <bdi>CSV</bdi> مش نص عادي.",
+          "filename": "routes/export.routes.js",
+          "code": "app.get(\"/report\", (req, res) => {\n  const best = [[0|req.accepts]](\"json\", \"csv\");\n  if (best === \"json\") {\n    return res.json({ users: [{ id: 1, name: \"Sarah\" }] });\n  }\n  if (best === \"csv\") {\n    [[1|res.type(\"text/csv\");]]\n    return res.send(\"id,name\\n1,Sarah\");\n  }\n  [[2|res.status(406).send(\"Not Acceptable\");]]\n});",
+          "spots": [
+            {
+              "title": "اختيار أفضل صيغة مدعومة",
+              "say": "req.accepts() بيقارن رأس Accept القادم بالصيغ اللي سيرفرك بيدعمها ويرجع الأنسب."
+            },
+            {
+              "title": "ضبط Content-Type للرد",
+              "say": "res.type('text/csv') بيظبط رأس Content-Type تلقائياً عشان العميل يفهم نوع الملف."
+            },
+            {
+              "title": "كود 406 عند عدم التوافق",
+              "say": "لو العميل طلب صيغة مش بندعمها زي XML، بنرد بكود 406 Not Acceptable."
+            }
+          ],
+          "console": [
+            "Accept: text/csv -> Content-Type: text/csv",
+            "Body: id,name / 1,Sarah"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s1-1",
+          "type": "explore",
+          "prompt": "افحص مسار التفاوض على المحتوى ده واضغط على النقاط المتعلّمة عشان تشوف إزاي Express بتخدم أكتر من صيغة.",
+          "coach": "ركّز على الدالة اللي بتقرأ رأس Accept والكود اللي بيرجع لو الصيغة غير مدعومة.",
+          "hint": "اضغط على كل جزء تحته خط في الكود.",
+          "code": "app.get(\"/invoice\", (req, res) => {\n  const fmt = [[0|req.accepts(\"json\", \"html\")]];\n  if (fmt === \"json\") return res.json({ total: 500 });\n  if (fmt === \"html\") return [[1|res.type(\"html\")]].send(\"<h1>500</h1>\");\n  [[2|res.status(406).end();]]\n});",
+          "spots": [
+            {
+              "title": "req.accepts()",
+              "say": "بيفحص رأس Accept في الطلب ويختار أفضل صيغة متطابقة بين json و html."
+            },
+            {
+              "title": "res.type()",
+              "say": "بيضبط رأس Content-Type تلقائياً إلى text/html قبل إرسال النص."
+            },
+            {
+              "title": "406 Not Acceptable",
+              "say": "كود HTTP القياسي لما العميل يطلب صيغة السيرفر مش بيقدمها."
+            }
+          ]
+        },
+        {
+          "id": "s1-2",
+          "type": "choice",
+          "prompt": "إزاي ميزة التفاوض على المحتوى بتشتغل باستخدام req.accepts() في Express؟",
+          "coach": "افتكر إيه الرأس اللي المتصفح أو العميل بيبعته عشان يحدد الصيغة المفضلة.",
+          "hint": "بتفحص رأس Accept وتختار أنسب MIME Type.",
+          "options": [
+            {
+              "t": "بتفحص رأس Accept القادم وبترجع أنسب صيغة (MIME Type) بيدعمها السيرفر",
+              "why": "مظبوط! ده بيخلي نفس المسار يقدر يرجّع JSON أو HTML أو CSV حسب طلب العميل."
+            },
+            {
+              "t": "بترجم الرد للعربي تلقائياً",
+              "why": "لا، req.accepts() للـ MIME Types زي JSON و CSV مش لترجمة النصوص."
+            },
+            {
+              "t": "بتجبر العميل يحمّل ملف Zip",
+              "why": "لا، هي بتتفاوض على صيغة الرد بس ومش بتفرض تحميل ملفات."
+            },
+            {
+              "t": "بتتفاوض على باسورد قاعدة البيانات",
+              "why": "لا خالص! هي جزء من بروتوكول HTTP بين العميل والسيرفر."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "s1-3",
+          "type": "slot",
+          "prompt": "كمّل كود قراءة رأس Authorization والتفاوض على المحتوى لرد CSV.",
+          "coach": "استخدم req.get للرأس، و req.accepts للتفاوض، و res.type لتحديد نوع الرد.",
+          "hint": "req.get('Authorization')، ثم req.accepts('csv')، ثم res.type('text/csv').",
+          "code": "const token = req.[[0]](\"Authorization\");\nif (req.[[1]](\"csv\")) {\n  res.[[2]](\"text/csv\");\n  return res.send(\"id,name\\n1,Ali\");\n}",
+          "tokens": [
+            "get",
+            "accepts",
+            "type",
+            "body",
+            "cookie"
+          ],
+          "answer": [
+            "get",
+            "accepts",
+            "type"
+          ],
+          "why": "req.get() بتقرأ الرؤوس، req.accepts() بتتفاوض على الصيغة، و res.type() بتضبط Content-Type للرد."
+        }
+      ]
+    },
+    {
+      "id": "lvl-2",
+      "num": 2,
+      "title": "الكوكيز الآمنة وحماية الجلسات",
+      "en": "Secure Cookies (HttpOnly, Secure & SameSite)",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "ليه HttpOnly أأمن من localStorage؟",
+          "heading": "احمي توكنات المصادقة من XSS و CSRF!",
+          "body": [
+            "تخزين رموز المصادقة (<bdi>JWT</bdi> أو <bdi>Session ID</bdi>) في <bdi><code>localStorage</code></bdi> غلطة أمنية خطيرة لأن أي كود جافاسكريبت خبيث (لو حصلت ثغرة <bdi>XSS</bdi>) يقدر يقرأ <bdi><code>localStorage</code></bdi> ويسرق التوكن في ثانية.",
+            "الحل المعتمد هو تخزينها في <bdi><code>HttpOnly Cookie</code></bdi>: المتصفح بيمنع جافاسكريبت تماماً (<bdi><code>document.cookie</code></bdi>) من قراءتها، وبيبعتها تلقائياً مع طلبات السيرفر بأمان."
+          ],
+          "callout": {
+            "kind": "warn",
+            "title": "ثلاثي أمان الكوكيز الإجباري 🔐",
+            "text": "أي كوكي حساسة لازم تاخد الـ 3 خصائص: <bdi><code>httpOnly: true</code></bdi> ضد <bdi>XSS</bdi>، و <bdi><code>secure: true</code></bdi> عشان تمشي في <bdi>HTTPS</bdi> بس، و <bdi><code>sameSite: \"strict\"</code></bdi> (أو <bdi><code>\"lax\"</code></bdi>) عشان تقفل هجمات <bdi>CSRF</bdi>."
+          },
+          "filename": "routes/auth-cookie.js",
+          "code": "res.cookie(\"token\", jwtToken, {\n  [[0|httpOnly: true,]]\n  [[1|secure: process.env.NODE_ENV === \"production\",]]\n  [[2|sameSite: \"strict\",]]\n  maxAge: 1000 * 60 * 60 * 24 * 7\n});",
+          "spots": [
+            {
+              "title": "حماية من سرقة XSS",
+              "say": "بيمنع JavaScript في المتصفح من قراءة الكوكي عبر document.cookie."
+            },
+            {
+              "title": "إرسال عبر HTTPS فقط",
+              "say": "في الإنتاج بيضمن إن الكوكي متتبعتش أبداً على اتصال HTTP غير مشفر."
+            },
+            {
+              "title": "صد هجمات CSRF",
+              "say": "sameSite: 'strict' بيمنع إرسال الكوكي مع أي طلبات عابرة للمواقع الخارجية."
+            }
+          ],
+          "console": [
+            "Set-Cookie: token=...; Max-Age=604800; HttpOnly; Secure; SameSite=Strict"
+          ]
+        },
+        {
+          "tab": "رؤوس الأمان وحماية Clickjacking",
+          "heading": "منع تضمين موقعك جوا iframe خبيث",
+          "body": [
+            "من أشهر أسئلة الإنترفيو: إزاي تحمي سيرفر <bdi>Express</bdi> من هجمات <bdi>Clickjacking</bdi> اللي فيها المهاجم بيحط صفحتك جوا <bdi><code>&lt;iframe&gt;</code></bdi> شفاف عشان يخدع المستخدم يضغط على زرار حساس؟",
+            "بنحصّن الرؤوس الأمنية برأسين: <bdi><code>Content-Security-Policy: frame-ancestors 'none'</code></bdi> ورأس <bdi><code>X-Frame-Options: DENY</code></bdi>، ووسيط <bdi><code>helmet()</code></bdi> بيضبطهم تلقائياً في سطر واحد!"
+          ],
+          "cards": [
+            {
+              "title": "X-Frame-Options: DENY",
+              "code": "res.set('X-Frame-Options', 'DENY')",
+              "desc": "بيمنع تماماً فتح صفحات التطبيق جوا أي <bdi><code>&lt;iframe&gt;</code></bdi> في موقع تاني."
+            },
+            {
+              "title": "CSP frame-ancestors",
+              "code": "frame-ancestors 'none'",
+              "desc": "المعيار الحديث للتحكم الدقيق في الدومينات المسموح لها بتضمين موقعك."
+            }
+          ],
+          "filename": "middleware/security-headers.js",
+          "code": "import helmet from \"helmet\";\n\n[[0|app.use(helmet());]]\n// بيضبط تلقائياً X-Frame-Options و CSP frame-ancestors\n// ويحمي الخادم من Clickjacking و MIME Sniffing",
+          "spots": [
+            {
+              "title": "وسيط helmet()",
+              "say": "سطر واحد بيضيف حزمة رؤوس أمان قياسية للردود في Express من غير ما تكتبها يدوي."
+            }
+          ],
+          "console": [
+            "X-Frame-Options: SAMEORIGIN / DENY",
+            "Content-Security-Policy: frame-ancestors 'self'"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s2-1",
+          "type": "bughunt",
+          "prompt": "في ثغرة أمنية خطيرة في كود تعيين كوكي الجلسة ده تخلي أي سكربت XSS يسرقها بسهولة! اصطاد السطر الخطر.",
+          "coach": "بص على إعدادات res.cookie: إيه الخاصية اللي ناقصة أو مضبوطة غلط؟",
+          "hint": "السطر اللي فيه res.cookie بدون حماية httpOnly.",
+          "code": "[[ok|app.post(\"/login\", (req, res) => {]]\n  [[ok|const sid = createSession(req.body.email);]]\n  [[0|res.cookie(\"sessionId\", sid, { httpOnly: false });]]\n  [[ok|res.json({ ok: true });]]\n[[ok|});]]",
+          "bugs": [
+            {
+              "why": "عاش! httpOnly: false بتخلي كوكي الجلسة مكشوفة لـ document.cookie وأي ثغرة XSS تسرقها فوراً. لازم تكون httpOnly: true."
+            }
+          ]
+        },
+        {
+          "id": "s2-2",
+          "type": "match",
+          "prompt": "وصّل كل خاصية أمان في الكوكيز أو الرؤوس بالهجمة اللي بتصدّها.",
+          "coach": "فرّق كويس بين XSS و CSRF و Clickjacking واتصالات الشبكة المكشوفة.",
+          "hint": "httpOnly ضد XSS، sameSite ضد CSRF، secure للـ HTTPS، و X-Frame-Options ضد Clickjacking.",
+          "pairs": [
+            [
+              "httpOnly: true",
+              "يمنع JavaScript من قراءة الكوكي (حماية ضد XSS)"
+            ],
+            [
+              "sameSite: \"strict\"",
+              "يمنع إرسال الكوكي في الطلبات العابرة للمواقع (ضد CSRF)"
+            ],
+            [
+              "secure: true",
+              "يجبر إرسال الكوكي عبر اتصالات HTTPS المشفرة فقط"
+            ],
+            [
+              "X-Frame-Options: DENY",
+              "يمنع تضمين الموقع داخل iframe خبيث (ضد Clickjacking)"
+            ]
+          ]
+        },
+        {
+          "id": "s2-3",
+          "type": "patch",
+          "lang": "js",
+          "prompt": "حصّن كوكي الجلسة دي بإضافة httpOnly: true و sameSite: \"strict\" جوا خيارات res.cookie.",
+          "coach": "عدّل كائن الخيارات في res.cookie عشان يقفل ثغرات XSS و CSRF.",
+          "hint": "أضف httpOnly: true, sameSite: \"strict\" داخل القوسين { }.",
+          "start": "res.cookie(\"sessionId\", sid, {\n  secure: true\n});",
+          "chips": [
+            "httpOnly: true,",
+            "sameSite: \"strict\""
+          ],
+          "checks": [
+            {
+              "label": "تفعيل httpOnly: true",
+              "regex": "httpOnly\\s*:\\s*true",
+              "fail": "لازم تضيف httpOnly: true لمنع سرقة الكوكي عبر XSS."
+            },
+            {
+              "label": "تفعيل sameSite: \"strict\"",
+              "regex": "sameSite\\s*:\\s*[\"']strict[\"']",
+              "fail": "أضف sameSite: \"strict\" لمنع هجمات CSRF."
+            }
+          ],
+          "solution": "res.cookie(\"sessionId\", sid, {\n  httpOnly: true,\n  secure: true,\n  sameSite: \"strict\"\n});",
+          "why": "الدمج بين httpOnly و secure و sameSite هو المعيار الإنتاجي لحماية كوكيز المصادقة."
+        }
+      ]
+    },
+    {
+      "id": "lvl-3",
+      "num": 3,
+      "title": "الكاش الذكي بـ ETag والتدفقات",
+      "en": "Smart Caching (ETag / 304) & Stream Piping",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "الكاش الذكي بـ ETag و 304",
+          "heading": "ليه تبعت 500KB لو البيانات متغيرتش؟",
+          "body": [
+            "إكسبريس بتولّد تلقائياً بصمة رقمية اسمها <bdi><code>ETag</code></bdi> لكل رد، وبتبعتها للمتصفح. في الطلب اللي بعده، المتصفح بيبعت البصمة دي في رأس <bdi><code>If-None-Match</code></bdi>.",
+            "لو البيانات متغيرتش والبصمتين اتطابقوا، إكسبريس بترجّع كود <bdi><code>304 Not Modified</code></bdi> بجسم فاضي (0 بايت!)، فتوفّر الباندويث وتسرّع التطبيق بشكل خرافي."
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "زي ما تسأل صاحبك: في أخبار جديدة؟ 📰",
+            "text": "بدل ما يحكيلك القصة كلها من الأول (<bdi><code>200 OK</code></bdi> + 500KB)، بيقولك «نفس آخر مرة» (<bdi><code>304 Not Modified</code></bdi> في 0 بايت) فتقرأ النسخة اللي معاك."
+          },
+          "filename": "routes/cache-etag.js",
+          "code": "app.get(\"/catalog\", (req, res) => {\n  [[0|res.set(\"Cache-Control\", \"public, max-age=60\");]]\n  // Express تولد ETag وتقارن If-None-Match تلقائياً\n  [[1|res.json({ items: catalogItems });]]\n});",
+          "spots": [
+            {
+              "title": "سياسة Cache-Control",
+              "say": "بتقول للمتصفح والـ CDN يحتفظوا بنسخة من الرد لمدة 60 ثانية."
+            },
+            {
+              "title": "توليد ETag تلقائي",
+              "say": "لو العميل بعت نفس الـ ETag في If-None-Match، إكسبريس هترد بـ 304 Not Modified تلقائياً."
+            }
+          ],
+          "console": [
+            "1st Request -> 200 OK | ETag: W/\"a1b2\" (500 KB)",
+            "2nd Request (If-None-Match: W/\"a1b2\") -> 304 Not Modified (0 B)"
+          ]
+        },
+        {
+          "tab": "التدفقات Stream Piping",
+          "heading": "بعت الملفات الضخمة بدون ما تفجّر الـ RAM!",
+          "body": [
+            "لو عندك تقرير <bdi>CSV</bdi> أو ملف فيديو حجمه 200MB وعملت <bdi><code>fs.readFile()</code></bdi> عشان تقراه كله في الذاكرة مرة واحدة، 10 مستخدمين بس هيملوا 2GB رام ويوقعوا السيرفر!",
+            "الحل الاحترافي هو الـ <bdi>Stream Piping</bdi>: بتفتح <bdi><code>fs.createReadStream()</code></bdi> وتوصّله مباشرة في الاستجابة <bdi><code>stream.pipe(res)</code></bdi> عشان الملف يتبعت حتة حتة (Chunks) واستهلاك الرام يفضل ثابت وصغير جداً."
+          ],
+          "tip": "دائماً استمع لحدث <bdi><code>stream.on(\"error\", ...)</code></bdi> عشان لو الملف مش موجود متوقعش السيرفر وتبعت رد <bdi><code>404</code></bdi> أو <bdi><code>500</code></bdi> نضيف.",
+          "filename": "routes/stream-download.js",
+          "code": "import fs from \"node:fs\";\n\napp.get(\"/download/report\", (req, res) => {\n  [[0|const stream = fs.createReadStream(\"./big-report.csv\");]]\n  res.type(\"text/csv\");\n  [[1|stream.pipe(res);]]\n});",
+          "spots": [
+            {
+              "title": "قراءة متدفقة بالـ Chunks",
+              "say": "createReadStream بيقرأ الملف أجزاء صغيرة (64KB في المرة) بدل ما يحمّله كله في الرام."
+            },
+            {
+              "title": "توصيل التدفق بالاستجابة",
+              "say": "stream.pipe(res) بيضخ البيانات للمتصفح أول بأول ويقفل الاتصال بنظافة لما يخلص."
+            }
+          ],
+          "console": [
+            "Streaming big-report.csv -> 64KB chunks",
+            "Peak RAM usage: ~12 MB (for 200 MB file)"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s3-1",
+          "type": "order",
+          "prompt": "رتّب خطوات عمل الكاش الذكي بـ ETag من أول طلب لحد ما السيرفر يرد بـ 304 Not Modified.",
+          "coach": "تتبع رحلة بصمة الـ ETag بين السيرفر والمتصفح في الطلب الأول والتاني.",
+          "hint": "الطلب الأول يأخذ 200 + ETag، ثم الطلب الثاني يرسل If-None-Match، ثم السيرفر يرد 304.",
+          "items": [
+            "السيرفر يرد على أول طلب بـ 200 OK ومعاه رأس ETag",
+            "المتصفح يحفظ النسخة وبصمة الـ ETag في الكاش",
+            "في الطلب التاني المتصفح يبعت البصمة في رأس If-None-Match",
+            "السيرفر يطابق البصمة ويرد بـ 304 Not Modified بدون Body"
+          ],
+          "why": "الآلية دي بتمنع إعادة إرسال البيانات اللي متغيرتش وبتوفّر الباندويث وزمن التحميل."
+        },
+        {
+          "id": "s3-2",
+          "type": "buckets",
+          "layout": "columns",
+          "prompt": "صنّف كل أسلوب في العمود الصح: هل مناسب للبيانات الصغيرة والكاش ولا للملفات الضخمة؟",
+          "coach": "الملفات الضخمة تحتاج Streams، أما الردود المتكررة فتستفيد من ETag و Cache-Control.",
+          "hint": "ETag و 304 للكاش الذكي؛ createReadStream و pipe(res) للملفات الضخمة.",
+          "buckets": [
+            {
+              "id": "cache",
+              "label": "الكاش الذكي (Caching)"
+            },
+            {
+              "id": "stream",
+              "label": "التدفقات للملفات الضخمة (Streams)"
+            }
+          ],
+          "items": [
+            {
+              "t": "إرجاع 304 Not Modified عند تطابق If-None-Match",
+              "b": "cache",
+              "why": "ده جوهر الكاش الذكي بـ ETag عشان نوفر الباندويث."
+            },
+            {
+              "t": "fs.createReadStream(path).pipe(res)",
+              "b": "stream",
+              "why": "بيبعت الملفات الضخمة حتة حتة بدون استهلاك الـ RAM."
+            },
+            {
+              "t": "ضبط رأس Cache-Control: public, max-age=60",
+              "b": "cache",
+              "why": "بيحدد مدة صلاحية النسخة المخزنة في الكاش."
+            },
+            {
+              "t": "تقسيم التقرير لـ Chunks حجمها 64KB",
+              "b": "stream",
+              "why": "التقطيع لـ Chunks هو اللي بيحافظ على ثبات الذاكرة في التدفقات."
+            }
+          ]
+        },
+        {
+          "id": "s3-3",
+          "type": "choice",
+          "prompt": "إيه كود حالة HTTP اللي إكسبريس بترجّعه لما بصمة ETag تتطابق مع رأس If-None-Match اللي جاي من العميل؟",
+          "coach": "كود معناه «البيانات متغيرتش، استخدم النسخة اللي عندك».",
+          "hint": "كود من عائلة 3xx ومبيرجعش معاه Body.",
+          "options": [
+            {
+              "t": "304 Not Modified",
+              "why": "برافو! 304 بيخبر العميل إن نسخته المخزنة لسه صالحة وبيبعت 0 بايت في الـ Body."
+            },
+            {
+              "t": "200 OK",
+              "why": "لا، 200 OK معناه السيرفر هيبعت البيانات كلها تاني من جديد."
+            },
+            {
+              "t": "204 No Content",
+              "why": "لا، 204 معناه العملية نجحت ومفيش محتوى (زي بعد DELETE)، مش كاش صالح."
+            },
+            {
+              "t": "301 Moved Permanently",
+              "why": "لا، 301 لتحويل الرابط لعنوان جديد بشكل دائم، مالوش علاقة بالـ ETag."
+            }
+          ],
+          "answer": 0
+        }
+      ]
+    },
+    {
+      "id": "lvl-4",
+      "num": 4,
+      "title": "تحليل جسم الطلب وحماية الـ DoS",
+      "en": "Body Parsing (express.json) & Mass Assignment Defense",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "سقف الحجم في express.json()",
+          "heading": "إزاي 100MB JSON ممكن يوقعوا سيرفرك؟",
+          "body": [
+            "في <bdi>Express</bdi>، وسيط <bdi><code>express.json()</code></bdi> و <bdi><code>express.urlencoded()</code></bdi> هما اللي بيقرأوا تدفق جسم الطلب (<bdi>Request Body</bdi>) ويحوّلوه لكائن جافاسكريبت جوا <bdi><code>req.body</code></bdi>.",
+            "القاعدة الذهبية في الأمن السيبراني: «أوعى تثق في مدخلات المستخدم». لو محددتش سقف حجم (<bdi><code>limit</code></bdi>)، مهاجم يقدر يبعتلك طلب <bdi>POST</bdi> فيه 100 ميجا JSON يملى الـ <bdi>RAM</bdi> ويجمّد محرك V8 في هجمة حرمان خدمة (<bdi>DoS</bdi>)!"
+          ],
+          "callout": {
+            "kind": "warn",
+            "title": "حدّد limit صريح دايماً في الإنتاج 🚧",
+            "text": "اكتب <bdi><code>app.use(express.json({ limit: \"50kb\" }))</code></bdi> عشان أي طلب متضخم يترفض فوراً بكود <bdi><code>413 Payload Too Large</code></bdi> قبل ما ياكل الرام."
+          },
+          "filename": "server-body.js",
+          "code": "import express from \"express\";\nconst app = express();\n\n[[0|app.use(express.json({ limit: \"50kb\" }));]]\n[[1|app.use(express.urlencoded({ extended: true, limit: \"50kb\" }));]]",
+          "spots": [
+            {
+              "title": "سقف حجم JSON الآمن",
+              "say": "بيمنع هجمات تضخيم البيانات (Payload DoS) ويرفض أي JSON أكبر من 50KB فوراً."
+            },
+            {
+              "title": "تحليل بيانات الفورم بأمان",
+              "say": "express.urlencoded() بيحلل فورمات HTML وبنحط له نفس سقف الحجم الآمن."
+            }
+          ],
+          "console": [
+            "POST 12KB JSON -> Parsed into req.body",
+            "POST 5MB JSON -> 413 Payload Too Large (Blocked)"
+          ]
+        },
+        {
+          "tab": "ثغرة Mass Assignment",
+          "heading": "كارثة تمرير req.body مباشرة للداتابيز!",
+          "body": [
+            "تخيّل إن مستخدم بيبعت طلب تعديل اسمه في <bdi><code>PUT /users/:id</code></bdi>، وراح ضايف في الـ JSON حقول من دماغه زي: <bdi><code>{ \"name\": \"Ali\", \"role\": \"superadmin\", \"balance\": 999999 }</code></bdi>!",
+            "لو كودك عمل <bdi><code>User.update(id, req.body)</code></bdi> بدون فحص وتصفية، المستخدم رقى نفسه مدير وزوّد رصيده! دي اسمها ثغرة <bdi>Mass Assignment</bdi> وهي من أخطر ثغرات الـ <bdi>REST APIs</bdi>."
+          ],
+          "warning": "أوعى تمرر <bdi><code>req.body</code></bdi> الخام لقاعدة البيانات مباشرة! لازم تعديه الأول على طبقة تحقق وتطهير (<bdi>Validation &amp; Key Stripping</bdi>).",
+          "filename": "routes/mass-assignment.js",
+          "code": "// ❌ ثغرة Mass Assignment: بتقبل أي حقل يبعته المهاجم\n// await User.update(req.params.id, req.body);\n\n// ✅ الحل: ناخد الحقول المسموحة والمفحوصة بس\n[[0|const { username, email } = req.body;]]\n[[1|await User.update(req.params.id, { username, email });]]",
+          "spots": [
+            {
+              "title": "قائمة بيضاء للحقول المسموحة",
+              "say": "مهما المهاجم بعت role أو isAdmin أو balance، الكود هنا بيتجاهلهم تماماً."
+            },
+            {
+              "title": "تحديث آمن للداتابيز",
+              "say": "بنمرر الحقول النظيفة بس (وفي المستوى الجاي هنعمل ده تلقائياً بـ Zod)."
+            }
+          ],
+          "console": [
+            "Stripped malicious keys: [role, balance]",
+            "Updated safely: { username, email }"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s4-1",
+          "type": "explore",
+          "prompt": "اضغط على الأجزاء المتعلّمة في إعدادات تحليل جسم الطلب عشان تعرف كل سطر بيحمي السيرفر إزاي.",
+          "coach": "بص على سقف الحجم وكود الرفض التلقائي لو الطلب تخطى الحد.",
+          "hint": "اضغط على كل جزء تحته خط في الكود.",
+          "code": "app.use([[0|express.json({ limit: \"100kb\" })]]);\napp.post(\"/register\", (req, res) => {\n  [[1|const { username, email } = req.body;]]\n  res.status(201).json({ username, email });\n});",
+          "spots": [
+            {
+              "title": "حماية الـ DoS بـ limit",
+              "say": "بيوقف أي طلب JSON أكبر من 100KB فوراً بكود 413 قبل ما يستهلك رام السيرفر."
+            },
+            {
+              "title": "استخراج الحقول المسموحة فقط",
+              "say": "مبنمررش req.body كله عشان نمنع ثغرة Mass Assignment."
+            }
+          ]
+        },
+        {
+          "id": "s4-2",
+          "type": "bughunt",
+          "prompt": "الكود ده فيه ثغرة Mass Assignment كارثية بتخلي أي مستخدم يرقّي نفسه لـ admin! اصطاد السطر الخطر.",
+          "coach": "دور على السطر اللي بيمرر بيانات المستخدم الخام للداتابيز من غير تصفية.",
+          "hint": "بص على سطر User.update.",
+          "code": "[[ok|app.put(\"/users/:id\", async (req, res) => {]]\n  [[0|await User.update(req.params.id, req.body);]]\n  [[ok|res.json({ updated: true });]]\n[[ok|});]]",
+          "bugs": [
+            {
+              "why": "مظبوط! تمرير req.body مباشرة لـ User.update يفتح ثغرة Mass Assignment ويخلي المهاجم يحقن role: 'admin' أو balance: 99999."
+            }
+          ]
+        },
+        {
+          "id": "s4-3",
+          "type": "slot",
+          "prompt": "كمّل كود إعداد تحليل JSON بسقف آمن 50kb وتمرير الحقول المصرح بها فقط.",
+          "coach": "استخدم express.json مع limit ثم اقرأ البيانات من req.body.",
+          "hint": "express.json، ثم limit، ثم req.body.",
+          "code": "app.use([[0]]({ [[1]]: \"50kb\" }));\napp.post(\"/users\", (req, res) => {\n  const { name, email } = [[2]];\n  res.status(201).json({ name, email });\n});",
+          "tokens": [
+            "express.json",
+            "limit",
+            "req.body",
+            "req.query",
+            "maxAge"
+          ],
+          "answer": [
+            "express.json",
+            "limit",
+            "req.body"
+          ],
+          "why": "express.json({ limit: '50kb' }) بيحمي السيرفر من الطلبات المتضخمة ويجهّز البيانات في req.body."
+        }
+      ]
+    },
+    {
+      "id": "lvl-5",
+      "num": 5,
+      "title": "التحقق والتطهير بمكتبة Zod",
+      "en": "Type-Safe Validation & Key Stripping with Zod",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "مخططات Zod و safeParseAsync",
+          "heading": "الدرع الحديدي لمدخلات الـ API",
+          "body": [
+            "بدل ما تكتب مئات شروط <bdi><code>if (!email.includes(\"@\"))</code></bdi> المتناثرة، المعيار الحديث هو تعريف مخطط (<bdi>Schema</bdi>) بـ <bdi>Zod</bdi> باستخدام <bdi><code>z.object()</code></bdi>.",
+            "وميزة <bdi><code>schema.safeParseAsync(req.body)</code></bdi> إنها مش بترمي استثناء يوقف البرنامج؛ بترجع كائن منظّم <bdi><code>{ success, data, error }</code></bdi> تتعامل معاه بنظافة وترجّع <bdi><code>400 Bad Request</code></bdi> لو في غلط."
+          ],
+          "callout": {
+            "kind": "tip",
+            "title": "Zod بتقفل Mass Assignment تلقائياً! ✨",
+            "text": "افتراضياً <bdi>Zod</bdi> بتعمل <bdi>Key Stripping</bdi>: أي حقل إضافي مش مكتوب في الـ <bdi>Schema</bdi> (زي <bdi><code>role: \"admin\"</code></bdi>) بيتحذف تلقائياً ومش بيظهر في <bdi><code>result.data</code></bdi>!"
+          },
+          "filename": "schemas/user.schema.js",
+          "code": "import { z } from \"zod\";\n\n[[0|export const registerSchema = z.object({]]\n  [[1|email: z.string().email(\"Invalid email\"),]]\n  password: z.string().min(8, \"Min 8 chars\"),\n  age: z.number().int().min(18).optional()\n});",
+          "spots": [
+            {
+              "title": "تعريف مخطط z.object",
+              "say": "بيحدد بالظبط إيه الحقول المسموحة وأنواعها؛ وأي حقل براها بيتشال تلقائياً."
+            },
+            {
+              "title": "قواعد فحص دقيقة ورسائل واضحة",
+              "say": "لو الإيميل مش سليم، Zod بيجهّز رسالة خطأ واضحة مرتبطة باسم الحقل."
+            }
+          ],
+          "console": [
+            "Input: { email: 'a@b.co', password: '12345678', role: 'admin' }",
+            "result.data: { email: 'a@b.co', password: '12345678' } (role stripped!)"
+          ]
+        },
+        {
+          "tab": "وسيط التحقق المركزي validate()",
+          "heading": "Middleware Factory للتحقق قبل أي مسار",
+          "body": [
+            "بنعمل مصنع ميدلوير اسمه <bdi><code>validate(schema)</code></bdi> ونحطه قبل المسار: <bdi><code>app.put(\"/users/:id\", validate(updateSchema), handler)</code></bdi>.",
+            "أهم سطر جوا الوسيط هو <bdi><code>req.body = result.data</code></bdi>: كده بنستبدل جسم الطلب الخام بالبيانات المطهّرة والمفحوصة بس قبل ما توصل للـ <bdi>Controller</bdi>!"
+          ],
+          "filename": "middleware/validate.js",
+          "code": "export const validate = (schema) => async (req, res, next) => {\n  [[0|const result = await schema.safeParseAsync(req.body);]]\n  if (!result.success) {\n    [[1|return res.status(400).json({ errors: result.error.errors });]]\n  }\n  [[2|req.body = result.data;]]\n  next();\n};",
+          "spots": [
+            {
+              "title": "فحص آمن بدون Exceptions",
+              "say": "safeParseAsync بيفحص req.body ويرجع { success, data, error } بنظافة."
+            },
+            {
+              "title": "رفض المدخلات بكود 400",
+              "say": "لو الفحص فشل بنرجّع 400 Bad Request وتفاصيل الحقول الغلط وبنوقف التنفيذ بـ return."
+            },
+            {
+              "title": "تطهير req.body",
+              "say": "استبدال req.body بـ result.data بيضمن إن المسار ميلمسش أي حقل غير مصرح بيه."
+            }
+          ],
+          "console": [
+            "Valid payload -> req.body sanitized -> next()",
+            "Invalid payload -> 400 Bad Request { errors: [...] }"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s5-1",
+          "type": "order",
+          "prompt": "رتّب خطوات عمل وسيط validate(schema) لما يستقبل طلب POST جديد.",
+          "coach": "فحص البيانات -> التحقق من النجاح -> استبدال req.body بالبيانات المطهّرة -> التمرير للمسار.",
+          "hint": "ابدأ بـ safeParseAsync، ثم فحص !result.success، ثم req.body = result.data، ثم next().",
+          "items": [
+            "تنفيذ schema.safeParseAsync(req.body)",
+            "لو !result.success ارجع 400 Bad Request بأخطاء الحقول",
+            "استبدال req.body بالبيانات المطهّرة result.data",
+            "استدعاء next() لتمرير الطلب النظيف للمسار"
+          ],
+          "why": "الترتيب ده بيضمن إن مفيش أي بيانات مش مفحوصة أو حقول خبيثة توصل للـ Controller."
+        },
+        {
+          "id": "s5-2",
+          "type": "patch",
+          "lang": "js",
+          "prompt": "كمّل وسيط التحقق بـ Zod عشان يفحص req.body بـ safeParseAsync ويستبدل req.body بـ result.data قبل next().",
+          "coach": "استخدم schema.safeParseAsync(req.body) وبعدها req.body = result.data.",
+          "hint": "استبدل السطرين الناقصين باستخدام الأزرار الجاهزة.",
+          "start": "export const validate = (schema) => async (req, res, next) => {\n  const result = { success: true, data: {} };\n  if (!result.success) return res.status(400).json(result.error);\n  next();\n};",
+          "chips": [
+            "await schema.safeParseAsync(req.body)",
+            "req.body = result.data;"
+          ],
+          "checks": [
+            {
+              "label": "استدعاء schema.safeParseAsync(req.body)",
+              "regex": "schema\\.safeParseAsync\\(\\s*req\\.body\\s*\\)",
+              "fail": "نفّذ await schema.safeParseAsync(req.body) لفحص جسم الطلب."
+            },
+            {
+              "label": "تطهير req.body = result.data",
+              "regex": "req\\.body\\s*=\\s*result\\.data",
+              "fail": "لازم تكتب req.body = result.data قبل next() عشان تحذف الحقول الزائدة."
+            }
+          ],
+          "solution": "export const validate = (schema) => async (req, res, next) => {\n  const result = await schema.safeParseAsync(req.body);\n  if (!result.success) return res.status(400).json(result.error);\n  req.body = result.data;\n  next();\n};",
+          "why": "safeParseAsync بيفحص البيانات بأمان، و req.body = result.data بيقفل ثغرة Mass Assignment."
+        },
+        {
+          "id": "s5-3",
+          "type": "match",
+          "prompt": "وصّل كل أداة في طبقة الـ Body Parsing والتحقق بدورها الأساسي.",
+          "coach": "راجع الفرق بين express.json و safeParse و Key Stripping و كود 400.",
+          "hint": "limit ضد DoS، safeParse بيرجع كائن بدون رمي Exception، و Key Stripping ضد Mass Assignment.",
+          "pairs": [
+            [
+              "express.json({ limit: '50kb' })",
+              "يمنع هجمات تضخيم الطلبات (Payload DoS)"
+            ],
+            [
+              "schema.safeParse(data)",
+              "يرجع { success, data, error } بدون رمي Exception"
+            ],
+            [
+              "Zod Key Stripping",
+              "يحذف الحقول الزائدة تلقائياً ضد Mass Assignment"
+            ],
+            [
+              "400 Bad Request",
+              "الكود القياسي عند فشل التحقق من مدخلات المستخدم"
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "id": "lvl-6",
+      "num": 6,
+      "title": "اختبار البوس — دورة الطلب والاستجابة",
+      "en": "Final Boss — HTTP Lifecycle & Validation",
+      "boss": true,
+      "stages": [
+        {
+          "id": "b-1",
+          "type": "choice",
+          "prompt": "إيه الغرض الأمني الأساسي من خاصية httpOnly: true في ملفات الكوكيز؟",
+          "coach": "افتكر الفرق بين localStorage و HttpOnly Cookies مع هجمات المتصفح.",
+          "hint": "بتمنع JavaScript في المتصفح من قراءة الكوكي.",
+          "options": [
+            {
+              "t": "بتمنع جافاسكريبت المتصفح (document.cookie) من قراءة الكوكي فتحميها من السرقة في هجمات XSS",
+              "why": "ممتاز! عشان كده تخزين التوكنات في HttpOnly Cookies أأمن بمراحل من localStorage."
+            },
+            {
+              "t": "بتقصر إرسال الكوكي على منفذ HTTP 80 فقط",
+              "why": "لا، اسمها معناه للـ HTTP بس ومش متاحة للـ JS، مش معناها بورت 80."
+            },
+            {
+              "t": "بتشفر محتوى الكوكي بـ AES-256",
+              "why": "لا، هي بتمنع وصول JavaScript للكوكي بس مش بتعمل تشفير AES."
+            },
+            {
+              "t": "بتمسح الكوكي أول ما تقفل التاب",
+              "why": "لا، ده بيتحكم فيه غياب maxAge أو expires، مش httpOnly."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "b-2",
+          "type": "choice",
+          "prompt": "إيه اللي بتفرضه سياسة sameSite: 'strict' على ملفات الكوكيز؟",
+          "coach": "تذكّر الهجمة اللي فيها موقع خارجي بيبعت طلب باسم المستخدم.",
+          "hint": "بتمنع إرسال الكوكي في الطلبات العابرة للمواقع (ضد CSRF).",
+          "options": [
+            {
+              "t": "الكوكي مش بتتبعت أبداً مع الطلبات العابرة للمواقع الخارجية فبتصد هجمات CSRF",
+              "why": "عاش! SameSite=Strict خط دفاع قوي جداً ضد تزوير الطلبات CSRF."
+            },
+            {
+              "t": "الكوكي تتقرأ على localhost بس",
+              "why": "لا، هي بتشتغل على أي دومين وتمنع الإرسال من مواقع تانية بس."
+            },
+            {
+              "t": "الكوكي تنتهي بعد دقيقة واحدة",
+              "why": "لا، مدة الصلاحية بتتحدد بـ maxAge مش sameSite."
+            },
+            {
+              "t": "لازم اسم الكوكي يكون حروف كبيرة",
+              "why": "لا خالص، مالهاش علاقة بحالة الحروف."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "b-3",
+          "type": "choice",
+          "prompt": "ليه لازم دايماً نحدد سقف حجم صريح في express.json({ limit: '100kb' }) في الإنتاج؟",
+          "coach": "فكّر في اللي هيحصل للرام والمعالج لو مهاجم بعت 100MB JSON.",
+          "hint": "حماية من هجمات Denial of Service (DoS).",
+          "options": [
+            {
+              "t": "لحماية السيرفر من هجمات الـ DoS عبر طلبات JSON عملاقة تستهلك الـ RAM والمعالج",
+              "why": "صح جداً! بدون حد أقصى ممكن طلبات متضخمة تجمّد السيرفر وتوقعه Out of Memory."
+            },
+            {
+              "t": "عشان يسرّع استعلامات الداتابيز",
+              "why": "لا، ده بيحمي طبقة استقبال الطلبات في الرام قبل ما توصل للداتابيز أصلاً."
+            },
+            {
+              "t": "عشان يضغط ردود الـ JSON اللي راجعة للمتصفح",
+              "why": "لا، الضغط بيتم بوسيط compression مش limit في express.json."
+            },
+            {
+              "t": "لأنه شرط إجباري في بروتوكول HTTP/2",
+              "why": "لا، ده خيار أمان في Express مش شرط في HTTP/2."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "b-4",
+          "type": "choice",
+          "prompt": "إزاي مكتبة Zod بتتعامل افتراضياً مع المفاتيح الزائدة غير المعرّفة في الـ Schema (زي role: 'admin')؟",
+          "coach": "افتكر إزاي Zod بتقفل ثغرة Mass Assignment تلقائياً.",
+          "hint": "بتعملها Strip وتحذفها من result.data.",
+          "options": [
+            {
+              "t": "بتحذفها وتستبعدها تلقائياً (Stripping) وترجع الحقول المفحوصة بس في result.data",
+              "why": "برافو! ده بيحميك تلقائياً من حقن حقول حساسة غير مصرح بها (Mass Assignment)."
+            },
+            {
+              "t": "بترمي Syntax Error يوقف السيرفر",
+              "why": "لا، افتراضياً Zod بتحذف الحقول الزائدة بنظافة بدون ما توقف السيرفر."
+            },
+            {
+              "t": "بتحفظها في قاعدة بيانات احتياطية",
+              "why": "لا، Zod مكتبة تحقق من البيانات بس ومالهاش علاقة بقواعد البيانات."
+            },
+            {
+              "t": "بتمررها للداتابيز زي ما هي",
+              "why": "العكس تماماً! هي بتطهرها وتحذفها عشان متوصلش للداتابيز."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "b-5",
+          "type": "choice",
+          "prompt": "إيه اللي بترجعه دالة schema.safeParse(data) في Zod لما الفحص يفشل؟",
+          "coach": "لاحظ كلمة safe في اسم الدالة — هل بترمي Exception ولا بترجع كائن؟",
+          "hint": "بترجع { success: false, error } من غير ما ترمي استثناء.",
+          "options": [
+            {
+              "t": "كائن { success: false, error: ZodError } بدون ما ترمي Exception يقطع التنفيذ",
+              "why": "مظبوط! عشان كده safeParse / safeParseAsync مثالية جوا الـ Middleware."
+            },
+            {
+              "t": "بترمي استثناء قاتل (Fatal Exception) فوراً",
+              "why": "لا، اللي بترمي Exception هي parse()، أما safeParse() فبترجع كائن نتيجة منظم."
+            },
+            {
+              "t": "بترجع null",
+              "why": "لا، بترجع كائن فيه success: false وتفاصيل الخطأ في error."
+            },
+            {
+              "t": "بترجع undefined",
+              "why": "لا، دايماً بترجع كائن فيه خاصية success."
+            }
+          ],
+          "answer": 0
+        }
+      ]
+    }
+  ],
+  "recall": [
+    {
+      "q": "إزاي تقرأ رأس HTTP بدون ما تقلق من الحروف الكبيرة والصغيرة في Express؟",
+      "a": "باستخدام req.get('Header-Name') لأنها Case-Insensitive."
+    },
+    {
+      "q": "إيه وظيفة req.accepts()؟",
+      "a": "التفاوض على المحتوى (Content Negotiation) بفحص رأس Accept وتقديم الصيغة الأنسب (JSON / HTML / CSV) من نفس المسار."
+    },
+    {
+      "q": "إيه الـ 3 خصائص الأمنية الأساسية لـ res.cookie()؟",
+      "a": "httpOnly: true (ضد XSS)، و secure: true (HTTPS فقط)، و sameSite: 'strict' (ضد CSRF)."
+    },
+    {
+      "q": "إمتى Express بترجع 304 Not Modified؟",
+      "a": "لما بصمة الـ ETag للرد تتطابق مع رأس If-None-Match اللي جاي من العميل، فتوفر الباندويث وتبعت 0 بايت."
+    },
+    {
+      "q": "ليه بنستخدم stream.pipe(res) مع الملفات الضخمة بدل fs.readFile؟",
+      "a": "عشان الملف يتبعت حتة حتة (Chunks) بدون ما يتحمّل كله في الـ RAM ويوقع السيرفر."
+    },
+    {
+      "q": "إيه هي ثغرة Mass Assignment وإزاي Zod بتقفلها؟",
+      "a": "تمرير req.body الخام للداتابيز فيحقن المهاجم حقول زي role: 'admin'؛ و Zod بتقفلها بـ Key Stripping التلقائي."
+    },
+    {
+      "q": "ليه لازم تحدد limit في express.json({ limit: '50kb' })؟",
+      "a": "لحماية السيرفر من هجمات الـ DoS بالطلبات المتضخمة اللي بتستهلك الـ RAM والمعالج."
+    }
+  ]
+}

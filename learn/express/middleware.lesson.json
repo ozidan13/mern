@@ -1,0 +1,728 @@
+{
+  "id": "express-middleware",
+  "title": "خط سير الـ Middleware وحراس الأخطاء في Express 5",
+  "subtitle": "استوديو تفاعلي بالعامية المصرية — بوابات التفتيش، ميكانيكا next()، مصانع الميدلوير، وحارس الأخطاء المركزي",
+  "accent": "#15808D",
+  "theme": "js",
+  "lang": "js",
+  "summary": [
+    "فهمنا نمط سلسلة المسؤولية (Chain-of-Responsibility) وإزاي الـ Middleware Pipeline بيعالج الطلبات بالترتيب FIFO.",
+    "اتقنّا سلوكيات دالة next() التلاتة: next() للتمرير، next('route') لتخطي المسار، و next(err) للقفز لحارس الأخطاء.",
+    "بنينا مصانع ميدلوير مهيأة (Middleware Factories) زي requireRole('admin') وفهمنا الدعم اللاتزامني الأصلي في Express 5.",
+    "كتبنا حارس أخطاء مركزي بـ 4 معاملات إجبارية (err, req, res, next) يحمي تفاصيل السيرفر في الإنتاج.",
+    "طبقنا حزم الأمان الإنتاجية helmet() و Whitelist CORS ونمط Correlation ID لتتبع الطلبات."
+  ],
+  "levels": [
+    {
+      "id": "lvl-1",
+      "num": 1,
+      "title": "خط سير الـ Middleware وبوابات المطار",
+      "en": "Middleware Pipeline & FIFO Execution Order",
+      "docs": [
+        {
+          "tab": "بوابات المطار",
+          "heading": "ليه الـ Middleware هو القلب النابض لـ Express؟",
+          "body": [
+            "زمان كان المطور يضطر ينسخ كود فحص التوكن وتسجيل السجلات (<bdi>Logging</bdi>) وفك الـ <bdi>JSON</bdi> جوه كل مسار من الـ 50 مسار في مشروعه!",
+            "مع معمارية <bdi><strong>Middleware Pipeline</strong></bdi> (نمط <bdi>Chain-of-Responsibility</bdi>)، بتكتب المنطق مرة واحدة وتطبقه على كل المسارات بسطر واحد: <bdi><code>app.use(authGuard)</code></bdi>."
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "تشبيه بوابات التفتيش الأمني في المطار ✈️",
+            "text": "قبل ما توصل للطيارة (<bdi>Route Handler</bdi>)، بتعدي على بوابة الجوازات (<bdi>Auth Middleware</bdi>) ثم فحص الحقائب (<bdi>Body Parser</bdi>). لو تمام الضابط يقولك اتفضل (<bdi><code>next()</code></bdi>)، ولو في مخالفة بيحولك فوراً لشرطة المطار (<bdi>Error Handler</bdi>)."
+          },
+          "filename": "pipeline.js",
+          "code": "app.use([[0|express.json()]]);\n\napp.use((req, res, next) => {\n  [[1|req.user = { id: 101, name: 'Farah' };]]\n  [[2|next();]]\n});\n\napp.get('/me', (req, res) => res.json(req.user));",
+          "spots": [
+            {
+              "title": "فك تغليف الـ JSON أولاً",
+              "say": "express.json() لازم يتسجل قبل المسارات عشان يقرأ req.body ويملاه تلقائياً."
+            },
+            {
+              "title": "حقن السياق في req",
+              "say": "الميدلوير يقدر يضيف خصائص زي req.user عشان كل المسارات اللي بعده تستخدمها جاهزة."
+            },
+            {
+              "title": "تمرير التحكم بـ next()",
+              "say": "استدعاء next() بينقل الطلب للبوابة أو المسار اللي بعده في الطابور."
+            }
+          ],
+          "console": [
+            "1. express.json() -> parsed body",
+            "2. Auth -> injected req.user (Farah)",
+            "3. GET /me -> 200 OK"
+          ]
+        },
+        {
+          "tab": "ترتيب FIFO وفخ التعليق",
+          "heading": "ترتيب التسجيل وخطر نسيان next()",
+          "body": [
+            "الـ <bdi>Middlewares</bdi> في <bdi>Express</bdi> بتتنفذ بترتيب كتابتها بالظبط (<bdi><strong>FIFO Execution Order</strong></bdi>). لو حطيت <bdi><code>express.json()</code></bdi> تحت المسارات، <bdi><code>req.body</code></bdi> هيطلع <bdi><code>undefined</code></bdi>!",
+            "وكل <bdi>Middleware</bdi> لازم يعمل حاجة من اتنين: يا ينهي الرد (<bdi><code>res.json()</code></bdi> / <bdi><code>res.send()</code></bdi>)، يا ينادي <bdi><code>next()</code></bdi> عشان يسلم الدور للي بعده."
+          ],
+          "warning": "لو كتبت <bdi>Middleware</bdi> ونسيت تنادي <bdi><code>next()</code></bdi> وما بعتش رد، الطلب هيتعلق في الهواء (<bdi>Hanging Request</bdi>) لحد ما يضرب <bdi>Timeout</bdi> عند العميل!",
+          "filename": "fifo-order.js",
+          "code": "app.use(express.json());\napp.use((req, res, next) => {\n  console.log(req.method, req.url);\n  [[0|next();]]\n});\napp.post('/orders', createOrder);",
+          "spots": [
+            {
+              "title": "تسليم الدور إجباري",
+              "say": "لو شلنا سطر next() ده، الطلب عمره ما هيوصل لمسار POST /orders وهيفضل متعلق."
+            }
+          ],
+          "console": [
+            "POST /orders -> logged -> next() -> createOrder()"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "m1-1",
+          "type": "explore",
+          "prompt": "اعمل X-Ray على خط سير الميدلوير ده واكتشف دور كل مرحلة في معالجة الطلب.",
+          "coach": "اضغط على التلات أجزاء المضيئة بالترتيب.",
+          "hint": "شوف إزاي الطلب بيتسجل، بيتحقن فيه req.user، وبعدين بيتمرر.",
+          "code": "app.use([[0|express.json()]]);\napp.use((req, res, next) => {\n  [[1|req.user = verifyToken(req.headers.authorization);]]\n  [[2|next();]]\n});",
+          "spots": [
+            {
+              "title": "تحليل JSON أولاً",
+              "say": "express.json() بيفك جسم الطلب JSON ويحطه في req.body قبل ما المسارات تشتغل."
+            },
+            {
+              "title": "حقن بيانات المستخدم",
+              "say": "بوابة المصادقة بتفك التوكن وتحقن النتيجة في req.user لباقي خط السير."
+            },
+            {
+              "title": "الانتقال للبوابة التالية",
+              "say": "next() بتسلم التحكم للميدلوير أو المسار اللي بعده في الطابور."
+            }
+          ]
+        },
+        {
+          "id": "m1-2",
+          "type": "order",
+          "prompt": "رتّب خط سير الـ Middlewares ده بترتيب FIFO السليم من أول ما الطلب يدخل لحد آخر حارس.",
+          "coach": "فكر في بوابات المطار: فك البيانات الأول، التفتيش، المسار، وفي الآخر خالص حارس الأخطاء.",
+          "hint": "express.json() في البداية وحارس الأخطاء في النهاية خالص.",
+          "items": [
+            "app.use(express.json()) لتحليل جسم الطلب",
+            "app.use(authGuard) للتحقق من التوكن وحقن req.user",
+            "app.post('/orders', createOrder) لمعالجة المسار الفعلي",
+            "app.use((err, req, res, next) => ...) لالتقاط أي خطأ مركزي"
+          ],
+          "why": "الترتيب FIFO صارم في Express: التحليل والمصادقة قبل المسارات، وحارس الأخطاء دايماً في النهاية."
+        },
+        {
+          "id": "m1-3",
+          "type": "choice",
+          "prompt": "كتبت Middleware فحص معين ونسيت تنادي next() وما بعتش أي رد للعميل. إيه اللي هيحصل؟",
+          "coach": "توقّع سلوك Express لما البوابة تقف وما تسلمش الدور.",
+          "hint": "هل Express هيعرف يكمل لوحده من غير next()؟",
+          "options": [
+            {
+              "t": "الطلب هيتعلق في الهواء (Hanging Request) لحد ما يخلص وقت الـ Timeout.",
+              "why": "مظبوط! Express بيستنى منك يا إما إنهاء الرد يا إما استدعاء next()."
+            },
+            {
+              "t": "Express هينادي next() تلقائياً بعد 100 ميلي ثانية.",
+              "why": "لأ، Express ما بيتدخلش تلقائياً لأن ممكن تكون مستني عملية async."
+            },
+            {
+              "t": "السيرفر هيرجع كود 200 OK فاضي تلقائياً.",
+              "why": "لأ، مش بيرجع أي رد وهيفضل الاتصال مفتوح لحد الـ Timeout."
+            }
+          ],
+          "answer": 0
+        }
+      ]
+    },
+    {
+      "id": "lvl-2",
+      "num": 2,
+      "title": "ميكانيكا دالة next() وسلوكياتها",
+      "en": "next(), next('route'), next(err) & Early Return",
+      "docs": [
+        {
+          "tab": "سلوكيات next() التلاتة",
+          "heading": "مش كل next() بتعمل نفس الحاجة!",
+          "body": [
+            "دالة <bdi><code>next</code></bdi> هي دركسيون التوجيه جوه خط الأنابيب، وليها 3 سلوكيات مختلفة تماماً حسب المعامل اللي بتبعته فيها:",
+            "استدعاء <bdi><code>next()</code></bdi> فاضية بيكمل للوسيط التالي؛ <bdi><code>next('route')</code></bdi> بيتخطى باقي وسائط نفس المسار ويروح للمسار المطابق التالي؛ وأي معامل تاني زي <bdi><code>next(err)</code></bdi> بيقفز فوراً لحارس الأخطاء المركزي."
+          ],
+          "table": {
+            "headers": ["الاستدعاء", "السلوك في خط السير"],
+            "rows": [
+              ["<code>next()</code>", "تمرير الطلب للوسيط أو المسار التالي مباشرة"],
+              ["<code>next('route')</code>", "تخطي باقي دوال نفس المسار والانتقال للمسار التالي"],
+              ["<code>next(err)</code>", "تخطي كل المسارات العادية والقفز لحارس الأخطاء (4 معاملات)"]
+            ]
+          },
+          "filename": "next-modes.js",
+          "code": "app.get('/vip', (req, res, next) => {\n  if (!req.headers.authorization) {\n    [[0|return next(new Error('Missing Token'));]]\n  }\n  [[1|return next();]]\n});",
+          "spots": [
+            {
+              "title": "القفز لحارس الأخطاء",
+              "say": "تمرير كائن Error جوه next(err) بيوقف المسارات العادية ويحول الطلب فوراً لحارس الأخطاء."
+            },
+            {
+              "title": "الاستمرار الطبيعي",
+              "say": "استدعاء return next() بيكمل للوسيط التالي ويضمن عدم تنفيذ أي سطر تحتها."
+            }
+          ],
+          "console": [
+            "No token -> next(err) -> jumped to Error Handler!"
+          ]
+        },
+        {
+          "tab": "فخ next() بعد الرد",
+          "heading": "ليه لازم return مع res.status() و next()؟",
+          "body": [
+            "من أشهر أخطاء الميدلوير إنك تكتب <bdi><code>if (blocked) res.status(403).send('Forbidden');</code></bdi> وتسيب <bdi><code>next();</code></bdi> تحتها من غير <bdi><code>return</code></bdi>!",
+            "النتيجة الكارثية: الميدلوير بيبعت رد 403 وبعدين ينادي <bdi><code>next()</code></bdi>، فالمسار اللي بعده يحاول يبعت رد تاني ويضرب <bdi><code>ERR_HTTP_HEADERS_SENT</code></bdi>! ونفس المشكلة بتحصل لو ناديت <bdi><code>next()</code></bdi> مرتين."
+          ],
+          "tip": "خلّيها عادة مقدسة: دايماً اكتب <bdi><code>return res.status(403).send(...)</code></bdi> و <bdi><code>return next()</code></bdi> عشان تقطع التنفيذ فوراً.",
+          "filename": "safe-guard.js",
+          "code": "function authGuard(req, res, next) {\n  if (!req.headers.authorization) {\n    [[0|return res.status(401).json({ error: 'Unauthorized' });]]\n  }\n  [[1|return next();]]\n}",
+          "spots": [
+            {
+              "title": "قطع التنفيذ عند الحظر",
+              "say": "return بتمنع الوصول لـ next() بعد ما بعتنا رد 401 للعميل."
+            },
+            {
+              "title": "تمرير آمن مرة واحدة",
+              "say": "ما بتتنفذش إلا لو التوكن موجود فعلاً، فمستحيل يتبعت ردين."
+            }
+          ],
+          "console": [
+            "Blocked request -> 401 Unauthorized (stopped cleanly)"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "m2-1",
+          "type": "match",
+          "prompt": "وصّل كل استدعاء جوه الميدلوير بتأثيره الحقيقي على خط سير الطلب.",
+          "coach": "فرّق كويس بين أشكال next() المختلفة والـ return.",
+          "hint": "next(err) للأخطاء، و next('route') لتخطي دوال نفس المسار.",
+          "pairs": [
+            ["next()", "يمرر الطلب للوسيط التالي في الطابور"],
+            ["next('route')", "يتخطى باقي وسائط نفس المسار ويروح للمسار اللي بعده"],
+            ["next(err)", "يقفز مباشرة لأول حارس أخطاء ذو 4 معاملات"],
+            ["return res.status(401).send()", "ينهي الرد ويوقف الدالة عشان ما توصلش لـ next()"]
+          ]
+        },
+        {
+          "id": "m2-2",
+          "type": "bughunt",
+          "prompt": "اقنص الغلطة اللي بتسبب ERR_HTTP_HEADERS_SENT في بوابة الحظر دي!",
+          "coach": "بص إيه اللي هيحصل لما blocked تبقى true.",
+          "hint": "هل السطر بتاع 403 بيمنع الكود إنه يوصل لـ next()؟",
+          "code": "function firewall(req, res, next) {\n  [[ok|const blocked = req.ip === '10.0.0.9';]]\n  [[0|if (blocked) res.status(403).send('Forbidden');]]\n  next();\n}",
+          "bugs": [
+            {
+              "why": "نسيت return! الكود هيبعت 403 وبعدين ينادي next() فيخلي المسار اللي بعده يبعت رد تاني ويقع السيرفر بـ ERR_HTTP_HEADERS_SENT."
+            }
+          ]
+        },
+        {
+          "id": "m2-3",
+          "type": "patch",
+          "lang": "js",
+          "prompt": "صلّح authGuard بحيث يرجع 401 بـ return لو التوكن مفقود، وينادي next() في حالة وجوده.",
+          "coach": "اتأكد إن فيه return قبل 401 وفيه next() في الآخر.",
+          "hint": "ضيف return قبل res.status(401) واكتب next(); في آخر الدالة.",
+          "start": "function authGuard(req, res, next) {\n  if (!req.headers.authorization) {\n    res.status(401).json({ error: 'Unauthorized' });\n  }\n  // مرر الطلب هنا\n}",
+          "chips": ["return res.status(401)", "next();"],
+          "checks": [
+            {
+              "label": "يستخدم return قبل رد 401",
+              "regex": "return\\s+res\\.status\\(\\s*401\\s*\\)",
+              "fail": "لازم تكتب return قبل res.status(401) عشان يوقف التنفيذ."
+            },
+            {
+              "label": "يستدعي next() عند نجاح الفحص",
+              "regex": "next\\s*\\(\\s*\\)",
+              "fail": "ما تنساش تنادي next() في الآخر وإلا الطلب هيتعلق!"
+            }
+          ],
+          "solution": "function authGuard(req, res, next) {\n  if (!req.headers.authorization) {\n    return res.status(401).json({ error: 'Unauthorized' });\n  }\n  return next();\n}",
+          "why": "return تمنع الرد المزدوج عند الرفض، و next() تمرر الطلب السليم للبوابة التالية."
+        }
+      ]
+    },
+    {
+      "id": "lvl-3",
+      "num": 3,
+      "title": "مصانع الميدلوير و Express 5 Async",
+      "en": "Middleware Factories & Native Async Promises",
+      "docs": [
+        {
+          "tab": "مصانع الميدلوير",
+          "heading": "بناء Middleware Factories قابلة للتهيئة",
+          "body": [
+            "أحياناً عايز ميدلوير مرن يتغير سلوكه حسب المسار: مسار محتاج صلاحية <bdi><code>'admin'</code></bdi> ومسار تاني محتاج <bdi><code>'editor'</code></bdi>. هنا بنستخدم نمط <bdi><strong>Middleware Factory</strong></bdi>.",
+            "المصنع عبارة عن دالة خارجية بتستقبل الإعدادات (<bdi><code>allowedRole</code></bdi>) وترجع دالة <bdi>Middleware</bdi> فعلية <bdi><code>(req, res, next)</code></bdi> شايلة الإعدادات دي جوه <bdi>Closure</bdi> — وده نفس الأسلوب اللي مبنية بيه <bdi><code>cors(options)</code></bdi> و <bdi><code>rateLimit({ max: 100 })</code></bdi>."
+          ],
+          "filename": "require-role.js",
+          "code": "export const requireRole = ([[0|allowedRole]]) => {\n  return [[1|(req, res, next) => {]]\n    if (!req.user || req.user.role !== allowedRole) {\n      return res.status(403).json({ error: 'Forbidden' });\n    }\n    next();\n  };\n};",
+          "spots": [
+            {
+              "title": "إعدادات المصنع",
+              "say": "بتبعت الصلاحية المطلوبة زي requireRole('admin') وقت تركيب المسار."
+            },
+            {
+              "title": "الدالة الوسيطة المرجعة",
+              "say": "المصنع بيرجع دالة (req, res, next) جاهزة يركبها Express في الـ Pipeline."
+            }
+          ],
+          "console": [
+            "app.delete('/users/:id', requireRole('admin'), deleteUser)"
+          ]
+        },
+        {
+          "tab": "Async في Express 5",
+          "heading": "دعم الـ Promises الأصلي بدون مكتبات خارجية",
+          "body": [
+            "في <bdi>Express 4</bdi>، أي خطأ جوه <bdi><code>async (req, res, next)</code></bdi> كان بيهرب كـ <bdi>Unhandled Promise Rejection</bdi> ويجمّد الطلب للأبد إلا لو ركّبت مكتبة خارجية زي <bdi><code>express-async-errors</code></bdi>.",
+            "في <bdi><strong>Express 5.2</strong></bdi>، خط الأنابيب بيفهم الـ <bdi>Promises</bdi> أصلياً: لو رميت <bdi><code>throw new Error()</code></bdi> أو فشلت <bdi><code>await</code></bdi> جوه ميدلوير <bdi><code>async</code></bdi>، إكسبريس بيلتقطها أوتوماتيك ويبعتها لحارس الأخطاء!"
+          ],
+          "callout": {
+            "kind": "tip",
+            "title": "كود أنضف في Express 5 ✨",
+            "text": "دلوقتي تقدر تكتب <bdi><code>await verifyJwt(token)</code></bdi> جوه الميدلوير اللاتزامني مباشرة ومن غير <bdi><code>try/catch</code></bdi> مكررة في كل ملف."
+          },
+          "filename": "async-middleware.js",
+          "code": "app.use([[0|async (req, res, next) => {]]\n  const user = [[1|await loadUserFromDb(req.headers.authorization);]]\n  req.user = user;\n  next();\n});",
+          "spots": [
+            {
+              "title": "ميدلوير async أصلي",
+              "say": "Express 5 بيراقب الـ Promise اللي راجعة من الدالة اللاتزامنية دي تلقائياً."
+            },
+            {
+              "title": "تحويل الأخطاء تلقائياً",
+              "say": "لو loadUserFromDb رمت خطأ، Express 5 بيستدعي next(err) بالنيابة عنك فوراً."
+            }
+          ],
+          "console": [
+            "Promise rejected -> Express 5 auto-calls next(err)"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "m3-1",
+          "type": "slot",
+          "prompt": "كمّل مصنع الميدلوير requireRole عشان يرجع دالة وسيطة تفحص صلاحية المستخدم.",
+          "coach": "المصنع يستقبل allowedRole ويرجع دالة (req, res, next).",
+          "hint": "الرد عند نقص الصلاحية 403، والنجاح ينادي next().",
+          "code": "const requireRole = (allowedRole) => {\n  return ([[0]], res, next) => {\n    if (req.user?.role !== allowedRole) {\n      return res.status([[1]]).json({ error: 'Forbidden' });\n    }\n    [[2]]();\n  };\n};",
+          "tokens": ["req", "403", "next", "200", "err"],
+          "answer": ["req", "403", "next"],
+          "why": "المصنع يرجع (req, res, next) يرفض غير المصرح له بـ 403 Forbidden ويمرر المصرح له بـ next()."
+        },
+        {
+          "id": "m3-2",
+          "type": "choice",
+          "prompt": "إيه الترقية الجوهرية في Express 5 بخصوص دوال الـ Middleware اللاتزامنية (async/await)؟",
+          "coach": "قارن بين Express 4 القديم و Express 5 الحديث.",
+          "hint": "افتكر مصير الـ Rejected Promise في Express 5.",
+          "options": [
+            {
+              "t": "Express 5 بيلتقط الـ Rejected Promises تلقائياً ويحولها لحارس الأخطاء بدون حزم خارجية.",
+              "why": "بالظبط! وداعاً لـ express-async-errors وتجميد الطلبات."
+            },
+            {
+              "t": "Express 5 لغى استخدام async/await جوه الـ Middlewares.",
+              "why": "العكس تماماً، Express 5 بقى يدعمهم أصلياً وبأمان كامل."
+            },
+            {
+              "t": "Express 5 بيشغل كل الميدلوير في نفس اللحظة بالتوازي بدل الترتيب.",
+              "why": "لأ، خط الأنابيب ما زال ينفذ الميدلوير بالترتيب التسلسلي FIFO."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "m3-3",
+          "type": "buckets",
+          "layout": "columns",
+          "prompt": "صنّف كل مثال من دول: هل هو ميدلوير عادي، ولا مصنع ميدلوير (Factory)، ولا حارس أخطاء؟",
+          "coach": "راقب عدد المعاملات وهل الدالة بتاخد خيارات وتُرجع دالة تانية.",
+          "hint": "حارس الأخطاء 4 معاملات، والمصنع بيستقبل options ويرجع middleware.",
+          "buckets": [
+            { "id": "normal", "label": "ميدلوير عادي (3 معاملات)" },
+            { "id": "factory", "label": "مصنع ميدلوير (Factory)" },
+            { "id": "error", "label": "حارس أخطاء (4 معاملات)" }
+          ],
+          "items": [
+            { "t": "(req, res, next) => next()", "b": "normal", "why": "دالة وسيطة قياسية بتاخد 3 معاملات." },
+            { "t": "requireRole('admin')", "b": "factory", "why": "مصنع بيستقبل الدور ويرجع دالة ميدلوير مخصصة." },
+            { "t": "rateLimit({ max: 100 })", "b": "factory", "why": "مصنع بيستقبل إعدادات ويرجع دالة ميدلوير." },
+            { "t": "(err, req, res, next) => res.status(500).end()", "b": "error", "why": "4 معاملات بتبدأ بـ err يعني حارس أخطاء." },
+            { "t": "(req, res, next) => { req.t = Date.now(); next(); }", "b": "normal", "why": "ميدلوير عادي لحقن التوقيت في كائن الطلب." }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "lvl-4",
+      "num": 4,
+      "title": "حارس الأخطاء المركزي (4 معاملات)",
+      "en": "Central Error Handler & Production Protection",
+      "docs": [
+        {
+          "tab": "سر الـ 4 معاملات",
+          "heading": "إزاي Express بيميز حارس الأخطاء عن الميدلوير العادي؟",
+          "body": [
+            "سؤال مهم جداً: إحنا بنسجل حارس الأخطاء بنفس دالة <bdi><code>app.use(...)</code></bdi>، طب إزاي <bdi>Express</bdi> بيعرف إنه حارس أخطاء مش ميدلوير عادي؟",
+            "الإجابة في <bdi><strong>Function Arity</strong></bdi>: إكسبريس بيفحص <bdi><code>fn.length === 4</code></bdi>! يعني لازم تكتب المعاملات الأربعة بالظبط <bdi><code>(err, req, res, next)</code></bdi> حتى لو مش هتستخدم <bdi><code>next</code></bdi> جوه الدالة!"
+          ],
+          "warning": "لو شلت المعامل الرابع <bdi><code>next</code></bdi> وكتبت <bdi><code>(err, req, res)</code></bdi>، إكسبريس هيفتكره ميدلوير عادي ومش هيبعتله أي أخطاء أبداً!",
+          "filename": "error-handler.js",
+          "code": "// Must declare all 4 parameters!\napp.use(([[0|err, req, res, next]]) => {\n  console.error(req.method, req.url, err.stack);\n  const status = [[1|err.statusCode || 500]];\n  res.status(status).json({ error: true, message: err.message });\n});",
+          "spots": [
+            {
+              "title": "التوقيع الإجباري بـ 4 معاملات",
+              "say": "وجود err, req, res, next شرط إجباري عشان Express يتعرف عليه كحارس أخطاء."
+            },
+            {
+              "title": "كود الحالة الديناميكي",
+              "say": "لو الخطأ معاه statusCode زي 400 أو 404 بنستخدمه، وإلا بنرجع 500 كافتراضي."
+            }
+          ],
+          "console": [
+            "POST /pay Error: DB timeout -> 500 Internal Server Error"
+          ]
+        },
+        {
+          "tab": "حماية أسرار الإنتاج",
+          "heading": "ما تفضحش الـ Stack Trace للعميل في الإنتاج!",
+          "body": [
+            "في بيئة التطوير (<bdi><code>development</code></bdi>)، مفيد تشوف رسالة الخطأ التفصيلية عشان تصلح الكود بسرعة. لكن في الإنتاج (<bdi><code>NODE_ENV === 'production'</code></bdi>)، إرجاع <bdi><code>err.stack</code></bdi> أو رسالة خطأ <bdi>SQL</bdi> للعميل بيعتبر ثغرة أمنية خطيرة بتكشف بنية الجداول ومسارات السيرفر للمخترقين!",
+            "الحل الاحترافي: سجّل <bdi><code>err.stack</code></bdi> داخلياً في السيرفر، ورجّع للعميل في الإنتاج رسالة عامة وآمنة زي <bdi><code>'Internal Server Error'</code></bdi>."
+          ],
+          "filename": "prod-error.js",
+          "code": "app.use((err, req, res, next) => {\n  [[0|console.error(err.stack);]]\n  const isProd = process.env.NODE_ENV === 'production';\n  res.status(err.statusCode || 500).json({\n    error: true,\n    message: [[1|isProd ? 'Internal Server Error' : err.message]]\n  });\n});",
+          "spots": [
+            {
+              "title": "تسجيل داخلي للـ Stack",
+              "say": "التفاصيل الحساسة بتتخزن في سجلات السيرفر بس للمهندسين."
+            },
+            {
+              "title": "إخفاء التفاصيل في الإنتاج",
+              "say": "العميل في الإنتاج بيشوف رسالة مهذبة وآمنة من غير تسريب أسرار الداتابيز."
+            }
+          ],
+          "console": [
+            "NODE_ENV=production -> {\"error\":true,\"message\":\"Internal Server Error\"}"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "m4-1",
+          "type": "explore",
+          "prompt": "افحص حارس الأخطاء المركزي ده واكتشف التلات قواعد الإنتاجية اللي جواه.",
+          "coach": "دوس على التلات علامات المضيئة.",
+          "hint": "ركز على عدد المعاملات، كود الحالة، وإخفاء الرسالة في الإنتاج.",
+          "code": "app.use(([[0|err, req, res, next]]) => {\n  const code = [[1|err.statusCode || 500]];\n  const msg = [[2|process.env.NODE_ENV === 'production' ? 'Server Error' : err.message]];\n  res.status(code).json({ error: true, message: msg });\n});",
+          "spots": [
+            {
+              "title": "4 معاملات إجبارية",
+              "say": "Express بيتأكد من fn.length === 4 عشان يعرف إن ده Error Handler."
+            },
+            {
+              "title": "كود خطأ افتراضي 500",
+              "say": "بيحترم err.statusCode لو موجود، ولو مش متحدد بيرجع 500."
+            },
+            {
+              "title": "حماية بيئة الإنتاج",
+              "say": "بيمنع تسريب رسائل أخطاء داخلية أو مسارات ملفات للمستخدمين في الإنتاج."
+            }
+          ]
+        },
+        {
+          "id": "m4-2",
+          "type": "bughunt",
+          "prompt": "حارس الأخطاء ده فيه غلطتين خطيرتين: واحدة هتخليه ما يشتغلش أصلاً والتانية بتسرب أسرار السيرفر!",
+          "coach": "عد المعاملات وشوف إيه اللي راجع في الـ JSON.",
+          "hint": "لازم 4 معاملات، وممنوع ترجع err.stack للعميل.",
+          "code": "app.use(([[0|err, req, res]]) => {\n  [[ok|console.error(err.stack);]]\n  res.status(500).json({ stack: [[1|err.stack]] });\n});",
+          "bugs": [
+            {
+              "why": "فيه 3 معاملات بس! لازم تكتب (err, req, res, next) بـ 4 معاملات عشان Express يعامله كحارس أخطاء."
+            },
+            {
+              "why": "إرسال err.stack للعميل ثغرة أمنية بتكشف مسارات الملفات وتفاصيل السيرفر للمخترقين."
+            }
+          ]
+        },
+        {
+          "id": "m4-3",
+          "type": "patch",
+          "lang": "js",
+          "prompt": "صلّح حارس الأخطاء عشان ياخد 4 معاملات ويرجع 'Internal Server Error' لما NODE_ENV تساوي 'production'.",
+          "coach": "ضيف المعامل الرابع next، واضبط رسالة الإنتاج.",
+          "hint": "اكتب (err, req, res, next) واستخدم NODE_ENV === 'production'.",
+          "start": "app.use((err, req, res) => {\n  const status = err.statusCode || 500;\n  res.status(status).json({ message: err.message });\n});",
+          "chips": ["(err, req, res, next)", "process.env.NODE_ENV === 'production'", "'Internal Server Error'"],
+          "checks": [
+            {
+              "label": "يحتوي على 4 معاملات إجبارية",
+              "regex": "\\(\\s*err\\s*,\\s*req\\s*,\\s*res\\s*,\\s*next\\s*\\)",
+              "fail": "لازم تكتب الـ 4 معاملات (err, req, res, next) بالترتيب."
+            },
+            {
+              "label": "يفحص NODE_ENV === 'production'",
+              "regex": "NODE_ENV\\s*===\\s*['\"]production['\"]",
+              "fail": "افحص process.env.NODE_ENV === 'production' عشان تحمي الإنتاج."
+            },
+            {
+              "label": "يرجع رسالة عامة في الإنتاج",
+              "regex": "Internal Server Error",
+              "fail": "رجّع 'Internal Server Error' للعميل في بيئة الإنتاج."
+            }
+          ],
+          "solution": "app.use((err, req, res, next) => {\n  const status = err.statusCode || 500;\n  const msg = process.env.NODE_ENV === 'production' ? 'Internal Server Error' : err.message;\n  res.status(status).json({ message: msg });\n});",
+          "why": "بكده Express هيتعرف على الحارس بـ 4 معاملات وهيحمي تفاصيل السيرفر في الإنتاج."
+        }
+      ]
+    },
+    {
+      "id": "lvl-5",
+      "num": 5,
+      "title": "حزم الأمان: Helmet و CORS والتتبع",
+      "en": "Security Stack: Helmet, Whitelist CORS & Correlation ID",
+      "docs": [
+        {
+          "tab": "Helmet و CORS",
+          "heading": "تأمين التطبيق في الإنتاج بسطرين",
+          "body": [
+            "في الإنتاج، بنركّب حزمتين أساسيتين في أول الـ <bdi>Pipeline</bdi>: حزمة <bdi><code>helmet()</code></bdi> اللي بتضبط 15 ترويسة أمان قياسية وتحمي من هجمات <bdi>XSS</bdi> و <bdi>Clickjacking</bdi> بسطر واحد.",
+            "أما <bdi><strong>CORS</strong></bdi>، فممنوع تسيبها <bdi><code>cors()</code></bdi> مفتوحة لكل المواقع (<bdi><code>*</code></bdi>) في الإنتاج! الصح إنك تحدد قائمة نطاقات بيضاء (<bdi>Whitelist</bdi>) مع <bdi><code>credentials: true</code></bdi> لحماية الكوكيز ومنع الـ <bdi>CSRF</bdi>."
+          ],
+          "filename": "security-stack.js",
+          "code": "import helmet from 'helmet';\nimport cors from 'cors';\n\napp.use([[0|helmet()]]);\napp.use([[1|cors({ origin: 'https://myapp.com', credentials: true })]]);",
+          "spots": [
+            {
+              "title": "درع ترويسات الأمان",
+              "say": "helmet() بيضبط 15 ترويسة أمان قياسية تحمي المتصفح من XSS و Clickjacking."
+            },
+            {
+              "title": "قائمة CORS البيضاء",
+              "say": "بيسمح فقط لدومين تطبيقك الرسمي يتعامل مع الـ API ويمنع المواقع الخبيثة."
+            }
+          ],
+          "console": [
+            "Security headers active (Helmet + Strict CORS Whitelist)"
+          ]
+        },
+        {
+          "tab": "تتبع Correlation ID",
+          "heading": "سؤال الإنترفيو: إزاي تتبع طلب واحد عبر 10 خدمات؟",
+          "body": [
+            "في الأنظمة الكبيرة اللي فيها <bdi>Microservices</bdi>، لو طلب فشل وسط مليون سطر <bdi>Logs</bdi>، إزاي بتجمع كل سجلات الطلب ده؟ بنمط <bdi><strong>Correlation ID</strong></bdi>!",
+            "بنعمل <bdi>Middleware</bdi> في أول الخط: يقرأ <bdi><code>req.get('x-correlation-id')</code></bdi> أو يولد معرّف جديد بـ <bdi><code>crypto.randomUUID()</code></bdi>، يحقنه في <bdi><code>req.correlationId</code></bdi> ويرجعه في ترويسة الرد <bdi><code>res.setHeader</code></bdi> عشان يظهر في كل سجل."
+          ],
+          "tip": "ربط <bdi><code>req.correlationId</code></bdi> بنظام التسجيل (<bdi>Pino</bdi> أو <bdi>Winston</bdi>) بيخلي البحث في <bdi>Grafana/Kibana</bdi> يتم في ثانية واحدة.",
+          "filename": "correlation-id.js",
+          "code": "import crypto from 'node:crypto';\n\napp.use((req, res, next) => {\n  const id = [[0|req.get('x-correlation-id') || crypto.randomUUID()]];\n  req.correlationId = id;\n  [[1|res.setHeader('x-correlation-id', id);]]\n  next();\n});",
+          "spots": [
+            {
+              "title": "قراءة أو توليد المعرّف",
+              "say": "لو الطلب جاي من خدمة تانية بياخد نفس المعرّف، ولو جديد بيولد UUID فريد."
+            },
+            {
+              "title": "إرجاع المعرّف في الرد",
+              "say": "تضمين x-correlation-id في الرد بيساعد فريق الدعم يبعتولك رقم الطلب لو حصلت مشكلة."
+            }
+          ],
+          "console": [
+            "x-correlation-id: 9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "m5-1",
+          "type": "slot",
+          "prompt": "كمّل إعدادات الأمان في الإنتاج بـ helmet وقائمة CORS بيضاء تدعم الكوكيز.",
+          "coach": "اختار الدوال والخيارات الصح للأمان في الإنتاج.",
+          "hint": "نستخدم helmet() ثم cors مع origin و credentials.",
+          "code": "app.use([[0]]());\napp.use(cors({\n  [[1]]: 'https://myapp.com',\n  [[2]]: true\n}));",
+          "tokens": ["helmet", "origin", "credentials", "wildcard", "stack"],
+          "answer": ["helmet", "origin", "credentials"],
+          "why": "helmet() يضيف ترويسات الحماية، وتحديد origin مع credentials: true يؤمن طلبات CORS في الإنتاج."
+        },
+        {
+          "id": "m5-2",
+          "type": "choice",
+          "prompt": "في مقابلة عمل اتسألت: إزاي بتعالج الـ CORS في Express في بيئة الإنتاج بأمان؟",
+          "coach": "فكّر في الفرق بين * وقائمة النطاقات البيضاء.",
+          "hint": "تجنب السماح لكل المواقع في الإنتاج.",
+          "options": [
+            {
+              "t": "نحدد قائمة نطاقات بيضاء (Whitelist) في origin ونفعّل credentials: true بدل السماح للكل (*).",
+              "why": "إجابة سينيور! ده بيحمي التطبيق من سرقة الكوكيز وهجمات CSRF عبر المواقع الخبيثة."
+            },
+            {
+              "t": "نكتب app.use(cors()) فاضية عشان أي موقع في العالم يقدر يقرأ بياناتنا.",
+              "why": "ده خطر أمني كبير في الإنتاج خصوصاً مع الكوكيز والبيانات الحساسة."
+            },
+            {
+              "t": "نلغي express.json() عشان نوقف هجمات CORS.",
+              "why": "express.json() لتحليل جسم الطلب ومالوش علاقة بسياسة CORS."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "m5-3",
+          "type": "match",
+          "prompt": "وصّل كل أداة في خط سير الأمان والمراقبة بوظيفتها الدقيقة.",
+          "coach": "راجع helmet و cors و Correlation ID و express.json.",
+          "hint": "كل أداة ليها دور محدد في بداية الـ Pipeline.",
+          "pairs": [
+            ["helmet()", "يضبط 15 ترويسة أمان ضد XSS و Clickjacking"],
+            ["cors({ origin: whitelist })", "يحصر الوصول للـ API على الدومينات الموثوقة فقط"],
+            ["x-correlation-id", "يتتبع رحلة الطلب الواحد عبر المايكروسيرفس والـ Logs"],
+            ["express.json()", "يفك جسم الطلب JSON ويخزنه في req.body"]
+          ]
+        }
+      ]
+    },
+    {
+      "id": "lvl-6",
+      "num": 6,
+      "title": "امتحان الكابتن النهائي",
+      "en": "Boss Exam: Middleware Pipeline & Error Guards",
+      "boss": true,
+      "stages": [
+        {
+          "id": "mboss-1",
+          "type": "choice",
+          "prompt": "إزاي Express بيميز حارس الأخطاء (Error-Handling Middleware) عن الميدلوير العادي؟",
+          "coach": "معاك 3 قلوب — افتكر قاعدة fn.length!",
+          "hint": "عدد المعاملات هو السر.",
+          "options": [
+            {
+              "t": "بفحص عدد معاملات الدالة؛ لازم يكونوا 4 معاملات إجبارية (err, req, res, next).",
+              "why": "ممتاز! Express بيفحص fn.length === 4 للتعرف على حارس الأخطاء."
+            },
+            {
+              "t": "بتسمية الدالة errorHandler بالظبط.",
+              "why": "اسم الدالة ما يفرقش مع Express، اللي يفرق هو عدد المعاملات."
+            },
+            {
+              "t": "باستخدام دالة اسمها app.useError() بدل app.use().",
+              "why": "مفيش دالة اسمها app.useError() في Express."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "mboss-2",
+          "type": "choice",
+          "prompt": "إيه اللي بيحصل لما تنادي next(new Error('Boom')) جوه أي Middleware؟",
+          "coach": "افتكر سلوكيات next() التلاتة.",
+          "hint": "تمرير أي معامل غير 'route' معناه إيه؟",
+          "options": [
+            {
+              "t": "Express بيتخطى كل الميدلوير والمسارات العادية ويقفز مباشرة لحارس الأخطاء.",
+              "why": "صح جداً! تمرير الخطأ في next(err) بيحوّل المسار فوراً لـ Error Boundary."
+            },
+            {
+              "t": "بيكمل تنفيذ الميدلوير العادي اللي بعده عادي جداً.",
+              "why": "لأ، ده بيحصل مع next() الفاضية بس."
+            },
+            {
+              "t": "بيرجع كود 200 OK للعميل.",
+              "why": "لأ، الخطأ بيوصل لحارس الأخطاء اللي بيرجع كود خطأ مناسب زي 500."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "mboss-3",
+          "type": "bughunt",
+          "prompt": "اقنص الغلطة في ترتيب خط السير ده اللي مخلي req.body يطلع undefined!",
+          "coach": "افتكر قاعدة FIFO Execution Order.",
+          "hint": "express.json() محطوط فين بالنسبة للمسار؟",
+          "code": "app.post('/users', (req, res) => {\n  [[ok|res.status(201).json(req.body);]]\n});\n[[0|app.use(express.json());]]",
+          "bugs": [
+            {
+              "why": "express.json() مكتوب بعد المسار! عشان الترتيب FIFO، لازم يتحط فوق المسارات عشان req.body يتملي."
+            }
+          ]
+        },
+        {
+          "id": "mboss-4",
+          "type": "slot",
+          "prompt": "كمّل ميدلوير Correlation ID عشان يولد معرّف فريد ويرجعه في ترويسة الرد.",
+          "coach": "استخدم randomUUID و setHeader و next.",
+          "hint": "crypto.randomUUID() للتوليد، res.setHeader للرد، و next() للتمرير.",
+          "code": "app.use((req, res, next) => {\n  const id = req.get('x-correlation-id') || crypto.[[0]]();\n  res.[[1]]('x-correlation-id', id);\n  [[2]]();\n});",
+          "tokens": ["randomUUID", "setHeader", "next", "listen", "json"],
+          "answer": ["randomUUID", "setHeader", "next"],
+          "why": "توليد UUID وإرساله في x-correlation-id ثم next() بيديك تتبع كامل للطلب."
+        },
+        {
+          "id": "mboss-5",
+          "type": "choice",
+          "prompt": "إيه وظيفة الـ Middleware Factory زي requireRole('admin')؟",
+          "coach": "آخر سؤال في الامتحان!",
+          "hint": "دالة بتاخد إعدادات وترجع إيه؟",
+          "options": [
+            {
+              "t": "دالة تستقبل إعدادات مخصصة وتُرجع دالة Middleware جاهزة (req, res, next).",
+              "why": "مبروك عليك يا بطل! ده سر إعادة استخدام الميدلوير في مشاريع Express الكبرى."
+            },
+            {
+              "t": "أداة لإنشاء جداول قاعدة البيانات تلقائياً.",
+              "why": "لأ، دي وظيفة الـ Migrations مش Middleware Factories."
+            },
+            {
+              "t": "ملف بيوقف عمل next() في التطبيق كله.",
+              "why": "لأ طبعاً، الدالة المرجعة بتستخدم next() بشكل طبيعي."
+            }
+          ],
+          "answer": 0
+        }
+      ]
+    }
+  ],
+  "recall": [
+    {
+      "q": "يعني إيه Middleware في Express؟",
+      "a": "دالة وسيطة ليها صلاحية الوصول لـ req و res و next في خط سير الطلب لتنفيذ مهام زي المصادقة والتسجيل والتحليل."
+    },
+    {
+      "q": "إيه اللي بيحصل لو نسيت next() وما بعتش رد في الميدلوير؟",
+      "a": "الطلب بيتعلق في الهواء (Hanging Request) لحد ما ينتهي وقت الـ Timeout عند العميل."
+    },
+    {
+      "q": "إيه الفرق بين next() و next('route') و next(err)؟",
+      "a": "next() للوسيط التالي، next('route') يتخطى باقي دوال نفس المسار، و next(err) يقفز فوراً لحارس الأخطاء."
+    },
+    {
+      "q": "إزاي Express بيميز حارس الأخطاء المركزي؟",
+      "a": "لازم الدالة يكون فيها 4 معاملات إجبارية (err, req, res, next) لأن Express بيفحص fn.length === 4."
+    },
+    {
+      "q": "ليه بنخفي err.stack و err.message في بيئة الإنتاج؟",
+      "a": "عشان ما نكشفش مسارات الملفات وبنية قاعدة البيانات للمخترقين؛ بنسجلهم داخلياً ونرجع Internal Server Error."
+    },
+    {
+      "q": "إزاي Express 5 حسّن التعامل مع async Middleware؟",
+      "a": "بقى يلتقط الـ Rejected Promises تلقائياً ويبعتها لحارس الأخطاء بدون express-async-errors أو try/catch متكرر."
+    },
+    {
+      "q": "إزاي نؤمّن CORS و Helmet في الإنتاج؟",
+      "a": "بنستخدم helmet() لضبط 15 ترويسة أمان، وبنحدد قائمة نطاقات بيضاء في cors({ origin, credentials: true }) بدل *."
+    },
+    {
+      "q": "إيه فايدة Correlation ID Middleware؟",
+      "a": "بيحقن معرّف فريد (x-correlation-id) في الطلب والرد والـ Logs لتتبع رحلة الطلب الواحد عبر كل الخدمات."
+    }
+  ]
+}

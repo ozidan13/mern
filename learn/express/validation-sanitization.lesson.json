@@ -1,0 +1,332 @@
+{
+  "id": "express-validation-sanitization",
+  "title": "التحقق من البيانات والتنقية بـ Zod في Express APIs",
+  "subtitle": "استوديو تفاعلي بالعامية المصرية — Schema-First Validation، حماية req.body و req.query، ومنع التسمم و Mass Assignment",
+  "accent": "#15808D",
+  "theme": "js",
+  "lang": "js",
+  "summary": [
+    "فهمنا قاعدة Zero Trust: أي بيانات جاية من req.body أو req.params أو req.query غير موثوقة ولازم تتفحص عند حدود الـ API.",
+    "بنينا مخططات Zod واضحة للأنواع والحدود والتحويل التلقائي (z.coerce.number) مع رسائل خطأ مفهومة.",
+    "عرفنا إزاي Zod بتقفل ثغرة Mass Assignment تلقائياً بحذف الحقول الزيادة (strip) أو رفضها بـ .strict().",
+    "صممنا validate(schema) ميدلوير قابل لإعادة الاستخدام يرجّع 400/422 بأخطاء مفصلة لكل حقل (flatten).",
+    "طبقنا التنقية (trim، toLowerCase) وحدود حجم الحمولة وحماية ضد NoSQL Injection في الاستعلامات."
+  ],
+  "levels": [
+    {
+      "id": "lvl-1",
+      "num": 1,
+      "title": "ليه التحقق عند حدود الـ API أساسي؟",
+      "en": "Zero Trust & Schema-First Validation",
+      "docs": [
+        {
+          "tab": "قاعدة عدم الثقة",
+          "heading": "التحقق في الفرونت إند لتجربة المستخدم.. وفي الباك إند للأمان!",
+          "body": [
+            "أوعى تفتكر إن <bdi><code>required</code></bdi> في HTML أو التحقق في React بيحمي السيرفر! أي حد يقدر يفتح <bdi><code>curl</code></bdi> أو <bdi><code>Postman</code></bdi> ويبعت للسيرفر سعر بالسالب أو إيميل فاضي.",
+            "بمكتبة <bdi><strong>Zod</strong></bdi>، بنعرّف «عقد بيانات» (<bdi>Schema</bdi>) صريح عند بوابة السيرفر. البيانات اللي تعدي منه بتبقى مضمونة الشكل والنوع 100% قبل ما تقرب من الكونترولر أو الداتابيز."
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "تشبيه جمارك المطار 🛂",
+            "text": "الـ <bdi>Validation Middleware</bdi> هو بوابة الجمارك: أي شنطة (<bdi><code>req.body</code></bdi>) فيها حاجات ناقصة أو ممنوعة بتقف على الباب وتاخد <bdi><code>400/422</code></bdi> قبل ما تدخل المطار (الداتابيز)."
+          },
+          "filename": "zod-schema.js",
+          "code": "import { z } from 'zod';\n\n[[0|export const createBookSchema = z.object({]]\n  [[1|title: z.string().trim().min(2).max(120),]]\n  [[2|price: z.number().positive(),]]\n  tags: z.array(z.string().trim()).max(5).default([])\n});",
+          "spots": [
+            { "title": "تعريف المخطط z.object", "say": "بيحدد الحقول المسموحة بالظبط؛ وأي حقل غريب زي isAdmin بيتشال أوتوماتيكياً (strip)." },
+            { "title": "تنظيف وتحقق النص", "say": ".trim() بتشيل المسافات الزيادة و .min/.max بيفرضوا طول منطقي." },
+            { "title": "تحقق الرقم الموجب", "say": "بيمنع إرسال نص مكان الرقم أو سعر صفر أو سالب." }
+          ]
+        },
+        {
+          "tab": "parse ضد safeParse",
+          "heading": "امتى أستخدم safeParse؟",
+          "body": [
+            "<bdi><code>schema.parse(data)</code></bdi> بترمي <bdi><code>ZodError</code></bdi> لو البيانات غلط. أما <bdi><code>schema.safeParse(data)</code></bdi> فبترجّع كائن <bdi><code>{ success, data, error }</code></bdi> بدون رمي استثناء، وده بيديك تحكم مباشر في صياغة رد <bdi><code>422</code></bdi>."
+          ],
+          "table": {
+            "headers": ["الدالة", "عند النجاح", "عند الفشل"],
+            "rows": [
+              ["<code>parse(x)</code>", "ترجع البيانات المنقّاة", "ترمي <code>ZodError</code>"],
+              ["<code>safeParse(x)</code>", "<code>{ success: true, data }</code>", "<code>{ success: false, error }</code>"]
+            ]
+          }
+        }
+      ],
+      "stages": [
+        {
+          "id": "s1-1",
+          "type": "explore",
+          "prompt": "دوس على الأجزاء المتظللة في الـ Schema عشان تعرف كل قاعدة بتحميك من إيه.",
+          "coach": "بص على trim و email و min — كل سطر بيمنع فخ حقيقي.",
+          "code": "const signupSchema = z.object({\n  [[0|email: z.string().trim().toLowerCase().email(),]]\n  [[1|password: z.string().min(8).max(72),]]\n  [[2|age: z.number().int().min(13).optional()]]\n});",
+          "spots": [
+            { "title": "تنقية وتحقق الإيميل", "say": "بيشيل المسافات ويحوّل لحروف صغيرة عشان Ali@x.com و ali@x.com ما يتسجلوش مرتين." },
+            { "title": "حدود كلمة المرور", "say": "الحد الأدنى 8 للأمان، والأقصى 72 عشان bcrypt ما يقصّش الباقي أو يحصل DoS." },
+            { "title": "حقل اختياري صحيح", "say": "لو اتبعت لازم يكون رقم صحيح أكبر من أو يساوي 13، ولو ماتبعتش عادي." }
+          ]
+        },
+        {
+          "id": "s1-2",
+          "type": "choice",
+          "prompt": "فريق الفرونت إند عمل Validation كامل في React بكل القواعد. هل نقدر نستغني عن Validation في Express؟",
+          "coach": "افتكر إن أي مستخدم يقدر يكلّم السيرفر مباشرة بدون متصفح أو React أصلاً!",
+          "options": [
+            { "t": "لا أبداً؛ أي حد يقدر يبعت طلب مباشر بـ curl أو Postman ويتجاوز الفرونت", "why": "صح! تحقق الفرونت لتجربة المستخدم بس؛ الأمان وسلامة الداتابيز مسؤولية الباك إند." },
+            { "t": "نعم طالما الموقع شغال بـ HTTPS", "why": "HTTPS بيشفّر الطريق بس ما بيمنعش العميل يبعت بيانات فاسدة أو خبيثة." },
+            { "t": "نعم لو استخدمنا CORS صح", "why": "CORS حماية للمتصفح بس؛ curl و Postman ما بيلتزموش بـ CORS أصلاً." },
+            { "t": "محتاجينه بس مع POST مش مع PATCH أو GET", "why": "PATCH بتعدّل بيانات، و GET فيها req.query و req.params محتاجين تحقق برضه." }
+          ],
+          "answer": 0
+        }
+      ]
+    },
+    {
+      "id": "lvl-2",
+      "num": 2,
+      "title": "بناء Validation Middleware قابل لإعادة الاستخدام",
+      "en": "Reusable validate(schema) Middleware",
+      "docs": [
+        {
+          "tab": "ميدلوير واحد لكل المسارات",
+          "heading": "مصنع ميدلوير validateBody(schema)",
+          "body": [
+            "بدل ما تكرر <bdi><code>safeParse</code></bdi> جوه كل كونترولر، بنكتب دالة مصنع (<bdi>Middleware Factory</bdi>) تفحص البيانات، ولو نجحت تستبدل <bdi><code>req.body</code></bdi> بالبيانات المنقّاة (<bdi><code>parsed.data</code></bdi>) وتنادي <bdi><code>next()</code></bdi>!"
+          ],
+          "filename": "validate-middleware.js",
+          "code": "export const validateBody = (schema) => (req, res, next) => {\n  [[0|const parsed = schema.safeParse(req.body);]]\n  if (!parsed.success) {\n    return res.status(422).json({\n      error: 'Validation failed',\n      [[1|details: parsed.error.flatten().fieldErrors]]\n    });\n  }\n  [[2|req.body = parsed.data;]]\n  next();\n};",
+          "spots": [
+            { "title": "فحص آمن للبيانات", "say": "safeParse بتفحص الـ body وترجع النتيجة بدون رمي استثناء." },
+            { "title": "أخطاء منظمة لكل حقل", "say": "flatten().fieldErrors بترجع قاموس { email: ['Invalid email'] } سهل للفرونت." },
+            { "title": "استبدال req.body بالنسخة المنقّاة", "say": "السطر ده دهبي: بيشيل أي حقول زيادة ويثبت نتائج trim و default قبل الكونترولر!" }
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s2-1",
+          "type": "slot",
+          "prompt": "كمّل الفراغات في ميدلوير التحقق عشان يرجّع أخطاء الحقول ويحفظ البيانات المنقّاة في req.body.",
+          "coach": "نفحص بـ safeParse، ونخزن parsed.data في req.body.",
+          "code": "export const validateBody = (schema) => (req, res, next) => {\n  const parsed = schema.[[0]](req.body);\n  if (!parsed.success) {\n    return res.status(422).json({\n      details: parsed.error.flatten().fieldErrors\n    });\n  }\n  req.body = parsed.[[1]];\n  next();\n};",
+          "tokens": ["safeParse", "data", "parse", "raw", "errors"],
+          "answer": ["safeParse", "data"],
+          "hint": "نستخدم safeParse للفحص بدون throw، والبيانات المنقّاة موجودة في parsed.data.",
+          "why": "استبدال req.body بـ parsed.data بيضمن إن الكونترولر يستلم القيم بعد التنقية وحذف الحقول الدخيلة."
+        },
+        {
+          "id": "s2-2",
+          "type": "bughunt",
+          "prompt": "المطور عمل Zod Schema مظبوط بس المهاجم لسه قادر يبعت role: 'admin' وتوصل للداتابيز! دوس على الجزء اللي سبّب المشكلة.",
+          "coach": "بص على إيه اللي حصل بعد ما safeParse نجحت!",
+          "code": "export const validate = (schema) => (req, res, next) => {\n  [[ok|const resObj = schema.safeParse(req.body);]]\n  [[ok|if (!resObj.success) return res.status(400).end();]]\n  [[0|next();]]\n};",
+          "bugs": [
+            { "why": "نسي يكتب req.body = resObj.data قبل next()! ففضلت req.body الأصلية شايلة الحقول الزيادة زي role." }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "lvl-3",
+      "num": 3,
+      "title": "التحقق من req.query و req.params مع z.coerce",
+      "en": "Validating Query Strings & Route Params",
+      "docs": [
+        {
+          "tab": "كل حاجة في الـ URL نص!",
+          "heading": "خدعة z.coerce في req.query و req.params",
+          "body": [
+            "في HTTP، أي قيمة جاية في <bdi><code>req.query</code></bdi> أو <bdi><code>req.params</code></bdi> بتوصل لـ Express كـ <strong>String</strong>! الحل السحري في Zod هو <bdi><code>z.coerce.number()</code></bdi> اللي بيحوّل النص لرقم ويتأكد إنه جوه الحدود المسموحة."
+          ],
+          "filename": "query-schema.js",
+          "code": "const SORT_OPTS = ['newest', 'price_asc', 'price_desc'];\nconst listQuerySchema = z.object({\n  [[0|page: z.coerce.number().int().min(1).default(1),]]\n  [[1|limit: z.coerce.number().int().min(1).max(100).default(20),]]\n  [[2|sort: z.enum(SORT_OPTS).default('newest')]]\n});",
+          "spots": [
+            { "title": "تحويل page لرقم موجب", "say": "يحوّل '2' لـ 2، ويرفض 'abc' أو '-5'، ولو ما اتبعتش ياخد 1." },
+            { "title": "سقف أقصى للـ limit", "say": "يمنع عميل يطلب ?limit=999999 ويوقع الداتابيز — أقصى حاجة 100." },
+            { "title": "قائمة قيم مسموحة z.enum", "say": "بيقفل ثغرة SQL/Sort Injection لأن مفيش قيمة غير التلاتة دول بتعدي." }
+          ]
+        },
+        {
+          "tab": "تنبيه Express 5 حول req.query",
+          "heading": "في Express 5، الخاصية req.query هي Getter!",
+          "body": [
+            "في <bdi><strong>Express 5</strong></bdi>، <bdi><code>req.query</code></bdi> بقت <bdi>getter</bdi> للقراءة فقط، فلو كتبت <bdi><code>req.query = parsed.data</code></bdi> هيضرب <bdi><code>TypeError</code></bdi>! الحل النظيف إنك تخزّن النتيجة في <bdi><code>res.locals.query = parsed.data</code></bdi>."
+          ],
+          "warning": "في Express 5 خزّن نتيجة تحقق الـ query في <bdi><code>res.locals.query</code></bdi> بدل إعادة تعيين <bdi><code>req.query</code></bdi>."
+        }
+      ],
+      "stages": [
+        {
+          "id": "s3-1",
+          "type": "match",
+          "prompt": "اربط كل متطلب في التحقق بدالة Zod الأنسب ليه.",
+          "coach": "تذكر: coerce للتحويل من نص، enum للقائمة المغلقة، strict لرفض الحقول الغريبة.",
+          "pairs": [
+            ["تحويل ?page=3 من نص لرقم صحيح", "z.coerce.number().int()"],
+            ["السماح فقط بـ asc أو desc للترتيب", "z.enum(['asc', 'desc'])"],
+            ["رفض الطلب لو فيه أي حقل غير معرّف", "z.object({...}).strict()"],
+            ["التحقق من صيغة UUID في :id", "z.string().uuid()"]
+          ]
+        },
+        {
+          "id": "s3-2",
+          "type": "choice",
+          "prompt": "في Express 5.2، إيه الطريقة الآمنة لتمرير نتيجة تحقق req.query من الميدلوير للكونترولر؟",
+          "coach": "افتكر إن req.query في Express 5 بقت Getter للقراءة فقط.",
+          "options": [
+            { "t": "تخزينها في res.locals.query أو req.validatedQuery", "why": "صح! res.locals مخصصة لتمرير بيانات الطلب الحالي بأمان بين الميدلويرز." },
+            { "t": "إعادة تعيين req.query = parsed.data مباشرة", "why": "في Express 5 ده هيضرب TypeError لأن req.query بقت getter للقراءة فقط." },
+            { "t": "حفظها في متغير global مشترك بين كل الطلبات", "why": "كارثة تزامن! بيانات مستخدم هتدخل على طلبات مستخدم تاني." },
+            { "t": "إرسالها في هيدر HTTP جديد", "why": "هيدرز الاستجابة للعميل مش لتمرير البيانات داخلياً للكونترولر." }
+          ],
+          "answer": 0
+        }
+      ]
+    },
+    {
+      "id": "lvl-4",
+      "num": 4,
+      "title": "التنقية والحماية من NoSQL Injection و XSS",
+      "en": "Sanitization, NoSQL Injection & Payload Defense",
+      "docs": [
+        {
+          "tab": "ثغرة NoSQL Injection",
+          "heading": "لما المستخدم يبعت كائن مكان النص!",
+          "body": [
+            "لو مهاجم بعت في الـ JSON كائن <bdi><code>{ \"email\": { \"$ne\": null } }</code></bdi>، استعلام MongoDB هيتحقق على أول مستخدم! مجرد استخدام <bdi><code>z.string().email()</code></bdi> بيقفل الثغرة دي فوراً، لأن <bdi><code>{ \"$ne\": null }</code></bdi> هو <bdi>Object</bdi> مش <bdi>String</bdi>."
+          ],
+          "table": {
+            "headers": ["الخطر", "الحماية الأساسية"],
+            "rows": [
+              ["NoSQL Injection (<code>$ne</code>)", "تحقق صارم بالنوع <code>z.string()</code>"],
+              ["Payload DoS (JSON ضخم)", "<code>express.json({ limit: '50kb' })</code>"],
+              ["XSS في محتوى HTML غني", "تنظيف بـ DOMPurify أو Escaping عند العرض"],
+              ["Mass Assignment", "<code>z.object()</code> + تعيين <code>req.body = parsed.data</code>"]
+            ]
+          }
+        }
+      ],
+      "stages": [
+        {
+          "id": "s4-1",
+          "type": "buckets",
+          "layout": "columns",
+          "prompt": "صنّف كل عملية: هل هي تحقق (Validation) ولا تنقية (Sanitization)؟",
+          "coach": "التحقق بيقبل أو يرفض؛ التنقية بتعدّل وتنضّف القيمة.",
+          "buckets": [
+            { "id": "val", "label": "Validation (تحقق)" },
+            { "id": "san", "label": "Sanitization (تنقية)" }
+          ],
+          "items": [
+            { "t": "رفض السعر لو أقل من أو يساوي صفر", "b": "val", "why": "قاعدة قبول/رفض للقيمة." },
+            { "t": "إزالة المسافات الزيادة بـ .trim()", "b": "san", "why": "تعديل وتنظيف للنص." },
+            { "t": "التأكد إن الإيميل مطابق لصيغة البريد", "b": "val", "why": "فحص مطابقة صيغة بدون تعديل." },
+            { "t": "تحويل الإيميل لحروف صغيرة .toLowerCase()", "b": "san", "why": "توحيد وتنقية حالة الأحرف." },
+            { "t": "التأكد إن الحقل String وليس Object", "b": "val", "why": "فحص نوع البيانات." },
+            { "t": "حذف وسوم <script> من تعليق HTML بـ DOMPurify", "b": "san", "why": "تنقية المحتوى من الوسوم الخطيرة." }
+          ]
+        },
+        {
+          "id": "s4-2",
+          "type": "patch",
+          "prompt": "عدّل مخطط loginSchema عشان يطبّق trim و toLowerCase على الإيميل ويتأكد من email() ويفرض min(8) على كلمة المرور.",
+          "coach": "أضف .trim().toLowerCase().email() على الإيميل و .min(8) على password.",
+          "start": "const loginSchema = z.object({\n  email: z.string(),\n  password: z.string()\n});",
+          "chips": [".trim()", ".toLowerCase()", ".email()", ".min(8)"],
+          "checks": [
+            { "regex": "\\.trim\\(\\)", "fail": "أضف .trim() لإزالة المسافات الزيادة من الإيميل." },
+            { "regex": "\\.toLowerCase\\(\\)", "fail": "أضف .toLowerCase() لتوحيد حالة أحرف الإيميل." },
+            { "regex": "\\.email\\(\\)", "fail": "أضف .email() للتحقق من صيغة البريد." },
+            { "regex": "\\.min\\(\\s*8\\s*\\)", "fail": "أضف .min(8) للحد الأدنى لطول كلمة المرور." }
+          ],
+          "solution": "const loginSchema = z.object({\n  email: z.string().trim().toLowerCase().email(),\n  password: z.string().min(8)\n});"
+        }
+      ]
+    },
+    {
+      "id": "lvl-5",
+      "num": 5,
+      "title": "هندسة خط الدفاع الكامل للتحقق",
+      "en": "Full Request Validation Pipeline",
+      "docs": [
+        {
+          "tab": "التحقق من الكل معاً",
+          "heading": "فحص body و params و query بالترتيب الصح",
+          "body": [
+            "تحقّق دايماً من <bdi><code>params</code></bdi> قبل لمس الداتابيز عشان ما تبعتش معرف بايظ زي <bdi><code>/books/not-a-uuid</code></bdi>، واضبط <bdi><code>express.json({ limit: '50kb' })</code></bdi> قبل كل المسارات."
+          ],
+          "filename": "multi-validate.js",
+          "code": "router.patch(\n  '/api/v1/books/:id',\n  validateParams(bookIdSchema),\n  validateBody(updateBookSchema),\n  updateBookController\n);"
+        }
+      ],
+      "stages": [
+        {
+          "id": "s5-1",
+          "type": "order",
+          "prompt": "رتّب الميدلويرز من لحظة وصول طلب PATCH /api/v1/books/:id لحد التحديث في الداتابيز.",
+          "coach": "قراءة الـ JSON بحد حجم -> تحقق الـ params -> تحقق الـ body -> الكونترولر.",
+          "items": [
+            "express.json({ limit: '50kb' }) لقراءة الجسم بحد آمن",
+            "validateParams للتحقق من صحة :id",
+            "validateBody لتنقية والتحقق من حقول التعديل في req.body",
+            "updateBookController لتنفيذ التحديث بالبيانات المضمونة"
+          ],
+          "why": "الترتيب ده بيوقف أي طلب بايظ أو ضخم في أقرب نقطة ممكنة قبل استهلاك موارد الداتابيز."
+        }
+      ]
+    },
+    {
+      "id": "lvl-6",
+      "num": 6,
+      "boss": true,
+      "title": "امتحان الكابتن: بوابة التحقق الحديدية",
+      "en": "Boss Challenge: Bulletproof Validation",
+      "stages": [
+        {
+          "id": "b6-1",
+          "type": "choice",
+          "prompt": "مهاجم بعت { \"email\": { \"$ne\": null }, \"password\": \"12345678\" } لمسار تسجيل الدخول اللي بيستخدم Zod schema فيه email: z.string().email(). إيه اللي هيحصل؟",
+          "coach": "هل { \"$ne\": null } يُعتبر string؟",
+          "options": [
+            { "t": "Zod هترفض الطلب فوراً بكود 400/422 قبل ما يوصل للداتابيز", "why": "صح! z.string() بترفض أي Object فوراً وبتقفل NoSQL Injection على الباب." },
+            { "t": "Zod هتحوّله لنص وتدخله الداتابيز", "why": "z.string() ما بتعملش coerce للـ Objects؛ بترفضها فوراً." },
+            { "t": "المهاجم هينجح يدخل على أول حساب في MongoDB", "why": "ده كان هيحصل لو مفيش Zod Schema!" },
+            { "t": "السيرفر هيضرب uncaughtException ويقفل", "why": "Zod بتتعامل مع خطأ النوع بأمان كـ validation error عادي." }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "b6-2",
+          "type": "slot",
+          "prompt": "كمّل مخطط الاستعلام عشان يحوّل limit من نص لرقم صحيح بحد أقصى 50 وقيمة افتراضية 10.",
+          "coach": "استخدم z.coerce للتحويل من نص و .max(50) للسقف.",
+          "code": "const querySchema = z.object({\n  limit: z.[[0]].number().int().min(1).[[1]](50).default(10)\n});",
+          "tokens": ["coerce", "max", "parse", "limit", "top"],
+          "answer": ["coerce", "max"],
+          "hint": "التحويل التلقائي في Zod اسمه coerce والحد الأقصى اسمه max.",
+          "why": "z.coerce.number().int().min(1).max(50) بيحمي السيرفر من طلبات ?limit=1000000."
+        },
+        {
+          "id": "b6-3",
+          "type": "bughunt",
+          "prompt": "الميدلوير ده شغال على Express 5.2 وبيضرب TypeError! دوس على الجزء اللي بيسبب المشكلة.",
+          "coach": "افتكر الفرق بين req.body و req.query في Express 5.",
+          "code": "export const validateQuery = (schema) => (req, res, next) => {\n  [[ok|const r = schema.safeParse(req.query);]]\n  [[ok|if (!r.success) return res.status(400).end();]]\n  [[0|req.query = r.data;]]\n  next();\n};",
+          "bugs": [
+            { "why": "req.query في Express 5 بقت Getter للقراءة فقط! خزّن النتيجة في res.locals.query = r.data." }
+          ]
+        }
+      ]
+    }
+  ],
+  "recall": [
+    { "q": "ليه ما ينفعش نكتفي بالـ Validation في الفرونت إند؟", "a": "لأن أي مهاجم يقدر يبعت طلبات HTTP مباشرة للسيرفر بـ curl أو Postman ويتجاوز كود المتصفح تماماً." },
+    { "q": "إيه الفرق بين schema.parse و schema.safeParse في Zod؟", "a": "parse بترمي ZodError عند الفشل، أما safeParse فبترجّع { success, data, error } بدون رمي استثناء." },
+    { "q": "ليه لازم نكتب req.body = parsed.data بعد نجاح التحقق؟", "a": "عشان الكونترولر يستلم النسخة المنقّاة اللي اتطبّق عليها trim/default واتحذفت منها الحقول الزيادة." },
+    { "q": "إمتى نستخدم z.coerce.number() بدل z.number()؟", "a": "مع req.query و req.params لأن كل القيم في الـ URL بتوصل لـ Express كـ Strings." },
+    { "q": "إزاي Zod بتقفل ثغرة NoSQL Injection؟", "a": "بالتحقق الصارم من النوع z.string() فترفض أي كائن خبيث زي { $ne: null } قبل ما يوصل للداتابيز." },
+    { "q": "فين نخزّن نتيجة تحقق req.query في Express 5؟", "a": "في res.locals.query (أو خاصية مخصصة زي req.validatedQuery) لأن req.query في Express 5 بقت Getter للقراءة فقط." },
+    { "q": "إيه الفرق بين Validation و Sanitization؟", "a": "الـ Validation بتفحص وتقبل أو ترفض البيانات؛ الـ Sanitization بتنضّف القيم زي trim و toLowerCase وتنقية HTML." }
+  ]
+}

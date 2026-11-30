@@ -1,0 +1,339 @@
+{
+  "id": "express-error-handling-express",
+  "title": "معالجة الأخطاء المركزية في Express 5 وأصناف AppError",
+  "subtitle": "استوديو تفاعلي بالعامية المصرية — التقاط أخطاء async تلقائياً، ميدلوير الـ 4 بارامترات، Operational vs Programmer Errors",
+  "accent": "#15808D",
+  "theme": "js",
+  "lang": "js",
+  "summary": [
+    "عرفنا إن Express 5 بيلتقط أخطاء async/await والـ Rejected Promises تلقائياً ويحوّلها لميدلوير الأخطاء بدون try/catch مكرر.",
+    "فهمنا ليه ميدلوير الأخطاء المركزي لازم ياخد 4 بارامترات بالظبط (err, req, res, next) ويتحط في آخر التطبيق.",
+    "فرقنا بين الأخطاء التشغيلية (Operational Errors زي 404/400) وأخطاء المبرمج (Programmer Bugs اللي لازم تتسجل وتتصحح).",
+    "بنينا كلاس AppError مخصص يحمل statusCode و code و isOperational لتوحيد ردود الأخطاء.",
+    "حمينا بيئة الإنتاج من تسريب الـ Stack Trace مع تسجيل الأخطاء بـ Structured Logging وحماية uncaughtException."
+  ],
+  "levels": [
+    {
+      "id": "lvl-1",
+      "num": 1,
+      "title": "حارس الأخطاء المركزي ذو الـ 4 بارامترات",
+      "en": "4-Argument Error Middleware",
+      "docs": [
+        {
+          "tab": "ليه 4 بارامترات؟",
+          "heading": "Express بيعتمد على function.length عشان يعرف إنه Error Handler!",
+          "body": [
+            "في Express، الميدلوير العادي بياخد 3 بارامترات <bdi><code>(req, res, next)</code></bdi>. أما ميدلوير الأخطاء المركزي فلازم ياخد <strong>4 بارامترات بالظبط</strong>: <bdi><code>(err, req, res, next)</code></bdi>.",
+            "حتى لو مش هتستخدم <bdi><code>next</code></bdi> جوه الدالة، <strong>أوعى تمسحها</strong>! لأن Express بيفحص <bdi><code>fn.length === 4</code></bdi>؛ لو مسحت <bdi><code>next</code></bdi> هيتعامل معاه كميدلوير عادي ومش هيستقبل أي أخطاء!"
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "تشبيه غرفة الطوارئ 🚑",
+            "text": "أول ما أي مسار يرمي خطأ أو ينادي <bdi><code>next(err)</code></bdi>، Express بيعدّي كل المكاتب العادية ويجري بالطلب مباشرة على غرفة الطوارئ في آخر الممر: دالة الـ 4 بارامترات."
+          },
+          "filename": "error-handler.js",
+          "code": "// يتحط في آخر التطبيق بعد كل الـ routes\n[[0|app.use((err, req, res, next) => {]]\n  [[1|const status = err.statusCode || 500;]]\n  const message = err.isOperational\n    ? err.message\n    : 'حصل خطأ غير متوقع في السيرفر';\n  [[2|res.status(status).json({ error: { message } });]]\n});",
+          "spots": [
+            { "title": "التوقيع الإلزامي (4 بارامترات)", "say": "وجود 4 بارامترات (err, req, res, next) هو العلامة الوحيدة اللي بتعرّف Express إنه Error Handler." },
+            { "title": "تحديد كود الحالة", "say": "لو الخطأ مش شايل statusCode بنفترض 500 Internal Server Error." },
+            { "title": "رد JSON موحّد وآمن", "say": "في الأخطاء غير المتوقعة بنخبي التفاصيل الداخلية عن العميل ونبعت رسالة عامة." }
+          ]
+        },
+        {
+          "tab": "قاعدة المكان والـ Headers",
+          "heading": "الترتيب في الملف وفحص res.headersSent",
+          "body": [
+            "ميدلوير الأخطاء لازم يتسجّل <strong>بعد كل المسارات وحارس الـ 404</strong>. ولو حصل خطأ أثناء streaming والهيدرز اتبعتت بالفعل (<bdi><code>res.headersSent</code></bdi>)، لازم تسلّم الخطأ لـ <bdi><code>return next(err)</code></bdi> عشان Express يقفل الاتصال بنظافة."
+          ],
+          "tip": "لو ESLint بيشتكي إن <bdi><code>next</code></bdi> غير مستخدمة، سمّيها <bdi><code>_next</code></bdi> بس ما تمسحهاش أبداً!"
+        }
+      ],
+      "stages": [
+        {
+          "id": "s1-1",
+          "type": "explore",
+          "prompt": "دوس على كل جزء متظلل في الـ Error Handler عشان تفهم ليه مكتوب بالشكل ده.",
+          "coach": "ركّز على عدد البارامترات وفحص res.headersSent.",
+          "code": "[[0|app.use((err, req, res, next) => {]]\n  [[1|if (res.headersSent) return next(err);]]\n  const code = err.statusCode || 500;\n  [[2|res.status(code).json({ error: err.message });]]\n});",
+          "spots": [
+            { "title": "توقيع الـ 4 بارامترات", "say": "Express بيفحص طول الدالة (fn.length === 4) لتسجيلها كحارس أخطاء." },
+            { "title": "حماية res.headersSent", "say": "لو الرد بدأ يتبعت فعلاً، بنسلّم الخطأ لحارس Express الافتراضي عشان ما يحصلش كراش." },
+            { "title": "رد JSON نظيف", "say": "بيرجّع كود الحالة المناسب ورسالة الخطأ بصيغة JSON موحدة." }
+          ]
+        },
+        {
+          "id": "s1-2",
+          "type": "bughunt",
+          "prompt": "المبرمج كتب Error Handler بس Express متجاهله تماماً! دوس على الجزء اللي فيه الغلطة.",
+          "coach": "عدّ البارامترات كويس يا بطل!",
+          "code": "[[ok|app.get('/fail', () => { throw new Error('Boom'); });]]\n\napp.use([[0|(err, req, res)]] => {\n  [[ok|res.status(500).json({ error: err.message });]]\n});",
+          "bugs": [
+            { "why": "فيه 3 بارامترات بس (err, req, res) وناقص الباراميتر الرابع next! Express بيشترط 4 بارامترات بالظبط." }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "lvl-2",
+      "num": 2,
+      "title": "ثورة Express 5 مع async/await",
+      "en": "Express 5 Auto-Catch for Async Routes",
+      "docs": [
+        {
+          "tab": "من Express 4 لـ Express 5",
+          "heading": "وداعاً لـ try/catch المكررة في كل مسار!",
+          "body": [
+            "في <bdi>Express 4</bdi>، أي دالة مسار <bdi><code>async</code></bdi> ترمي خطأ كانت بتعمل <bdi>UnhandledPromiseRejection</bdi> والطلب يفضل معلّق! في <bdi><strong>Express 5</strong></bdi>، المحرك بقى بيراقب الـ <bdi>Promise</bdi> اللي راجع من أي مسار؛ لو حصل <bdi>reject</bdi>، بينادي <bdi><code>next(err)</code></bdi> أوتوماتيكياً!"
+          ],
+          "filename": "express5-async.js",
+          "code": "// Express 5 بيلتقط الخطأ تلقائياً بدون try/catch!\napp.get('/api/v1/orders/:id', [[0|async]] (req, res) => {\n  const order = [[1|await]] Order.findById(req.params.id);\n  if (!order) {\n    [[2|throw new AppError('الطلب غير موجود', 404);]]\n  }\n  res.json({ data: order });\n});",
+          "spots": [
+            { "title": "دالة async نظيفة", "say": "في Express 5 تقدر تكتب async مباشرة على المسار من غير غلاف asyncHandler." },
+            { "title": "خطأ داتابيز أو شبكة", "say": "لو Order.findById رفضت الـ Promise، Express 5 بيبعت الخطأ لحارس الأخطاء المركزي." },
+            { "title": "رمي AppError مباشرة", "say": "ببساطة ارمي throw new AppError(...) وهيوصل فوراً لميدلوير الـ 4 بارامترات." }
+          ]
+        },
+        {
+          "tab": "استثناء واحد مهم",
+          "heading": "الـ Callbacks غير المتزامنة زي setTimeout",
+          "body": [
+            "التقاط Express 5 التلقائي شغّال مع <bdi><code>async/await</code></bdi> والـ <bdi><code>Promises</code></bdi>. لكن لو رميت خطأ جوه Callback قديم زي <bdi><code>fs.readFile(cb)</code></bdi>، لازم تستدعي <bdi><code>next(err)</code></bdi> بنفسك أو تستخدم <bdi><code>node:fs/promises</code></bdi>."
+          ],
+          "warning": "استخدم <bdi><code>node:fs/promises</code></bdi> بدل <bdi><code>fs.readFile</code></bdi> بالـ callbacks عشان Express 5 يلتقط أي خطأ تلقائياً."
+        }
+      ],
+      "stages": [
+        {
+          "id": "s2-1",
+          "type": "choice",
+          "prompt": "في Express 5.2، لو دالة مسار async عملت await db.query() والداتابيز رمت Error ومفيش try/catch جوه المسار، إيه اللي هيحصل؟",
+          "coach": "افتكر الميزة الأساسية اللي جت بيها Express 5 مقارنة بـ Express 4.",
+          "options": [
+            { "t": "Express 5 بيلتقط الـ Rejected Promise تلقائياً ويبعته لـ Error Middleware", "why": "صح! Express 5 بيدعم Promises أصلياً فبيمرر أي Rejection تلقائياً لـ next(err)." },
+            { "t": "الطلب بيفضل معلّق للأبد لحد ما المتصفح يعمل Timeout", "why": "ده كان عيب Express 4 القديم واتحل نهائياً في Express 5." },
+            { "t": "السيرفر بيقفل فوراً بـ Exit Code 1 حتى لو فيه Error Middleware", "why": "لا، طالما فيه Error Middleware فالطلب بيتعالج بسلام والسيرفر بيفضل شغال." },
+            { "t": "Express بيرجّع 200 OK مع كائن فاضي {}", "why": "أبداً، الخطأ بيتحول لميدلوير الأخطاء عشان يرجّع كود خطأ مناسب." }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "s2-2",
+          "type": "slot",
+          "prompt": "كمّل مسار Express 5 عشان يرمي خطأ 404 لو المستخدم مش موجود، ويوصل تلقائياً لحارس الأخطاء.",
+          "coach": "المسار async، ولما المستخدم ما يتلاقاش بنرمي throw new AppError.",
+          "code": "app.get('/api/v1/users/:id', [[0]] (req, res) => {\n  const user = await User.findById(req.params.id);\n  if (!user) [[1]] new AppError('User not found', 404);\n  res.json({ data: user });\n});",
+          "tokens": ["async", "throw", "sync", "return", "catch"],
+          "answer": ["async", "throw"],
+          "hint": "دالة async مع throw new AppError كافية جداً في Express 5.",
+          "why": "في Express 5، رمي خطأ جوه دالة async بيحوّل الـ Promise لـ rejected فـ Express يمرره للـ Error Handler تلقائياً."
+        }
+      ]
+    },
+    {
+      "id": "lvl-3",
+      "num": 3,
+      "title": "Operational Errors ضد Programmer Errors",
+      "en": "Operational vs Programmer Errors & AppError",
+      "docs": [
+        {
+          "tab": "التصنيف الذهبي",
+          "heading": "مش كل الأخطاء زي بعض!",
+          "body": [
+            "أخطاء التشغيل (<bdi><strong>Operational Errors</strong></bdi>) هي حاجات متوقعة: مستخدم بعت إيميل غلط (<bdi><code>400</code></bdi>) أو منتج مش موجود (<bdi><code>404</code></bdi>). دي بنعرض رسالتها الواضحة للعميل.",
+            "أما أخطاء المبرمج (<bdi><strong>Programmer Errors / Bugs</strong></bdi>) فهي أعطال غير متوقعة في كودنا زي <bdi><code>TypeError</code></bdi>. دي بنسجّلها بالتفصيل للمطورين ونرجّع للعميل <bdi><code>500</code></bdi> برسالة عامة من غير تسريب!"
+          ],
+          "table": {
+            "headers": ["المقارنة", "Operational Error", "Programmer Error"],
+            "rows": [
+              ["السبب", "مدخلات عميل أو حالة متوقعة", "عيب (Bug) في الكود"],
+              ["العلامة", "<code>isOperational: true</code>", "<code>isOperational: false</code>"],
+              ["الرد للعميل", "رسالة واضحة وكود 4xx دقيق", "كود 500 ورسالة عامة آمنة"],
+              ["التعامل في السجل", "مستوى warn أو info", "مستوى error مع Stack Trace كامل"]
+            ]
+          }
+        },
+        {
+          "tab": "كلاس AppError",
+          "heading": "تصميم كلاس خطأ مخصص ونظيف",
+          "body": [
+            "بنورّث من <bdi><code>Error</code></bdi> الأصلي ونضيف <bdi><code>statusCode</code></bdi> و <bdi><code>code</code></bdi> و <bdi><code>isOperational = true</code></bdi> عشان حارس الأخطاء يفرّق بسهولة بين أخطائنا المتوقعة وأي Bug غير متوقع."
+          ],
+          "filename": "app-error.js",
+          "code": "export class AppError extends Error {\n  constructor(message, statusCode = 500, code = 'ERR_APP') {\n    super(message);\n    this.statusCode = statusCode;\n    this.code = code;\n    this.isOperational = true;\n    Error.captureStackTrace(this, this.constructor);\n  }\n}"
+        }
+      ],
+      "stages": [
+        {
+          "id": "s3-1",
+          "type": "buckets",
+          "layout": "columns",
+          "prompt": "فرّق بين الأخطاء التشغيلية المتوقعة (Operational) وأخطاء المبرمج (Programmer Bugs).",
+          "coach": "لو الخطأ بسبب مدخلات المستخدم أو حالة بيانات متوقعة يبقى Operational؛ لو عيب في الكود يبقى Programmer.",
+          "buckets": [
+            { "id": "op", "label": "Operational (متوقع)" },
+            { "id": "prog", "label": "Programmer (Bug)" }
+          ],
+          "items": [
+            { "t": "منتج غير موجود (404 Not Found)", "b": "op", "why": "حالة متوقعة عند البحث بمعرف غير موجود." },
+            { "t": "TypeError: user.name of undefined", "b": "prog", "why": "عيب في الكود بسبب عدم فحص وجود user." },
+            { "t": "كلمة مرور غلط عند تسجيل الدخول (401)", "b": "op", "why": "إدخال خاطئ متوقع من المستخدم." },
+            { "t": "ReferenceError: totalPrice is not defined", "b": "prog", "why": "خطأ برمجي في اسم متغير غير معرّف." },
+            { "t": "حجم الملف المرفوع أكبر من المسموح (413)", "b": "op", "why": "حالة تشغيلية متوقعة بنرد عليها بـ 413." },
+            { "t": "استعلام SQL فيه خطأ إملائي في اسم الجدول", "b": "prog", "why": "Bug في الكود لازم يتصلّح ويتخفى عن العميل." }
+          ]
+        },
+        {
+          "id": "s3-2",
+          "type": "match",
+          "prompt": "وصّل كل حالة في التطبيق بكود الـ HTTP والرسالة المناسبة.",
+          "coach": "401 للهوية، 403 للصلاحية، 404 للوجود، 500 لعطل داخلي.",
+          "pairs": [
+            ["التوكن منتهي الصلاحية", "401 Unauthorized"],
+            ["مستخدم عادي بيحاول يفتح لوحة الأدمن", "403 Forbidden"],
+            ["الطلب بمعرف #999 غير موجود", "404 Not Found"],
+            ["خطأ غير متوقع في الكود الداخلي", "500 Internal Server Error"]
+          ]
+        }
+      ]
+    },
+    {
+      "id": "lvl-4",
+      "num": 4,
+      "title": "أمان الإنتاج: إخفاء Stack Trace وتحويل أخطاء المكتبات",
+      "en": "Production Security, Stack Hiding & DB Error Mapping",
+      "docs": [
+        {
+          "tab": "أوعى تسرّب Stack Trace",
+          "heading": "إيه اللي يظهر في Dev وإيه اللي يظهر في Prod؟",
+          "body": [
+            "في الإنتاج (<bdi><code>NODE_ENV=production</code></bdi>)، إرسال الـ <bdi><code>err.stack</code></bdi> بيكشف للمهاجم مسارات ملفاتك وإصدارات المكتبات! سجّل الخطأ كامل بالـ <bdi><code>err.stack</code></bdi> و <bdi><code>req.id</code></bdi> في الـ Logger، وابعت للعميل رسالة آمنة ورقم تتبّع (<bdi><code>requestId</code></bdi>) فقط."
+          ],
+          "filename": "prod-error.js",
+          "code": "app.use((err, req, res, next) => {\n  const isProd = process.env.NODE_ENV === 'production';\n  [[0|logger.error({ err, reqId: req.id, path: req.path });]]\n  const status = err.isOperational ? err.statusCode : 500;\n  const body = {\n    error: {\n      message: err.isOperational ? err.message : 'Internal error',\n      requestId: req.id,\n      [[1|...(!isProd && { stack: err.stack })]]\n    }\n  };\n  res.status(status).json(body);\n});",
+          "spots": [
+            { "title": "تسجيل منظم Structured Log", "say": "الخطأ الكامل بالـ stack بيتسجل داخلياً مربوط بـ req.id عشان فريق التطوير يحقّق فيه." },
+            { "title": "إخفاء الـ stack في الإنتاج", "say": "الـ stack ما بيتبعتش أبداً لما NODE_ENV يكون production." }
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s4-1",
+          "type": "patch",
+          "prompt": "عدّل الـ Error Handler عشان يوقف إرسال stack لما NODE_ENV === 'production' ويحافظ على الـ 4 بارامترات.",
+          "coach": "افحص process.env.NODE_ENV !== 'production' قبل إرسال stack.",
+          "start": "app.use((err, req, res, next) => {\n  const status = err.statusCode || 500;\n  res.status(status).json({\n    error: err.message,\n    stack: err.stack\n  });\n});",
+          "chips": ["const isProd = process.env.NODE_ENV === 'production';", "...(!isProd && { stack: err.stack })"],
+          "checks": [
+            { "regex": "NODE_ENV", "fail": "افحص process.env.NODE_ENV للتفريق بين التطوير والإنتاج." },
+            { "regex": "production", "fail": "قارن مع 'production'." },
+            { "regex": "\\(err\\s*,\\s*req\\s*,\\s*res\\s*,\\s*next\\)", "fail": "حافظ على الـ 4 بارامترات بالظبط." }
+          ],
+          "solution": "app.use((err, req, res, next) => {\n  const isProd = process.env.NODE_ENV === 'production';\n  const status = err.statusCode || 500;\n  res.status(status).json({\n    error: err.message,\n    ...(!isProd && { stack: err.stack })\n  });\n});"
+        },
+        {
+          "id": "s4-2",
+          "type": "choice",
+          "prompt": "الداتابيز رمت خطأ Unique Constraint (كود 23505 في Postgres أو 11000 في Mongo) أثناء تسجيل إيميل موجود. أي كود HTTP المفروض الـ Error Handler يرجّعه؟",
+          "coach": "ده مش عطل في السيرفر (500) — ده تعارض مع سجل موجود بالفعل.",
+          "options": [
+            { "t": "409 Conflict مع رسالة واضحة إن الإيميل مسجّل بالفعل", "why": "ممتاز! تحويل خطأ التكرار لـ 409 بيخفي تفاصيل الداتابيز ويدي العميل كود دقيق." },
+            { "t": "500 Internal Server Error مع نص خطأ الداتابيز الخام", "why": "ده بيسرّب أسماء جداول الداتابيز ويدّي كود خطأ سيرفر بدل خطأ عميل." },
+            { "t": "200 OK مع { duplicate: true }", "why": "إرجاع 200 على عملية فاشلة بيكسر معايير HTTP وبرامج المراقبة." },
+            { "t": "404 Not Found", "why": "404 معناها المورد غير موجود، لكن هنا الإيميل موجود ومتكرر (409)." }
+          ],
+          "answer": 0
+        }
+      ]
+    },
+    {
+      "id": "lvl-5",
+      "num": 5,
+      "title": "أخطاء على مستوى العملية Process-Level Safety",
+      "en": "Uncaught Exceptions & Graceful Shutdown",
+      "docs": [
+        {
+          "tab": "شبكة الأمان الأخيرة",
+          "heading": "التعامل مع unhandledRejection و uncaughtException",
+          "body": [
+            "لو حصل خطأ خارج دورة طلب HTTP، ميدلوير Express مش هيشوفه. بنسجّل <bdi><code>unhandledRejection</code></bdi> و <bdi><code>uncaughtException</code></bdi> على <bdi><code>process</code></bdi>: نسجّل الخطأ ونعمل إغلاق هادئ ثم <bdi><code>process.exit(1)</code></bdi> عشان PM2 أو Docker يبدأ نسخة نضيفة."
+          ],
+          "filename": "process-safety.js",
+          "code": "process.on('unhandledRejection', (reason) => {\n  logger.fatal({ reason }, 'Unhandled Rejection');\n  [[0|server.close(() => process.exit(1));]]\n});\n\nprocess.on('uncaughtException', (err) => {\n  logger.fatal({ err }, 'Uncaught Exception');\n  [[1|process.exit(1);]]\n});",
+          "spots": [
+            { "title": "إغلاق هادئ قبل الخروج", "say": "server.close بيستنى الطلبات الحالية تخلص قبل ما يقفل العملية بكود خروج 1." },
+            { "title": "خروج فوري بعد التسجيل", "say": "في uncaughtException الحالة غير آمنة، فبنسجل ونخرج عشان مدير العمليات يعيد التشغيل." }
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s5-1",
+          "type": "order",
+          "prompt": "رتّب رحلة الخطأ من أول ما يحصل جوه مسار async لحد ما الرد الآمن يوصل للعميل.",
+          "coach": "رمي الخطأ -> التقاط Express 5 -> حارس الأخطاء -> التسجيل -> الرد.",
+          "items": [
+            "مسار async يرمي AppError أو يفشل في await",
+            "Express 5 يلتقط الـ Rejected Promise ويمرره لـ next(err)",
+            "حارس الأخطاء المركزي (4 بارامترات) يستقبل err",
+            "الـ Logger يسجّل التفاصيل الكاملة مع requestId",
+            "السيرفر يرد بكود الحالة المناسب بدون stack في الإنتاج"
+          ],
+          "why": "المسار المركزي ده بيضمن إن مفيش خطأ يضيع أو يعلّق الطلب أو يسرّب بيانات حساسة."
+        }
+      ]
+    },
+    {
+      "id": "lvl-6",
+      "num": 6,
+      "boss": true,
+      "title": "امتحان الكابتن: حصن معالجة الأخطاء",
+      "en": "Boss Challenge: Error Pipeline Mastery",
+      "stages": [
+        {
+          "id": "b6-1",
+          "type": "bughunt",
+          "prompt": "الخطأ في مسار /orders مش بيوصل لحارس الأخطاء المركزي! دوس على الجزء اللي محطوط في المكان الغلط.",
+          "coach": "الـ Error Handler لازم يتسجل امتى بالنسبة للمسارات؟",
+          "code": "const app = express();\n[[0|app.use((err, req, res, next) => res.status(500).json({ e: 1 }));]]\n[[ok|app.get('/orders', async () => { throw new Error('DB'); });]]",
+          "bugs": [
+            { "why": "حارس الأخطاء متسجّل قبل تعريف مسار /orders! لازم يتحط في آخر التطبيق بعد كل المسارات." }
+          ]
+        },
+        {
+          "id": "b6-2",
+          "type": "slot",
+          "prompt": "كمّل حارس الأخطاء عشان يسلم الخطأ لـ Express لو الهيدرز اتبعتت فعلاً، ويحافظ على الـ 4 بارامترات.",
+          "coach": "الخاصية اسمها headersSent، والباراميتر الرابع next.",
+          "code": "app.use((err, req, res, [[0]]) => {\n  if (res.[[1]]) return next(err);\n  const code = err.isOperational ? err.statusCode : 500;\n  res.status(code).json({ error: err.message });\n});",
+          "tokens": ["next", "headersSent", "done", "isClosed", "sent"],
+          "answer": ["next", "headersSent"],
+          "hint": "الباراميتر الرابع next والخاصية على res اسمها headersSent.",
+          "why": "فحص res.headersSent بيمنع محاولة إرسال رد تاني لو البث بدأ فعلاً."
+        },
+        {
+          "id": "b6-3",
+          "type": "choice",
+          "prompt": "إيه التصرّف الصحيح لما يحصل uncaughtException في تطبيق Node/Express شغّال على الإنتاج؟",
+          "coach": "هل ذاكرة العملية بتكون موثوقة بعد uncaughtException؟",
+          "options": [
+            { "t": "تسجيل الخطأ بالـ Logger والخروج بـ process.exit(1) عشان PM2 أو Docker يعيد التشغيل", "why": "صح! بعد uncaughtException حالة الذاكرة غير مضمونة، فالتسجيل والإنهاء النظيف هو الحل الآمن." },
+            { "t": "تجاهل الخطأ والاستمرار في استقبال طلبات جديدة عادي", "why": "خطر جداً؛ ممكن يكمل بتسريب ذاكرة أو حالة فاسدة." },
+            { "t": "إرسال err.stack في استجابة HTTP لكل المستخدمين المتصلين", "why": "كارثة أمنية بتسرّب تفاصيل السيرفر الداخلية." },
+            { "t": "مسح ملفات الـ logs وإعادة تحميل app.js", "why": "مسح السجلات بيضيع الدليل على سبب العطل!" }
+          ],
+          "answer": 0
+        }
+      ]
+    }
+  ],
+  "recall": [
+    { "q": "ليه ميدلوير الأخطاء في Express لازم يكون ليه 4 بارامترات بالظبط؟", "a": "لأن Express بيفحص fn.length === 4 للتعرف عليه كـ Error Middleware؛ لو حذفت next هيتعامل معاه كميدلوير عادي." },
+    { "q": "إيه اللي اتغيّر في Express 5 بخصوص دوال async/await؟", "a": "Express 5 بيلتقط أي Rejected Promise أو throw جوه مسار async تلقائياً ويمرره لـ next(err) بدون try/catch مكرر." },
+    { "q": "إيه الفرق بين Operational Error و Programmer Error؟", "a": "الـ Operational خطأ متوقع (زي 404 أو إدخال غلط) ونرد برسالته الواضحة، أما الـ Programmer فهو Bug في الكود نسجله داخلياً ونرد بـ 500 عامة." },
+    { "q": "إيه فايدة فحص if (res.headersSent) return next(err)؟", "a": "لو الهيدرز اتبعتت بالفعل (مثلاً أثناء streaming)، بتسلّم الخطأ لحارس Express الافتراضي عشان يقفل الاتصال بدون كراش." },
+    { "q": "ليه ممنوع نبعت err.stack للعميل في الإنتاج؟", "a": "لأنه بيسرّب مسارات ملفات السيرفر وتفاصيل المكتبات والهيكل الداخلي للمهاجمين." },
+    { "q": "فين المكان الصحيح لتسجيل Error Middleware في التطبيق؟", "a": "في آخر الملف تماماً بعد كل المسارات والـ Routers وحارس الـ 404." },
+    { "q": "إزاي نتعامل مع أخطاء الـ Unique Constraint من الداتابيز؟", "a": "نترجم كود الداتابيز (زي 23505 في Postgres أو 11000 في Mongo) لـ AppError بكود 409 Conflict بدل 500." }
+  ]
+}

@@ -1,0 +1,873 @@
+{
+  "id": "express-api-pagination",
+  "title": "تقسيم البيانات وتحسين الاستعلامات — API Pagination",
+  "subtitle": "من كارثة سحب الجدول كله لحد Cursor-Based Pagination و Query Optimization في Express 5",
+  "accent": "#15808D",
+  "theme": "js",
+  "lang": "js",
+  "summary": [
+    "عرفنا ليه سحب كل البيانات بـ GET /items من غير limit بيوقّع السيرفر بـ Out Of Memory وبيخنق الداتابيز.",
+    "طبقنا Max-Limit Clamping عشان نمنع أي client يبعت limit=9999999 أو أرقام سالبة.",
+    "قارنا بين Offset/Limit ومشاكله (O(N) scan و Row Drift) وبين Cursor/Keyset Pagination اللي شغال بـ O(log N) Index Seek.",
+    "بنينا Opaque Base64URL Cursors مع خدعة LIMIT N+1 لحساب hasMore من غير استعلام COUNT(*) المكلف.",
+    "حَمينا الـ Dynamic Sorting والـ Filtering بـ Whitelist عشان نمنع SQL Injection والـ Full Table Scans."
+  ],
+  "levels": [
+    {
+      "id": "lvl-1",
+      "num": 1,
+      "title": "كارثة الـ Unbounded Queries",
+      "en": "Why Unbounded GET /items Crashes Servers & Max-Limit Clamping",
+      "docs": [
+        {
+          "tab": "ليه GET /items خطر؟",
+          "heading": "لما الداتابيز تبعتلك مليون صف في طلب واحد",
+          "body": [
+            "في أول مشروع بتبنيه بـ <bdi>Express 5</bdi>، أسهل حاجة تكتبها هي <code>SELECT * FROM orders</code> أو <code>Order.find()</code> وترجّع النتيجة كلها. طول ما الجدول فيه 20 صف الدنيا زي الفل، بس أول ما المشروع يكبر ويوصل لمليون صف، طلب واحد بس على <bdi>GET /orders</bdi> كفيل يوقّع السيرفر!",
+            "المشكلة بتضرب 3 طبقات سوا: الداتابيز بتعمل <bdi>Full Table Scan</bdi> وتستهلك <bdi>Disk I/O</bdi>، و <bdi>Node.js</bdi> بيحجز جيجات في الـ <bdi>V8 Heap</bdi> عشان يحوّل مليون أوبجكت لـ <bdi>JSON.stringify</bdi> (وده بيجمّد الـ <bdi>Event Loop</bdi>!)، والشبكة بتغرق بـ payload حجمه مئات الميجابايت."
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "فكّر فيها زي مكتبة الإسكندرية 📚",
+            "text": "تخيّل تدخل مكتبة فيها مليون كتاب وتقول لأمين المكتبة: «هاتلي كل الكتب اللي عندك على الترابيزة دي دلوقتي!» — الترابيزة هتتكسر والطابور اللي وراك كله هيقف. الـ <bdi>Pagination</bdi> معناه تاخد 20 كتاب بس في المرة!"
+          },
+          "warning": "حتى لو الـ Frontend بيعرض 10 عناصر بس، لو الـ API نفسه مش فارض <bdi>LIMIT</bdi>، أي مهاجم أو <bdi>bot</bdi> يقدر يضرب الـ Endpoint ويوقّع السيرفر بـ <bdi>DoS</bdi> في ثواني.",
+          "filename": "unbounded-crash.js",
+          "code": "// ❌ كارثة إنتاجية: Unbounded Query\napp.get('/api/orders', async (req, res) => {\n  [[0|const rows = await db.query('SELECT * FROM orders');]]\n  // الـ V8 Heap بينفجر هنا لو فيه 500 ألف صف\n  [[1|res.json({ data: rows });]]\n});",
+          "spots": [
+            {
+              "title": "Unbounded Query",
+              "say": "استعلام من غير LIMIT بيسحب الجدول كله من الداتابيز للرام في ضربة واحدة."
+            },
+            {
+              "title": "Event Loop Freeze",
+              "say": "تحويل مئات الآلاف من الصفوف لـ JSON بـ res.json بيجمّد Node.js ويأخّر باقي المستخدمين."
+            }
+          ],
+          "console": [
+            "GET /api/orders -> 500,000 rows fetched (420 MB)",
+            "FATAL ERROR: Reached heap limit Allocation failed - OOM"
+          ]
+        },
+        {
+          "tab": "Max-Limit Clamping",
+          "heading": "إزاي تحمي السيرفر بـ Default و Max Limit؟",
+          "body": [
+            "أول قاعدة في أي <bdi>Production API</bdi> هي إنك عمرك ما تثق في الـ <bdi>req.query.limit</bdi> اللي جاي من العميل. لو اليوزر بعت <code>?limit=9999999</code> أو <code>?limit=-10</code> أو <code>?limit=abc</code>، لازم الكود بتاعك يمسك القيمة ويحصرها (<bdi>Clamping</bdi>) بين حد أدنى (مثلاً 1) وحد أقصى (مثلاً 100).",
+            "في <bdi>Express 5</bdi>، بنعمل دالة مساعدة صغيرة تحوّل القيمة لرقم صحيح بـ <bdi>Number.parseInt</bdi>، ولو القيمة مش رقم سليم بنرجع لقيمة افتراضية (<bdi>DEFAULT_LIMIT = 20</bdi>)، وبعدها نعمل <code>Math.min(Math.max(parsed, 1), MAX_LIMIT)</code>."
+          ],
+          "tip": "ثبّت <bdi>DEFAULT_LIMIT = 20</bdi> و <bdi>MAX_LIMIT = 100</bdi> في ملف config واحد لكل المشروع عشان كل الـ Endpoints تلتزم بنفس السقف الأمني.",
+          "cards": [
+            {
+              "title": "Default Limit",
+              "code": "20 rows",
+              "desc": "لو العميل مبعتش <bdi>limit</bdi> خالص أو بعت نص فاضي."
+            },
+            {
+              "title": "Max Limit Cap",
+              "code": "100 rows",
+              "desc": "سقف أمان يمنع سحب الداتابيز بـ <bdi>?limit=1000000</bdi>."
+            }
+          ],
+          "filename": "clamp-limit.js",
+          "code": "const DEFAULT_LIMIT = 20;\nconst MAX_LIMIT = 100;\n\nfunction parseLimit(raw) {\n  [[0|const n = Number.parseInt(raw, 10);]]\n  if ([[1|Number.isNaN(n) || n < 1]]) return DEFAULT_LIMIT;\n  return [[2|Math.min(n, MAX_LIMIT)]];\n}\n\napp.get('/api/items', async (req, res) => {\n  const limit = parseLimit(req.query.limit);\n  const items = await fetchItems(limit);\n  res.json({ items, limit });\n});",
+          "spots": [
+            {
+              "title": "Base-10 Parsing",
+              "say": "بنحوّل النص اللي جاي من query string لرقم صحيح عشري بدل ما نستخدمه مباشرة."
+            },
+            {
+              "title": "Invalid & Negative Guard",
+              "say": "لو العميل بعت abc أو 0 أو -5 بنرجّعه بأمان للـ DEFAULT_LIMIT."
+            },
+            {
+              "title": "Upper Bound Clamp",
+              "say": "Math.min بتضمن إن مهما العميل طلب رقم فلكي، السيرفر مش هيعدّي 100 صف."
+            }
+          ],
+          "console": [
+            "parseLimit('50000') => 100",
+            "parseLimit('-5')    => 20",
+            "parseLimit('abc')   => 20"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s1-explore",
+          "type": "explore",
+          "prompt": "افحص الـ Express 5 endpoint ده واضغط على الأجزاء اللي بتحمي السيرفر من الـ Unbounded Query.",
+          "coach": "دوس على الأجزاء المعلّمة عشان تشوف كل سطر بيمنع انهي كارثة.",
+          "hint": "اضغط على parseLimit و LIMIT $1 و res.json.",
+          "code": "app.get('/api/products', async (req, res) => {\n  [[0|const limit = parseLimit(req.query.limit);]]\n  const sql = 'SELECT id, name FROM products [[1|LIMIT $1]]';\n  const { rows } = await pool.query(sql, [limit]);\n  [[2|res.json({ data: rows, count: rows.length });]]\n});",
+          "spots": [
+            {
+              "title": "Limit Clamping",
+              "say": "بيحصر الرقم بين 1 و MAX_LIMIT قبل ما يوصل للداتابيز."
+            },
+            {
+              "title": "Parameterized LIMIT",
+              "say": "بيقيّد عدد الصفوف في الداتابيز نفسها ويحمي من SQL Injection."
+            },
+            {
+              "title": "Bounded Payload",
+              "say": "بيرجّع JSON خفيف ومضمون الحجم من غير ما يجمّد الـ Event Loop."
+            }
+          ]
+        },
+        {
+          "id": "s1-bughunt",
+          "type": "bughunt",
+          "prompt": "الـ Endpoint ده وقع في الإنتاج أول ما Bot بعت ?limit=9999999! اصطاد الغلطتين في الكود.",
+          "coach": "بص كويس على طريقة قراءة الـ limit وتمريره للاستعلام.",
+          "hint": "مفيش سقف أعلى للـ limit، وكمان الـ fallback مش بيمنع القيم السالبة أو الكبيرة.",
+          "code": "app.get('/api/logs', async (req, res) => {\n  [[ok|const raw = req.query.limit;]]\n  [[0|const limit = Number(raw) || 20;]]\n  [[1|const rows = await Log.find().limit(limit);]]\n  [[ok|res.json({ data: rows });]]\n});",
+          "bugs": [
+            {
+              "why": "Number(raw) من غير Math.min و فحص القيم السالبة بيسمح بـ limit=9999999 أو -5!"
+            },
+            {
+              "why": "تمرير limit غير محصور لـ .limit() بيخلي MongoDB يرجّع ملايين المستندات ويوقع السيرفر بـ OOM."
+            }
+          ]
+        },
+        {
+          "id": "s1-slot",
+          "type": "slot",
+          "prompt": "ركّب دالة parseLimit الصح عشان تحصر أي قيمة بين 1 و 100 وترجع 20 لو القيمة غلط.",
+          "coach": "فكّر في الترتيب: الأول parse، بعدين فحص NaN/أقل من 1، بعدين سقف الـ 100.",
+          "hint": "استخدم Number.parseInt و Number.isNaN و Math.min.",
+          "code": "function parseLimit(raw, max = 100) {\n  const n = [[0]](raw, 10);\n  if ([[1]](n) || n < 1) return 20;\n  return [[2]](n, max);\n}",
+          "tokens": [
+            "Number.parseInt",
+            "Number.isNaN",
+            "Math.min",
+            "Math.max"
+          ],
+          "answer": [
+            "Number.parseInt",
+            "Number.isNaN",
+            "Math.min"
+          ],
+          "why": "Number.parseInt بيحوّل النص لرقم، و Number.isNaN بيصد الحروف، و Math.min بيفرض سقف الـ max."
+        }
+      ]
+    },
+    {
+      "id": "lvl-2",
+      "num": 2,
+      "title": "Offset Pagination ومشاكله",
+      "en": "Offset/Limit: O(N) Deep Scans & Row Drift",
+      "docs": [
+        {
+          "tab": "مشكلة الـ Deep Offset",
+          "heading": "ليه OFFSET 100000 بطيء جداً؟",
+          "body": [
+            "أشهر طريقة تقسيم هي <bdi>Offset/Limit</bdi>: العميل يبعت <code>?page=5001&amp;limit=20</code> والسيرفر يحسب <code>offset = (page - 1) * limit</code> يعني <code>100000</code>، وينفّذ <code>LIMIT 20 OFFSET 100000</code> (أو <code>.skip(100000).limit(20)</code> في <bdi>MongoDB</bdi>).",
+            "الخدعة إن الداتابيز مش بتـ «تنط» مباشرة للصف رقم 100,001! الداتابيز مضطرة تقرأ أول <strong>100,020 صف</strong> وتعدّهم واحد واحد، وبعدين <strong>ترمي أول 100,000 صف في الزبالة</strong> وترجّعلك آخر 20 بس! يعني التعقيد الزمني <bdi>O(N + K)</bdi> — كل ما الصفحة تبعد، السيرفر يبطّأ أكتر لحد ما يموت."
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "زي واحد بيعد سلالم برج القاهرة 🗼",
+            "text": "تخيّل عشان توصل للدور الـ 50، لازم في كل مرة تنزل الأرضي وتطلع على رجليك 1000 سلمة وتعدّهم من الأول! ده بالظبط اللي <bdi>OFFSET</bdi> بيعمله مع الداتابيز."
+          },
+          "table": {
+            "headers": [
+              "رقم الصفحة",
+              "OFFSET",
+              "الصفوف المقروءة فعلياً",
+              "زمن الاستجابة التقريبي"
+            ],
+            "rows": [
+              ["Page 1", "<code>0</code>", "20 صف", "~2 ms"],
+              ["Page 500", "<code>9,980</code>", "10,000 صف", "~35 ms"],
+              ["Page 5,000", "<code>99,980</code>", "100,000 صف", "~450 ms"],
+              ["Page 50,000", "<code>999,980</code>", "1,000,000 صف", "~4,800 ms 🔥"]
+            ]
+          },
+          "filename": "offset-slow.js",
+          "code": "// ⚠️ بطيء جداً في الصفحات البعيدة (O(N) scan)\napp.get('/api/posts', async (req, res) => {\n  const page = Math.max(1, parseInt(req.query.page, 10) || 1);\n  const limit = parseLimit(req.query.limit);\n  [[0|const offset = (page - 1) * limit;]]\n\n  const { rows } = await pool.query(\n    'SELECT id, title FROM posts ORDER BY id DESC [[1|LIMIT $1 OFFSET $2]]',\n    [limit, offset]\n  );\n  res.json({ page, data: rows });\n});",
+          "spots": [
+            {
+              "title": "Offset Calculation",
+              "say": "كل ما page تكبر، offset بيزيد خطياً ويجبر الداتابيز تمسح صفوف أكتر وترميها."
+            },
+            {
+              "title": "O(N) Discard Cost",
+              "say": "PostgreSQL و MongoDB لازم يعدّوا كل الصفوف قبل الـ offset حتى لو فيه Index."
+            }
+          ],
+          "console": [
+            "EXPLAIN ANALYZE ... LIMIT 20 OFFSET 100000",
+            "Rows Removed by Offset: 100000 | Execution Time: 482.4 ms"
+          ]
+        },
+        {
+          "tab": "كارثة الـ Row Drift",
+          "heading": "إزاي الصفوف بتتكرر أو تختفي مع Live Inserts؟",
+          "body": [
+            "المشكلة التانية في <bdi>Offset Pagination</bdi> مش بس البطء — دي مشكلة دقة بيانات اسمها <bdi>Row Drift</bdi> (انزلاق الصفوف). تخيّل إنك فاتح <bdi>News Feed</bdi> في صفحة 1 وفيها البوستات <code>[100, 99, 98]</code>.",
+            "قبل ما تدوس «الصفحة التانية»، في 2 بوستات جداد اتنشروا (<code>102, 101</code>). دلوقتي القائمة بقت <code>[102, 101, 100, 99, 98, 97]</code>. لما تطلب صفحة 2 (<code>OFFSET 3 LIMIT 3</code>)، الداتابيز هتعد 3 وترجّعلك <code>[99, 98, 97]</code> — هتلاقي بوست <strong>99 و 98 اتكرروا قدامك</strong>! والعكس لو حصل <code>DELETE</code>، فيه صفوف <strong>بتختفي ومبتشوفهاش أبداً</strong>."
+          ],
+          "warning": "في أي <bdi>Infinite Scroll</bdi> أو <bdi>Live Feed</bdi> أو <bdi>Chat History</bdi>، استخدام <bdi>OFFSET</bdi> بيسبب تكرار عناصر مزعج جداً للعميل أو ضياع رسائل في النص.",
+          "cards": [
+            {
+              "title": "مع INSERT جديد",
+              "code": "Duplicate Rows",
+              "desc": "الصفوف بتتزحلق لتحت، فآخر عناصر صفحة 1 بتظهر تاني في أول صفحة 2."
+            },
+            {
+              "title": "مع DELETE",
+              "code": "Skipped Rows",
+              "desc": "الصفوف بتطلع لفوق، فأول عنصر في صفحة 2 بيعدّي عليك من غير ما تشوفه."
+            }
+          ],
+          "filename": "drift-demo.js",
+          "code": "// الحالة وقت صفحة 1 (OFFSET 0, LIMIT 3):\n// [100, 99, 98]  <-- اليوزر شاف دول\n\n// اتضاف بوست جديد (101) قبل ما يطلب صفحة 2:\n// [101, 100, 99, 98, 97, 96]\n\n[[0|// طلب صفحة 2 بـ OFFSET 3 LIMIT 3:]]\n[[1|// النتيجة: (98, 97, 96) <-- البوست 98 اتكرر!]]",
+          "spots": [
+            {
+              "title": "Position-Based Cut",
+              "say": "الـ OFFSET بيقطع حسب رقم الترتيب (الصف الرابع) مش حسب آخر عنصر اليوزر شافه."
+            },
+            {
+              "title": "Duplicate Item 98",
+              "say": "عشان البوست 101 زقّ القائمة صف لتحت، البوست 98 نزل بقى في أول صفحة 2."
+            }
+          ],
+          "console": [
+            "Page 1 seen: [100, 99, 98]",
+            "New post 101 inserted!",
+            "Page 2 returned: [98, 97, 96]  <-- DUPLICATE 98!"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s2-order",
+          "type": "order",
+          "prompt": "رتّب الخطوات اللي الداتابيز بتعملها فعلياً لما تنفّذ SELECT * FROM orders ORDER BY id DESC LIMIT 20 OFFSET 100000.",
+          "coach": "افتكر إن الداتابيز مبتعرفش تنط للصف رقم 100,001 مباشرة.",
+          "hint": "بتبدأ من الـ Index/Table، تقرأ وتعدّ 100,020 صف، ترمي الـ 100,000، وترجّع الـ 20.",
+          "items": [
+            "تبدأ الداتابيز المسح بالترتيب من أول صف في الـ Index أو الجدول",
+            "تقرأ وتعدّ أول 100,020 صف واحد ورا التاني في الذاكرة",
+            "ترمي أول 100,000 صف في الزبالة بدون ما تبعتهم للسيرفر",
+            "ترجّع آخر 20 صف بس للـ Express API"
+          ],
+          "why": "عشان كده OFFSET بياخد وقت O(N) — كل ما الرقم يكبر الداتابيز بتشتغل شغل ضايع أكتر."
+        },
+        {
+          "id": "s2-choice",
+          "type": "choice",
+          "prompt": "اليوزر في صفحة 1 وشاف البوستات [50, 49, 48] بـ LIMIT 3. قبل ما يطلب صفحة 2، فيه بوستين جداد (52, 51) اتضافوا. إيه اللي هيرجع مع OFFSET 3 LIMIT 3؟",
+          "coach": "تخيّل القائمة الجديدة [52, 51, 50, 49, 48, 47, 46] وعدّ بعد أول 3.",
+          "hint": "شيل أول 3 عناصر من القائمة الجديدة وشوف الـ 3 اللي بعدهم.",
+          "options": [
+            {
+              "t": "[47, 46, 45] — من غير أي تكرار",
+              "why": "ده اللي هيحصل مع Cursor Pagination بس، مش مع OFFSET 3."
+            },
+            {
+              "t": "[49, 48, 47] — البوستين 49 و 48 هيتكرروا!",
+              "why": "برافو! الإضافة زقّت القائمة صفّين لتحت، فـ OFFSET 3 رجّع 49 و 48 تاني (Row Drift)."
+            },
+            {
+              "t": "[52, 51, 50] — هيرجع للصفحة الأولى",
+              "why": "لأ، OFFSET 3 هيعدّي أول 3 عناصر (52, 51, 50) ويجيب اللي بعدهم."
+            },
+            {
+              "t": "الداتابيز هترمي Error عشان الجدول اتغيّر",
+              "why": "الداتابيز مش بترمي Error، هي بتنفّذ OFFSET 3 بحرفية على الحالة الحالية."
+            }
+          ],
+          "answer": 1
+        },
+        {
+          "id": "s2-buckets",
+          "type": "buckets",
+          "layout": "columns",
+          "prompt": "صنّف كل حالة: امتى Offset/Limit يكون مقبول وامتى يكون قرار كارثي؟",
+          "coach": "فكّر في حجم الجدول، سرعة الإضافات الجديدة، وهل اليوزر محتاج ينط لصفحة 5 بالرقم ولا لأ.",
+          "hint": "الـ Admin Tables الصغيرة مقبول فيها Offset، إنما الـ Feeds والـ Logs الضخمة لأ.",
+          "buckets": [
+            { "id": "ok", "label": "Offset مقبول ✅" },
+            { "id": "bad", "label": "Offset كارثي ❌" }
+          ],
+          "items": [
+            {
+              "t": "جدول إعدادات Admin فيه 300 صف ومحتاج أزرار [1, 2, 3]",
+              "b": "ok",
+              "why": "الحجم صغير جداً والبيانات شبه ثابتة، فـ Offset سهل وسريع هنا."
+            },
+            {
+              "t": "Social Media Feed بيتضاف عليه آلاف البوستات كل دقيقة",
+              "b": "bad",
+              "why": "هيحصل Row Drift وتكرار بوستات فوري غير البطء في الصفحات البعيدة."
+            },
+            {
+              "t": "تصفّح Audit Logs فيها 50 مليون سجل",
+              "b": "bad",
+              "why": "أي Deep Offset على 50 مليون صف هيخنق CPU الداتابيز."
+            },
+            {
+              "t": "قائمة فروع شركة فيها 45 فرع ثابتين",
+              "b": "ok",
+              "why": "45 صف بيتقروا في أقل من 1ms ومفيش إضافات متسارعة."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "lvl-3",
+      "num": 3,
+      "title": "Cursor / Keyset Pagination",
+      "en": "Keyset Queries, O(log N) Index Seek & LIMIT N+1",
+      "docs": [
+        {
+          "tab": "سحر الـ Keyset Seek",
+          "heading": "إزاي Cursor Pagination بينط في O(log N)؟",
+          "body": [
+            "بدل ما تقول للداتابيز «عدّ 100,000 صف وارميهم»، في <bdi>Cursor-Based Pagination</bdi> (أو <bdi>Keyset Pagination</bdi>) بتقولها: «هاتلي 20 صف <strong>بعد آخر عنصر أنا شوفته</strong>» باستخدام شرط <code>WHERE id &lt; $1 ORDER BY id DESC LIMIT $2</code>.",
+            "بما إن عمود <code>id</code> عليه <bdi>B-Tree Index</bdi>، الداتابيز بتنط مباشرة للنقطة دي في <bdi>O(log N)</bdi> وتقرأ 20 صف بس — سواء أنت في الصفحة الأولى أو الصفحة رقم مليون! وفوق كده، مفيش <bdi>Row Drift</bdi> أبداً لأنك بتكمّل من آخر <code>id</code> حقيقي شفته."
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "فكّر فيها زي فواصل الكتاب 🔖",
+            "text": "بدل ما تعدّ 500 صفحة من أول الكتاب كل يوم (<bdi>OFFSET</bdi>)، أنت بتحط <bdi>Bookmark</bdi> عند آخر سطر قرأته (<bdi>Cursor</bdi>) وتفتح عليه تاني يوم في ثانية!"
+          },
+          "table": {
+            "headers": [
+              "المعيار",
+              "Offset Pagination",
+              "Cursor / Keyset"
+            ],
+            "rows": [
+              ["سرعة صفحة 50,000", "بطيء جداً <code>O(N)</code>", "ثابت وسريع <code>O(log N)</code>"],
+              ["ثبات البيانات (Live Insert)", "تكرار / اختفاء صفوف", "ثابت 100% — صفر تكرار"],
+              ["القفز لصفحة رقم 17", "مدعوم بسهولة", "مش مدعوم (Next/Prev فقط)"]
+            ]
+          },
+          "filename": "keyset-query.js",
+          "code": "// ✅ سريع وثابت حتى بعد مليون صف (O(log N) Index Seek)\nconst sql = `\n  SELECT id, title, created_at\n  FROM posts\n  [[0|WHERE ($1::bigint IS NULL OR id < $1)]]\n  [[1|ORDER BY id DESC]]\n  [[2|LIMIT $2]]\n`;\nconst { rows } = await pool.query(sql, [cursorId, limit + 1]);",
+          "spots": [
+            {
+              "title": "Keyset Filter",
+              "say": "لو مفيش cursor بنجيب أول صفحة، ولو فيه بنجيب اللي أصغر منه مباشرة بالـ Index."
+            },
+            {
+              "title": "Deterministic Order",
+              "say": "لازم الترتيب يطابق اتجاه الشرط (< مع DESC أو > مع ASC)."
+            },
+            {
+              "title": "N + 1 Trick",
+              "say": "بنطلب صف زيادة واحد عشان نعرف هل فيه صفحة تالية ولا لأ من غير COUNT(*)."
+            }
+          ],
+          "console": [
+            "EXPLAIN ANALYZE ... WHERE id < 500000 ORDER BY id DESC LIMIT 21",
+            "Index Scan Backward using posts_pkey | Execution Time: 0.42 ms"
+          ]
+        },
+        {
+          "tab": "خدعة LIMIT N + 1",
+          "heading": "إزاي تحسب hasMore و nextCursor من غير COUNT(*)؟",
+          "body": [
+            "الـ <code>SELECT COUNT(*)</code> على جدول فيه 10 مليون صف ممكن ياخد ثواني كاملة في <bdi>PostgreSQL</bdi> (بسبب الـ <bdi>MVCC</bdi>). طب إزاي نعرف هل نُظهر زرار «تحميل المزيد» للعميل ولا لأ؟",
+            "الحل العبقري هو <strong>خدعة <bdi>LIMIT N + 1</bdi></strong>: لو العميل طالب <code>limit = 20</code>، نطلب من الداتابيز <code>21</code> صف. لو رجع <code>21</code> صف، يبقى أكيد <code>hasMore = true</code>! نشيل الصف الـ 21 الزيادة قبل ما نبعت الـ response، ونعمل <bdi>nextCursor</bdi> من آخر صف في الـ 20."
+          ],
+          "tip": "لو <code>hasMore</code> طلعت <code>false</code>، رجّع <code>nextCursor: null</code> عشان الـ Frontend يعرف يوقف الـ <bdi>Infinite Scroll</bdi> فوراً.",
+          "filename": "limit-plus-one.js",
+          "code": "app.get('/api/posts', async (req, res) => {\n  const limit = parseLimit(req.query.limit);\n  const cursorId = decodeCursor(req.query.cursor);\n  const rows = await queryPosts(cursorId, [[0|limit + 1]]);\n\n  [[1|const hasMore = rows.length > limit;]]\n  const items = hasMore ? [[2|rows.slice(0, limit)]] : rows;\n  const nextCursor = hasMore\n    ? encodeCursor(items[items.length - 1].id)\n    : null;\n\n  res.json({ items, hasMore, nextCursor });\n});",
+          "spots": [
+            {
+              "title": "Fetch One Extra Row",
+              "say": "طلب صف زيادة واحد تكلفته شبه صفر، وبيوفر علينا استعلام COUNT(*) كامل."
+            },
+            {
+              "title": "Detect Next Page",
+              "say": "لو الداتابيز رجّعت أكتر من limit، يبقى فيه بيانات تانية مستنية في الصفحة الجاية."
+            },
+            {
+              "title": "Trim Extra Row",
+              "say": "بنقص الصف الزيادة بـ slice(0, limit) عشان نرجّع للعميل العدد اللي طلبه بالظبط."
+            }
+          ],
+          "console": [
+            "Requested limit: 20 | DB returned: 21 rows",
+            "Response: { items: [20 rows], hasMore: true, nextCursor: 'eyJpZCI6ODF9' }"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s3-explore",
+          "type": "explore",
+          "prompt": "افحص استعلام الـ Keyset Pagination ده في MongoDB واضغط على الـ 3 نقاط الأساسية فيه.",
+          "coach": "لاحظ إزاي MongoDB بيستخدم _id مع $lt بنفس فكرة SQL بالظبط!",
+          "hint": "اضغط على filter و sort و limit + 1.",
+          "code": "const filter = cursorId ? [[0|{ _id: { $lt: cursorId } }]] : {};\nconst docs = await Post.find(filter)\n  [[1|.sort({ _id: -1 })]]\n  [[2|.limit(limit + 1)]]\n  .lean();",
+          "spots": [
+            {
+              "title": "Index Seek Filter",
+              "say": "$lt مع _id بيستخدم الـ Primary Index مباشرة في O(log N) بدل skip()."
+            },
+            {
+              "title": "Matching Sort Direction",
+              "say": "ترتيب تنازلي -1 لازم يطابق شرط الأصغر من ($lt) عشان نجيب الأقدم."
+            },
+            {
+              "title": "LIMIT N + 1",
+              "say": "بيجيب مستند واحد زيادة لمعرفة hasMore من غير countDocuments()."
+            }
+          ]
+        },
+        {
+          "id": "s3-slot",
+          "type": "slot",
+          "prompt": "كمّل لوجيك حساب hasMore و items و nextCursor باستخدام خدعة LIMIT N + 1.",
+          "coach": "خلي بالك: بنشيل الصف الزيادة بـ slice قبل ما نطلع آخر عنصر للـ cursor.",
+          "hint": "hasMore بتقارن rows.length > limit، و items بتاخد slice(0, limit).",
+          "code": "const rows = await fetchPosts(cursor, [[0]]);\nconst hasMore = rows.length > [[1]];\nconst items = hasMore ? rows.[[2]](0, limit) : rows;\nconst last = items[items.length - 1];\nconst nextCursor = hasMore ? encode(last.id) : null;",
+          "tokens": [
+            "limit + 1",
+            "limit",
+            "slice",
+            "splice"
+          ],
+          "answer": [
+            "limit + 1",
+            "limit",
+            "slice"
+          ],
+          "why": "بنطلب limit + 1، ونفحص لو الطول أكبر من limit، ونقص الصف الزيادة بـ slice(0, limit) بشكل نقي."
+        },
+        {
+          "id": "s3-patch",
+          "type": "patch",
+          "lang": "js",
+          "prompt": "عدّل الـ Express 5 route ده عشان يطلب limit + 1 ويحسب hasMore ويقص الصف الزيادة قبل res.json.",
+          "coach": "استخدم الـ chips السريعة أو اكتبها بنفسك عشان كل الاختبارات تنوّر أخضر.",
+          "hint": "غيّر queryPosts(cursor, limit) لـ limit + 1، وضيف hasMore و rows.slice(0, limit).",
+          "start": "app.get('/api/feed', async (req, res) => {\n  const limit = parseLimit(req.query.limit);\n  const rows = await queryPosts(req.query.cursor, limit);\n  res.json({ items: rows });\n});",
+          "chips": [
+            "limit + 1",
+            "const hasMore = rows.length > limit;",
+            "rows.slice(0, limit)"
+          ],
+          "checks": [
+            {
+              "label": "طلب limit + 1 من الداتابيز",
+              "regex": "queryPosts\\([^)]*limit\\s*\\+\\s*1\\)",
+              "fail": "لازم تمرّر limit + 1 لـ queryPosts عشان نعرف هل فيه صفحة تالية."
+            },
+            {
+              "label": "حساب hasMore صح",
+              "regex": "hasMore\\s*=\\s*rows\\.length\\s*>\\s*limit",
+              "fail": "احسب const hasMore = rows.length > limit."
+            },
+            {
+              "label": "قص الصف الزيادة بـ slice",
+              "regex": "rows\\.slice\\(\\s*0\\s*,\\s*limit\\s*\\)",
+              "fail": "استخدم rows.slice(0, limit) عشان متبعتش الصف الـ N+1 للعميل."
+            },
+            {
+              "label": "إرجاع hasMore في الـ JSON",
+              "regex": "res\\.json\\([^)]*hasMore",
+              "fail": "رجّع hasMore جوا res.json."
+            }
+          ],
+          "solution": "app.get('/api/feed', async (req, res) => {\n  const limit = parseLimit(req.query.limit);\n  const rows = await queryPosts(req.query.cursor, limit + 1);\n  const hasMore = rows.length > limit;\n  const items = hasMore ? rows.slice(0, limit) : rows;\n  res.json({ items, hasMore });\n});",
+          "why": "ممتاز! كده حسبت hasMore بدقة من غير COUNT(*) وبعتت للعميل عدد الصفوف اللي طلبه بالظبط."
+        }
+      ]
+    },
+    {
+      "id": "lvl-4",
+      "num": 4,
+      "title": "Opaque Cursors و Composite Keys",
+      "en": "Base64URL Opaque Cursors & Tie-Breaker Columns",
+      "docs": [
+        {
+          "tab": "ليه Opaque Base64؟",
+          "heading": "ما تفضحش شكل الداتابيز في الـ URL!",
+          "body": [
+            "لو الـ API بتاعك بيرجّع <code>?cursor=10492</code> كرقم مكشوف، العميل هيفتكر إنه يقدر يعدّل الرقم بإيده أو يعمل <bdi>ID Enumeration</bdi>، ولو بكرة قررت تغيّر الترتيب من <code>id</code> لـ <code>(createdAt, id)</code>، هتكسّر كل تطبيقات الموبايل القديمة!",
+            "الحل القياسي في الشركات الكبيرة (<bdi>Stripe, GitHub, Slack</bdi>) هو <bdi>Opaque Cursor</bdi>: بنحط بيانات الكيرسور في JSON ونشفّره بـ <bdi>base64url</bdi>. العميل بيعامله كـ «كود سحري» يبعته زي ما استلمه بالظبط، والسيرفر هو الوحيد اللي بيفكّه ويتحقق من صلاحيته."
+          ],
+          "warning": "الـ <bdi>Base64URL</bdi> ده <strong>Encoding</strong> مش <strong>Encryption</strong>! متخزّنش فيه أسرار أو بيانات حساسة — ودائماً اعمل <code>try/catch</code> وتحقق من شكل الـ JSON بعد الفك عشان لو حد لعب فيه ترجّع <code>400 Bad Request</code>.",
+          "filename": "opaque-cursor.js",
+          "code": "function encodeCursor(payload) {\n  const json = JSON.stringify(payload);\n  [[0|return Buffer.from(json, 'utf8').toString('base64url');]]\n}\n\nfunction decodeCursor(raw) {\n  if (!raw || typeof raw !== 'string') return null;\n  try {\n    const str = Buffer.from(raw, 'base64url').toString('utf8');\n    const data = JSON.parse(str);\n    [[1|if (!data.id || !data.createdAt) throw new Error('bad');]]\n    return data;\n  } catch {\n    [[2|throw Object.assign(new Error('Invalid cursor'), { status: 400 });]]\n  }\n}",
+          "spots": [
+            {
+              "title": "URL-Safe Base64",
+              "say": "base64url بيشيل علامات + و / و = فبيمشي في الـ query string من غير مشاكل encoding."
+            },
+            {
+              "title": "Shape Validation",
+              "say": "لازم نتأكد إن الحقول المطلوبة موجودة بعد JSON.parse قبل ما نمرّرها للداتابيز."
+            },
+            {
+              "title": "400 Bad Request",
+              "say": "لو العميل بعت cursor متفبرك، بنرجّع 400 واضحة بدل ما السيرفر يضرب 500."
+            }
+          ],
+          "console": [
+            "encodeCursor({ createdAt: '2026-05-01T10:00Z', id: 912 })",
+            "=> 'eyJjcmVhdGVkQXQiOiIyMDI2LTA1LTAxVDEwOjAwWiIsImlkIjo5MTJ9'"
+          ]
+        },
+        {
+          "tab": "مشكلة الـ Tie-Breaker",
+          "heading": "لما صفّين يتخلقوا في نفس المللي ثانية!",
+          "body": [
+            "تخيّل إنك بتعمل <bdi>Cursor Pagination</bdi> بالـ <code>created_at</code> بس (<code>WHERE created_at &lt; $1</code>). لو فيه 3 طلبات دخلوا في نفس المللي ثانية بالظبط، واستخدمت <code>&lt;</code>، الصفين التانيين <strong>هيختفوا ومش هيظهروا</strong>! ولو استخدمت <code>&lt;=</code>، هيتكرروا!",
+            "الحل الهندسي هو <bdi>Composite Cursor</bdi> مع عمود فريد كـ <bdi>Tie-Breaker</bdi> (زي <code>id</code>): نرتّب بـ <code>ORDER BY created_at DESC, id DESC</code>، ونفلتر بـ <strong>Row Value Comparison</strong>: <code>WHERE (created_at, id) &lt; ($1, $2)</code> مع Composite Index على <code>(created_at DESC, id DESC)</code>."
+          ],
+          "tip": "في <bdi>PostgreSQL</bdi> مقارنة الـ Tuple <code>(created_at, id) &lt; ($1, $2)</code> بتستخدم الـ <bdi>Composite B-Tree Index</bdi> بكفاءة كاملة وبتضمن ترتيب حتمي 100%.",
+          "filename": "composite-cursor.sql",
+          "lang": "sql",
+          "code": "-- Composite Index عشان الاستعلام يطير:\nCREATE INDEX idx_orders_feed\n  ON orders (created_at DESC, id DESC);\n\n-- استعلام بـ Tie-Breaker يمنع التكرار والضياع:\nSELECT id, total, created_at\nFROM orders\n[[0|WHERE (created_at, id) < ($1, $2)]]\n[[1|ORDER BY created_at DESC, id DESC]]\nLIMIT $3;",
+          "spots": [
+            {
+              "title": "Tuple Comparison",
+              "say": "بيجيب الأقدم في created_at، ولو اتساووا في نفس اللحظة بيفصل بينهم بـ id < $2."
+            },
+            {
+              "title": "Composite Sort",
+              "say": "الترتيب على العمودين بنفس اتجاه الـ Index بيمنع Sort إضافي في الذاكرة."
+            }
+          ],
+          "console": [
+            "Row A: 10:00:00.000Z, id=501 (Page 1)",
+            "Row B: 10:00:00.000Z, id=500 (Page 2 -> Guaranteed!)"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s4-match",
+          "type": "match",
+          "prompt": "وصّل كل مصطلح من مصطلحات الـ Cursor Pagination بالدور اللي بيقوم بيه.",
+          "coach": "اربط كل مصطلح إنجليزي بالمعنى الهندسي الصح بتاعه.",
+          "hint": "Tie-Breaker بيفصل عند تساوي التواريخ، و base64url آمن للـ URL.",
+          "pairs": [
+            ["Opaque Cursor", "تشفير شكل الكيرسور بـ base64url لعزل العميل عن الداتابيز"],
+            ["Tie-Breaker Column", "عمود فريد زي id بيفصل بين صفوف ليها نفس الـ created_at"],
+            ["LIMIT N + 1", "طلب صف زيادة لحساب hasMore من غير استعلام COUNT(*)"],
+            ["Composite Index", "فهرس مركّب على (created_at, id) لتسريع الـ Keyset Seek"]
+          ]
+        },
+        {
+          "id": "s4-bughunt",
+          "type": "bughunt",
+          "prompt": "دالة فك الكيرسور دي فيها غلطتين بيضربوا 500 Errors في الإنتاج أو بيدخلوا بيانات بايظة. اصطادهم!",
+          "coach": "بص على نوع الـ encoding وإيه اللي بيحصل لو العميل بعت نص عشوائي.",
+          "hint": "مفيش try/catch حول JSON.parse، والـ base64 العادي مش URL-safe ومفيش تحقق من الحقول.",
+          "code": "function decodeCursor(raw) {\n  [[ok|if (!raw) return null;]]\n  [[0|const str = Buffer.from(raw, 'base64').toString();]]\n  [[1|return JSON.parse(str);]]\n}",
+          "bugs": [
+            {
+              "why": "استخدم 'base64url' بدل 'base64' لأن الـ + و / بيعملوا مشاكل في الـ query string."
+            },
+            {
+              "why": "JSON.parse من غير try/catch ولا فحص للحقول هيوقع السيرفر بـ 500 أول ما عميل يبعت cursor بايظ."
+            }
+          ]
+        },
+        {
+          "id": "s4-choice",
+          "type": "choice",
+          "prompt": "ليه الشركات زي Stripe و GitHub بيفضّلوا Opaque Base64URL Cursor بدل ما يبعتوا ?after_id=500 مباشرة؟",
+          "coach": "فكّر في تطور الـ API على المدى الطويل وتغيير استراتيجية الترتيب.",
+          "hint": "العميل مش محتاج يعرف إنت بترتّب بإيه جوا الداتابيز.",
+          "options": [
+            {
+              "t": "لأن Base64URL بيحمي البيانات بتشفير عسكري مستحيل فكّه",
+              "why": "غلط! Base64URL ده Encoding مش Encryption، أي حد يقدر يفكّه بسطر كود."
+            },
+            {
+              "t": "عشان يعزل العميل عن شكل الداتابيز ويدعم Composite Keys بمرونة من غير كسر الـ API",
+              "why": "بالظبط! تقدر تغيّر محتوى الكيرسور لـ (createdAt, id) أو أي حقول تانية من غير ما العميل يتأثر."
+            },
+            {
+              "t": "عشان يقلل حجم الاستعلام جوا PostgreSQL",
+              "why": "الـ Cursor بيتفك في Express قبل ما يوصل للداتابيز، فملوش علاقة بحجم الـ SQL."
+            },
+            {
+              "t": "لأن Express 5 مش بيقبل أرقام في req.query",
+              "why": "Express 5 بيقبل أي نصوص في req.query عادي، السبب معماري مش تقني في Express."
+            }
+          ],
+          "answer": 1
+        }
+      ]
+    },
+    {
+      "id": "lvl-5",
+      "num": 5,
+      "title": "Sort Whitelist وأسئلة السينيور",
+      "en": "Safe Sorting/Filtering Whitelists & Senior Interview Tradeoffs",
+      "docs": [
+        {
+          "tab": "Sort & Filter Whitelist",
+          "heading": "إزاي تحمي الـ Dynamic Sorting من SQL Injection والبطء؟",
+          "body": [
+            "في أي API فيه فرز وتصفية زي <code>?sortBy=price&amp;order=asc</code>، في فخ قاتل: Parameterized Queries (<code>$1, $2</code>) <strong>متنفعش مع أسماء الأعمدة ولا اتجاه الترتيب</strong>! فلو دمجت <code>req.query.sortBy</code> مباشرة في الـ SQL string، فتحت ثغرة <bdi>SQL Injection</bdi> فورية!",
+            "الحل الوحيد الآمن هو <strong>Whitelist Map</strong> صريحة: نربط أسماء الحقول المسموحة للعميل بأسماء الأعمدة المتفهرسة في الداتابيز. كده نضرب عصفورين بحجر: نقفل <bdi>SQL Injection</bdi> تماماً، ونمنع أي عميل يرتّب بعمود مش متفهرس (زي <code>description</code>) يعمل <bdi>Full Table Sort</bdi> يوقع الداتابيز."
+          ],
+          "warning": "إياك تستخدم <code>ORDER BY ${req.query.sortBy}</code> مباشرة أبداً — حتى لو بتستخدم ORM زي <bdi>Mongoose</bdi>، تمرير <code>req.query</code> كـ filter من غير Whitelist بيفتح ثغرة <bdi>NoSQL Injection</bdi> زي <code>$ne</code> و <code>$regex</code>!",
+          "filename": "sort-whitelist.js",
+          "code": "const SORT_MAP = {\n  newest: 'created_at',\n  price: 'price_cents',\n  rating: 'avg_rating',\n};\n\napp.get('/api/products', async (req, res) => {\n  [[0|const col = SORT_MAP.get(req.query.sortBy) || 'created_at';]]\n  [[1|const dir = req.query.order === 'asc' ? 'ASC' : 'DESC';]]\n  const limit = parseLimit(req.query.limit);\n\n  const sql = `SELECT id, name, price_cents\n    FROM products ORDER BY ${col} ${dir}, id ${dir} LIMIT $1`;\n  const { rows } = await pool.query(sql, [limit]);\n  res.json({ data: rows });\n});",
+          "spots": [
+            {
+              "title": "Column Whitelist",
+              "say": "أي قيمة مش موجودة في SORT_MAP بترجع فوراً لـ created_at الآمن والمتفهرس."
+            },
+            {
+              "title": "Strict Direction Check",
+              "say": "اتجاه الترتيب محصور حرفياً بين ASC و DESC فقط — مستحيل يتحقن فيه أي SQL."
+            }
+          ],
+          "console": [
+            "GET /api/products?sortBy=price;DROP TABLE&order=asc",
+            "=> Mapped safely to: ORDER BY created_at ASC, id ASC"
+          ]
+        },
+        {
+          "tab": "أسئلة إنترفيو السينيور",
+          "heading": "إجابات بتفرق مهندس السينيور في الإنترفيو",
+          "body": [
+            "<strong>السؤال الأول:</strong> «البرودكت مانجر عايز يعرض رقم <code>Total: 4,231,890 results</code> في كل صفحة — هتعمل إيه؟» — السينيور مبيكتبش <code>SELECT COUNT(*)</code> في كل طلب! يا إما يقنع الفريق بـ <code>hasMore</code> بس (زي Google/Twitter)، أو يستخدم <bdi>Estimated Count</bdi> من <code>pg_class.reltuples</code>، أو يعمل <bdi>Cache</bdi> في <bdi>Redis</bdi> لمدة دقيقة.",
+            "<strong>السؤال التاني:</strong> «امتى تختار Offset وامتى Cursor؟» — <bdi>Cursor</bdi> هو الأساس لكل الـ Feeds والـ APIs العامة والبيانات الضخمة. <bdi>Offset</bdi> ينفع بس في الجداول الصغيرة أو لوحة تحكم داخلية محتاجة «اذهب لصفحة 4» مع وضع حد أقصى للصفحة (مثلاً <code>MAX_PAGE = 500</code>)."
+          ],
+          "callout": {
+            "kind": "tip",
+            "title": "قاعدة ذهبية في الإنترفيو 🎯",
+            "text": "لما تتسأل عن <bdi>Pagination</bdi>، اذكر دايماً الـ 4 أركان سوا: <strong>Clamping</strong>، <strong>Index-backed Keyset</strong>، <strong>Tie-Breaker</strong>، و <strong>Sort Whitelist</strong>."
+          },
+          "cards": [
+            {
+              "title": "Exact COUNT(*)",
+              "code": "Slow O(N)",
+              "desc": "تجنبه على الجداول المليونية — استبدله بـ <bdi>hasMore</bdi> أو <bdi>Redis Cache</bdi>."
+            },
+            {
+              "title": "Estimated Count",
+              "code": "pg_class.reltuples",
+              "desc": "بيدي رقم تقريبي لحظي في <bdi>0.1ms</bdi> من إحصائيات <bdi>PostgreSQL</bdi>."
+            }
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s5-patch",
+          "type": "patch",
+          "lang": "js",
+          "prompt": "أقفل ثغرة SQL Injection في الـ Route ده باستخدام ALLOWED_SORTS whitelist وتحقق صارم من dir (ASC/DESC).",
+          "coach": "استخدم القاموس ALLOWED_SORTS بدل ما تحط req.query.sort في الاستعلام مباشرة.",
+          "hint": "عرّف col من ALLOWED_SORTS[req.query.sort] || 'created_at' و dir بين ASC و DESC.",
+          "start": "const ALLOWED_SORTS = { date: 'created_at', price: 'price' };\napp.get('/api/items', async (req, res) => {\n  const col = req.query.sort;\n  const dir = req.query.dir;\n  const sql = `SELECT * FROM items ORDER BY ${col} ${dir} LIMIT 20`;\n  res.json({ sql });\n});",
+          "chips": [
+            "ALLOWED_SORTS[req.query.sort] || 'created_at'",
+            "req.query.dir === 'asc' ? 'ASC' : 'DESC'"
+          ],
+          "checks": [
+            {
+              "label": "استخدام ALLOWED_SORTS للعمود",
+              "regex": "ALLOWED_SORTS\\[req\\.query\\.sort\\]",
+              "fail": "لازم تجيب العمود من ALLOWED_SORTS[req.query.sort] مش من req.query مباشرة."
+            },
+            {
+              "label": "وجود fallback آمن للعمود",
+              "regex": "\\|\\|\\s*['\"]created_at['\"]",
+              "fail": "ضيف fallback افتراضي زي || 'created_at' لو القيمة مش في الـ whitelist."
+            },
+            {
+              "label": "تقييد dir لـ ASC أو DESC فقط",
+              "regex": "===\\s*['\"]asc['\"][^\\n]*['\"]ASC['\"][^\\n]*['\"]DESC['\"]",
+              "fail": "قيّد dir بتعبير شرطي يرجّع 'ASC' أو 'DESC' بس."
+            }
+          ],
+          "solution": "const ALLOWED_SORTS = { date: 'created_at', price: 'price' };\napp.get('/api/items', async (req, res) => {\n  const col = ALLOWED_SORTS[req.query.sort] || 'created_at';\n  const dir = req.query.dir === 'asc' ? 'ASC' : 'DESC';\n  const sql = `SELECT * FROM items ORDER BY ${col} ${dir} LIMIT 20`;\n  res.json({ sql });\n});",
+          "why": "عاش! كده قفلت SQL Injection تماماً ومنعت الفرز على أي عمود غير متفهرس."
+        },
+        {
+          "id": "s5-buckets",
+          "type": "buckets",
+          "layout": "columns",
+          "prompt": "في إنترفيو سينيور، اختار الاستراتيجية الأنسب لكل سيناريو إنتاجي:",
+          "coach": "فكّر في طبيعة الاستعلام: هل هو تقليب خطي، ولا عدّاد ضخم، ولا بحث نصّي؟",
+          "hint": "الـ Infinite Scroll عايز Cursor، والـ Total Count المليوني عايز Estimate/Cache.",
+          "buckets": [
+            { "id": "cursor", "label": "Cursor / Keyset" },
+            { "id": "offset", "label": "Bounded Offset" },
+            { "id": "cache", "label": "Estimated / Cached Count" }
+          ],
+          "items": [
+            {
+              "t": "Timeline تطبيق تواصل اجتماعي بـ Infinite Scroll",
+              "b": "cursor",
+              "why": "بيمنع Row Drift وبيحافظ على سرعة O(log N) مهما اليوزر نزل لتحت."
+            },
+            {
+              "t": "عرض «أكتر من 2 مليون منتج» فوق نتائج المتجر",
+              "b": "cache",
+              "why": "COUNT(*) اللحظي هيكسّر الداتابيز — التقريبي أو الكاش في Redis هو الحل."
+            },
+            {
+              "t": "جدول فواتير عميل واحد (أقصى حاجة 200 فاتورة) بأرقام صفحات",
+              "b": "offset",
+              "why": "الحجم صغير ومحدود والعميل محتاج ينط لصفحة معينة بالرقم."
+            },
+            {
+              "t": "تصدير 5 مليون سجل من API شريك خارجي على دفعات",
+              "b": "cursor",
+              "why": "الـ Cursor بيضمن عدم سقوط أو تكرار أي سجل أثناء الـ Sync."
+            }
+          ]
+        },
+        {
+          "id": "s5-match",
+          "type": "match",
+          "prompt": "وصّل كل مشكلة إنتاجية بالحل الهندسي اللي بيقضي عليها:",
+          "coach": "اربط كل عرض جانبي في السيرفر بالعلاج المباشر بتاعه.",
+          "hint": "OOM بيتعالج بـ Clamping، و SQLi في ORDER BY بيتعالج بـ Whitelist.",
+          "pairs": [
+            ["سحب مليون صف بـ ?limit=9999999", "Max-Limit Clamping (1..100)"],
+            ["تكرار صفوف أثناء تصفّح Live Feed", "Cursor-Based Pagination"],
+            ["ثغرة SQL Injection في ORDER BY", "Sort Column & Direction Whitelist"],
+            ["اختفاء صفوف لها نفس created_at", "Composite Cursor مع Tie-Breaker id"]
+          ]
+        }
+      ]
+    },
+    {
+      "id": "lvl-6",
+      "num": 6,
+      "title": "اختبار الوحش: مهندس الـ Query Performance",
+      "en": "Boss Exam: Production Pagination & Optimization",
+      "boss": true,
+      "stages": [
+        {
+          "id": "boss-1",
+          "type": "choice",
+          "prompt": "ليه استعلام LIMIT 20 OFFSET 500000 بيكون بطيء جداً في PostgreSQL حتى لو فيه Index على id؟",
+          "coach": "افتكر إزاي محرك الداتابيز بينفّذ الـ OFFSET من جوا.",
+          "hint": "هل الـ Index بيخلي الداتابيز تنط للرقم 500,001 مباشرة؟",
+          "options": [
+            {
+              "t": "لأن الداتابيز لازم تقرأ وتعدّ أول 500,020 صف وبعدين ترمي الـ 500,000 الأولانيين",
+              "why": "صح 100%! ده سبب إن Offset تعقيده O(N) وبيموت مع الصفحات البعيدة."
+            },
+            {
+              "t": "لأن OFFSET بيمنع استخدام JSON.stringify في Express",
+              "why": "لأ، Express ملوش علاقة — البطء بيحصل جوا محرك الداتابيز نفسه."
+            },
+            {
+              "t": "لأن SQL مش بيدعم OFFSET أكبر من 10,000",
+              "why": "SQL بيدعمه عادي، بس الأداء بينهار مع زيادة الرقم."
+            },
+            {
+              "t": "لأن Node.js بيفتح 500,000 اتصال بالداتابيز",
+              "why": "لأ، ده استعلام واحد على اتصال واحد، بس الشغل جوا الداتابيز ضخم."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "boss-2",
+          "type": "bughunt",
+          "prompt": "كود الـ Production ده فيه غلطتين: واحدة بتبعت صف زيادة للعميل والتانية بتضرب مع Duplicate Timestamps. اصطادهم!",
+          "coach": "ركز في شرط الـ WHERE وفي اللي بيرجع جوا res.json.",
+          "hint": "مفيش tie-breaker في WHERE، وكمان رجّعنا rows كلها بدل ما نقص الصف الزيادة.",
+          "code": "app.get('/api/events', async (req, res) => {\n  const limit = parseLimit(req.query.limit);\n  const sql = `SELECT id, created_at FROM events\n    [[0|WHERE created_at < $1 ORDER BY created_at DESC]]\n    LIMIT $2`;\n  const { rows } = await pool.query(sql, [ts, limit + 1]);\n  [[ok|const hasMore = rows.length > limit;]]\n  [[1|res.json({ items: rows, hasMore });]]\n});",
+          "bugs": [
+            {
+              "why": "غياب الـ Tie-Breaker (created_at, id) < ($1, $2) هيخلي الصفوف اللي في نفس المللي ثانية تضيع!"
+            },
+            {
+              "why": "رجّعت rows مباشرة من غير rows.slice(0, limit) — كده العميل هيستلم N+1 صف بدل N!"
+            }
+          ]
+        },
+        {
+          "id": "boss-3",
+          "type": "slot",
+          "prompt": "ركّب دالة تشفير وفك Opaque Cursor بالـ Base64URL في Node.js.",
+          "coach": "افتكر إننا بنستخدم Buffer.from مع base64url.",
+          "hint": "التشفير بـ toString('base64url') والفك بـ Buffer.from(raw, 'base64url').",
+          "code": "const encode = (obj) =>\n  Buffer.from([[0]](obj), 'utf8').toString('[[1]]');\n\nconst decode = (raw) =>\n  JSON.parse(Buffer.from(raw, '[[2]]').toString('utf8'));",
+          "tokens": [
+            "JSON.stringify",
+            "base64url",
+            "base64url",
+            "hex"
+          ],
+          "answer": [
+            "JSON.stringify",
+            "base64url",
+            "base64url"
+          ],
+          "why": "JSON.stringify + base64url بيعملوا Opaque Cursor آمن للـ URL ونضيف في الـ API."
+        },
+        {
+          "id": "boss-4",
+          "type": "choice",
+          "prompt": "عميل بعت GET /api/products?sortBy=description&order=desc على جدول فيه 3 مليون منتج وعمود description مش متفهرس. إيه اللي هيحصل لو مفيش Sort Whitelist؟",
+          "coach": "فكّر في الأداء والأمان سوا.",
+          "hint": "الداتابيز هتضطر ترتّب 3 مليون نص طويل في الرام/الديسك غير خطر SQL Injection.",
+          "options": [
+            {
+              "t": "هيحصل Full Table Sort يخنق الداتابيز + ثغرة SQL Injection لو القيمة بتتدمج في الـ SQL",
+              "why": "إجابة سينيور 100%! الـ Sort Whitelist بيحمي الأداء والأمان في نفس الوقت."
+            },
+            {
+              "t": "الداتابيز هتعمل Index تلقائي على description في الخلفية",
+              "why": "لا طبعاً، الداتابيز مش بتبني Indexes لوحدها — هتعمل Full Scan و Sort مكلف."
+            },
+            {
+              "t": "Express 5 هيرفض الـ query string تلقائياً بـ 403",
+              "why": "Express 5 مش بيعرف انهي أعمدة متفهرسة عندك — دي مسؤولية الكود بتاعك."
+            },
+            {
+              "t": "مش هيحصل أي فرق في السرعة عن الترتيب بـ id",
+              "why": "فرق السما والأرض! id متفهرس بـ B-Tree، إنما description هيعمل Sort لـ 3 مليون صف."
+            }
+          ],
+          "answer": 0
+        }
+      ]
+    }
+  ],
+  "recall": [
+    {
+      "q": "ليه سحب جدول كامل بـ GET /items من غير LIMIT ممكن يوقّع سيرفر Express؟",
+      "a": "بيعمل Full Table Scan في الداتابيز، ويملى الـ V8 Heap بآلاف الأوبجكتس لحد ما يضرب Out Of Memory، ويجمد الـ Event Loop أثناء JSON.stringify."
+    },
+    {
+      "q": "إزاي نعمل Max-Limit Clamping آمن؟",
+      "a": "بنحوّل req.query.limit بـ Number.parseInt، ولو طلع NaN أو أقل من 1 نرجّع DEFAULT (مثلاً 20)، ونحصره بـ Math.min(n, MAX_LIMIT) (مثلاً 100)."
+    },
+    {
+      "q": "إيه هما أكبر مشكلتين في Offset/Limit Pagination؟",
+      "a": "1) بطء خطي O(N) في الصفحات البعيدة لأن الداتابيز بتقرأ وترمي كل الصفوف قبل الـ offset. 2) مشكلة Row Drift: تكرار أو اختفاء صفوف مع الـ INSERT و DELETE."
+    },
+    {
+      "q": "ليه Cursor / Keyset Pagination أسرع بكتير في الجداول الضخمة؟",
+      "a": "لأنه بيستخدم WHERE id < $1 ORDER BY id DESC، فالداتابيز بتنط مباشرة بالـ B-Tree Index في O(log N) وتقرأ N صف بس مهما كان عمق الصفحة."
+    },
+    {
+      "q": "إزاي بتشتغل خدعة LIMIT N + 1؟",
+      "a": "بنطلب صف زيادة عن الـ limit، لو الداتابيز رجّعت N+1 صف يبقى hasMore = true، ونقص الصف الزيادة بـ slice(0, limit) قبل إرسال الرد — كده وفرنا استعلام COUNT(*)."
+    },
+    {
+      "q": "ليه بنستخدم Tie-Breaker مع الترتيب بالتاريخ في Cursor Pagination؟",
+      "a": "لأن صفّين ممكن يتخلقوا في نفس المللي ثانية؛ المقارنة المركّبة (created_at, id) < ($1, $2) بتضمن ترتيب حتمي ومفيش صف يضيع أو يتكرر."
+    },
+    {
+      "q": "ليه لازم نستخدم Whitelist مع Dynamic Sorting؟",
+      "a": "لأن أسماء الأعمدة واتجاه الترتيب مينفعش يبقوا SQL Parameters؛ الـ Whitelist بيقفل SQL Injection وبيمنع الفرز على أعمدة غير متفهرسة."
+    }
+  ]
+}

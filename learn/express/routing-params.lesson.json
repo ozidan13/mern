@@ -1,0 +1,898 @@
+{
+  "id": "express-routing-params",
+  "title": "توجيه المسارات والمعاملات في Express 5",
+  "subtitle": "Modular Routers و req.params و req.query و router.param() بالعامية المصرية",
+  "accent": "#15808D",
+  "theme": "js",
+  "lang": "js",
+  "summary": [
+    "قسّم مسارات مشروعك لملفات مستقلة باستخدام express.Router() واربطها بـ app.use() عشان تمنع ملف server.js العملاق.",
+    "استخرج المعاملات الديناميكية من المسار عن طريق req.params واكتب دايماً المسارات الثابتة قبل الديناميكية (First-Match-Wins).",
+    "استخدم req.query للبحث والفلترة والترتيب، واحمي سيرفرك من هجمات HTTP Parameter Pollution (HPP) باستخدام Zod أو وسيط hpp.",
+    "وحّد فحص وجلب الموارد من الداتابيز بوسيط router.param() عشان تكتب الكود مرة واحدة وتحقن الكائن في req.",
+    "فعّل { mergeParams: true } في أي Sub-Router متداخل عشان يقدر يقرأ معاملات الموجه الأب زي :userId."
+  ],
+  "levels": [
+    {
+      "id": "lvl-1",
+      "num": 1,
+      "title": "الموجهات الفرعية المعيارية",
+      "en": "Modular Routing & express.Router()",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "ليه نقسّم المسارات؟",
+          "heading": "وداعاً لملف server.js العملاق!",
+          "body": [
+            "في مشاريع الـ <bdi>REST API</bdi> الحقيقية، لو حطيت كل مسارات المستخدمين والمنتجات والطلبات جوا ملف <bdi><code>server.js</code></bdi> واحد، هتلاقي نفسك قدام ملف 3000 سطر مستحيل تقراه، وأي تعديل بين اتنين في التيم يعمل كوارث <bdi>Git Merge Conflicts</bdi>.",
+            "عشان كده <bdi>Express 5</bdi> بتديك <bdi><code>express.Router()</code></bdi> — ده عبارة عن «تطبيق إكسبريس مصغّر ومعزول» بتجمع فيه مسارات كل كيان لوحده في ملف مستقل زي <bdi><code>users.routes.js</code></bdi>."
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "فكّر فيها زي أقسام المول التجاري 🏬",
+            "text": "بدل ما تحط كل المحلات في أوضة واحدة زحمة، المول مقسّم أدوار وأقسام؛ البوابة الرئيسية (<bdi><code>app.use</code></bdi>) بتوجّهك لقسم الملابس (<bdi><code>productsRouter</code></bdi>) أو قسم خدمة العملاء (<bdi><code>usersRouter</code></bdi>)."
+          },
+          "cards": [
+            {
+              "title": "Mini-Application",
+              "code": "express.Router()",
+              "desc": "موجه فرعي مستقل يقدر ياخد مسارات <bdi>GET/POST</bdi> وميدلوير خاص بيه لوحده."
+            },
+            {
+              "title": "Mounting Prefix",
+              "code": "app.use('/api/v1/users', userRouter)",
+              "desc": "تركيب الموجه الفرعي على بادئة مسار واحدة بدون ما تكرر <bdi><code>/api/v1/users</code></bdi> في كل سطر."
+            }
+          ],
+          "filename": "routes/users.routes.js",
+          "code": "import express from \"express\";\n[[0|const router = express.Router();]]\n\n[[1|router.get(\"/\", (req, res) => {]]\n  res.json({ users: [] });\n});\n\n[[2|export default router;]]",
+          "spots": [
+            {
+              "title": "إنشاء Sub-Router معزول",
+              "say": "هنا بنعمل موجه فرعي مستقل عشان نلم فيه كل مسارات المستخدمين في ملف واحد نضيف."
+            },
+            {
+              "title": "مسار نسبي بدون تكرار البادئة",
+              "say": "كتبنا \"/\" بس لأن البادئة /api/v1/users هتتركب عليه في ملف server.js الرئيسي."
+            },
+            {
+              "title": "تصدير الموجه للربط",
+              "say": "بنصدّر الـ router عشان نستورده في server.js ونركّبه بـ app.use()."
+            }
+          ],
+          "console": [
+            "GET /api/v1/users -> 200 OK",
+            "{ \"users\": [] }"
+          ]
+        },
+        {
+          "tab": "التركيب في server.js",
+          "heading": "شجرة التوجيه (Route Tree) بـ app.use()",
+          "body": [
+            "بعد ما تعمل ملفات الموجهات الفرعية، بتروح لملف <bdi><code>server.js</code></bdi> وتركّب كل موجه على المسار الأب بتاعه باستخدام <bdi><code>app.use(prefix, subRouter)</code></bdi>.",
+            "الميزة الجبارة إنك لو حبيت تغيّر إصدار الـ <bdi>API</bdi> من <bdi><code>/api/v1</code></bdi> إلى <bdi><code>/api/v2</code></bdi>، هتغيّر سطر واحد بس في <bdi><code>server.js</code></bdi> بدل ما تعدّل 50 مسار!"
+          ],
+          "tip": "خلّي ملف <bdi><code>server.js</code></bdi> خفيف زي «الفهرس»: يركّب الميدلوير العامة والموجهات الفرعية بس، وسيب تفاصيل المسارات في مجلد <bdi><code>routes/</code></bdi>.",
+          "filename": "server.js",
+          "code": "import express from \"express\";\nimport userRouter from \"./routes/users.routes.js\";\nimport productRouter from \"./routes/products.routes.js\";\n\nconst app = express();\n[[0|app.use(\"/api/v1/users\", userRouter);]]\n[[1|app.use(\"/api/v1/products\", productRouter);]]\n\napp.listen(3000);",
+          "spots": [
+            {
+              "title": "تركيب موجه المستخدمين",
+              "say": "أي طلب يبدأ بـ /api/v1/users هيتحول فوراً لملف userRouter ويتم مطابقة باقي المسار جواه."
+            },
+            {
+              "title": "عزل كامل بين الكيانات",
+              "say": "موجه المنتجات معزول تماماً عن المستخدمين، فكل مطور في الفريق يشتغل في ملفه بدون تعارضات."
+            }
+          ],
+          "console": [
+            "Mounted: /api/v1/users -> userRouter",
+            "Mounted: /api/v1/products -> productRouter"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s1-1",
+          "type": "explore",
+          "prompt": "افحص كود الموجه الفرعي ده واضغط على الـ 3 نقاط المتعلّمة عشان تفهم إزاي Express بتركّب الـ Sub-Router.",
+          "coach": "ركّز على الفرق بين المسار النسبي جوا الـ router والبادئة اللي بتتركب عليه بره.",
+          "hint": "اضغط على كل جملة تحتها خط في الكود عشان تقرأ شرحها.",
+          "code": "import express from \"express\";\n[[0|const orderRouter = express.Router();]]\n\n[[1|orderRouter.post(\"/\", createOrder);]]\n[[2|app.use(\"/api/v1/orders\", orderRouter);]]",
+          "spots": [
+            {
+              "title": "express.Router()",
+              "say": "بينشئ موجه فرعي مستقل يشتغل كـ Mini-App مخصص لمسارات الطلبات."
+            },
+            {
+              "title": "مسار نسبي /",
+              "say": "بما إن البادئة هتبقى /api/v1/orders، فالمسار / هنا معناه POST /api/v1/orders."
+            },
+            {
+              "title": "app.use Mounting",
+              "say": "بيربط الموجه الفرعي بالتطبيق الرئيسي تحت المسار /api/v1/orders."
+            }
+          ]
+        },
+        {
+          "id": "s1-2",
+          "type": "choice",
+          "prompt": "لو ركّبت userRouter بـ app.use('/api/v1/users', userRouter)، وجوا الملف كتبت router.get('/profile', fn)، إيه الرابط الكامل اللي هيشغّل الدالة دي؟",
+          "coach": "إكسبريس بتلزّق البادئة بتاعة app.use مع المسار النسبي جوا الـ router.",
+          "hint": "اجمع البادئة /api/v1/users مع المسار الفرعي /profile.",
+          "options": [
+            {
+              "t": "GET /api/v1/users/profile",
+              "why": "مظبوط! إكسبريس بتدمج بادئة app.use مع المسار النسبي داخل الـ Sub-Router تلقائياً."
+            },
+            {
+              "t": "GET /profile",
+              "why": "لا يا بطل، المسار ده جوا userRouter اللي راكب على /api/v1/users، مش على الجذر /."
+            },
+            {
+              "t": "GET /users/api/v1/profile",
+              "why": "الترتيب كده اتلخبط! البادئة كلها (/api/v1/users) بتيجي الأول وبعدها المسار الفرعي."
+            },
+            {
+              "t": "GET /api/v1/profile",
+              "why": "إنت كده حذفت /users من البادئة، لكن app.use ركّبته على /api/v1/users كاملة."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "s1-3",
+          "type": "slot",
+          "prompt": "كمّل كود إنشاء وتركيب موجه المنتجات الفرعي productRouter تحت المسار /api/v1/products.",
+          "coach": "اسحب أو اضغط على القطعة الصح عشان تكمل الـ 3 فراغات في الكود.",
+          "hint": "بننشئ الموجه بـ express.Router()، ونربطه بالتطبيق بـ app.use.",
+          "code": "const productRouter = [[0]];\nproductRouter.[[1]](\"/\", listProducts);\napp.[[2]](\"/api/v1/products\", productRouter);",
+          "tokens": [
+            "express.Router()",
+            "get",
+            "use",
+            "express.App()",
+            "listen"
+          ],
+          "answer": [
+            "express.Router()",
+            "get",
+            "use"
+          ],
+          "why": "بنعمل موجه فرعي بـ express.Router()، نعرّف مسار القراءة بـ .get()، ونركّبه في التطبيق الرئيسي بـ app.use()."
+        }
+      ]
+    },
+    {
+      "id": "lvl-2",
+      "num": 2,
+      "title": "معاملات المسار الديناميكية وترتيبها",
+      "en": "Dynamic Route Params (req.params) & First-Match-Wins",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "استخراج req.params",
+          "heading": "إزاي نلتقط القيم المتغيرة في الرابط؟",
+          "body": [
+            "لما يكون عندك مليون مستخدم، أكيد مش هتكتب مليون مسار! بتكتب مسار ديناميكي واحد بنقطتين فوق بعض زي <bdi><code>/users/:userId/posts/:postId</code></bdi>.",
+            "إكسبريس بتستخرج القيم دي تلقائياً وتخزّنها كـ <bdi>Strings</bdi> جوا كائن <bdi><code>req.params</code></bdi> بنفس الأسماء اللي كتبتها بعد النقطتين."
+          ],
+          "callout": {
+            "kind": "tip",
+            "title": "خلي بالك من نوع البيانات في req.params 💡",
+            "text": "كل القيم جوا <bdi><code>req.params</code></bdi> بتيجي دايماً <bdi><code>string</code></bdi> حتى لو الرابط فيه أرقام زي <bdi><code>/users/42</code></bdi>؛ فلو محتاجها رقم حوّلها بـ <bdi><code>Number()</code></bdi> أو افحصها بـ <bdi>Zod</bdi>."
+          },
+          "filename": "routes/posts.routes.js",
+          "code": "router.get(\"/users/[[0|:userId]]/posts/[[1|:postId]]\", (req, res) => {\n  const { userId, postId } = [[2|req.params]];\n  res.json({ userId, postId });\n});",
+          "spots": [
+            {
+              "title": "المعامل الأول :userId",
+              "say": "النقطتين معناهم إن الجزء ده متغير وهيتخزن في req.params.userId."
+            },
+            {
+              "title": "المعامل الثاني :postId",
+              "say": "تقدر تحط أكتر من معامل في نفس المسار وكلهم بيتجمعوا في req.params."
+            },
+            {
+              "title": "كائن req.params",
+              "say": "لرابط /users/101/posts/55 هيكون req.params هو { userId: '101', postId: '55' }."
+            }
+          ],
+          "console": [
+            "GET /users/101/posts/55 -> 200 OK",
+            "{ \"userId\": \"101\", \"postId\": \"55\" }"
+          ]
+        },
+        {
+          "tab": "قاعدة First-Match-Wins",
+          "heading": "فخ الترتيب: الثابت قبل الديناميكي!",
+          "body": [
+            "محرك مطابقة المسارات في <bdi>Express 5</bdi> (المبني على <bdi><code>path-to-regexp</code></bdi> الحديث) بيمشي بالترتيب الصارم من فوق لتحت: أول مسار يطابق الرابط بيكسب وينفّذ!",
+            "لو كتبت <bdi><code>/users/:id</code></bdi> قبل <bdi><code>/users/me</code></bdi>، أي طلب لـ <bdi><code>/users/me</code></bdi> هيقع في المسار الأول وإكسبريس هتعتبر كلمة <bdi><code>\"me\"</code></bdi> هي قيمة الـ <bdi><code>id</code></bdi>، ومسار <bdi><code>/users/me</code></bdi> عمره ما هيشتغل!"
+          ],
+          "warning": "حط دايماً المسارات الثابتة والمحددة (زي <bdi><code>/users/me</code></bdi> و <bdi><code>/users/settings</code></bdi>) فوق، والمسارات الديناميكية (<bdi><code>/users/:id</code></bdi>) تحتها.",
+          "filename": "routes/users-order.js",
+          "code": "// ✅ المسارات الثابتة دايماً في الأول\n[[0|router.get(\"/users/me\", getCurrentUser);]]\n[[1|router.get(\"/users/settings\", getSettings);]]\n\n// ✅ المسار الديناميكي ييجي بعدهم\n[[2|router.get(\"/users/:id\", getUserById);]]",
+          "spots": [
+            {
+              "title": "مسار ثابت أولاً",
+              "say": "لما ييجي طلب لـ /users/me هيطابق هنا فوراً قبل ما يوصل للـ :id."
+            },
+            {
+              "title": "مسار ثابت تاني",
+              "say": "نفس القاعدة: /users/settings لازم يكون قبل أي مسار فيه :id."
+            },
+            {
+              "title": "مسار ديناميكي أخيراً",
+              "say": "أي قيمة تانية غير me و settings (زي 101 أو 205) هتكمل وتطابق هنا."
+            }
+          ],
+          "console": [
+            "GET /users/me -> getCurrentUser()",
+            "GET /users/101 -> getUserById(id='101')"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s2-1",
+          "type": "bughunt",
+          "prompt": "في غلطة ترتيب خبيثة في الكود ده بتعطّل مسار /users/settings تماماً! اصطاد السطر اللي مسبب الكارثة.",
+          "coach": "افتكر قاعدة First-Match-Wins: مين اللي بيلتقط الطلب قبل التاني؟",
+          "hint": "المسار الديناميكي :id لو جه الأول هياكل أي مسار ثابت تحته.",
+          "code": "[[ok|const router = express.Router();]]\n[[0|router.get(\"/users/:id\", getUserById);]]\n[[ok|router.get(\"/users/settings\", getSettings);]]\n[[ok|export default router;]]",
+          "bugs": [
+            {
+              "why": "برافو! المسار الديناميكي /users/:id محطوط قبل /users/settings، فإكسبريس هتلتقط كلمة 'settings' كأنها :id ومش هتوصل لـ getSettings أبداً."
+            }
+          ]
+        },
+        {
+          "id": "s2-2",
+          "type": "order",
+          "prompt": "رتّب المسارات دي من فوق لتحت عشان كل مسار يشتغل صح ومفيش مسار ديناميكي يبلع مسار ثابت.",
+          "coach": "الأكثر تحديداً وثباتاً فوق، والديناميكي تحت، والـ 404 في الآخر خالص.",
+          "hint": "ابدأ بـ /users/me ثم /users/export ثم /users/:id وفي الآخر 404.",
+          "items": [
+            "router.get(\"/users/me\", getMyProfile);",
+            "router.get(\"/users/export\", exportUsersCsv);",
+            "router.get(\"/users/:id\", getUserById);",
+            "router.use((req, res) => res.status(404).end());"
+          ],
+          "why": "المسارات الثابتة (/me و /export) لازم تيجي قبل الديناميكي (/:id)، ووسيط الـ 404 يكون آخر حاجة."
+        },
+        {
+          "id": "s2-3",
+          "type": "patch",
+          "lang": "js",
+          "prompt": "عدّل الكود عشان يلتقط المعامل الديناميكي :userId في المسار ويرجّع قيمته من req.params في الرد.",
+          "coach": "استخدم :userId في المسار واقرأ req.params.userId جوا الرد.",
+          "hint": "اكتب \"/users/:userId\" واقرأ req.params.userId داخل res.json.",
+          "start": "router.get(\"/users/id\", (req, res) => {\n  res.json({ id: null });\n});",
+          "chips": [
+            ":userId",
+            "req.params.userId"
+          ],
+          "checks": [
+            {
+              "label": "تعريف المسار الديناميكي /:userId",
+              "regex": "/users/:userId",
+              "fail": "لازم تكتب المعامل بنقطتين في المسار زي \"/users/:userId\"."
+            },
+            {
+              "label": "قراءة القيمة من req.params.userId",
+              "regex": "req\\.params\\.userId",
+              "fail": "استخرج القيمة من req.params.userId بدل null."
+            }
+          ],
+          "solution": "router.get(\"/users/:userId\", (req, res) => {\n  res.json({ id: req.params.userId });\n});",
+          "why": "النقطتين في :userId بتخلي إكسبريس تعبّي req.params.userId تلقائياً بقيمة المسار اللي بعتها العميل."
+        }
+      ]
+    },
+    {
+      "id": "lvl-3",
+      "num": 3,
+      "title": "سلاسل الاستعلام وحماية HPP",
+      "en": "Query Strings (req.query) & HPP Defense",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "الفرز والتصفية بـ req.query",
+          "heading": "إمتى نستخدم req.query وإمتى req.params؟",
+          "body": [
+            "بعد علامة الاستفهام <bdi><code>?</code></bdi> في الرابط بتيجي سلاسل الاستعلام (<bdi>Query Strings</bdi>) زي <bdi><code>/products?category=laptops&amp;sort=price_desc&amp;limit=20</code></bdi>.",
+            "إكسبريس بتحلل القيم دي تلقائياً وتحطها جوا <bdi><code>req.query</code></bdi>. القاعدة الذهبية: استخدم <bdi><code>req.params</code></bdi> لتحديد «مورد بعينه» (زي مستخدم رقم 5)، واستخدم <bdi><code>req.query</code></bdi> لخيارات الفلترة والترتيب والترقيم (<bdi>Pagination</bdi>)."
+          ],
+          "table": {
+            "headers": [
+              "الخاصية",
+              "مكانها في الرابط",
+              "الاستخدام القياسي"
+            ],
+            "rows": [
+              [
+                "<code>req.params</code>",
+                "<code>/users/101</code>",
+                "تحديد مورد معيّن إجباري (<bdi>Resource ID</bdi>)"
+              ],
+              [
+                "<code>req.query</code>",
+                "<code>?sort=asc&amp;page=2</code>",
+                "فلترة، بحث، ترتيب، وترقيم اختياري"
+              ],
+              [
+                "<code>req.body</code>",
+                "جسم الطلب (<bdi>POST/PUT</bdi>)",
+                "إرسال بيانات إنشاء أو تعديل مورد"
+              ]
+            ]
+          },
+          "filename": "routes/products.routes.js",
+          "code": "router.get(\"/products\", (req, res) => {\n  [[0|const { category, sort = \"newest\", limit = \"20\" } = req.query;]]\n  [[1|const safeLimit = Math.min(Number(limit) || 20, 100);]]\n  res.json({ category, sort, limit: safeLimit });\n});",
+          "spots": [
+            {
+              "title": "تفكيك req.query بقيم افتراضية",
+              "say": "لأن الـ Query اختيارية، بندي قيم افتراضية زي newest و 20 لو العميل مبعتهمش."
+            },
+            {
+              "title": "سقف آمن للـ limit",
+              "say": "لازم تحط سقف أقصى زي 100 عشان محدش يبعت ?limit=9999999 ويوقع الداتابيز!"
+            }
+          ],
+          "console": [
+            "GET /products?category=phones&limit=50",
+            "{ \"category\": \"phones\", \"sort\": \"newest\", \"limit\": 50 }"
+          ]
+        },
+        {
+          "tab": "ثغرة HPP وحمايتها",
+          "heading": "هجوم HTTP Parameter Pollution (HPP)",
+          "body": [
+            "سؤال إنترفيو مشهور جداً: إيه اللي بيحصل لو مهاجم بعت نفس المتغير مرتين في الرابط زي <bdi><code>?role=user&amp;role=admin</code></bdi>؟",
+            "إكسبريس افتراضياً بتحوّل <bdi><code>req.query.role</code></bdi> من نص إلى مصفوفة <bdi><code>[\"user\", \"admin\"]</code></bdi>! لو كودك بيفترض إنه نص وبيعمل <bdi><code>role.toLowerCase()</code></bdi> السيرفر هيضرب خطأ، ولو بيبعته لداتابيز ممكن يعمل ثغرة أمنية."
+          ],
+          "callout": {
+            "kind": "warn",
+            "title": "إزاي نحمي سيرفرنا من HPP؟ 🛡️",
+            "text": "عندنا خطين دفاع: نركّب وسيط <bdi><code>hpp()</code></bdi> اللي بيطهّر القيم المكررة ويخليها نص واحد بس، والأقوى إننا نفحص <bdi><code>req.query</code></bdi> بـ <bdi>Zod</bdi> زي <bdi><code>z.string()</code></bdi> عشان يرفض أي مصفوفة فوراً."
+          },
+          "filename": "middleware/hpp-defense.js",
+          "code": "import hpp from \"hpp\";\nimport { z } from \"zod\";\n\n[[0|app.use(hpp()); // يطهّر المعاملات المكررة تلقائياً]]\n\n[[1|const querySchema = z.object({ role: z.string() });]]\n// لو جت ?role=user&role=admin -> Zod يرفض المصفوفة فوراً",
+          "spots": [
+            {
+              "title": "وسيط hpp()",
+              "say": "بيمنع تحويل المعاملات المكررة لمصفوفات وبيختار آخر قيمة نصية بس (مع إمكانية استثناء حقول معينة)."
+            },
+            {
+              "title": "فحص النوع الصارم بـ Zod",
+              "say": "z.string() بيتأكد إن القيمة نص فعلاً، فلو جت Array من معلمات مكررة بيرجع 400 Bad Request فوراً."
+            }
+          ],
+          "console": [
+            "Incoming: ?role=user&role=admin",
+            "hpp() sanitized -> req.query.role = \"admin\" (string)"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s3-1",
+          "type": "buckets",
+          "layout": "columns",
+          "prompt": "صنّف كل معلومة في المكان الأنسب ليها في تصميم الـ REST API: هل تتحط في req.params ولا req.query؟",
+          "coach": "المورد الثابت الإجباري في req.params، والفلترة والترتيب والترقيم في req.query.",
+          "hint": "الـ ID بتاع المستخدم أو الطلب في params؛ أما page و sort و search ففي query.",
+          "buckets": [
+            {
+              "id": "params",
+              "label": "req.params (تحديد المورد)"
+            },
+            {
+              "id": "query",
+              "label": "req.query (فلترة وترتيب)"
+            }
+          ],
+          "items": [
+            {
+              "t": "معرّف المستخدم :userId",
+              "b": "params",
+              "why": "تحديد مورد معين بالـ ID دايماً مكانه في مسار الرابط (req.params)."
+            },
+            {
+              "t": "رقم الصفحة ?page=3",
+              "b": "query",
+              "why": "الترقيم (Pagination) خيار إضافي فمكانه الصح في req.query."
+            },
+            {
+              "t": "ترتيب السعر ?sort=price_desc",
+              "b": "query",
+              "why": "الفرز والترتيب من اختصاص سلاسل الاستعلام req.query."
+            },
+            {
+              "t": "رقم الطلب :orderId",
+              "b": "params",
+              "why": "رقم الطلب بيحدد مورد بعينه في المسار فمكانه req.params."
+            },
+            {
+              "t": "كلمة البحث ?search=express",
+              "b": "query",
+              "why": "البحث والتصفية بيتبعتوا بعد علامة ? جوا req.query."
+            }
+          ]
+        },
+        {
+          "id": "s3-2",
+          "type": "choice",
+          "prompt": "لو عميل بعت رابط فيه معلمات مكررة زي /users?role=user&role=admin (بدون وسيط hpp)، إيه اللي هيكون جوا req.query.role في Express؟",
+          "coach": "افتكر هجوم HTTP Parameter Pollution — إكسبريس بتجمع القيم المكررة إزاي؟",
+          "hint": "لما نفس المفتاح يتكرر مرتين في Query String، إكسبريس بتحطه في Array.",
+          "options": [
+            {
+              "t": "مصفوفة [\"user\", \"admin\"]",
+              "why": "بالظبط! وده سبب خطورة ثغرة HPP لأن الكود اللي مستني String ممكن يضرب أو يتخدع."
+            },
+            {
+              "t": "النص \"user\" بس وتتجاهل التاني",
+              "why": "لا، إكسبريس افتراضياً مش بتتجاهل القيمة التانية؛ بتجمعهم في مصفوفة إلا لو استخدمت وسيط hpp."
+            },
+            {
+              "t": "قيمة undefined",
+              "why": "لا، القيمة مش هتختفي؛ إكسبريس بتحللها وتحولها لمصفوفة فيها القيمتين."
+            },
+            {
+              "t": "خطأ 400 Bad Request تلقائياً",
+              "why": "إكسبريس مش بترفض التكرار لوحدها؛ لازم أنت تحميها بـ hpp أو Zod."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "s3-3",
+          "type": "slot",
+          "prompt": "كمّل كود قراءة معاملات البحث والترقيم من الرابط مع حماية السيرفر بوسيط hpp.",
+          "coach": "ركّب hpp() في التطبيق، واستخرج search و page من req.query.",
+          "hint": "الاستعلامات بتيجي من req.query ومبننساش نحول page لرقم.",
+          "code": "app.use([[0]]);\nrouter.get(\"/items\", (req, res) => {\n  const { search, page = \"1\" } = [[1]];\n  res.json({ search, page: [[2]](page) });\n});",
+          "tokens": [
+            "hpp()",
+            "req.query",
+            "Number",
+            "req.params",
+            "req.body"
+          ],
+          "answer": [
+            "hpp()",
+            "req.query",
+            "Number"
+          ],
+          "why": "بنفعّل hpp() لحماية الاستعلامات، ونقرأ القيم من req.query، ونحوّل page لرقم عبر Number()."
+        }
+      ]
+    },
+    {
+      "id": "lvl-4",
+      "num": 4,
+      "title": "المعالجة المسبقة بـ router.param()",
+      "en": "Pre-Fetching & Validation with router.param()",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "ليه نستخدم router.param()؟",
+          "heading": "مبدأ DRY: ابحث عن المورد مرة واحدة بس!",
+          "body": [
+            "تخيل إن عندك 4 مسارات بيستخدموا <bdi><code>:userId</code></bdi>: عرض مستخدم، تعديل مستخدم، حذف مستخدم، وعرض طلباته. هل هتكرر كود <bdi><code>db.findById(userId)</code></bdi> وفحص الـ <bdi><code>404</code></bdi> في الـ 4 مسارات؟",
+            "لأ طبعاً! وسيط <bdi><code>router.param(\"userId\", fn)</code></bdi> بيشتغل تلقائياً مرة واحدة قبل أي مسار فيه <bdi><code>:userId</code></bdi>؛ يجيب المستخدم من الداتابيز، يرجّع <bdi><code>404</code></bdi> لو مش موجود، ويحقنه في <bdi><code>req.targetUser</code></bdi> جاهز للمسار!"
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "زي موظف الاستقبال اللي بيجهّز الملف 🗂️",
+            "text": "قبل ما تدخل لأي مكتب (<bdi>GET / PATCH / DELETE</bdi>)، موظف الاستقبال (<bdi><code>router.param</code></bdi>) بيتأكد إن ملفك موجود أصلاً وبيبعته جاهز على مكتب الموظف جوا <bdi><code>req.targetUser</code></bdi>."
+          },
+          "filename": "routes/users-param.js",
+          "code": "const router = express.Router();\n\n[[0|router.param(\"userId\", async (req, res, next, id) => {]]\n  [[1|const user = await db.users.findById(id);]]\n  if (!user) return res.status(404).json({ error: \"Not found\" });\n  [[2|req.targetUser = user;]]\n  next();\n});\n\nrouter.get(\"/:userId\", (req, res) => res.json(req.targetUser));",
+          "spots": [
+            {
+              "title": "توقيع router.param الرباعي",
+              "say": "بياخد 4 معاملات: (req, res, next, value) — الرابع هو قيمة :userId اللي جت في الرابط مباشرة."
+            },
+            {
+              "title": "جلب مركزي من الداتابيز",
+              "say": "الكود ده بيتكتب مرة واحدة بس ويشتغل لأي مسار جوا نفس الـ router فيه :userId."
+            },
+            {
+              "title": "حقن الكائن في req",
+              "say": "بنحط المستخدم في req.targetUser وننادي next() عشان المسار النهائي يلاقيه جاهز فوراً."
+            }
+          ],
+          "console": [
+            "router.param Pre-fetched User: [Sarah]",
+            "GET /users/101 -> 200 OK { id: '101', name: 'Sarah' }"
+          ]
+        },
+        {
+          "tab": "قواعد أمان router.param()",
+          "heading": "ما تنساش return مع الـ 404 و next()",
+          "body": [
+            "جوا <bdi><code>router.param()</code></bdi> في غلطتين مشهورين جداً بيوقعوا ناس كتير:",
+            "أولاً: لو المورد مش موجود وبعتّ <bdi><code>res.status(404).json(...)</code></bdi> من غير <bdi><code>return</code></bdi>، الكود هيكمل وينادي <bdi><code>next()</code></bdi> ويرمى خطأ <bdi><code>ERR_HTTP_HEADERS_SENT</code></bdi>. ثانياً: لو المورد موجود ونسيت تنادي <bdi><code>next()</code></bdi>، الطلب هيتعلق في الهوا للأبد (<bdi>Hanging Request</bdi>)!"
+          ],
+          "tip": "في <bdi>Express 5</bdi>، لو دالة <bdi><code>router.param</code></bdi> كانت <bdi><code>async</code></bdi> ورمت خطأ من الداتابيز، إكسبريس بتلتقطه تلقائياً وتبعته لوسيط الأخطاء.",
+          "filename": "routes/safe-param.js",
+          "code": "router.param(\"id\", async (req, res, next, id) => {\n  const item = await db.findById(id);\n  [[0|if (!item) return res.status(404).json({ error: \"404\" });]]\n  req.resource = item;\n  [[1|next();]]\n});",
+          "spots": [
+            {
+              "title": "return إجباري مع 404",
+              "say": "return بيوقف الدالة فوراً عشان متكملش وتنادي next() بعد ما الرد اتبعت."
+            },
+            {
+              "title": "استدعاء next() عند النجاح",
+              "say": "من غير next()، الطلب هيفضل معلق لحد ما المتصفح يعمل Timeout."
+            }
+          ],
+          "console": [
+            "GET /items/999 -> 404 { \"error\": \"404\" }",
+            "GET /items/101 -> next() -> 200 OK"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s4-1",
+          "type": "explore",
+          "prompt": "اضغط على النقاط المتعلّمة في وسيط router.param() عشان تشوف إزاي بيوفر تكرار استعلامات الداتابيز.",
+          "coach": "لاحظ المعامل الرابع في الدالة وإزاي بننقل البيانات للمسار اللي بعده.",
+          "hint": "اضغط على كل جزء تحته خط في الكود.",
+          "code": "router.param(\"id\", async (req, res, next, [[0|id]]) => {\n  const post = await Post.findById(id);\n  if (!post) [[1|return res.status(404).end();]]\n  [[2|req.post = post;]]\n  next();\n});",
+          "spots": [
+            {
+              "title": "المعامل الرابع (قيمة الـ param)",
+              "say": "إكسبريس بتبعت قيمة :id تلقائياً كمعامل رابع عشان متحتاجش تكتب req.params.id."
+            },
+            {
+              "title": "إيقاف الطلب لو مش موجود",
+              "say": "return res.status(404).end() بيقطع الرحلة فوراً ويحمي المسار النهائي."
+            },
+            {
+              "title": "حقن المورد في req",
+              "say": "أي مسار فيه /:id هيلاقي req.post جاهز ومفحوص ومش هيستعلم الداتابيز تاني."
+            }
+          ]
+        },
+        {
+          "id": "s4-2",
+          "type": "match",
+          "prompt": "وصّل كل جزء في كود router.param() بالوظيفة الحقيقية بتاعته.",
+          "coach": "ركز على دور كل خطوة في دورة حياة المعالجة المسبقة للمعامل.",
+          "hint": "router.param بتشغل منطق مشترك، return بتوقف التنفيذ، و next() بتكمل للمسار.",
+          "pairs": [
+            [
+              "router.param(\"userId\", fn)",
+              "يعترض أي مسار فيه :userId لتنفيذ فحص مسبق موحّد"
+            ],
+            [
+              "req.targetUser = user",
+              "يحقن الكائن الجاهز في الطلب للمسارات اللاحقة"
+            ],
+            [
+              "return res.status(404).json(...)",
+              "يوقف التنفيذ ويرد بـ 404 لو المورد مش موجود"
+            ],
+            [
+              "next()",
+              "يمرر الطلب للمسار النهائي بعد نجاح الفحص"
+            ]
+          ]
+        },
+        {
+          "id": "s4-3",
+          "type": "bughunt",
+          "prompt": "الكود ده فيه غلطتين: واحدة بتعمل ERR_HTTP_HEADERS_SENT والتانية بتخلي الطلب يتعلق للأبد لو المورد موجود! اصطاد السطرين.",
+          "coach": "دور على الـ return المفقود عند 404 والـ next() المفقودة في آخر الدالة.",
+          "hint": "بص على سطر الـ 404 وآخر سطر جوا الدالة.",
+          "code": "[[ok|router.param(\"id\", async (req, res, next, id) => {]]\n  [[ok|const user = await db.findById(id);]]\n  [[0|if (!user) res.status(404).json({ error: \"Missing\" });]]\n  [[1|req.user = user; // نسينا نمرر الطلب!]]\n[[ok|});]]",
+          "bugs": [
+            {
+              "why": "ناقص return قبل res.status(404)! من غيرها الكود هيكمل لتحت حتى لو المستخدم مش موجود."
+            },
+            {
+              "why": "نسينا ننادي next() بعد req.user = user؛ من غيرها الطلب هيفضل معلق للأبد ومش هيوصل للمسار."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "lvl-5",
+      "num": 5,
+      "title": "الموجهات المتداخلة و mergeParams",
+      "en": "Nested Sub-Routers & { mergeParams: true }",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "الموجهات المتداخلة",
+          "heading": "ليه الابن مش شايف معاملات الأب؟",
+          "body": [
+            "في التصميم الاحترافي للـ <bdi>REST APIs</bdi>، بنعمل مسارات متداخلة زي <bdi><code>/api/v1/users/:userId/posts/:postId</code></bdi>. هنا <bdi><code>userRouter</code></bdi> بيركّب جواه <bdi><code>postRouter</code></bdi> على المسار <bdi><code>/:userId/posts</code></bdi>.",
+            "المفاجأة اللي بتوقع ناس كتير: افتراضياً <bdi><code>express.Router()</code></bdi> بيعزل معاملاته! يعني جوا <bdi><code>postRouter</code></bdi> لو قريت <bdi><code>req.params.userId</code></bdi> هتطلع <bdi><code>undefined</code></bdi>!"
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "زي وراثة الصلاحيات بين الأب والابن 🧬",
+            "text": "افتراضياً الـ <bdi>Sub-Router</bdi> الابن بيبدأ بصفحة بيضاء ومعرفش معاملات أبوه؛ لما تكتب <bdi><code>{ mergeParams: true }</code></bdi> إنت بتديله إذن يورث كل معاملات المسار الأب."
+          },
+          "filename": "routes/posts-nested.js",
+          "code": "import express from \"express\";\n// ✅ تفعيل وراثة معاملات الموجه الأب\n[[0|const postRouter = express.Router({ mergeParams: true });]]\n\npostRouter.get(\"/\", (req, res) => {\n  [[1|const { userId } = req.params;]]\n  res.json({ owner: userId, posts: [] });\n});\n\nexport default postRouter;",
+          "spots": [
+            {
+              "title": "خيار { mergeParams: true }",
+              "say": "ده السطر السحري اللي بيخلي postRouter يورث :userId من الموجه الأب userRouter."
+            },
+            {
+              "title": "قراءة معامل الأب بنجاح",
+              "say": "دلوقتي req.params.userId هترجّع '101' بدل undefined!"
+            }
+          ],
+          "console": [
+            "GET /api/v1/users/101/posts -> 200 OK",
+            "{ \"owner\": \"101\", \"posts\": [] }"
+          ]
+        },
+        {
+          "tab": "ربط الأب بالابن",
+          "heading": "شجرة التوجيه المتداخلة الكاملة",
+          "body": [
+            "عشان تربط الموجه الابن جوا الأب، بتستخدم <bdi><code>userRouter.use(\"/:userId/posts\", postRouter)</code></bdi> جوا ملف <bdi><code>users.routes.js</code></bdi>.",
+            "ولو حصل تضارب في الأسماء (الأب عنده <bdi><code>:id</code></bdi> والابن عنده <bdi><code>:id</code></bdi>)، معامل الابن بيكسب! عشان كده الأفضل دايماً تسمي المعاملات بأسماء واضحة ومختلفة زي <bdi><code>:userId</code></bdi> و <bdi><code>:postId</code></bdi>."
+          ],
+          "tip": "سمّي المعاملات دايماً بأسماء دلالية زي <bdi><code>:userId</code></bdi> و <bdi><code>:postId</code></bdi> بدل <bdi><code>:id</code></bdi> العامة عشان ميحصلش تضارب في المسارات المتداخلة.",
+          "filename": "routes/users.routes.js",
+          "code": "import express from \"express\";\nimport postRouter from \"./posts.routes.js\";\n\nconst userRouter = express.Router();\n[[0|userRouter.use(\"/:userId/posts\", postRouter);]]\n\nexport default userRouter;",
+          "spots": [
+            {
+              "title": "تركيب موجه جوا موجه",
+              "say": "أي طلب يطابق /api/v1/users/:userId/posts هيتسلّم لـ postRouter ومعاه :userId بفضل mergeParams."
+            }
+          ],
+          "console": [
+            "Route Tree: /api/v1/users -> /:userId/posts -> postRouter",
+            "req.params = { userId: '101', postId: '7' }"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s5-1",
+          "type": "order",
+          "prompt": "رتّب رحلة طلب GET /api/v1/users/42/posts/9 من لحظة دخوله السيرفر لحد ما يرجّع الرد.",
+          "coach": "تتبع الشجرة من بره لجوه: التطبيق الرئيسي -> الموجه الأب -> الموجه الابن -> الرد.",
+          "hint": "ابدأ بـ app.use ثم userRouter.use ثم postRouter.get ثم قراءة req.params.",
+          "items": [
+            "app.use(\"/api/v1/users\", userRouter) يطابق البادئة",
+            "userRouter.use(\"/:userId/posts\", postRouter) يلتقط userId=42",
+            "postRouter (بـ mergeParams: true) يورث userId ويطابق /:postId",
+            "المسار يقرأ { userId: '42', postId: '9' } من req.params ويرد"
+          ],
+          "why": "الطلب بينزل في شجرة التوجيه من التطبيق للأب للابن، و mergeParams: true بتضمن وصول userId للابن."
+        },
+        {
+          "id": "s5-2",
+          "type": "patch",
+          "lang": "js",
+          "prompt": "موجه التعليقات commentRouter متداخل تحت /:postId/comments ومش شايف postId! عدّله عشان يورث معاملات الأب ويقرأ postId.",
+          "coach": "مرر { mergeParams: true } جوا express.Router() واقرأ req.params.postId.",
+          "hint": "أضف { mergeParams: true } لـ express.Router وقرأ req.params.postId.",
+          "start": "const commentRouter = express.Router();\ncommentRouter.get(\"/\", (req, res) => {\n  res.json({ postId: null });\n});",
+          "chips": [
+            "{ mergeParams: true }",
+            "req.params.postId"
+          ],
+          "checks": [
+            {
+              "label": "تفعيل { mergeParams: true } في express.Router",
+              "regex": "express\\.Router\\(\\s*\\{\\s*mergeParams\\s*:\\s*true\\s*\\}\\s*\\)",
+              "fail": "مرر { mergeParams: true } جوا express.Router() عشان الابن يورث معاملات الأب."
+            },
+            {
+              "label": "قراءة postId من req.params.postId",
+              "regex": "req\\.params\\.postId",
+              "fail": "ارجع قيمة req.params.postId بدل null في الـ json."
+            }
+          ],
+          "solution": "const commentRouter = express.Router({ mergeParams: true });\ncommentRouter.get(\"/\", (req, res) => {\n  res.json({ postId: req.params.postId });\n});",
+          "why": "تفعيل { mergeParams: true } بيفتح وراثة معاملات الموجه الأب جوا req.params للموجه الفرعي."
+        },
+        {
+          "id": "s5-3",
+          "type": "match",
+          "prompt": "وصّل كل مفهوم في Express 5 Routing بالنتيجة أو الفايدة بتاعته.",
+          "coach": "راجع سريعاً أهم 4 أدوات اتعلمناها في الدرس ده.",
+          "hint": "mergeParams لوراثة المعاملات، First-Match للترتيب، hpp ضد التكرار، و router.param للجلب المسبق.",
+          "pairs": [
+            [
+              "{ mergeParams: true }",
+              "يخلي الموجه الابن يقرأ معاملات الموجه الأب"
+            ],
+            [
+              "تقديم /users/me قبل /users/:id",
+              "يمنع المسار الديناميكي من ابتلاع المسار الثابت"
+            ],
+            [
+              "وسيط hpp()",
+              "يحمي req.query من هجمات تكرار المعاملات"
+            ],
+            [
+              "router.param(\"id\", fn)",
+              "يوحّد جلب وفحص المورد قبل وصول الطلب للمسار"
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "id": "lvl-6",
+      "num": 6,
+      "title": "اختبار البوس — توجيه Express 5",
+      "en": "Final Boss — Modular Routing Mastery",
+      "boss": true,
+      "stages": [
+        {
+          "id": "b-1",
+          "type": "choice",
+          "prompt": "أي خاصية في كائن req بتحتوي على معاملات مسار الـ URL الديناميكية زي /:userId؟",
+          "coach": "معاملات المسار نفسها مش سلاسل الاستعلام ولا جسم الطلب.",
+          "hint": "اسمها جاي من كلمة Parameters.",
+          "options": [
+            {
+              "t": "req.params",
+              "why": "مظبوط! req.params فيها كائن بالمعاملات الديناميكية المستخرجة من المسار (:userId)."
+            },
+            {
+              "t": "req.body",
+              "why": "لا، req.body لجسم الطلب اللي بيتبعت مع POST أو PUT."
+            },
+            {
+              "t": "req.query",
+              "why": "لا، req.query للمتغيرات اللي بعد علامة ? مش أجزاء المسار."
+            },
+            {
+              "t": "req.headers",
+              "why": "لا، req.headers لرؤوس الـ HTTP مش معاملات الرابط."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "b-2",
+          "type": "choice",
+          "prompt": "ليه بنفعّل { mergeParams: true } لما بننشئ موجهات فرعية متداخلة (Nested Sub-Routers)؟",
+          "coach": "افتكر مسار /users/:userId/posts لما postRouter يكون في ملف لوحده.",
+          "hint": "عشان الابن يقدر يقرأ :userId اللي متعرّف في الأب.",
+          "options": [
+            {
+              "t": "عشان الموجه الابن يورث ويقرأ معاملات المسار الأب زي :userId",
+              "why": "ممتاز! من غيرها req.params.userId جوا الابن هتطلع undefined."
+            },
+            {
+              "t": "عشان الموجه يشتغل على أكتر من Thread بالتوازي",
+              "why": "لا، ده مالوش علاقة بالـ Threads خالص؛ هو خاص بوراثة req.params بس."
+            },
+            {
+              "t": "عشان يفحص JSON Body تلقائياً",
+              "why": "لا، فحص الـ Body بيتم بـ express.json() و Zod مش mergeParams."
+            },
+            {
+              "t": "عشان يفعّل تشفير HTTPS",
+              "why": "لا، التشفير موضوع تاني خالص؛ mergeParams بتدمج معاملات المسارات بس."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "b-3",
+          "type": "choice",
+          "prompt": "فين بتتخزن قيم استعلامات البحث في الرابط زي ?search=react&page=2 جوا Express؟",
+          "coach": "القيم اللي بعد علامة ? في الـ URL.",
+          "hint": "اسمها جاي من Query String.",
+          "options": [
+            {
+              "t": "req.query",
+              "why": "صح جداً! إكسبريس بتحلل السلسلة الاستعلامية تلقائياً وتحطها في req.query."
+            },
+            {
+              "t": "req.params",
+              "why": "لا، req.params للمعاملات الديناميكية اللي في المسار زي /:id."
+            },
+            {
+              "t": "req.body",
+              "why": "لا، req.body لبيانات جسم الطلب مش متغيرات الرابط."
+            },
+            {
+              "t": "req.searchParams",
+              "why": "مفيش خاصية بالاسم ده في Express؛ الاسم الرسمي هو req.query."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "b-4",
+          "type": "choice",
+          "prompt": "إيه الفايدة الأساسية لوسيط router.param('userId', middleware)؟",
+          "coach": "فكّر في مبدأ DRY وعدم تكرار استعلامات الداتابيز.",
+          "hint": "بيشتغل مرة واحدة قبل أي مسار فيه :userId.",
+          "options": [
+            {
+              "t": "توحيد الفحص وجلب المورد من الداتابيز مرة واحدة قبل أي مسار فيه المعامل ده",
+              "why": "برافو! بيمنع تكرار كود الجلب والـ 404 ويحقن الكائن جاهز في req."
+            },
+            {
+              "t": "تشفير معاملات الرابط قبل إرسالها للمتصفح",
+              "why": "لا، router.param وسيط معالجة مسبقة على السيرفر مش أداة تشفير."
+            },
+            {
+              "t": "إجبار المعامل إنه يكون رقم صحيح تلقائياً",
+              "why": "لا، المعامل بيفضل String إلا لو أنت حوّلته وفحصته جوا الدالة."
+            },
+            {
+              "t": "مسح المعامل من req.params",
+              "why": "العكس! هو بيستخدم المعامل عشان يجهّز البيانات ويسيبها متاحة للمسار."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "b-5",
+          "type": "choice",
+          "prompt": "إيه اللي هيحصل لو عرّفت app.get('/users/me') بعد app.get('/users/:id') في Express؟",
+          "coach": "افتكر قاعدة First-Match-Wins في محرك التوجيه.",
+          "hint": "إكسبريس بتطابق من فوق لتحت بالترتيب.",
+          "options": [
+            {
+              "t": "الطلب هيقع في /users/:id وتعتبر كلمة 'me' هي قيمة id ومش هيوصل لـ /users/me",
+              "why": "عاش يا بطل! لازم دايماً المسارات الثابتة تيجي قبل المسارات الديناميكية."
+            },
+            {
+              "t": "إكسبريس هتفضل المسار الثابت تلقائياً بغض النظر عن الترتيب",
+              "why": "لا، إكسبريس بتمشي بالترتيب الصارم من فوق لتحت (First-Match-Wins)."
+            },
+            {
+              "t": "السيرفر هيضرب Syntax Error وقت التشغيل",
+              "why": "لا، الكود هيشتغل عادي من غير Error بس مسار /users/me هيفضل ميت ومش هيوصله طلبات!"
+            },
+            {
+              "t": "المسارين هيشتغلوا مع بعض في نفس الطلب",
+              "why": "لا، أول مسار يطابق ويرد بينهي الطلب ومش بيدخل التاني."
+            }
+          ],
+          "answer": 0
+        }
+      ]
+    }
+  ],
+  "recall": [
+    {
+      "q": "ليه بنستخدم express.Router() بدل ما نحط كل المسارات في server.js؟",
+      "a": "عشان نقسّم التطبيق لموجهات فرعية معزولة لكل كيان (users, products) ونمنع تضخم الملف وتعارضات Git."
+    },
+    {
+      "q": "إيه الفرق بين req.params و req.query؟",
+      "a": "req.params بتحدد مورد بعينه من المسار (/:id)، أما req.query فلخيارات الفلترة والبحث والترتيب والترقيم بعد علامة ?."
+    },
+    {
+      "q": "إيه قاعدة ترتيب المسارات الثابتة والديناميكية في Express؟",
+      "a": "First-Match-Wins: لازم دايماً تكتب المسارات الثابتة (/users/me) قبل الديناميكية (/users/:id) عشان :id ميبلعهاش."
+    },
+    {
+      "q": "إزاي تحمي السيرفر من هجوم HTTP Parameter Pollution (HPP)؟",
+      "a": "بتركيب وسيط hpp() لتطهير المعاملات المكررة أو فحص req.query بمخططات Zod الصارمة مثل z.string()."
+    },
+    {
+      "q": "إيه فايدة router.param('userId', fn)؟",
+      "a": "بتنفذ منطق مشترك مرة واحدة (زي جلب المستخدم من الداتابيز وفحص 404 وحقنه في req) لأي مسار فيه :userId."
+    },
+    {
+      "q": "إمتى بتحتاج { mergeParams: true }؟",
+      "a": "في أي Sub-Router متداخل (زي posts جوا users/:userId/posts) عشان يقدر يقرأ معاملات الموجه الأب في req.params."
+    }
+  ]
+}

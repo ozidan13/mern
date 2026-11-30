@@ -1,0 +1,887 @@
+{
+  "id": "postgresql-connection-pooling",
+  "title": "دورة حياة الاتصالات وتجميعها بـ PgBouncer في PostgreSQL",
+  "subtitle": "من معمارية Process-per-Connection لحد PgBouncer و Transaction Pooling وحماية السيرفر في الإنتاج",
+  "accent": "#15808D",
+  "lang": "sql",
+  "summary": [
+    "فهم تكلفة معمارية Process-per-Connection في PostgreSQL وحساب حجم الـ Connection Pool المثالي بدل الوقوع في فخ max_connections.",
+    "التمييز العملي بين App-Level Pool (زي pg.Pool) و External Pooler (زي PgBouncer) عند التوسع الأفقي عبر عشرات الـ Pods.",
+    "إتقان أوضاع PgBouncer التلاتة (Session و Transaction و Statement) وتوظيف Transaction Pooling كمعيار ذهبي للإنتاج.",
+    "تجنب محاذير Transaction Mode مع Prepared Statements و LISTEN/NOTIFY و Session State باستخدام SET LOCAL وإعدادات PgBouncer 1.21+.",
+    "حماية قاعدة البيانات من عواصف Serverless والاتصالات المعلقة بضبط statement_timeout و lock_timeout و idle_in_transaction_session_timeout."
+  ],
+  "levels": [
+    {
+      "id": "lvl-1",
+      "num": 1,
+      "title": "معمارية الاتصالات وفخ max_connections",
+      "en": "Process-per-Connection Architecture & Pool Sizing",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "تكلفة الاتصال في PostgreSQL",
+          "heading": "ليه كل اتصال جديد بيكلف السيرفر رام ومعالج؟",
+          "body": [
+            "على عكس قواعد بيانات تانية بتشتغل بنظام الـ Threads الخفيفة، <bdi><code>PostgreSQL</code></bdi> مبني على معمارية <bdi><code>Process-per-Connection</code></bdi>. يعني أول ما تطبيقك يفتح اتصال جديد، العملية الرئيسية <bdi><code>postmaster</code></bdi> بتعمل <bdi><code>fork()</code></bdi> لعملية نظام تشغيل كاملة (<bdi><code>OS Backend Process</code></bdi>) مخصوص للاتصال ده لوحده.",
+            "كل Backend Process بتحجز من <bdi><code>5MB</code></bdi> لحد <bdi><code>10MB</code></bdi> من الرام كذاكرة خاصة بيها (للـ Catalog Caches و <bdi><code>work_mem</code></bdi> والـ Prepared Statements)، وده غير تكلفة فتح الاتصال نفسه: <bdi><code>TCP 3-way handshake</code></bdi> + <bdi><code>TLS negotiation</code></bdi> + <bdi><code>SCRAM-SHA-256 auth</code></bdi> اللي ممكن ياخدوا 20–50ms قبل ما أول استعلام يشتغل أصلاً!",
+            "تخيل لو عندك 1,000 اتصال مفتوحين في نفس اللحظة: ده معناه 10GB رام طارت بس عشان تحفظ الاتصالات، حتى لو 950 منهم قاعدين <bdi><code>idle</code></bdi> مش بيعملوا حاجة. تقدر تراقب ده لحظياً من جدول النظام <bdi><code>pg_stat_activity</code></bdi>."
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "فكّر فيها زي موظفين البنك 🏦",
+            "text": "تخيل بنك بيفتح شباك كامل ويجيب موظف بمكتب وكمبيوتر مخصوص لكل عميل يدخل الباب، ويفضل الموظف قاعد فاضي مستني العميل يشرب قهوته! بعد 500 عميل البنك هيتقفل من الزحمة ومحدش هيعرف يتحرك."
+          },
+          "cards": [
+            {
+              "title": "active",
+              "code": "state = 'active'",
+              "desc": "الاتصال شغال فعلياً بينفذ استعلام SQL في اللحظة دي."
+            },
+            {
+              "title": "idle",
+              "code": "state = 'idle'",
+              "desc": "الاتصال مفتوح وحاجز رام ومستني التطبيق يبعتله أمر جديد."
+            },
+            {
+              "title": "idle in transaction",
+              "code": "BEGIN بدون COMMIT",
+              "desc": "أخطر حالة! فتح معاملة وسابها مفتوحة فحاجز Locks ومانع Autovacuum."
+            }
+          ],
+          "filename": "inspect_connections.sql",
+          "code": "[[0|SELECT state]], [[1|count(*)]] AS total,\n  max(now() - state_change) AS max_age\nFROM [[2|pg_stat_activity]]\nWHERE datname = current_database()\nGROUP BY state\nORDER BY total DESC;",
+          "spots": [
+            {
+              "title": "حالة الاتصال (state)",
+              "say": "بتوضح هل الاتصال active ولا idle ولا idle in transaction."
+            },
+            {
+              "title": "تجميع العدد (count)",
+              "say": "بيعد كام عملية Backend مفتوحة في كل حالة عشان تكتشف التسريب فوراً."
+            },
+            {
+              "title": "pg_stat_activity",
+              "say": "الـ System View الأساسي لمراقبة كل اتصالات PostgreSQL الحية."
+            }
+          ],
+          "console": [
+            "        state        | total |     max_age",
+            "---------------------+-------+-----------------",
+            " idle                |   142 | 00:18:44.210",
+            " active              |    14 | 00:00:00.032",
+            " idle in transaction |     6 | 00:04:12.880"
+          ]
+        },
+        {
+          "tab": "فخ max_connections وحجم الـ Pool",
+          "heading": "ليه تزويد max_connections لـ 2000 بيبوظ الأداء؟",
+          "body": [
+            "أشهر غلطة بيعملها المطورين أول ما يشوفوا رسالة <bdi><code>FATAL: sorry, too many clients already</code></bdi> هي إنهم يفتحوا <bdi><code>postgresql.conf</code></bdi> ويرفعوا <bdi><code>max_connections</code></bdi> من 100 لـ 2000! النتيجة العكسية بتحصل فوراً: السيرفر بيتجمد والـ Latency بينط للسما.",
+            "السبب المعماري واضح: لما يكون عندك سيرفر فيه 8 أنوية معالج (<bdi><code>8 vCPU</code></bdi>) و 500 عملية <bdi><code>active</code></bdi> بيتخانقوا عليها، نظام التشغيل بيضيع معظم وقت الـ CPU في الـ <bdi><code>Context Switching</code></bdi> وتدمير الـ <bdi><code>CPU L1/L2 Cache</code></bdi>، وفوق ده بيحصل تنافس عنيف على أقفال الذاكرة الداخلية في PostgreSQL زي <bdi><code>LWLock</code></bdi> و <bdi><code>ProcArray</code></bdi>.",
+            "قاعدة حساب الـ Pool المثالي في الإنتاج (المستوحاة من <bdi><code>HikariCP</code></bdi> واختبارات الأداء): ابدأ من <bdi><code>(CPU_cores * 2) + disk_spindles</code></bdi>، ومع أقراص NVMe SSD الحديثة الرقم الذهبي للاتصالات النشطة المتزامنة بيكون عادةً بين <bdi><code>2x</code></bdi> و <bdi><code>4x</code></bdi> من عدد الـ vCPU (يعني لسيرفر 8 vCPU يكفي 20–32 اتصال حقيقي فعّال!)."
+          ],
+          "callout": {
+            "kind": "warn",
+            "title": "خد بالك من الـ Connection Thrashing ⚠️",
+            "text": "أداء PostgreSQL بيوصل للذروة عند عدد صغير من الاتصالات النشطة، وبعدها أي زيادة في الاتصالات بتقلل الـ Throughput فعلياً بسبب الـ Context Switching وتنافس الـ LWLocks."
+          },
+          "table": {
+            "headers": ["عدد vCPU", "أقصى اتصالات فعالة (Pool)", "لو فتحت 1000 اتصال مباشر"],
+            "rows": [
+              ["4 vCPU", "<code>10 - 16</code> اتصال", "انهيار Latency وارتفاع CPU 100%"],
+              ["8 vCPU", "<code>20 - 32</code> اتصال", "تنافس شديد على LWLock و OOM"],
+              ["16 vCPU", "<code>32 - 64</code> اتصال", "استهلاك ~10GB رام للاتصالات فقط"]
+            ]
+          },
+          "filename": "postgresql.conf",
+          "code": "# إعدادات متوازنة لسيرفر 8 vCPU / 32GB RAM\n[[0|max_connections = 150]]\n[[1|superuser_reserved_connections = 5]]\n[[2|shared_buffers = 8GB]]\nwork_mem = 16MB",
+          "spots": [
+            {
+              "title": "max_connections = 150",
+              "say": "حد أقصى معقول يحمي الرام والـ CPU، ونعتمد على PgBouncer قدامه."
+            },
+            {
+              "title": "superuser_reserved_connections",
+              "say": "بيحجز 5 اتصالات للـ Admin عشان تعرف تدخل وتصلح لو التطبيق ملأ الاتصالات!"
+            },
+            {
+              "title": "shared_buffers = 8GB",
+              "say": "25% من الرام لكاش الجداول والفهارس بدل ما الرام تضيع على اتصالات فاضية."
+            }
+          ],
+          "tip": "دايماً سيب <bdi><code>superuser_reserved_connections</code></bdi> على الأقل 3–5 اتصالات عشان تقدر تدخل بـ <bdi><code>psql</code></bdi> وقت الأزمة وتقتل الاستعلامات المعلقة."
+        }
+      ],
+      "stages": [
+        {
+          "id": "s1-1",
+          "type": "explore",
+          "prompt": "افحص استعلام مراقبة الاتصالات ده واضغط على الـ 3 أجزاء المتعلمة عشان تفهم إزاي بتكشف الاتصالات المعلقة في الإنتاج.",
+          "coach": "في أي أزمة بطء على PostgreSQL، أول أمر بنكتبه هو فحص pg_stat_activity!",
+          "code": "[[0|SELECT state]], [[1|count(*)]] AS total\nFROM [[2|pg_stat_activity]]\nWHERE pid <> pg_backend_pid()\nGROUP BY state;",
+          "spots": [
+            {
+              "title": "حالة الجلسة (state)",
+              "say": "بتفرق بين active و idle و idle in transaction اللي بتاكل الأقفال."
+            },
+            {
+              "title": "عدد الاتصالات",
+              "say": "لو لقيت رقم ضخم في idle معناه التطبيق فاتح اتصالات ومش بيجمعها صح."
+            },
+            {
+              "title": "pg_stat_activity",
+              "say": "جدول نظامي حي بيعرض كل Backend Process شغالة حالياً على السيرفر."
+            }
+          ]
+        },
+        {
+          "id": "s1-2",
+          "type": "choice",
+          "prompt": "سيرفر PostgreSQL عندك 8 vCPU وظهر خطأ too many clients already. إيه اللي هيحصل لو رفعت max_connections من 100 لـ 3000 بدون Pooler؟",
+          "coach": "فكّر في معمارية Process-per-Connection وتأثيرها على الرام والـ CPU.",
+          "options": [
+            {
+              "t": "الرام هتتشفط بسرعة وهيزيد الـ Context Switching وتنافس الـ LWLocks فالأداء هينهار أكتر",
+              "why": "مظبوط! كل اتصال بياخد OS Process كاملة بـ 5–10MB رام، ووجود مئات العمليات النشطة على 8 أنوية بيخلي السيرفر يضيع وقته في التبديل بينهم."
+            },
+            {
+              "t": "الـ Throughput هيزيد 30 ضعف تلقائياً لأن عدد الاتصالات زاد",
+              "why": "مش صحيح؛ عدد أنوية المعالج ثابت (8 vCPU)، فزيادة العمليات المتنافسة بتقلل الإنتاجية مش بتزودها."
+            },
+            {
+              "t": "PostgreSQL هيحول الاتصالات تلقائياً لـ Lightweight Threads بدون استهلاك رام",
+              "why": "غلط؛ PostgreSQL بيستخدم Process-per-Connection ومفيش تحويل تلقائي لـ Threads."
+            },
+            {
+              "t": "الاستعلامات هتتسرع لأن كل مستخدم هياخد shared_buffers لوحده",
+              "why": "shared_buffers ذاكرة مشتركة واحدة للسيرفر كله مش بتتكرر لكل اتصال، بالعكس الرام الخاصة بكل Process هي اللي هتاكل مساحة النظام."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "s1-3",
+          "type": "order",
+          "prompt": "رتّب خطوات دورة حياة اتصال مباشر جديد بـ PostgreSQL من لحظة طلب التطبيق لحد تنفيذ أول استعلام:",
+          "coach": "افتكر اللي بيحصل على الشبكة وبعدين جوا الـ postmaster قبل ما الـ SQL يشتغل.",
+          "items": [
+            "تأسيس اتصال الشبكة (TCP 3-Way Handshake و TLS)",
+            "استقبال الطلب في postmaster وعمل fork() لعملية Backend جديدة",
+            "التحقق من الهوية عبر SCRAM-SHA-256 وتحميل Catalog Cache",
+            "تنفيذ استعلام SQL وإرجاع النتيجة للتطبيق"
+          ],
+          "why": "الترتيب الصح بيوريك ليه فتح وقفل اتصال جديد مع كل Request كارثة أداء: خطوات TCP و TLS و fork() والـ Auth بتاخد وقت أكبر بكتير من استعلام SQL بسيط!"
+        }
+      ]
+    },
+    {
+      "id": "lvl-2",
+      "num": 2,
+      "title": "App-Level Pool (pg.Pool) مقابل PgBouncer",
+      "en": "Application Pools vs External Pooler (PgBouncer)",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "pg.Pool جوا التطبيق وحدوده",
+          "heading": "إمتى pg.Pool يكفي وإمتى يفشل في التوسع؟",
+          "body": [
+            "في تطبيق Node.js واحد شغال على سيرفر واحد، مكتبة <bdi><code>node-postgres (pg)</code></bdi> بتديك <bdi><code>pg.Pool</code></bdi> بيفتح مثلاً 15 اتصال ويفضل يعيد استخدامهم لكل الـ HTTP Requests بدل ما يفتح اتصال جديد كل مرة. ده بيوفر تكلفة الـ TCP/TLS/fork تماماً.",
+            "المشكلة الحقيقية بتظهر أول ما تكبر وتشتغل بـ <bdi><code>Horizontal Scaling</code></bdi> (زي Kubernetes أو Microservices أو PM2 Cluster): لو كل Pod عامل <bdi><code>pg.Pool({ max: 20 })</code></bdi> وعندك 40 Pod شغالين وقت الذروة، يبقى التطبيق فاتح <bdi><code>40 × 20 = 800</code></bdi> اتصال مباشر على PostgreSQL!",
+            "الأسوأ إن كل Pod مش شايف الـ Pods التانية، وممكن 35 Pod يكونوا قاعدين فاضيين ماسكين اتصالات <bdi><code>idle</code></bdi> بينما Pod تاني عليه ضغط ومش لاقي اتصال فاضي. هنا بييجي دور الـ <bdi><code>External Connection Pooler</code></bdi>."
+          ],
+          "callout": {
+            "kind": "tip",
+            "title": "القاعدة الذهبية في Node.js 💡",
+            "text": "دايماً اعمل Instance واحدة بس من <bdi><code>pg.Pool</code></bdi> على مستوى التطبيق كله (Singleton)، وأوعى تعمل <bdi><code>new Pool()</code></bdi> جوا الـ Route Handler!"
+          },
+          "filename": "db.js",
+          "lang": "js",
+          "code": "import { Pool } from 'pg';\n\nexport const pool = new Pool({\n  connectionString: process.env.PGBOUNCER_URL,\n  [[0|max: 10]],\n  [[1|idleTimeoutMillis: 30000]],\n  [[2|connectionTimeoutMillis: 2000]]\n});",
+          "spots": [
+            {
+              "title": "max: 10",
+              "say": "أقصى عدد اتصالات يفتحها الـ Pod الواحد ناحية PgBouncer (مش لازم رقم ضخم)."
+            },
+            {
+              "title": "idleTimeoutMillis",
+              "say": "يقفل الاتصال الفاضي في التطبيق بعد 30 ثانية عشان مايحجزش موارد بدون داعي."
+            },
+            {
+              "title": "connectionTimeoutMillis",
+              "say": "يرجع خطأ سريع بعد ثانيتين لو الـ Pool مضغوط بدل ما يعلّق الـ Request للأبد."
+            }
+          ]
+        },
+        {
+          "tab": "معمارية PgBouncer",
+          "heading": "إزاي PgBouncer بيشيل 10,000 اتصال بـ 20MB رام؟",
+          "body": [
+            "<bdi><code>PgBouncer</code></bdi> هو بروكسي خفيف جداً مكتوب بلغة <bdi><code>C</code></bdi> ومبني على <bdi><code>Single-Threaded Event Loop (libevent)</code></bdi>. بدل ما يفتح Process لكل عميل، بيستقبل آلاف الاتصالات في الذاكرة بتكلفة حوالي <bdi><code>2KB</code></bdi> بس لكل اتصال عميل (مقارنة بـ 10MB في PostgreSQL — يعني أخف 5,000 مرة!).",
+            "الفكرة العبقرية إن PgBouncer بيفصل تماماً بين <bdi><code>Client Connections</code></bdi> (الاتصالات اللي جاية من تطبيقاتك، مثلاً <bdi><code>max_client_conn = 5000</code></bdi>) وبين <bdi><code>Server Connections</code></bdi> (الاتصالات الحقيقية المفتوحة على PostgreSQL، مثلاً <bdi><code>default_pool_size = 25</code></bdi>).",
+            "لما 5000 عميل يبعتوا طلبات، PgBouncer بيوزعهم بذكاء على الـ 25 اتصال الحقيقيين (Multiplexing)، ولو حصل ذروة مفاجئة بيستخدم <bdi><code>reserve_pool_size</code></bdi> كاحتياطي طوارئ بعد <bdi><code>reserve_pool_timeout</code></bdi>."
+          ],
+          "table": {
+            "headers": ["المقارنة", "App-Level (pg.Pool)", "External (PgBouncer)"],
+            "rows": [
+              ["المكان", "جوا كل Pod / Process", "طبقة وسيطة مركزية قدام PG"],
+              ["تكلفة الاتصال", "بيفتح Backend على PG", "<code>~2KB</code> بس للعميل الواحد"],
+              ["التوسع (50 Pods)", "50 × 20 = 1000 اتصال PG", "1000 عميل ← <code>25</code> اتصال PG"],
+              ["تشارك الاتصالات", "معزول لكل Pod لوحده", "مشترك بين كل الخدمات والـ Pods"]
+            ]
+          },
+          "filename": "pgbouncer.ini",
+          "lang": "plain",
+          "code": "[databases]\napp_db = host=10.0.1.15 port=5432 dbname=app_db\n\n[pgbouncer]\nlisten_port = 6432\n[[0|pool_mode = transaction]]\n[[1|max_client_conn = 2000]]\n[[2|default_pool_size = 25]]\nreserve_pool_size = 5\nreserve_pool_timeout = 3",
+          "spots": [
+            {
+              "title": "pool_mode = transaction",
+              "say": "وضع التجميع لكل معاملة — بيحقق أعلى نسبة مشاركة للاتصالات في الإنتاج."
+            },
+            {
+              "title": "max_client_conn = 2000",
+              "say": "يقدر يستقبل لحد 2000 اتصال من الـ Pods أو Lambda بدون ما يتأثر PostgreSQL."
+            },
+            {
+              "title": "default_pool_size = 25",
+              "say": "أقصى عدد اتصالات حقيقية على PostgreSQL لكل زوج (database + user)."
+            }
+          ],
+          "warning": "خلي بالك: <bdi><code>default_pool_size</code></bdi> بيتحسب لكل زوج <bdi><code>(user, database)</code></bdi> على حدة! يعني لو عندك 3 Users على نفس الداتابيز بـ 25، الإجمالي الممكن هو 75 اتصال."
+        }
+      ],
+      "stages": [
+        {
+          "id": "s2-1",
+          "type": "buckets",
+          "prompt": "صنّف كل خاصية أو إعداد في مكانه الصح: هل هو يخص App-Level Pool (pg.Pool) ولا External Pooler (PgBouncer)؟",
+          "coach": "افتكر مين عايش جوا عملية Node.js ومين شغال كبروكسي مركزي بلغة C قدام قاعدة البيانات.",
+          "layout": "columns",
+          "buckets": [
+            { "id": "app", "label": "App-Level (pg.Pool)" },
+            { "id": "pgb", "label": "External (PgBouncer)" }
+          ],
+          "items": [
+            {
+              "t": "بيستهلك ~2KB بس لكل اتصال عميل بفضل Event Loop",
+              "b": "pgb",
+              "why": "PgBouncer مكتوب بـ C مع libevent وبيحجز ~2KB فقط لكل اتصال عميل."
+            },
+            {
+              "t": "بيعمل Multiplexing لـ 50 Pod على 25 Backend بس",
+              "b": "pgb",
+              "why": "البروكسي المركزي هو اللي يقدر يشارك نفس الـ Backends بين كل الـ Pods."
+            },
+            {
+              "t": "معزول جوا كل Pod ومش شايف اتصالات الـ Pods التانية",
+              "b": "app",
+              "why": "كل Pod فيها pg.Pool خاص بيها فلو زودت الـ Pods عدد الاتصالات بيتضرب."
+            },
+            {
+              "t": "بيضبط connectionTimeoutMillis و idleTimeoutMillis في كود Node.js",
+              "b": "app",
+              "why": "دي إعدادات مكتبة node-postgres جوا كود التطبيق نفسه."
+            },
+            {
+              "t": "بيستخدم default_pool_size و max_client_conn في ملف ini",
+              "b": "pgb",
+              "why": "دي الإعدادات الأساسية في ملف pgbouncer.ini للتحكم في اتصالات العملاء والسيرفر."
+            }
+          ]
+        },
+        {
+          "id": "s2-2",
+          "type": "slot",
+          "prompt": "كمّل إعدادات ملف pgbouncer.ini عشان يستقبل 2000 عميل ويمررهم عبر 25 اتصال حقيقي على PostgreSQL بوضع Transaction:",
+          "coach": "ركز على الفرق بين عدد اتصالات العملاء وعدد اتصالات السيرفر الفعلية.",
+          "lang": "plain",
+          "code": "[pgbouncer]\nlisten_port = 6432\n[[0]] = transaction\n[[1]] = 2000\n[[2]] = 25",
+          "tokens": [
+            "pool_mode",
+            "max_client_conn",
+            "default_pool_size",
+            "max_connections",
+            "shared_buffers"
+          ],
+          "answer": [
+            "pool_mode",
+            "max_client_conn",
+            "default_pool_size"
+          ],
+          "hint": "السطر الأول يحدد الوضع، التاني أقصى عملاء، والتالت حجم الـ Pool الحقيقي.",
+          "why": "pool_mode بيحدد طريقة المشاركة، و max_client_conn بيحدد اتصالات التطبيقات المقبولة، و default_pool_size بيحدد الاتصالات الحقيقية ناحية PostgreSQL."
+        },
+        {
+          "id": "s2-3",
+          "type": "bughunt",
+          "prompt": "في كود Node.js ده غلطتين قاتلتين في إدارة الاتصالات هيدمروا السيرفر تحت الضغط — اصطادهم الاتنين!",
+          "coach": "دور على مكان إنشاء الـ Pool وعدد الاتصالات المبالغ فيه.",
+          "lang": "js",
+          "code": "app.get('/orders', async (req, res) => {\n  const pool = [[0|new Pool({ max: 200 })]];\n  const { rows } = await [[ok|pool.query('SELECT id FROM orders LIMIT 20')]];\n  [[1|res.json(rows);]] // بدون pool.end() والـ Pool اتعمل جوا الـ Route!\n});",
+          "bugs": [
+            {
+              "why": "إنشاء new Pool() جوا الـ Route Handler مع max: 200 بيفتح Pool جديدة لكل Request وبيسبب Connection Leak فوري! لازم Pool واحدة Singleton بره الـ Route."
+            },
+            {
+              "why": "الـ Route بيرد ويسيب الـ Pool اللي اتعملت جوّاه مفتوحة للأبد في الذاكرة، فمع كل طلب جديد بتتراكم اتصالات ميتة لحد ما PostgreSQL ينهار."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "lvl-3",
+      "num": 3,
+      "title": "أوضاع التجميع: Session و Transaction و Statement",
+      "en": "Pooling Modes: Session vs Transaction vs Statement",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "مقارنة الأوضاع التلاتة",
+          "heading": "إمتى PgBouncer يرجّع الاتصال للـ Pool؟",
+          "body": [
+            "الفرق الوحيد والجوهري بين أوضاع <bdi><code>PgBouncer</code></bdi> التلاتة هو سؤال بسيط: <strong>إمتى الـ Server Connection يرجع للـ Pool عشان عميل تاني يستخدمه؟</strong>",
+            "في <bdi><code>Session Pooling</code></bdi> (الوضع الافتراضي)، العميل بياخد اتصال سيرفر ويفضل ماسكه طول الجلسة لحد ما يقفل الاتصال (<bdi><code>disconnect</code></bdi>). ده متوافق 100% مع كل ميزات PostgreSQL، لكنه مش بيحل مشكلة آلاف الاتصالات اللي قاعدة <bdi><code>idle</code></bdi>.",
+            "في <bdi><code>Transaction Pooling</code></bdi>، العميل بياخد اتصال سيرفر أول ما يبدأ المعاملة (<bdi><code>BEGIN</code></bdi> أو استعلام مفرد)، وبمجرد ما يعمل <bdi><code>COMMIT</code></bdi> أو <bdi><code>ROLLBACK</code></bdi> الاتصال بيرجع للـ Pool فوراً في أجزاء من الميلي ثانية! أما <bdi><code>Statement Pooling</code></bdi> فبيرجع الاتصال بعد كل جملة SQL واحدة، عشان كده <strong>بيمنع تماماً</strong> المعاملات متعددة الأوامر (<bdi><code>BEGIN ... COMMIT</code></bdi>)."
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "فكّر فيها زي عربيات التاكسي 🚕",
+            "text": "Session Mode زي إنك تأجر عربية باليوم وتسيبها مركونة تحت البيت. Transaction Mode زي أوبر: بتاخد العربية مشوارك (المعاملة) وتنزل فالسواق ياخد راكب تاني فوراً!"
+          },
+          "table": {
+            "headers": ["الوضع (pool_mode)", "إمتى يرجع الاتصال؟", "نسبة التوفير", "دعم Transactions؟"],
+            "rows": [
+              ["<code>session</code>", "عند Disconnect العميل", "منخفضة", "نعم + كل ميزات الجلسة"],
+              ["<code>transaction</code>", "بعد COMMIT / ROLLBACK", "عالية جداً (10x-50x)", "نعم (المعيار الذهبي)"],
+              ["<code>statement</code>", "بعد كل جملة SQL", "قصوى", "لأ! يكسر BEGIN/COMMIT"]
+            ]
+          },
+          "filename": "pooling_modes.sql",
+          "code": "-- في Transaction Mode:\n[[0|BEGIN;]] -- PgBouncer يخصص Backend #4 للعميل A\nUPDATE wallets SET balance = balance - 100 WHERE id = 7;\nINSERT INTO ledger(wallet_id, delta) VALUES (7, -100);\n[[1|COMMIT;]] -- Backend #4 يرجع للـ Pool فوراً للعميل B!",
+          "spots": [
+            {
+              "title": "بداية التخصيص (BEGIN)",
+              "say": "طول ما المعاملة مفتوحة، PgBouncer ضامن إن كل أوامرها تروح لنفس الـ Backend."
+            },
+            {
+              "title": "الإرجاع الفوري (COMMIT)",
+              "say": "لحظة انتهاء المعاملة، الـ Backend بيتحرر ويروح للعميل اللي عليه الدور في الطابور."
+            }
+          ]
+        },
+        {
+          "tab": "مراقبة PgBouncer بـ SHOW POOLS",
+          "heading": "إزاي تقرأ صحة الـ Pool من لوحة إدارة PgBouncer؟",
+          "body": [
+            "PgBouncer عنده قاعدة بيانات إدارية وهمية اسمها <bdi><code>pgbouncer</code></bdi> تقدر تتصل بيها بـ <bdi><code>psql -p 6432 pgbouncer</code></bdi> وتنفذ أوامر مراقبة لحظية زي <bdi><code>SHOW POOLS;</code></bdi> و <bdi><code>SHOW STATS;</code></bdi>.",
+            "أهم 4 أعمدة عينك تروح عليهم في <bdi><code>SHOW POOLS;</code></bdi> هما: <bdi><code>cl_active</code></bdi> (عملاء شغالين)، <bdi><code>cl_waiting</code></bdi> (عملاء واقفين في الطابور — لو الرقم ده أكبر من 0 وبيزيد معناه الـ Pool مضغوط!)، <bdi><code>sv_active</code></bdi> (اتصالات سيرفر مشغولة)، و <bdi><code>maxwait</code></bdi> (أطول وقت انتظره عميل في الطابور بالثواني).",
+            "الميزة التانية الجبارة في PgBouncer هي الـ <bdi><code>Zero-Downtime Maintenance</code></bdi>: تقدر تكتب <bdi><code>PAUSE app_db;</code></bdi> فيمسك الطلبات مؤقتاً في الطابور، تعمل Upgrade أو Failover للـ Primary، وتكتب <bdi><code>RESUME app_db;</code></bdi> من غير ما تطبيقك يحس بـ Connection Drop!"
+          ],
+          "filename": "admin_console.sql",
+          "code": "-- الاتصال بكونسول PgBouncer الإداري:\n[[0|SHOW POOLS;]]\n\n-- أثناء ترقية السيرفر بدون قطع اتصالات التطبيق:\n[[1|PAUSE app_db;]]\n-- (بدّل الـ Primary أو أعد التحميل بـ RELOAD)\n[[2|RESUME app_db;]]",
+          "spots": [
+            {
+              "title": "SHOW POOLS",
+              "say": "بيعرض cl_waiting و sv_active و maxwait عشان تكتشف الاختناق قبل ما المستخدم يشتكي."
+            },
+            {
+              "title": "PAUSE",
+              "say": "بيوقف إرسال معاملات جديدة لـ PostgreSQL ويحطها في الطابور بأمان."
+            },
+            {
+              "title": "RESUME",
+              "say": "بيرجع يمرر الطلبات المتجمعة في الطابور للسيرفر الجديد بدون أخطاء."
+            }
+          ],
+          "console": [
+            "database | user | cl_active | cl_waiting | sv_active | sv_idle | maxwait",
+            "---------+------+-----------+------------+-----------+---------+--------",
+            "app_db   | app  |       412 |          0 |        18 |       7 |       0"
+          ],
+          "tip": "لو لقيت <bdi><code>cl_waiting > 0</code></bdi> و <bdi><code>maxwait > 1</code></bdi> بشكل مستمر، راجع الأول الاستعلامات البطيئة في <bdi><code>pg_stat_statements</code></bdi> قبل ما تزود <bdi><code>default_pool_size</code></bdi>!"
+        }
+      ],
+      "stages": [
+        {
+          "id": "s3-1",
+          "type": "match",
+          "prompt": "وصّل كل وضع أو مؤشر في PgBouncer بالوصف الدقيق بتاعه:",
+          "coach": "ركز في اللحظة اللي الـ Backend بيرجع فيها للـ Pool، وفي معنى أعمدة SHOW POOLS.",
+          "pairs": [
+            ["session pooling", "يرجّع الاتصال للـ Pool بس لما العميل يعمل Disconnect"],
+            ["transaction pooling", "يرجّع الاتصال فوراً بعد COMMIT أو ROLLBACK"],
+            ["statement pooling", "يرجّع الاتصال بعد كل أمر SQL ويمنع المعاملات المتعددة"],
+            ["cl_waiting > 0", "في عملاء واقفين في الطابور مستنيين Backend فاضي"]
+          ]
+        },
+        {
+          "id": "s3-2",
+          "type": "explore",
+          "prompt": "افحص أوامر إدارة PgBouncer دي واضغط على الـ 3 نقاط المتعلمة عشان تعرف إزاي بنراقب وندير السيرفر بدون Downtime.",
+          "coach": "أوامر كونسول PgBouncer دي كنز لأي Backend أو SRE شغال على PostgreSQL.",
+          "code": "[[0|SHOW POOLS;]]\n[[1|RELOAD;]]\n[[2|PAUSE app_db;]]",
+          "spots": [
+            {
+              "title": "SHOW POOLS",
+              "say": "بيوريك حالة الاتصالات الحية والانتظار (cl_waiting و maxwait)."
+            },
+            {
+              "title": "RELOAD",
+              "say": "بيقرأ التعديلات الجديدة من pgbouncer.ini بدون ما يعمل Restart أو يقطع اتصالات."
+            },
+            {
+              "title": "PAUSE app_db",
+              "say": "بيجمّد إرسال المعاملات مؤقتاً وقت الـ Failover لحد ما تنادي RESUME."
+            }
+          ]
+        },
+        {
+          "id": "s3-3",
+          "type": "choice",
+          "prompt": "لو فعّلت pool_mode = statement على تطبيق تجارة إلكترونية بيستخدم BEGIN ... UPDATE ... INSERT ... COMMIT، إيه اللي هيحصل؟",
+          "coach": "افتكر إمتى PgBouncer بيسحب الـ Backend من العميل في Statement Mode.",
+          "options": [
+            {
+              "t": "المعاملات متعددة الأوامر هتفشل فوراً لأن Statement Mode مابيسمحش بـ BEGIN/COMMIT",
+              "why": "بالظبط! في Statement Mode الاتصال بيرجع للـ Pool بعد كل جملة واحدة، عشان كده PgBouncer بيرفض Multi-Statement Transactions تماماً."
+            },
+            {
+              "t": "المعاملات هتشتغل أسرع بـ 10 أضعاف مع ضمان ACID كامل",
+              "why": "غلط؛ ماينفعش ضمان ACID لمعاملة متعددة الأوامر لو كل جملة راحت على Backend مختلف."
+            },
+            {
+              "t": "PgBouncer هيحولها تلقائياً لـ Session Mode",
+              "why": "PgBouncer مش بيغير الـ pool_mode تلقائياً؛ بيرفض العملية بخطأ."
+            },
+            {
+              "t": "هتشتغل عادي بس الـ Indexes هتتوقف",
+              "why": "الوضع ده مالوش علاقة بالـ Indexes؛ المشكلة في فقدان ربط الـ Backend بالمعاملة."
+            }
+          ],
+          "answer": 0
+        }
+      ]
+    },
+    {
+      "id": "lvl-4",
+      "num": 4,
+      "title": "محاذير Transaction Mode وحلولها",
+      "en": "Transaction Mode Caveats & Production Workarounds",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "إيه اللي بيتكسر في Transaction Mode؟",
+          "heading": "خلي بالك من Session-Level State!",
+          "body": [
+            "بما إن المعاملة التانية للعميل في <bdi><code>Transaction Mode</code></bdi> ممكن تروح على <strong>Backend Process مختلف تماماً</strong> عن المعاملة الأولى، أي حالة محفوظة على مستوى الجلسة (<bdi><code>Session-Level State</code></bdi>) هتضيع أو الأسوأ — <strong>هتتسرب لعميل تاني!</strong>",
+            "أخطر 4 حاجات بتتكسر في Transaction Mode: أولاً أوامر <bdi><code>SET</code></bdi> العادية (زي <bdi><code>SET search_path</code></bdi> أو <bdi><code>SET app.tenant_id</code></bdi>) لأنها بتفضل ملزوقة في الـ Backend وياخدها العميل اللي بعدك! ثانياً <bdi><code>CREATE TEMP TABLE</code></bdi> اللي بتختفي أو تتصادم بين العملاء.",
+            "ثالثاً <bdi><code>LISTEN / NOTIFY</code></bdi> لأن الـ Channel مربوط بعملية Backend ثابتة. رابعاً <bdi><code>Session Advisory Locks</code></bdi> (<bdi><code>pg_advisory_lock</code></bdi>) والـ <bdi><code>Protocol-Level Prepared Statements</code></bdi> في إصدارات PgBouncer القديمة (قبل 1.21)."
+          ],
+          "callout": {
+            "kind": "warn",
+            "title": "كارثة تسريب بيانات العملاء (Tenant Leak) 🚨",
+            "text": "لو استخدمت <bdi><code>SET app.tenant_id = 't1'</code></bdi> (بدون <bdi><code>LOCAL</code></bdi>) في Transaction Mode، الـ Backend هيرجع للـ Pool وهو لسه شايل قيمة <bdi><code>t1</code></bdi> وممكن عميل تاني يقرأ بيانات غيره!"
+          },
+          "table": {
+            "headers": ["الميزة في PostgreSQL", "بتشتغل في Transaction Mode؟", "البديل الصح في الإنتاج"],
+            "rows": [
+              ["<code>SET var = 'x'</code>", "خطر! تتسرب لعميل تاني", "استخدم <code>SET LOCAL</code> جوا معاملة"],
+              ["<code>pg_advisory_lock()</code>", "لأ! القفل بيفضل معلق", "<code>pg_advisory_xact_lock()</code>"],
+              ["<code>LISTEN / NOTIFY</code>", "لأ! محتاج اتصال ثابت", "Pool منفصل بوضع <code>session</code>"],
+              ["<code>Prepared Statements</code>", "من PgBouncer 1.21+ فقط", "اضبط <code>max_prepared_statements</code>"]
+            ]
+          },
+          "filename": "safe_transaction_mode.sql",
+          "code": "BEGIN;\n-- آمن 100%: بيتصفر تلقائياً عند COMMIT أو ROLLBACK\n[[0|SET LOCAL app.tenant_id = 'tenant_42';]]\n-- قفل على مستوى المعاملة مش الجلسة\nSELECT [[1|pg_advisory_xact_lock(9001)]];\nSELECT id, total FROM invoices;\n[[2|COMMIT;]]",
+          "spots": [
+            {
+              "title": "SET LOCAL",
+              "say": "بيطبق المتغير على المعاملة الحالية بس ويتمسح أوتوماتيك مع نهايتها."
+            },
+            {
+              "title": "pg_advisory_xact_lock",
+              "say": "قفل استشاري مرتبط بالمعاملة بس، فبيتفك تلقائياً عند COMMIT أو ROLLBACK."
+            },
+            {
+              "title": "COMMIT",
+              "say": "بينهي المعاملة، يفك الـ xact_lock، ويصفر الـ SET LOCAL قبل ما الـ Backend يرجع للـ Pool."
+            }
+          ]
+        },
+        {
+          "tab": "Prepared Statements و Dual Pools",
+          "heading": "إزاي تشغّل Prepared Statements و Migrations بأمان؟",
+          "body": [
+            "لسنين طويلة، المطورين كانوا بيضطروا يقفلوا الـ <bdi><code>Prepared Statements</code></bdi> في الـ ORM (زي <bdi><code>?pgbouncer=true</code></bdi> في Prisma أو <bdi><code>prepare: false</code></bdi> في postgres.js) عشان PgBouncer مكانش بيتتبعها في Transaction Mode، فكان بيطلع خطأ <bdi><code>prepared statement \"s1\" already exists</code></bdi> أو <bdi><code>does not exist</code></bdi>.",
+            "بداية من <strong>PgBouncer 1.21+</strong>، اتضاف دعم رسمي للـ Protocol-Level Prepared Statements في Transaction Mode! بمجرد ما تضبط <bdi><code>max_prepared_statements = 200</code></bdi> في <bdi><code>pgbouncer.ini</code></bdi>، PgBouncer نفسه بيترجم أسماء الـ Statements بين العميل وكل Backend بسلاسة.",
+            "وبالنسبة للعمليات اللي محتاجة Session State حقيقي — زي <bdi><code>Database Migrations</code></bdi> أو <bdi><code>LISTEN/NOTIFY</code></bdi> — النمط المعماري الصح هو تشغيل <strong>Pool مزدوج</strong>: اتصال الـ API العادي يمر على PgBouncer بوضع <bdi><code>transaction</code></bdi>، واتصال الـ Migrations أو الـ Listener يروح على اتصال مباشر أو Pool بوضع <bdi><code>session</code></bdi>."
+          ],
+          "filename": "pgbouncer_dual.ini",
+          "lang": "plain",
+          "code": "[databases]\n[[0|app_tx]] = host=10.0.1.15 dbname=prod pool_mode=transaction\n[[1|app_sess]] = host=10.0.1.15 dbname=prod pool_mode=session\n\n[pgbouncer]\n[[2|max_prepared_statements = 200]]\nserver_reset_query = DISCARD ALL",
+          "spots": [
+            {
+              "title": "app_tx (Transaction Pool)",
+              "say": "لكل خدمات الـ API اللي بتنفذ آلاف الطلبات القصيرة في الثانية."
+            },
+            {
+              "title": "app_sess (Session Pool)",
+              "say": "مخصص لخدمات LISTEN/NOTIFY أو الـ Background Workers اللي محتاجة Session State."
+            },
+            {
+              "title": "max_prepared_statements",
+              "say": "بيفعّل دعم Prepared Statements في Transaction Mode في PgBouncer 1.21+."
+            }
+          ],
+          "tip": "لو بتستخدم PgBouncer أقدم من 1.21، لازم تقفل Named Prepared Statements من الـ Driver (مثلاً <bdi><code>prepare: false</code></bdi>) وإلا هتواجه أخطاء عشوائية تحت الضغط."
+        }
+      ],
+      "stages": [
+        {
+          "id": "s4-1",
+          "type": "buckets",
+          "prompt": "صنّف كل أمر SQL: هل هو آمن في Transaction Mode ولا بيكسره أو بيسرب حالة الجلسة؟",
+          "coach": "اسأل نفسك: هل الأمر ده بيعتمد على بقاء نفس الـ Backend بعد COMMIT؟",
+          "layout": "columns",
+          "buckets": [
+            { "id": "safe", "label": "آمن في Transaction Mode" },
+            { "id": "breaks", "label": "يكسر / خطر في Transaction Mode" }
+          ],
+          "items": [
+            {
+              "t": "SET LOCAL app.tenant_id = 't5' جوا BEGIN/COMMIT",
+              "b": "safe",
+              "why": "SET LOCAL بينتهي تلقائياً مع نهاية المعاملة ومش بيتسرب للعميل اللي بعده."
+            },
+            {
+              "t": "pg_advisory_xact_lock(42) جوا معاملة",
+              "b": "safe",
+              "why": "القفل مرتبط بالمعاملة بس فبيتفك أوتوماتيك عند COMMIT أو ROLLBACK."
+            },
+            {
+              "t": "LISTEN order_events; لاستقبال إشعارات حية",
+              "b": "breaks",
+              "why": "LISTEN محتاج نفس الـ Backend مفتوح دايماً عشان يستقبل الإشعارات، فمحتاج Session Mode."
+            },
+            {
+              "t": "SET search_path = tenant_a; بره معاملة بدون LOCAL",
+              "b": "breaks",
+              "why": "الـ SET العادي بيعدل حالة الـ Backend للأبد وممكن يسرب الـ Schema لعميل تاني!"
+            },
+            {
+              "t": "CREATE TEMP TABLE بدون ON COMMIT DROP",
+              "b": "breaks",
+              "why": "الجدول المؤقت مربوط بالجلسة وممكن يختفي أو يتصادم في المعاملة الجاية على Backend مختلف."
+            }
+          ]
+        },
+        {
+          "id": "s4-2",
+          "type": "bughunt",
+          "prompt": "الكود ده شغال ورا PgBouncer في Transaction Mode وفيه غلطتين هيعملوا تسريب بيانات وأقفال معلقة — اصطادهم!",
+          "coach": "بص كويس على طريقة ضبط الـ tenant_id ونوع الـ advisory lock.",
+          "code": "[[ok|BEGIN;]]\n[[0|SET app.tenant_id = 'acme_corp';]]\nSELECT [[1|pg_advisory_lock(1001)]];\n[[ok|UPDATE orders SET status = 'paid' WHERE id = 55;]]\n[[ok|COMMIT;]]",
+          "bugs": [
+            {
+              "why": "SET بدون LOCAL بتفضل ملزوقة في الـ Backend بعد COMMIT وممكن تسرب tenant_id لعميل تاني! الصح: SET LOCAL app.tenant_id = 'acme_corp';"
+            },
+            {
+              "why": "pg_advisory_lock قفل على مستوى الجلسة ومش بيتفك مع COMMIT، فهيفضل معلق في الـ Pool! الصح: pg_advisory_xact_lock(1001)."
+            }
+          ]
+        },
+        {
+          "id": "s4-3",
+          "type": "patch",
+          "prompt": "عدّل المعاملة دي عشان تكون آمنة 100% في Transaction Mode: استخدم SET LOCAL وقفل معاملة pg_advisory_xact_lock.",
+          "coach": "غيّر SET لـ SET LOCAL وبدّل قفل الجلسة بقفل المعاملة.",
+          "start": "BEGIN;\nSET app.tenant_id = 'shop_9';\nSELECT pg_advisory_lock(77);\nSELECT * FROM orders;\nCOMMIT;",
+          "chips": [
+            "SET LOCAL",
+            "pg_advisory_xact_lock(77)"
+          ],
+          "checks": [
+            {
+              "regex": "SET\\s+LOCAL\\s+app\\.tenant_id",
+              "fail": "لسه محتاج تستخدم SET LOCAL بدل SET عشان المتغير يتصفر مع نهاية المعاملة."
+            },
+            {
+              "regex": "pg_advisory_xact_lock\\s*\\(",
+              "fail": "بدّل pg_advisory_lock بـ pg_advisory_xact_lock عشان القفل يتفك عند COMMIT."
+            },
+            {
+              "notRegex": "pg_advisory_lock\\s*\\(",
+              "fail": "امسح pg_advisory_lock القديم عشان مايفضلش معلق على الـ Backend."
+            }
+          ],
+          "solution": "BEGIN;\nSET LOCAL app.tenant_id = 'shop_9';\nSELECT pg_advisory_xact_lock(77);\nSELECT * FROM orders;\nCOMMIT;"
+        }
+      ]
+    },
+    {
+      "id": "lvl-5",
+      "num": 5,
+      "title": "عواصف Serverless والـ Timeouts الوقائية",
+      "en": "Serverless Connection Storms & Defensive Timeouts",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "عواصف Serverless و Lambda",
+          "heading": "ليه AWS Lambda و Vercel بيدمروا PostgreSQL في ثواني؟",
+          "body": [
+            "في معمارية <bdi><code>Serverless</code></bdi> (زي AWS Lambda أو Vercel Functions أو Cloudflare Workers)، كل موجة زوار مفاجئة بتشغل مئات أو آلاف الـ Function Instances المتوازية (<bdi><code>Cold Starts</code></bdi>). لو كل Instance فتحت Pool بـ 5 اتصالات بس، 1,000 Instance هيضربوا PostgreSQL بـ <strong>5,000 اتصال في ثانية واحدة</strong>!",
+            "المصيبة الأكبر إن الـ Serverless Function بتتجمد (<bdi><code>Freeze</code></bdi>) بعد الـ Response ومش دايماً بتنادي <bdi><code>pool.end()</code></bdi>، فالاتصالات بتفضل مفتوحة كـ Zombies على قاعدة البيانات لحد ما الـ TCP Keepalive يموتها بعد ساعات.",
+            "الحل المعماري في Serverless بيتكون من 3 خطوات: 1) دايماً اتصل عبر <strong>External Pooler</strong> في Transaction Mode (زي PgBouncer أو <bdi><code>AWS RDS Proxy</code></bdi> أو <bdi><code>Supabase Supavisor</code></bdi>)، 2) اضبط حجم الـ Pool جوا الـ Lambda على <bdi><code>max: 1</code></bdi> (لأن كل Lambda بتعالج Request واحد في اللحظة)، 3) في Edge Runtimes استخدم بروتوكول HTTP/WebSocket Serverless Drivers لما يكون متاح."
+          ],
+          "callout": {
+            "kind": "tip",
+            "title": "ليه max: 1 جوا AWS Lambda؟ ⚡",
+            "text": "الـ Lambda Instance الواحدة بتخدم Request واحد في نفس اللحظة، ففتح 10 اتصالات جواها إهدار بحت! اتصال واحد (<bdi><code>max: 1</code></bdi>) متوجه لـ PgBouncer هو الأسرع والأأمن."
+          },
+          "filename": "lambda_handler.js",
+          "lang": "js",
+          "code": "import { Pool } from 'pg';\n\n// بره الـ handler لإعادة الاستخدام في Warm Invocations\nconst pool = new Pool({\n  connectionString: process.env.PGBOUNCER_TX_URL,\n  [[0|max: 1]],\n  [[1|idleTimeoutMillis: 10000]]\n});\n\nexport const handler = async (event) => {\n  const res = await [[2|pool.query('SELECT now()')]];\n  return { statusCode: 200, body: res.rows[0].now };\n};",
+          "spots": [
+            {
+              "title": "max: 1",
+              "say": "اتصال واحد بس لكل Lambda Instance عشان تمنع انفجار الاتصالات وقت الـ Spike."
+            },
+            {
+              "title": "idleTimeoutMillis: 10000",
+              "say": "يقفل الاتصال بسرعة لو الـ Instance بقت خاملة بدل ما يسيبه Zombie."
+            },
+            {
+              "title": "pool.query مباشرة",
+              "say": "بيسحب اتصال ويرجعه أوتوماتيك بدون خطر نسيان client.release()."
+            }
+          ]
+        },
+        {
+          "tab": "دروع الحماية بالـ Timeouts",
+          "heading": "4 Timeouts بتمنع الـ Pool من التجمد في الإنتاج",
+          "body": [
+            "حتى مع وجود PgBouncer، استعلام واحد بطيء أو معاملة منسية مفتوحة (<bdi><code>idle in transaction</code></bdi>) ممكن تمسك Backend وتقفل الـ Pool كله! عشان كده لازم نركّب 4 دروع حماية على مستوى <bdi><code>ROLE</code></bdi> التطبيق و PgBouncer.",
+            "أولاً: <bdi><code>statement_timeout</code></bdi> (مثلاً <bdi><code>5s</code></bdi>) بيلغي أي استعلام يتعدى 5 ثواني عشان مايستهلكش الـ CPU للأبد. ثانياً: <bdi><code>lock_timeout</code></bdi> (مثلاً <bdi><code>2s</code></bdi>) بيلغي الاستعلام لو فضل مستني قفل أكتر من ثانيتين عشان مايعملش طابور أقفال (Lock Queue Cascade).",
+            "ثالثاً: <bdi><code>idle_in_transaction_session_timeout</code></bdi> (مثلاً <bdi><code>15s</code></bdi>) — وده منقذ الحياة الحقيقي — بيقتل أي جلسة فتحت <bdi><code>BEGIN</code></bdi> وسكتت بدون <bdi><code>COMMIT</code></bdi>، فبيفك الـ Locks ويسمح للـ <bdi><code>Autovacuum</code></bdi> ينضف الجداول ويمنع الـ Table Bloat! رابعاً في PgBouncer: <bdi><code>query_wait_timeout</code></bdi> بيمنع العملاء ينتظروا للأبد في الطابور."
+          ],
+          "callout": {
+            "kind": "warn",
+            "title": "أوعى تحط statement_timeout صغير على الـ Migration Role! ⚠️",
+            "text": "الـ Timeouts دي تتحط على <bdi><code>app_user</code></bdi> بتاع الـ API فقط، مش على <bdi><code>migrator</code></bdi> أو <bdi><code>backup_user</code></bdi> عشان الـ <bdi><code>pg_dump</code></bdi> وبناء الـ Indexes مايفصلوش في النص!"
+          },
+          "filename": "defensive_timeouts.sql",
+          "code": "-- تطبيق دروع الـ Timeouts على يوزر التطبيق فقط\nALTER ROLE app_user\n  SET [[0|statement_timeout = '5s']];\n\nALTER ROLE app_user\n  SET [[1|lock_timeout = '2s']];\n\nALTER ROLE app_user\n  SET [[2|idle_in_transaction_session_timeout = '15s']];",
+          "spots": [
+            {
+              "title": "statement_timeout",
+              "say": "بيوقف أي استعلام شارد قبل ما يحرق الـ CPU ويحتكر اتصال الـ Pool."
+            },
+            {
+              "title": "lock_timeout",
+              "say": "بيمنع تراكم طوابير الأقفال اللي بتوقف الموقع كله أثناء تعديل صفوف ساخنة."
+            },
+            {
+              "title": "idle_in_transaction_session_timeout",
+              "say": "بيقتل المعاملات المنسية (BEGIN بدون COMMIT) ويحمي الـ Autovacuum والـ Pool."
+            }
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s5-1",
+          "type": "explore",
+          "prompt": "افحص إعدادات الحماية دي في PgBouncer واضغط على الـ 3 نقاط المتعلمة عشان تعرف دور كل Timeout وقت الضغط.",
+          "coach": "إعدادات الـ Timeouts في PgBouncer بتكمّل الـ Timeouts اللي جوا PostgreSQL.",
+          "lang": "plain",
+          "code": "[pgbouncer]\n[[0|query_wait_timeout = 10]]\n[[1|server_idle_timeout = 300]]\n[[2|client_idle_timeout = 60]]",
+          "spots": [
+            {
+              "title": "query_wait_timeout",
+              "say": "لو العميل استنى أكتر من 10 ثواني في الطابور بدون Backend، يرجع خطأ سريع (Fail Fast)."
+            },
+            {
+              "title": "server_idle_timeout",
+              "say": "يقفل اتصالات السيرفر الزيادة بعد 5 دقايق من الخمول لتوفير رام PostgreSQL."
+            },
+            {
+              "title": "client_idle_timeout",
+              "say": "يفصل عملاء التطبيق الخاملين (زي Lambdas مجمدة) بعد دقيقة."
+            }
+          ]
+        },
+        {
+          "id": "s5-2",
+          "type": "slot",
+          "prompt": "كمّل أوامر ALTER ROLE عشان تحمي يوزر التطبيق app_user من الاستعلامات الشاردة والمعاملات المعلقة:",
+          "coach": "ركز في أسماء الـ 3 متغيرات الوقائية في PostgreSQL.",
+          "code": "ALTER ROLE app_user SET [[0]] = '5s';\nALTER ROLE app_user SET [[1]] = '2s';\nALTER ROLE app_user SET [[2]] = '15s';",
+          "tokens": [
+            "statement_timeout",
+            "lock_timeout",
+            "idle_in_transaction_session_timeout",
+            "max_connections",
+            "work_mem"
+          ],
+          "answer": [
+            "statement_timeout",
+            "lock_timeout",
+            "idle_in_transaction_session_timeout"
+          ],
+          "hint": "الأول للاستعلام (5s)، التاني للقفل (2s)، والتالت للمعاملة الخاملة (15s).",
+          "why": "الثلاثي ده هو خط الدفاع الأول في الإنتاج: statement_timeout للاستعلامات البطيئة، lock_timeout لطوابير الأقفال، و idle_in_transaction_session_timeout للمعاملات المنسية."
+        },
+        {
+          "id": "s5-3",
+          "type": "patch",
+          "prompt": "يوزر الـ API اسمه api_role ومعلّق السيرفر بمعاملات منسية واستعلامات بطيئة. أضف له statement_timeout = '5s' و idle_in_transaction_session_timeout = '10s'.",
+          "coach": "استخدم ALTER ROLE api_role SET لكل إعداد فيهم.",
+          "start": "-- أضف إعدادات الحماية لـ api_role هنا\nALTER ROLE api_role SET lock_timeout = '2s';\n",
+          "chips": [
+            "ALTER ROLE api_role SET statement_timeout = '5s';",
+            "ALTER ROLE api_role SET idle_in_transaction_session_timeout = '10s';"
+          ],
+          "checks": [
+            {
+              "regex": "ALTER\\s+ROLE\\s+api_role\\s+SET\\s+statement_timeout\\s*=\\s*'5s'",
+              "fail": "ضيف أمر ALTER ROLE api_role SET statement_timeout = '5s';"
+            },
+            {
+              "regex": "ALTER\\s+ROLE\\s+api_role\\s+SET\\s+idle_in_transaction_session_timeout\\s*=\\s*'10s'",
+              "fail": "ضيف أمر ALTER ROLE api_role SET idle_in_transaction_session_timeout = '10s';"
+            }
+          ],
+          "solution": "-- أضف إعدادات الحماية لـ api_role هنا\nALTER ROLE api_role SET lock_timeout = '2s';\nALTER ROLE api_role SET statement_timeout = '5s';\nALTER ROLE api_role SET idle_in_transaction_session_timeout = '10s';"
+        }
+      ]
+    },
+    {
+      "id": "lvl-6",
+      "num": 6,
+      "title": "اختبار الكابتن: إنقاذ سيرفر تحت عاصفة اتصالات",
+      "en": "Boss Exam: Surviving a Production Connection Storm",
+      "boss": true,
+      "stages": [
+        {
+          "id": "b6-1",
+          "type": "choice",
+          "prompt": "عندك 30 Kubernetes Pod، كل Pod فيها pg.Pool({ max: 15 }) متوصلة مباشرة بـ PostgreSQL (max_connections = 200). إيه اللي هيحصل وقت الذروة وإيه الحل الجذري؟",
+          "coach": "احسب إجمالي الاتصالات الممكنة وقارنها بـ max_connections.",
+          "options": [
+            {
+              "t": "الـ Pods هتحاول تفتح 450 اتصال وتضرب too many clients؛ الحل وضع PgBouncer بـ Transaction Mode وحجم pool مناسب للـ vCPU",
+              "why": "مظبوط 100%! 30 × 15 = 450 > 200، والحل الهندسي مش رفع max_connections، بل إدخال PgBouncer في Transaction Mode لعمل Multiplexing."
+            },
+            {
+              "t": "ارفع max_connections لـ 5000 وسيب كل Pod متوصلة مباشرة",
+              "why": "فخ شهير! رفع max_connections لـ 5000 هياكل الرام ويعمل Context Switching عنيف يبطّئ السيرفر كله."
+            },
+            {
+              "t": "شغّل PgBouncer بوضع Statement Mode عشان يشغّل معاملات الـ Checkout أسرع",
+              "why": "Statement Mode بيكسر الـ Multi-Statement Transactions (BEGIN/COMMIT) ومش مناسب لتطبيقات فيها معاملات."
+            },
+            {
+              "t": "اقفل الـ Pooling تماماً وافتح اتصال جديد مع كل Request",
+              "why": "ده هيزود الكارثة بتكلفة TCP/TLS/fork مع كل طلب وهينهار السيرفر في ثواني."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "b6-2",
+          "type": "bughunt",
+          "prompt": "ملف pgbouncer.ini ده معمول لـ API فيها معاملات مالية و 3000 عميل على سيرفر 8 vCPU. اصطاد الـ 3 أخطاء القاتلة فيه!",
+          "coach": "بص على pool_mode و default_pool_size و max_client_conn.",
+          "lang": "plain",
+          "code": "[pgbouncer]\n[[ok|listen_port = 6432]]\n[[0|pool_mode = statement]]\n[[1|max_client_conn = 50]]\n[[2|default_pool_size = 500]]\n[[ok|query_wait_timeout = 10]]",
+          "bugs": [
+            {
+              "why": "pool_mode = statement بيكسر المعاملات المالية (BEGIN/COMMIT)! لازم يكون transaction."
+            },
+            {
+              "why": "max_client_conn = 50 هيرفض 2950 عميل! لازم يكون أكبر من عدد عملاء التطبيق (مثلاً 4000)."
+            },
+            {
+              "why": "default_pool_size = 500 ضخم جداً لسيرفر 8 vCPU وهيسبب Thrashing! الأنسب 20–32 اتصال."
+            }
+          ]
+        },
+        {
+          "id": "b6-3",
+          "type": "order",
+          "prompt": "في الإنتاج cl_waiting وصلت 800 و pg_stat_activity فيها 25 اتصال واقفين idle in transaction من 10 دقايق. رتّب خطوات الاستجابة الصح للحادثة:",
+          "coach": "فكّر زي SRE محترف: شخّص، فكّ الأزمة فوراً، وبعدين امنع تكرارها نهائياً.",
+          "items": [
+            "فحص pg_stat_activity لتحديد الـ PIDs والاستعلامات المعلقة idle in transaction",
+            "إنهاء الجلسات المعلقة فوراً بـ pg_terminate_backend(pid) لتحرير الـ Pool",
+            "ضبط idle_in_transaction_session_timeout و statement_timeout على app_user",
+            "مراجعة كود التطبيق لإصلاح المسار اللي فتح BEGIN ونسي COMMIT/ROLLBACK"
+          ],
+          "why": "الترتيب ده بيحقق أسرع تعافي (MTTR) للخدمة وبعدها بيقفل السبب الجذري على مستوى الداتابيز والكود."
+        },
+        {
+          "id": "b6-4",
+          "type": "patch",
+          "prompt": "اكتب معاملة SQL آمنة ورا PgBouncer Transaction Mode تضبط app.tenant_id بـ SET LOCAL، وتاخد قفل معاملة للمعرّف 500، وتنهي بـ COMMIT.",
+          "coach": "تأكد إنك بادئ بـ BEGIN ومستخدم SET LOCAL و pg_advisory_xact_lock ومنهي بـ COMMIT.",
+          "start": "BEGIN;\n-- اضبط الـ tenant_id وخد قفل المعاملة هنا\nUPDATE accounts SET balance = balance - 50 WHERE id = 500;\n",
+          "chips": [
+            "SET LOCAL app.tenant_id = 't1';",
+            "SELECT pg_advisory_xact_lock(500);",
+            "COMMIT;"
+          ],
+          "checks": [
+            {
+              "regex": "SET\\s+LOCAL\\s+app\\.tenant_id",
+              "fail": "لازم تستخدم SET LOCAL app.tenant_id عشان مايتسربش في الـ Pool."
+            },
+            {
+              "regex": "pg_advisory_xact_lock\\s*\\(\\s*500\\s*\\)",
+              "fail": "استخدم pg_advisory_xact_lock(500) عشان القفل يكون على مستوى المعاملة فقط."
+            },
+            {
+              "regex": "COMMIT\\s*;",
+              "fail": "أقفل المعاملة بـ COMMIT; عشان الـ Backend يرجع للـ Pool فوراً."
+            }
+          ],
+          "solution": "BEGIN;\nSET LOCAL app.tenant_id = 't1';\nSELECT pg_advisory_xact_lock(500);\nUPDATE accounts SET balance = balance - 50 WHERE id = 500;\nCOMMIT;"
+        }
+      ]
+    }
+  ],
+  "recall": [
+    {
+      "q": "ليه فتح 1000 اتصال مباشر على PostgreSQL بيستهلك رام ضخمة ويبطّئ السيرفر؟",
+      "a": "لأن PostgreSQL بيشتغل بمعمارية Process-per-Connection؛ كل اتصال بيعمل fork لـ OS Process بتحجز 5–10MB رام، وتنافس مئات العمليات على أنوية محدودة بيسبب CPU Context Switching وتنافس على LWLocks."
+    },
+    {
+      "q": "إيه معادلة تقدير حجم الـ Connection Pool المثالي لـ PostgreSQL؟",
+      "a": "نقطة البداية الكلاسيكية هي (CPU_cores * 2) + disk_spindles، ومع أقراص SSD الحديثة بيكون النطاق الذهبي للاتصالات النشطة المتزامنة بين 2x و 4x من عدد الـ vCPU."
+    },
+    {
+      "q": "إمتى App-Level Pool (زي pg.Pool) مابيبقاش كفاية لوحده؟",
+      "a": "عند التوسع الأفقي (عشرات الـ Pods أو Serverless Functions)، لأن كل Pod ليها Pool معزول ومجموعهم بيفوق max_connections، فبنحتاج External Pooler مركزي زي PgBouncer."
+    },
+    {
+      "q": "إيه الفرق بين Session و Transaction و Statement Pooling في PgBouncer؟",
+      "a": "Session يرجّع الاتصال عند Disconnect فقط، Transaction يرجّعه فوراً بعد COMMIT/ROLLBACK (المعيار الذهبي)، و Statement يرجّعه بعد كل جملة SQL وبيمنع المعاملات متعددة الأوامر."
+    },
+    {
+      "q": "ليه استخدام SET العادية (بدون LOCAL) خطر في Transaction Mode؟",
+      "a": "لأن المتغير بيفضل ملزوق في الـ Backend Process بعد ما يرجع للـ Pool، فممكن عميل تاني ياخد نفس الـ Backend ويتسربله سياق أو بيانات العميل الأول (زي tenant_id)."
+    },
+    {
+      "q": "إزاي نشغّل Prepared Statements و LISTEN/NOTIFY مع PgBouncer؟",
+      "a": "للـ Prepared Statements نفعّل max_prepared_statements في PgBouncer 1.21+ (أو نقفلها في الإصدارات الأقدم). ولـ LISTEN/NOTIFY والـ Migrations نخصص Pool منفصل بوضع session."
+    },
+    {
+      "q": "إزاي نحمي PostgreSQL من عواصف اتصالات AWS Lambda و Serverless؟",
+      "a": "نمرر الاتصالات عبر PgBouncer أو RDS Proxy في Transaction Mode، ونضبط حجم الـ Pool جوا كل Lambda على max: 1 مع idleTimeoutMillis قصير."
+    },
+    {
+      "q": "إيه دور idle_in_transaction_session_timeout في استقرار قاعدة البيانات؟",
+      "a": "بيقتل تلقائياً أي جلسة فتحت BEGIN وسكتت بدون COMMIT/ROLLBACK، وده بيحرر اتصال الـ Pool ويفك الـ Locks ويمنع توقف Autovacuum وتضخم الجداول (Table Bloat)."
+    }
+  ]
+}

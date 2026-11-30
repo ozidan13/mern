@@ -1,0 +1,841 @@
+{
+  "id": "postgresql-security-backup-pg",
+  "title": "أمان PostgreSQL في الإنتاج: RLS والنسخ الاحتياطي و WAL Archiving",
+  "subtitle": "من Roles و pg_hba.conf و Row-Level Security لحد pg_dump و pg_basebackup و PITR",
+  "accent": "#15808D",
+  "lang": "sql",
+  "summary": [
+    "تطبيق مبدأ أقل امتياز (Least Privilege) بفصل أدوار التشغيل والـ Migrations وتأمين الدخول بـ pg_hba.conf و SCRAM-SHA-256 مع SSL/TLS.",
+    "تفعيل Row-Level Security بـ ENABLE و FORCE ROW LEVEL SECURITY وبناء سياسات عزل multi-tenant بـ current_setting('app.tenant_id', true).",
+    "الاختيار الهندسي السليم بين النسخ المنطقي (pg_dump/pg_restore) والنسخ الفيزيائي (pg_basebackup) حسب حجم الداتابيز وسيناريو الاستعادة.",
+    "تفعيل WAL Archiving وتنفيذ الاستعادة اللحظية Point-in-Time Recovery (PITR) للرجوع لأي ثانية قبل الحذف الكارثي.",
+    "تصميم خطة تعافي من الكوارث توازن بين RPO و RTO مع أتمتة اختبارات الاستعادة (Automated Restore Drills) وحماية النسخ ضد الفدية."
+  ],
+  "levels": [
+    {
+      "id": "lvl-1",
+      "num": 1,
+      "title": "الصلاحيات، أقل امتياز، و pg_hba.conf",
+      "en": "Roles, Least Privilege, pg_hba.conf & SCRAM-SHA-256",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "مبدأ أقل امتياز وفصل الـ Roles",
+          "heading": "ليه أوعى التطبيق يتصل بيوزر postgres؟",
+          "body": [
+            "أكبر ثغرة أمنية بنشوفها في مشاريع حقيقية هي إن تطبيق الـ Backend متوصل على قاعدة البيانات بيوزر <bdi><code>postgres</code></bdi> الـ <bdi><code>SUPERUSER</code></bdi>! لو حصل أي <bdi><code>SQL Injection</code></bdi> أو تسريب لـ <bdi><code>DATABASE_URL</code></bdi>، المهاجم مش بس هيقرأ البيانات — ده يقدر يعمل <bdi><code>DROP DATABASE</code></bdi> أو حتى ينفذ أوامر على نظام التشغيل بـ <bdi><code>COPY ... PROGRAM</code></bdi>!",
+            "المعيار الهندسي في الإنتاج هو تطبيق <bdi><code>Least Privilege</code></bdi> عن طريق فصل الـ Roles لـ 3 أدوار على الأقل: دور <bdi><code>migrator</code></bdi> يملك الجداول وبينفذ أوامر <bdi><code>DDL</code></bdi> وقت الـ Deploy فقط، ودور <bdi><code>app_user</code></bdi> للتطبيق بصلاحيات <bdi><code>SELECT, INSERT, UPDATE, DELETE</code></bdi> بس (بدون <bdi><code>DROP</code></bdi> ولا <bdi><code>ALTER</code></bdi> ولا <bdi><code>SUPERUSER</code></bdi>)، ودور <bdi><code>analytics_ro</code></bdi> للقراءة فقط.",
+            "كمان مهم جداً نسحب صلاحيات <bdi><code>PUBLIC</code></bdi> الافتراضية على الـ Schema (من PostgreSQL 15+ بقى مسحوب افتراضياً على <bdi><code>public</code></bdi>) ونمنح الصلاحيات بشكل صريح ومحدود."
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "فكّر فيها زي مفاتيح الفندق 🔑",
+            "text": "موظف الاستقبال معاه كارت يفتح غرف معينة وقت الشغل بس، مش معاه الـ Master Key بتاع خزنة المدير! تطبيقك هو موظف الاستقبال — اديله بس اللي محتاجه عشان يشتغل."
+          },
+          "filename": "roles_least_privilege.sql",
+          "code": "-- 1. سحب الصلاحيات المفتوحة عن PUBLIC\n[[0|REVOKE ALL ON SCHEMA public FROM PUBLIC;]]\n\n-- 2. إنشاء دور للتطبيق بدون أي امتيازات خطيرة\nCREATE ROLE app_user [[1|LOGIN NOSUPERUSER NOCREATEDB]]\n  PASSWORD 'Strong#Vault$Pass';\n\n-- 3. منح أقل صلاحيات مطلوبة للتشغيل\nGRANT USAGE ON SCHEMA public TO app_user;\n[[2|GRANT SELECT, INSERT, UPDATE ON orders TO app_user;]]",
+          "spots": [
+            {
+              "title": "REVOKE FROM PUBLIC",
+              "say": "بيمنع أي مستخدم جديد في السيرفر من إنشاء جداول أو استغلال الـ public schema."
+            },
+            {
+              "title": "NOSUPERUSER NOCREATEDB",
+              "say": "يضمن إن التطبيق مايقدرش يتجاوز RLS ولا ينفذ أوامر إدارية خطيرة."
+            },
+            {
+              "title": "GRANT محددة",
+              "say": "صلاحيات دقيقة على الجداول المطلوبة فقط — بدون DROP أو TRUNCATE أو ALTER."
+            }
+          ]
+        },
+        {
+          "tab": "بوابة الدخول pg_hba.conf و SSL/TLS",
+          "heading": "إزاي تقفل الشبكة وتشفّر كلمات السر والاتصال؟",
+          "body": [
+            "ملف <bdi><code>pg_hba.conf</code></bdi> (Host-Based Authentication) هو حارس البوابة بتاع PostgreSQL؛ بيقرر مين مسموحله يتصل، من أنهي IP، بأي تشفير شبكة، وبأي طريقة مصادقة. PostgreSQL بيقرأ الملف <strong>من فوق لتحت</strong> وأول سطر يطابق الاتصال هو اللي بيتنفذ!",
+            "قاعدتين لا نقاش فيهم في الإنتاج: أولاً استخدم <bdi><code>hostssl</code></bdi> بدل <bdi><code>host</code></bdi> عشان تفرض تشفير <bdi><code>TLS 1.3</code></bdi> على كل اتصال شبكة وتمنع التنصت (Man-in-the-Middle)، ومن ناحية التطبيق استخدم <bdi><code>sslmode=verify-full</code></bdi>.",
+            "ثانياً استخدم خوارزمية <bdi><code>scram-sha-256</code></bdi> دايماً وأوعى تستخدم <bdi><code>trust</code></bdi> (بيدخل أي حد بدون باسورد!) أو <bdi><code>md5</code></bdi> (قديمة وضعيفة ضد الـ Replay و الـ Brute Force)."
+          ],
+          "table": {
+            "headers": ["الطريقة في pg_hba.conf", "الأمان", "الحكم في الإنتاج"],
+            "rows": [
+              ["<code>scram-sha-256</code>", "عالي جداً (Challenge-Response)", "المعيار الإلزامي في الإنتاج"],
+              ["<code>cert</code>", "شهادات عميل TLS (mTLS)", "ممتاز للخدمات الحساسة والـ Replication"],
+              ["<code>md5</code>", "تشفير قديم ومكسور", "ممنوع — رقّي لـ <code>scram-sha-256</code>"],
+              ["<code>trust</code>", "بدون كلمة سر نهائياً!", "كارثة أمنية — ممنوع تماماً"]
+            ]
+          },
+          "filename": "pg_hba.conf",
+          "lang": "plain",
+          "code": "# TYPE   DATABASE  USER      ADDRESS         METHOD\n# اسمح للتطبيق فقط عبر SSL ومن شبكة الـ VPC الخاصة\n[[0|hostssl]]  prod_db   app_user  [[1|10.20.0.0/16]]    [[2|scram-sha-256]]\n\n# رفض أي اتصال غير مشفر من باقي الشبكات\nhostnossl all      all       0.0.0.0/0       reject",
+          "spots": [
+            {
+              "title": "hostssl",
+              "say": "يرفض أي اتصال عادي بدون TLS ويجبر العميل على التشفير."
+            },
+            {
+              "title": "10.20.0.0/16",
+              "say": "بيحصر الدخول على شبكة السيرفرات الخاصة (VPC) بدل فتحه للإنترنت 0.0.0.0/0."
+            },
+            {
+              "title": "scram-sha-256",
+              "say": "مصادقة حديثة ومحمية بـ Salt وتكرارات عالية بدون إرسال كلمة السر صريحة."
+            }
+          ],
+          "warning": "بعد أي تعديل في <bdi><code>pg_hba.conf</code></bdi> مش محتاج Restart؛ نفّذ بس <bdi><code>SELECT pg_reload_conf();</code></bdi> وراجع التفعيل في جدول <bdi><code>pg_hba_file_rules</code></bdi>."
+        }
+      ],
+      "stages": [
+        {
+          "id": "s1-1",
+          "type": "explore",
+          "prompt": "افحص سكربت إنشاء صلاحيات التطبيق ده واضغط على الـ 3 نقاط المتعلمة عشان تفهم إزاي بنطبق مبدأ أقل امتياز.",
+          "coach": "أمان الداتابيز بيبدأ قبل ما تكتب سطر كود واحد في الـ API!",
+          "code": "[[0|REVOKE ALL ON SCHEMA public FROM PUBLIC;]]\nCREATE ROLE api_app [[1|LOGIN NOSUPERUSER NOCREATEDB]];\nGRANT USAGE ON SCHEMA public TO api_app;\n[[2|GRANT SELECT, INSERT, UPDATE ON invoices TO api_app;]]",
+          "spots": [
+            {
+              "title": "قفل صلاحيات PUBLIC",
+              "say": "بيمنع أي مستخدم عشوائي من استغلال الـ public schema."
+            },
+            {
+              "title": "NOSUPERUSER NOCREATEDB",
+              "say": "بيقيد الدور إنه مايتجاوزش RLS وماينفذش أوامر نظامية خطيرة."
+            },
+            {
+              "title": "صلاحيات DML محددة",
+              "say": "التطبيق يقرأ ويضيف ويعدل فقط — بدون DROP أو TRUNCATE."
+            }
+          ]
+        },
+        {
+          "id": "s1-2",
+          "type": "bughunt",
+          "prompt": "ملف pg_hba.conf ده فيه ثغرتين أمنيتين خطيرتين في الإنتاج — اصطادهم الاتنين!",
+          "coach": "بص على نوع الاتصال (SSL) وطريقة المصادقة (METHOD) ونطاق الـ IP.",
+          "lang": "plain",
+          "code": "# TYPE   DATABASE  USER      ADDRESS       METHOD\n[[ok|hostssl  prod_db   app_user  10.0.1.0/24   scram-sha-256]]\n[[0|host     all       postgres  0.0.0.0/0     trust]]\n[[1|host     prod_db   bi_user   10.0.2.0/24   md5]]",
+          "bugs": [
+            {
+              "why": "فتح دخول Superuser (postgres) من الإنترنت كله (0.0.0.0/0) بدون SSL وبـ trust يعني أي حد على الإنترنت يقدر يدخل بدون باسورد!"
+            },
+            {
+              "why": "استخدام host بدون SSL مع مصادقة md5 القديمة بيعرض الاتصال للتنصت وكسر كلمات السر؛ لازم hostssl و scram-sha-256."
+            }
+          ]
+        },
+        {
+          "id": "s1-3",
+          "type": "choice",
+          "prompt": "ليه من الخطر الشديد إن تطبيق الـ Backend يتصل بقاعدة البيانات باستخدام دور SUPERUSER زي postgres؟",
+          "coach": "فكّر في تأثير أي ثغرة في الكود على قاعدة البيانات و Row-Level Security.",
+          "options": [
+            {
+              "t": "الـ SUPERUSER بيتجاوز كل سياسات RLS ويقدر يمسح قواعد البيانات وينفذ أوامر على نظام التشغيل",
+              "why": "مظبوط! لو حصل أي خلل أو SQL Injection مع SUPERUSER، كل خطوط الدفاع (بما فيها RLS وصلاحيات الجداول) بتنهار فوراً."
+            },
+            {
+              "t": "الـ SUPERUSER أبطأ في تنفيذ استعلامات SELECT من اليوزر العادي",
+              "why": "الأداء مالوش علاقة مباشرة؛ المشكلة الحقيقية هي الخطر الأمني وتجاوز كل الصلاحيات و RLS."
+            },
+            {
+              "t": "الـ SUPERUSER مش بيقدر يعمل اتصالات عبر PgBouncer",
+              "why": "يقدر يتصل عادي، بس استخدامه للتطبيق ثغرة أمنية خطيرة جداً."
+            },
+            {
+              "t": "الـ SUPERUSER مابيقدرش يقرأ من الجداول المفهرسة بـ GIN",
+              "why": "مش صحيح؛ الفهارس شغالة لكل الأدوار بدون فرق."
+            }
+          ],
+          "answer": 0
+        }
+      ]
+    },
+    {
+      "id": "lvl-2",
+      "num": 2,
+      "title": "عزل بيانات العملاء بـ Row-Level Security (RLS)",
+      "en": "Multi-Tenant Isolation with Row-Level Security (RLS)",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "ليه RLS بدل WHERE في الكود بس؟",
+          "heading": "خط الدفاع الحديدي في تطبيقات الـ Multi-Tenant SaaS",
+          "body": [
+            "في أي نظام <bdi><code>Multi-Tenant SaaS</code></bdi> (زي منصة فواتير أو متاجر مشتركة)، بيانات مئات الشركات بتعيش في نفس الجدول ومفصولة بعمود <bdi><code>tenant_id</code></bdi>. لو اعتمدت بس على إن المطور يفتكر يكتب <bdi><code>WHERE tenant_id = $1</code></bdi> في كل استعلام، نسيان شرط واحد في Endpoint واحد هيسرّب فواتير كل الشركات لبعض!",
+            "هنا بتيجي قوة <bdi><code>Row-Level Security (RLS)</code></bdi> جوا محرك PostgreSQL نفسه: بمجرد ما تفعّل <bdi><code>ENABLE ROW LEVEL SECURITY</code></bdi> على الجدول، المحرك بيفرض سياسات (<bdi><code>Policies</code></bdi>) أوتوماتيك على كل صف بيتقرأ أو يتكتب. والقاعدة الذهبية: <strong>Default Deny</strong> — لو فعّلت RLS بدون أي Policy، محدش (من غير مالكي الجدول والـ Superuser) هيشوف ولا صف!",
+            "خد بالك من فخ مشهور جداً: مالك الجدول (<bdi><code>Table Owner</code></bdi>) بيتجاوز RLS افتراضياً! عشان تمنع حتى مالك الجدول من تجاوز السياسة، لازم تضيف <bdi><code>ALTER TABLE ... FORCE ROW LEVEL SECURITY</code></bdi> — وبرضه تأكد إن دور التطبيق مش <bdi><code>SUPERUSER</code></bdi> ومعندوش <bdi><code>BYPASSRLS</code></bdi>."
+          ],
+          "callout": {
+            "kind": "warn",
+            "title": "فخ Table Owner و BYPASSRLS ⚠️",
+            "text": "لو التطبيق شغال بنفس اليوزر اللي أنشأ الجدول (Table Owner)، أمر <bdi><code>ENABLE ROW LEVEL SECURITY</code></bdi> لوحده مش هيتطبق عليه إلا لو زوّدت <bdi><code>FORCE ROW LEVEL SECURITY</code></bdi> أو فصلت يوزر التطبيق عن الـ Owner!"
+          },
+          "filename": "rls_setup.sql",
+          "code": "-- 1. تفعيل وإجبار RLS حتى على مالك الجدول\nALTER TABLE invoices [[0|ENABLE ROW LEVEL SECURITY]];\nALTER TABLE invoices [[1|FORCE ROW LEVEL SECURITY]];\n\n-- 2. سياسة العزل باستخدام متغير الجلسة\nCREATE POLICY tenant_isolation ON invoices\n  FOR ALL TO app_user\n  [[2|USING (tenant_id = current_setting('app.tenant_id', true)::uuid)]]\n  [[3|WITH CHECK (tenant_id = current_setting('app.tenant_id', true)::uuid)]];",
+          "spots": [
+            {
+              "title": "ENABLE ROW LEVEL SECURITY",
+              "say": "بيشغّل نظام السياسات على الجدول وبيحوله لوضع المنع الافتراضي (Default Deny)."
+            },
+            {
+              "title": "FORCE ROW LEVEL SECURITY",
+              "say": "بيجبر حتى مالك الجدول نفسه يلتزم بسياسات RLS ومايتجاوزهاش."
+            },
+            {
+              "title": "USING (...)",
+              "say": "فلتر تلقائي بيتطبق على الصفوف الموجودة عند SELECT و UPDATE و DELETE."
+            },
+            {
+              "title": "WITH CHECK (...)",
+              "say": "شرط بيتأكد إن أي صف جديد في INSERT أو معدّل في UPDATE فعلاً يخص نفس الـ Tenant."
+            }
+          ]
+        },
+        {
+          "tab": "current_setting و الأداء مع PgBouncer",
+          "heading": "تفاصيل الإنتاج: الباراميتر التاني true و SET LOCAL والفهارس",
+          "body": [
+            "لاحظ في المثال اللي فات إننا كتبنا <bdi><code>current_setting('app.tenant_id', true)</code></bdi> بـ <bdi><code>true</code></bdi> كباراميتر تاني. ليه؟ عشان لو الكود نسي يضبط المتغير، الدالة ترجع <bdi><code>NULL</code></bdi> (فالمقارنة ترجع false ومايرجعش ولا صف — Fail Closed بأمان) بدل ما ترمي Exception توقف التطبيق.",
+            "ومع <bdi><code>PgBouncer Transaction Mode</code></bdi>، لازم التطبيق يضبط السياق جوا معاملة باستخدام <bdi><code>SET LOCAL app.tenant_id = '...'</code></bdi> (أو <bdi><code>set_config('app.tenant_id', $1, true)</code></bdi>) عشان القيمة تتمسح أوتوماتيك عند <bdi><code>COMMIT</code></bdi> وماتتسربش أبداً لعميل تاني.",
+            "أخيراً من ناحية الأداء: سياسة RLS بتتحول داخلياً لشرط <bdi><code>WHERE</code></bdi> إضافي على كل استعلام! عشان كده <strong>لازم</strong> يكون عندك Index على <bdi><code>(tenant_id, ...)</code></bdi> وإلا كل استعلام محمي بـ RLS هيتحول لـ <bdi><code>Seq Scan</code></bdi> بطيء."
+          ],
+          "filename": "rls_runtime.sql",
+          "code": "-- فهرس مركب أساسي لتسريع كل استعلامات RLS\nCREATE INDEX idx_invoices_tenant ON invoices ([[0|tenant_id]], created_at DESC);\n\n-- في كود التطبيق (آمن مع PgBouncer Transaction Mode):\nBEGIN;\nSELECT [[1|set_config('app.tenant_id', '550e8400-e29b-41d4-a716-446655440000', true)]];\n[[2|SELECT id, total FROM invoices;]] -- يرجع فواتير هذا العميل فقط!\nCOMMIT;",
+          "spots": [
+            {
+              "title": "فهرس tenant_id أول عمود",
+              "say": "بيخلي PostgreSQL ينفذ Index Scan سريع على صفوف العميل الواحد بدل مسح الجدول كله."
+            },
+            {
+              "title": "set_config(..., true)",
+              "say": "الباراميتر true معناها is_local = true (مكافئة لـ SET LOCAL وآمنة مع PgBouncer)."
+            },
+            {
+              "title": "SELECT بدون WHERE صريح",
+              "say": "حتى لو المطور نسي WHERE tenant_id، محرك PostgreSQL هيطبق السياسة أوتوماتيك!"
+            }
+          ],
+          "tip": "تقدر تتأكد إن سياسة RLS بتستخدم الفهرس عن طريق تشغيل <bdi><code>EXPLAIN ANALYZE</code></bdi> بعد التحويل لدور التطبيق بـ <bdi><code>SET ROLE app_user;</code></bdi>."
+        }
+      ],
+      "stages": [
+        {
+          "id": "s2-1",
+          "type": "explore",
+          "prompt": "افحص سياسة عزل العملاء (RLS) دي واضغط على الـ 3 نقاط المتعلمة عشان تفرّق بين USING و WITH CHECK و current_setting.",
+          "coach": "فهم الفرق بين USING و WITH CHECK هو أهم سؤال إنترفيو في PostgreSQL RLS.",
+          "code": "CREATE POLICY p_tenant ON orders\n  FOR ALL TO app_user\n  [[0|USING (tenant_id = current_setting('app.tenant_id', true)::uuid)]]\n  [[1|WITH CHECK (tenant_id = current_setting('app.tenant_id', true)::uuid)]];\n-- [[2|ALTER TABLE orders FORCE ROW LEVEL SECURITY;]]",
+          "spots": [
+            {
+              "title": "USING",
+              "say": "بيحدد أنهي صفوف موجودة مسموح للعميل يشوفها أو يعدلها أو يحذفها."
+            },
+            {
+              "title": "WITH CHECK",
+              "say": "بيمنع العميل إنه يعمل INSERT أو UPDATE لصف بـ tenant_id بتاع شركة تانية!"
+            },
+            {
+              "title": "FORCE ROW LEVEL SECURITY",
+              "say": "بيضمن إن السياسة تتطبق حتى لو اليوزر هو Table Owner."
+            }
+          ]
+        },
+        {
+          "id": "s2-2",
+          "type": "slot",
+          "prompt": "كمّل جملة CREATE POLICY دي عشان تعزل جدول documents لكل عميل قراءةً وكتابةً:",
+          "coach": "افتكر الدالة اللي بتقرأ متغير الجلسة وجملتين التحقق للقراءة والكتابة.",
+          "code": "CREATE POLICY tenant_docs ON documents\n  FOR ALL TO app_user\n  [[0]] (tenant_id = [[1]]('app.tenant_id', true)::uuid)\n  [[2]] (tenant_id = current_setting('app.tenant_id', true)::uuid);",
+          "tokens": [
+            "USING",
+            "current_setting",
+            "WITH CHECK",
+            "WHERE",
+            "pg_setting"
+          ],
+          "answer": [
+            "USING",
+            "current_setting",
+            "WITH CHECK"
+          ],
+          "hint": "الأولى لفلترة الصفوف الموجودة، التانية دالة قراءة المتغير، والتالتة لفحص الصفوف الجديدة.",
+          "why": "USING بتفلتر الصفوف في SELECT/UPDATE/DELETE، و WITH CHECK بتتحقق من الصفوف الجديدة في INSERT/UPDATE، و current_setting(..., true) بتقرأ السياق بأمان."
+        },
+        {
+          "id": "s2-3",
+          "type": "patch",
+          "prompt": "فعّل RLS وأجبره على جدول invoices، واكتب سياسة tenant_iso لدور app_user تستخدم current_setting('app.tenant_id', true)::uuid في USING.",
+          "coach": "محتاج 3 أوامر: ENABLE و FORCE و CREATE POLICY.",
+          "start": "ALTER TABLE invoices ENABLE ROW LEVEL SECURITY;\n-- أضف FORCE ROW LEVEL SECURITY وسياسة CREATE POLICY هنا\n",
+          "chips": [
+            "ALTER TABLE invoices FORCE ROW LEVEL SECURITY;",
+            "CREATE POLICY tenant_iso ON invoices FOR ALL TO app_user",
+            "USING (tenant_id = current_setting('app.tenant_id', true)::uuid);"
+          ],
+          "checks": [
+            {
+              "regex": "FORCE\\s+ROW\\s+LEVEL\\s+SECURITY",
+              "fail": "ضيف ALTER TABLE invoices FORCE ROW LEVEL SECURITY; عشان مالك الجدول مايتجاوزش السياسة."
+            },
+            {
+              "regex": "CREATE\\s+POLICY\\s+tenant_iso\\s+ON\\s+invoices",
+              "fail": "أنشئ سياسة باسم tenant_iso على جدول invoices بـ CREATE POLICY."
+            },
+            {
+              "regex": "USING\\s*\\([^)]*current_setting\\s*\\(\\s*'app\\.tenant_id'\\s*,\\s*true\\s*\\)",
+              "fail": "استخدم USING مع current_setting('app.tenant_id', true) للتحقق من tenant_id."
+            }
+          ],
+          "solution": "ALTER TABLE invoices ENABLE ROW LEVEL SECURITY;\nALTER TABLE invoices FORCE ROW LEVEL SECURITY;\nCREATE POLICY tenant_iso ON invoices FOR ALL TO app_user\n  USING (tenant_id = current_setting('app.tenant_id', true)::uuid);"
+        }
+      ]
+    },
+    {
+      "id": "lvl-3",
+      "num": 3,
+      "title": "النسخ المنطقي (pg_dump) مقابل الفيزيائي (pg_basebackup)",
+      "en": "Logical Backups (pg_dump) vs Physical Backups (pg_basebackup)",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "النسخ المنطقي بـ pg_dump و pg_restore",
+          "heading": "إمتى تستخدم pg_dump وبأي صيغة؟",
+          "body": [
+            "النسخ المنطقي (<bdi><code>Logical Backup</code></bdi>) باستخدام <bdi><code>pg_dump</code></bdi> بيقرأ قاعدة البيانات عبر اتصال SQL عادي ويطلعلك Schema + Data في ملف أو مجلد. بفضل معمارية <bdi><code>MVCC</code></bdi> في PostgreSQL، الـ <bdi><code>pg_dump</code></bdi> بياخد لقطة متناسقة تماماً (<bdi><code>Consistent Snapshot</code></bdi>) في لحظة البداية <strong>بدون ما يقفل عمليات الكتابة</strong> على التطبيق.",
+            "أوعى تطلع نسخة إنتاج ضخمة بصيغة SQL نصية عادية (<bdi><code>-Fp</code></bdi>)! استخدم دايماً الصيغة المخصصة المضغوطة <bdi><code>-Fc</code></bdi> (Custom Format) أو صيغة المجلد <bdi><code>-Fd</code></bdi> (Directory Format) لأنهم بيدعموا الاستعادة المتوازية السريعة (<bdi><code>pg_restore -j 4</code></bdi>) وكمان تقدر تستعيد منهم <strong>جدول واحد فقط</strong> بـ <bdi><code>-t orders</code></bdi>!",
+            "الميزة الفريدة لـ <bdi><code>pg_dump</code></bdi> إنه يقدر ينقل البيانات بين إصدارات رئيسية مختلفة (مثلاً من PostgreSQL 15 لـ 18) أو بين أنظمة تشغيل مختلفة، لكنه بيصبح بطيء جداً في النسخ والاستعادة لما قاعدة البيانات تعدي عشرات أو مئات الجيجابايت (وكمان مش بيدعم PITR)."
+          ],
+          "filename": "logical_backup.sh",
+          "lang": "plain",
+          "code": "# نسخة مضغوطة متوازية (Directory Format) بـ 4 خيوط:\npg_dump [[0|-Fd]] [[1|-j 4]] -h 10.0.1.15 -U backup_ro \\\n  -f /backups/prod_2026_05_01 prod_db\n\n# استعادة جدول واحد بس (orders) بسرعة بالتوازي:\npg_restore -d staging_db [[2|-t orders]] -j 4 \\\n  /backups/prod_2026_05_01",
+          "spots": [
+            {
+              "title": "-Fd (Directory Format)",
+              "say": "بيحفظ كل جدول في ملف مضغوط منفصل وبيسمح بـ Parallel Dump و Parallel Restore."
+            },
+            {
+              "title": "-j 4 (Jobs)",
+              "say": "بيشغّل 4 عمليات بالتوازي عشان يسرّع النسخ والاستعادة 4 أضعاف."
+            },
+            {
+              "title": "-t orders",
+              "say": "استعادة انتقائية لجدول واحد فقط من النسخة بدون مساس بباقي الجداول!"
+            }
+          ]
+        },
+        {
+          "tab": "النسخ الفيزيائي بـ pg_basebackup",
+          "heading": "إزاي بتنسخ قاعدة بيانات 500GB وتجهّزها للـ PITR؟",
+          "body": [
+            "النسخ الفيزيائي (<bdi><code>Physical Backup</code></bdi>) عبر أداة <bdi><code>pg_basebackup</code></bdi> مش بيقرأ SQL ولا بيعيد بناء الفهارس؛ ده بينسخ ملفات الـ <bdi><code>Data Directory</code></bdi> والصفحات الثنائية مباشرة من القرص على مستوى الكلستر كله (كل قواعد البيانات والـ Roles والـ Indexes جاهزة).",
+            "عشان النسخة تكون متناسقة وقابلة للتشغيل فوراً، بنمرر <bdi><code>-X stream</code></bdi> (بيبث سجلات الـ WAL اللي اتولدت أثناء النسخ في نفس اللحظة) و <bdi><code>-C -S slot_name</code></bdi> أو ضغط سريع بـ <bdi><code>--compress=zstd</code></bdi>.",
+            "النسخ الفيزيائي هو <strong>الحجر الأساس</strong> لأي نظام إنتاج كبير: استعادته أسرع بكتير لأن الفهارس جاهزة ومش بتتبني من الصفر، وهو الطريقة الوحيدة اللي بتدعم <bdi><code>Point-in-Time Recovery (PITR)</code></bdi> وبناء <bdi><code>Streaming Read Replicas</code></bdi>. عيبه الوحيد: لازم نفس الـ Major Version ونفس معمارية الـ CPU."
+          ],
+          "table": {
+            "headers": ["المقارنة", "Logical (pg_dump)", "Physical (pg_basebackup)"],
+            "rows": [
+              ["المستوى", "قاعدة بيانات أو جدول واحد", "الكلستر كله (ملفات القرص)"],
+              ["دعم PITR (الرجوع بالثانية)", "لأ (لحظة الـ Dump فقط)", "نعم! مع WAL Archiving"],
+              ["الترقية بين Major Versions", "نعم (مثلاً PG 15 ← PG 18)", "لأ (نفس الـ Major Version)"],
+              ["سرعة استعادة 500GB", "بطيئة (يعيد بناء الـ Indexes)", "سريعة جداً (فك ملفات جاهزة)"]
+            ]
+          },
+          "filename": "physical_backup.sh",
+          "lang": "plain",
+          "code": "# نسخة فيزيائية كاملة مضغوطة بـ zstd مع بث الـ WAL:\npg_basebackup -h 10.0.1.15 -U replicator \\\n  -D /backups/base_2026_05_01 \\\n  [[0|-Ft]] [[1|-X stream]] [[2|--checkpoint=fast]] --compress=zstd",
+          "spots": [
+            {
+              "title": "-Ft (Tar Format)",
+              "say": "بيطلع النسخة كأرشيف tar مضغوط سهل النقل والتخزين على S3."
+            },
+            {
+              "title": "-X stream",
+              "say": "بيسحب ملفات WAL المتولدة أثناء النسخ عشان النسخة تكون متناسقة 100%."
+            },
+            {
+              "title": "--checkpoint=fast",
+              "say": "يبدأ النسخ فوراً بدل انتظار الـ Checkpoint التلقائي المجدول."
+            }
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s3-1",
+          "type": "buckets",
+          "prompt": "صنّف كل سيناريو أو ميزة في العمود الصح: هل يناسب Logical Backup (pg_dump) ولا Physical Backup (pg_basebackup)؟",
+          "coach": "اسأل نفسك: هل محتاج استعادة جدول/ترقية إصدار ولا كلستر ضخم و PITR؟",
+          "layout": "columns",
+          "buckets": [
+            { "id": "logical", "label": "Logical (pg_dump / pg_restore)" },
+            { "id": "physical", "label": "Physical (pg_basebackup)" }
+          ],
+          "items": [
+            {
+              "t": "استعادة جدول واحد بس (orders) لبيئة Staging",
+              "b": "logical",
+              "why": "pg_restore -t orders بيقدر يستعيد جدول واحد محدد من نسخة -Fc أو -Fd."
+            },
+            {
+              "t": "نقل البيانات من PostgreSQL 15 إلى PostgreSQL 18",
+              "b": "logical",
+              "why": "النسخ المنطقي مستقل عن صيغة الملفات الثنائية فبيشتغل عبر الـ Major Versions."
+            },
+            {
+              "t": "تجهيز الأساس لتنفيذ Point-in-Time Recovery (PITR)",
+              "b": "physical",
+              "why": "PITR بيشتغل بس فوق Base Backup فيزيائي + أرشيف ملفات WAL."
+            },
+            {
+              "t": "نسخ كلستر 800GB بسرعة بدون إعادة بناء الفهارس عند الاستعادة",
+              "b": "physical",
+              "why": "pg_basebackup بينسخ ملفات القرص بالفهارس جاهزة فاستعادته أسرع بكتير."
+            },
+            {
+              "t": "بناء Streaming Read Replica جديدة من الـ Primary",
+              "b": "physical",
+              "why": "الـ Replica بتتأسس مباشرة بـ pg_basebackup -R لنسخ الكلستر وبث الـ WAL."
+            }
+          ]
+        },
+        {
+          "id": "s3-2",
+          "type": "choice",
+          "prompt": "عندك قاعدة بيانات 40GB ومحتاج تاخد منها نسخة منطقية تقدر تستعيدها بالتوازي على 4 أنوية وتسمحلك تستعيد جدول واحد بس لو احتجت. إيه الخيار الصح؟",
+          "coach": "افتكر الفرق بين الصيغة النصية (-Fp) والصيغ الثنائية (-Fc و -Fd).",
+          "options": [
+            {
+              "t": "pg_dump -Fd -j 4 (صيغة المجلد Directory) ثم الاستعادة بـ pg_restore -j 4",
+              "why": "مظبوط! -Fd بتدعم التوازي في الـ Dump نفسه (-j 4) وفي الـ Restore وكمان الاستعادة الانتقائية لجدول واحد بـ -t."
+            },
+            {
+              "t": "pg_dump -Fp (ملف SQL نصي عادي) ثم الاستعادة بـ psql",
+              "why": "الملف النصي -Fp مابيدعمش pg_restore ولا التوازي (-j) ولا استعادة جدول واحد بسهولة."
+            },
+            {
+              "t": "pg_basebackup -X stream ثم استعادة جدول واحد بـ pg_restore",
+              "why": "pg_basebackup نسخة فيزيائية للكلستر كله وماتنفعش مع pg_restore لاستعادة جدول مفرد."
+            },
+            {
+              "t": "نسخ مجلد /var/lib/postgresql/data بأمر cp العادي والسيرفر شغال",
+              "why": "كارثة! نسخ ملفات الداتابيز بـ cp وهي شغالة بيطلع نسخة تالفة (Corrupted) وغير متناسقة."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "s3-3",
+          "type": "slot",
+          "prompt": "كمّل أمر pg_basebackup عشان ياخد نسخة فيزيائية في مجلد /backups/base مع بث الـ WAL أثناء النسخ:",
+          "coach": "تذكر الخيارات الأساسية: المجلد، صيغة الأرشيف، وطريقة سحب الـ WAL.",
+          "lang": "plain",
+          "code": "pg_basebackup -h 10.0.1.15 -U replicator \\\n  [[0]] /backups/base \\\n  [[1]] stream \\\n  [[2]]=fast",
+          "tokens": [
+            "-D",
+            "-X",
+            "--checkpoint",
+            "-t",
+            "-j"
+          ],
+          "answer": [
+            "-D",
+            "-X",
+            "--checkpoint"
+          ],
+          "hint": "الأول لمجلد الحفظ (Directory)، التاني لسحب الـ WAL، والتالت لتسريع الـ Checkpoint.",
+          "why": "-D بيحدد مسار حفظ النسخة، و -X stream بيبث ملفات الـ WAL المتولدة أثناء النسخ، و --checkpoint=fast بيبدأ النسخ فوراً."
+        }
+      ]
+    },
+    {
+      "id": "lvl-4",
+      "num": 4,
+      "title": "أرشفة الـ WAL والاستعادة اللحظية (PITR)",
+      "en": "WAL Archiving & Point-in-Time Recovery (PITR)",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "WAL Archiving — الصندوق الأسود",
+          "heading": "إزاي PostgreSQL بيسجل كل تغيير لحظة بلحظة؟",
+          "body": [
+            "قبل ما PostgreSQL يعدل أي صفحة بيانات على القرص، بيكتب التغيير الأول بشكل متسلسل في سجل اسمه <bdi><code>WAL (Write-Ahead Log)</code></bdi> مقسم لمقاطع حجم كل واحد <bdi><code>16MB</code></bdi> جوا مجلد <bdi><code>pg_wal</code></bdi>. طبيعياً PostgreSQL بيعيد تدوير الملفات القديمة عشان القرص مايتمليش.",
+            "لما نفعّل <bdi><code>WAL Archiving</code></bdi> (<bdi><code>wal_level = replica</code></bdi> و <bdi><code>archive_mode = on</code></bdi>)، كل ما مقطع 16MB يتملي، PostgreSQL بينادي <bdi><code>archive_command</code></bdi> عشان يرفعه على مخزن خارجي آمن زي <bdi><code>AWS S3</code></bdi> أو عبر أداة متخصصة زي <bdi><code>pgBackRest</code></bdi> أو <bdi><code>WAL-G</code></bdi>.",
+            "بوجود <strong>Base Backup فيزيائي قديم + سلسلة ملفات WAL المؤرشفة بعده</strong>، بقى معاك آلة زمن حقيقية تقدر تعيد تشغيل تاريخ قاعدة البيانات وتقف عند أي ثانية بالمللي!"
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "فكّر فيها زي كاميرا المراقبة والفيديو 🎥",
+            "text": "الـ Base Backup هو صورة فوتوغرافية للمحل الساعة 12 بالليل، والـ WAL Archive هو تسجيل فيديو لكل حركة حصلت بعدها ثانية بثانية. تقدر ترجع للصورة وتشغل الفيديو وتدوس Pause قبل الكارثة بثانية!"
+          },
+          "filename": "postgresql.conf",
+          "lang": "plain",
+          "code": "# تفعيل أرشفة الـ WAL في postgresql.conf\n[[0|wal_level = replica]]\n[[1|archive_mode = on]]\n[[2|archive_command = 'pgbackrest --stanza=prod archive-push %p']]\narchive_timeout = 60",
+          "spots": [
+            {
+              "title": "wal_level = replica",
+              "say": "بيخلي الـ WAL يحتوي على كل المعلومات اللازمة للـ Archiving والـ PITR والـ Replicas."
+            },
+            {
+              "title": "archive_mode = on",
+              "say": "بيفعّل عملية الأرشفة الخلفية (archiver process) لرفع المقاطع المكتملة."
+            },
+            {
+              "title": "archive_command",
+              "say": "الأمر اللي بيتنفذ لكل مقطع WAL (%p هو المسار) — في الإنتاج بنفضل pgBackRest أو WAL-G."
+            }
+          ]
+        },
+        {
+          "tab": "تنفيذ Point-in-Time Recovery (PITR)",
+          "heading": "مطور حذف جدول orders الساعة 14:23:10 — إزاي نرجّعه؟",
+          "body": [
+            "تخيل السيناريو المرعب ده: الساعة <bdi><code>14:23:10 UTC</code></bdi> حد نفّذ <bdi><code>DELETE FROM orders;</code></bdi> بدون <bdi><code>WHERE</code></bdi> على الإنتاج! لو عندك <bdi><code>pg_dump</code></bdi> من الساعة 2 الفجر بس، هتخسر 12 ساعة من طلبات العملاء!",
+            "مع <bdi><code>PITR</code></bdi>، الخسارة بتبقى <strong>صفر</strong>: بنجيب سيرفر جديد (أو مجلد بيانات جديد)، نفك فيه آخر <bdi><code>Base Backup</code></bdi> فيزيائي، ونحط ملف فاضي اسمه <bdi><code>recovery.signal</code></bdi> عشان نقول لـ PostgreSQL ادخل وضع الاستعادة.",
+            "بنضبط في <bdi><code>postgresql.auto.conf</code></bdi> أمر <bdi><code>restore_command</code></bdi> لجلب ملفات الـ WAL من S3/pgBackRest، ونحدد <bdi><code>recovery_target_time = '2026-05-01 14:23:05+00'</code></bdi> مع <bdi><code>recovery_target_action = 'promote'</code></bdi>. أول ما نشغل السيرفر، هيعيد تطبيق الـ WAL ويقف بالظبط قبل الحذف بـ 5 ثواني ويفتح جاهز للشغل!"
+          ],
+          "filename": "pitr_recovery.conf",
+          "lang": "plain",
+          "code": "# 1. أنشئ ملف إشارة الاستعادة داخل PGDATA:\n# touch /var/lib/postgresql/data/recovery.signal\n\n# 2. أضف إعدادات الـ PITR في postgresql.auto.conf:\n[[0|restore_command = 'pgbackrest --stanza=prod archive-get %f %p']]\n[[1|recovery_target_time = '2026-05-01 14:23:05+00']]\n[[2|recovery_target_action = 'promote']]",
+          "spots": [
+            {
+              "title": "restore_command",
+              "say": "بيسحب ملفات الـ WAL المؤرشفة بالترتيب (%f اسم الملف و %p مسار الحفظ المؤقت)."
+            },
+            {
+              "title": "recovery_target_time",
+              "say": "اللحظة الدقيقة اللي PostgreSQL هيقف عندها قبل أمر الـ DELETE الكارثي."
+            },
+            {
+              "title": "recovery_target_action",
+              "say": "promote معناها بمجرد الوصول للهدف افتح الداتابيز للقراءة والكتابة (أو pause للفحص أولاً)."
+            }
+          ],
+          "tip": "في الحوادث الحقيقية، كتير من مهندسي الـ SRE بيستخدموا <bdi><code>recovery_target_action = 'pause'</code></bdi> الأول عشان يفحصوا البيانات بـ <bdi><code>SELECT</code></bdi> ويتأكدوا إن الجدول رجع سليم قبل ما يعملوا <bdi><code>SELECT pg_wal_replay_resume();</code></bdi>."
+        }
+      ],
+      "stages": [
+        {
+          "id": "s4-1",
+          "type": "explore",
+          "prompt": "افحص إعدادات أرشفة الـ WAL والـ PITR دي واضغط على الـ 3 نقاط المتعلمة عشان تثبت أسماء الإعدادات الأساسية.",
+          "coach": "الإعدادات دي هي اللي بتبني عليها كل أدوات النسخ المؤسسية زي pgBackRest و AWS RDS.",
+          "lang": "plain",
+          "code": "[[0|wal_level = replica]]\n[[1|archive_mode = on]]\n[[2|recovery_target_time = '2026-05-01 14:23:05+00']]",
+          "spots": [
+            {
+              "title": "wal_level = replica",
+              "say": "أقل مستوى مطلوب عشان الـ WAL يسجل بيانات كافية للأرشفة والاستعادة."
+            },
+            {
+              "title": "archive_mode = on",
+              "say": "بيشغّل الأرشفة التلقائية لمقاطع الـ WAL المنتهية."
+            },
+            {
+              "title": "recovery_target_time",
+              "say": "بيحدد التوقيت الدقيق اللي هنرجعله بالثانية أثناء الـ PITR."
+            }
+          ]
+        },
+        {
+          "id": "s4-2",
+          "type": "order",
+          "prompt": "حصل DELETE FROM payments; بدون WHERE الساعة 11:05:10. رتّب خطوات تنفيذ Point-in-Time Recovery الصح:",
+          "coach": "فكّر في التسلسل المنطقي من لحظة فك النسخة الفيزيائية لحد التحقق وفتح السيرفر.",
+          "items": [
+            "فك آخر Base Backup فيزيائي سليم في مجلد PGDATA على سيرفر الاستعادة",
+            "إنشاء ملف recovery.signal وضبط restore_command و recovery_target_time قبل الحذف",
+            "تشغيل PostgreSQL لإعادة تطبيق ملفات WAL المؤرشفة لحد اللحظة المستهدفة",
+            "التحقق من سلامة جدول payments ثم ترقية السيرفر وتحويل التطبيق إليه"
+          ],
+          "why": "عملية PITR دايماً بتبدأ بفك الـ Base Backup، ثم تجهيز recovery.signal وهدف التوقيت، ثم تشغيل السيرفر ليعيد تشغيل الـ WAL، وأخيراً التحقق قبل التوجيه للإنتاج."
+        },
+        {
+          "id": "s4-3",
+          "type": "bughunt",
+          "prompt": "الإعدادات دي معمولة عشان تفعّل WAL Archiving وتنفذ PITR، لكن فيها غلطتين هيمنعوا الاستعادة تماماً — اصطادهم!",
+          "coach": "بص على wal_level ومكان حفظ أرشيف الـ WAL.",
+          "lang": "plain",
+          "code": "[[0|wal_level = minimal]]\n[[ok|archive_mode = on]]\n[[1|archive_command = 'cp %p /var/lib/postgresql/data/wal_bak/%f']]\n[[ok|archive_timeout = 60]]",
+          "bugs": [
+            {
+              "why": "wal_level = minimal مش بيسجل معلومات كافية للأرشفة ولا للـ PITR، و PostgreSQL هيرفض يشتغل مع archive_mode = on! لازم wal_level = replica (أو logical)."
+            },
+            {
+              "why": "حفظ أرشيف الـ WAL جوا نفس مجلد PGDATA وعلى نفس القرص كارثة! لو القرص وقع أو السيرفر اتحذف هتفقد النسخة والأرشيف معاً؛ لازم مخزن خارجي زي S3."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "lvl-5",
+      "num": 5,
+      "title": "هندسة التعافي: RPO و RTO واختبارات الاستعادة",
+      "en": "Disaster Recovery: RPO vs RTO & Automated Restore Drills",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "RPO مقابل RTO",
+          "heading": "إزاي تقيس جاهزية نظامك للكوارث بالأرقام؟",
+          "body": [
+            "في أي اجتماع مع الإدارة أو مقابلة Senior، خطة النسخ الاحتياطي بتتقاس بمؤشرين أساسيين: <bdi><code>RPO (Recovery Point Objective)</code></bdi> و <bdi><code>RTO (Recovery Time Objective)</code></bdi>.",
+            "<bdi><code>RPO</code></bdi> بيجاوب على سؤال: <strong>أقصى كمية بيانات (بالوقت) مسموح نخسرها لو الداتا سنتر وقع فجأة؟</strong> لو بتاخد <bdi><code>pg_dump</code></bdi> مرة واحدة كل 24 ساعة، يبقى الـ RPO بتاعك 24 ساعة! أما مع <bdi><code>WAL Archiving</code></bdi> وضبط <bdi><code>archive_timeout = 60</code></bdi> (يرفع مقطع WAL كل دقيقة حتى لو ماملاش 16MB)، فالـ RPO بينزل لأقل من دقيقة!",
+            "<bdi><code>RTO</code></bdi> بيجاوب على سؤال: <strong>أقصى وقت مسموح فيه إن الخدمة تفضل واقعة لحد ما نرجع شغالين؟</strong> الـ RTO بيتأثر بحجم الداتابيز، سرعة تنزيل الـ Base Backup، وعدد ملفات WAL اللي محتاجة إعادة تشغيل (Replay). عشان تقلل الـ RTO، خد Base Backup متكرر (مثلاً يومياً أو Incremental بـ <bdi><code>pgBackRest</code></bdi>) أو جهّز <bdi><code>Hot Standby Replica</code></bdi> للتحويل في ثواني."
+          ],
+          "table": {
+            "headers": ["الاستراتيجية", "الـ RPO المتوقع", "الـ RTO المتوقع", "التكلفة والتعقيد"],
+            "rows": [
+              ["<code>pg_dump</code> يومي فقط", "لحد 24 ساعة", "ساعات (إعادة بناء فهارس)", "منخفضة (للمشاريع الصغيرة)"],
+              ["<code>pg_basebackup</code> + WAL (<code>archive_timeout=60</code>)", "≤ 1 دقيقة", "15–45 دقيقة", "متوسطة (المعيار القياسي)"],
+              ["Streaming Replica + WAL Archiving", "ثواني (أو 0 بـ Sync)", "< 1 دقيقة (Failover)", "عالية (أنظمة مالية/حرجة)"]
+            ]
+          },
+          "filename": "dr_tuning.conf",
+          "lang": "plain",
+          "code": "# تقليل الـ RPO لدقيقة واحدة حتى في أوقات الضغط القليل\n[[0|wal_level = replica]]\n[[1|archive_mode = on]]\n[[2|archive_timeout = 60]]\nmax_wal_size = 4GB",
+          "spots": [
+            {
+              "title": "wal_level = replica",
+              "say": "بيضمن تسجيل كامل للتغييرات للـ Archiving والـ Standby Replicas."
+            },
+            {
+              "title": "archive_mode = on",
+              "say": "تفعيل الأرشفة المستمرة لمقاطع الـ WAL."
+            },
+            {
+              "title": "archive_timeout = 60",
+              "say": "بيجبر PostgreSQL يقفل مقطع الـ WAL الحالي ويرفعه للأرشيف كل 60 ثانية لضمان RPO <= 1 min."
+            }
+          ]
+        },
+        {
+          "tab": "اختبارات الاستعادة والأمان ضد الفدية",
+          "heading": "النسخة اللي ماجربتش تستعيدها مش نسخة أصلاً!",
+          "body": [
+            "أكتر قصة حزينة بتتكرر في الشركات: بيدفعوا آلاف الدولارات على Backups لمدة سنتين، وأول ما تحصل كارثة حقيقية يكتشفوا إن ملفات الـ Backup فاضية أو مفتاح التشفير ضاع أو الاستعادة بتاخد 14 ساعة بدل 15 دقيقة!",
+            "عشان كده الفرق المحترفة بتعمل <bdi><code>Automated Restore Drills</code></bdi>: Pipeline تلقائية (مثلاً كل أسبوع في CI/CD) بتسحب آخر Backup على سيرفر معزول، تنفذ <bdi><code>PITR</code></bdi>، تشغل استعلامات تحقق (<bdi><code>Row Counts &amp; Checksums</code></bdi>)، وتقيس الـ <bdi><code>RTO</code></bdi> الفعلي وتبعت تقرير للفريق.",
+            "وكمان لازم تحمي النسخ بقاعدة <bdi><code>3-2-1</code></bdi> وتشفير <bdi><code>AES-256 / KMS</code></bdi> مع تفعيل <bdi><code>S3 Object Lock (Immutable Backups)</code></bdi> في حساب Cloud منفصل؛ عشان حتى لو مخترق أو <bdi><code>Ransomware</code></bdi> وصل لسيرفر الإنتاج، مايقدرش يمسح النسخ الاحتياطية!"
+          ],
+          "callout": {
+            "kind": "tip",
+            "title": "قاعدة 3-2-1 و Immutable Backups 🛡️",
+            "text": "3 نسخ من بياناتك، على وسيلتين تخزين مختلفتين، منهم نسخة واحدة على الأقل Offsite في Region أو Account منفصل ومحمي بـ <bdi><code>Object Lock (WORM)</code></bdi> ضد الحذف."
+          },
+          "filename": "restore_drill.sh",
+          "lang": "plain",
+          "code": "# 1. استعادة آلية على سيرفر اختبار معزول\n[[0|pgbackrest --stanza=prod --delta restore]]\n\n# 2. تشغيل PostgreSQL والتحقق من سلامة البيانات\npg_ctl -D /var/lib/pg_drill start\n[[1|psql -d prod -c \"SELECT count(*) FROM orders;\"]]\n\n# 3. التحقق من عدم وجود أخطاء في الصفحات (Checksums)\n[[2|pg_checksums --check -D /var/lib/pg_drill]]",
+          "spots": [
+            {
+              "title": "pgbackrest restore",
+              "say": "بيستعيد آخر نسخة فيزيائية + الـ WALs أوتوماتيك عشان تختبر عملية الاستعادة الفعلية."
+            },
+            {
+              "title": "فحص سلامة الجداول",
+              "say": "تأكيد إن التطبيق والبيانات الحرجة شغالين فعلياً بعد الاستعادة مش بس الملفات اتفكت."
+            },
+            {
+              "title": "pg_checksums --check",
+              "say": "بيفحص التلف الصامت (Silent Disk Corruption) في صفحات البيانات."
+            }
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s5-1",
+          "type": "match",
+          "prompt": "وصّل كل مصطلح في خطة التعافي من الكوارث (DR) بالتعريف الدقيق بتاعه:",
+          "coach": "فرّق كويس بين الوقت المسموح لفقد البيانات والوقت المسموح لتوقف الخدمة.",
+          "pairs": [
+            ["RPO", "أقصى فترة بيانات مسموح بفقدانها عند وقوع كارثة"],
+            ["RTO", "أقصى وقت مسموح فيه بتوقف الخدمة لحد ما ترجع شغالة"],
+            ["archive_timeout", "يجبر رفع مقطع الـ WAL للأرشيف كل فترة محددة لتقليل الـ RPO"],
+            ["S3 Object Lock", "يمنع حذف أو تعديل النسخ الاحتياطية لحمايتها من هجمات الفدية"]
+          ]
+        },
+        {
+          "id": "s5-2",
+          "type": "choice",
+          "prompt": "البنك طلب منك SLA بيقول: RPO أقل من دقيقة واحدة، و RTO أقل من 5 دقايق لقاعدة بيانات 600GB. أي تصميم معماري يحقق الشرطين؟",
+          "coach": "قارن بين سرعة الاستعادة وكمية البيانات المفقودة في كل اختيار.",
+          "options": [
+            {
+              "t": "Streaming Standby Replica للـ Failover السريع (RTO < 5m) + WAL Archiving مع archive_timeout=60 على S3 محمي (RPO < 1m و PITR)",
+              "why": "مظبوط 100%! الـ Standby بيضمنلك RTO في ثواني عند سقوط الهاردوير، و WAL Archiving بـ archive_timeout=60 بيضمنلك RPO أقل من دقيقة وحماية من الحذف البشري بـ PITR."
+            },
+            {
+              "t": "pg_dump يومي الساعة 3 الفجر محفوظ على نفس السيرفر",
+              "why": "ده بيدي RPO يصل لـ 24 ساعة و RTO ساعات، ومفيش حماية لو السيرفر نفسه وقع."
+            },
+            {
+              "t": "Streaming Replica فقط بدون أي Backups أو WAL Archiving",
+              "why": "الـ Replica مش Backup! لو حد عمل DROP TABLE، الحذف هيتنقل فوراً للـ Replica في أجزاء من الثانية!"
+            },
+            {
+              "t": "pg_basebackup مرة في الأسبوع بدون WAL Archiving",
+              "why": "ده بيدي RPO يصل لـ 7 أيام كاملة، بعيد تماماً عن شرط الدقيقة الواحدة."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "s5-3",
+          "type": "patch",
+          "prompt": "اضبط إعدادات postgresql.conf لتفعيل WAL Archiving مع ضمان RPO لا يتجاوز 60 ثانية (wal_level و archive_mode و archive_timeout).",
+          "coach": "محتاج 3 أسطر: wal_level = replica و archive_mode = on و archive_timeout = 60.",
+          "lang": "plain",
+          "start": "# إعدادات الأرشفة والـ RPO\nwal_level = minimal\narchive_mode = off\n",
+          "chips": [
+            "wal_level = replica",
+            "archive_mode = on",
+            "archive_timeout = 60"
+          ],
+          "checks": [
+            {
+              "regex": "wal_level\\s*=\\s*replica",
+              "fail": "غيّر wal_level إلى replica عشان يدعم أرشفة الـ WAL."
+            },
+            {
+              "regex": "archive_mode\\s*=\\s*on",
+              "fail": "فعّل الأرشفة بـ archive_mode = on."
+            },
+            {
+              "regex": "archive_timeout\\s*=\\s*60",
+              "fail": "أضف archive_timeout = 60 لضمان رفع الـ WAL كل 60 ثانية."
+            }
+          ],
+          "solution": "# إعدادات الأرشفة والـ RPO\nwal_level = replica\narchive_mode = on\narchive_timeout = 60"
+        }
+      ]
+    },
+    {
+      "id": "lvl-6",
+      "num": 6,
+      "title": "اختبار الكابتن: تأمين SaaS وإنقاذها بالـ PITR",
+      "en": "Boss Exam: Multi-Tenant Hardening & PITR Rescue",
+      "boss": true,
+      "stages": [
+        {
+          "id": "b6-1",
+          "type": "bughunt",
+          "prompt": "في سكربت أمان Multi-Tenant ده ثغرتين خطيرتين هيخلوا عميل يشوف بيانات عميل تاني — اصطادهم!",
+          "coach": "بص على امتيازات اليوزر، وعلى شرط السياسة مع INSERT.",
+          "code": "CREATE ROLE saas_app [[0|LOGIN BYPASSRLS]];\n[[ok|ALTER TABLE orders ENABLE ROW LEVEL SECURITY;]]\n[[ok|ALTER TABLE orders FORCE ROW LEVEL SECURITY;]]\nCREATE POLICY p_orders ON orders FOR ALL TO saas_app\n  [[ok|USING (tenant_id = current_setting('app.tenant_id', true)::uuid)]]\n  [[1|WITH CHECK (true)]];",
+          "bugs": [
+            {
+              "why": "إعطاء BYPASSRLS لدور التطبيق بيلغي كل سياسات Row-Level Security تماماً! لازم NOBYPASSRLS (وهو الافتراضي)."
+            },
+            {
+              "why": "WITH CHECK (true) بيسمح لأي عميل يعمل INSERT أو UPDATE لصف بـ tenant_id بتاع شركة تانية! لازم نفس شرط التحقق من current_setting('app.tenant_id', true)."
+            }
+          ]
+        },
+        {
+          "id": "b6-2",
+          "type": "choice",
+          "prompt": "فعّلت ENABLE ROW LEVEL SECURITY على جدول contracts وكتبت سياسة صحيحة، لكن لما اختبرت التطبيق لقيته لسه بيشوف صفوف كل العملاء! إيه السبب الأرجح؟",
+          "coach": "فكّر في علاقة اليوزر اللي التطبيق متوصل بيه بملكية الجدول أو صلاحياته.",
+          "options": [
+            {
+              "t": "التطبيق متوصل بيوزر هو Table Owner (ومفيش FORCE ROW LEVEL SECURITY) أو متوصل بـ SUPERUSER / BYPASSRLS",
+              "why": "بالظبط! مالكي الجداول بيتجاوزوا RLS افتراضياً إلا مع FORCE ROW LEVEL SECURITY، والـ SUPERUSER / BYPASSRLS بيتجاوزوا RLS دايماً."
+            },
+            {
+              "t": "سياسات RLS مش بتشتغل إلا لما تفعّل archive_mode = on",
+              "why": "مفيش أي علاقة بين WAL Archiving وتطبيق سياسات RLS."
+            },
+            {
+              "t": "لازم تعمل Restart لسيرفر PostgreSQL عشان سياسة CREATE POLICY تتفعل",
+              "why": "سياسات RLS بتتفعل فوراً بمجرد تنفيذ الأمر بدون Restart."
+            },
+            {
+              "t": "RLS بيشتغل على INSERT بس ومابيشتغلش على SELECT",
+              "why": "غلط؛ USING في RLS بتشتغل على SELECT و UPDATE و DELETE."
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "b6-3",
+          "type": "order",
+          "prompt": "قبل إطلاق نظام مالي جديد للإنتاج، رتّب خطوات بناء والتحقق من منظومة النسخ الاحتياطي والتعافي (DR) بالترتيب الهندسي الصح:",
+          "coach": "ابدأ بتفعيل الأرشفة والنسخة الأساسية، وبعدين الحماية واختبار الاستعادة الفعلي.",
+          "items": [
+            "تفعيل wal_level = replica و archive_mode = on مع رفع WAL لمخزن خارجي مشفر",
+            "أخذ Base Backup فيزيائي منتظم وحماية النسخ بـ S3 Object Lock في حساب منفصل",
+            "تنفيذ Automated Restore Drill أسبوعياً على سيرفر معزول للتحقق من الـ PITR",
+            "قياس الـ RPO و RTO الفعليين وتوثيق Runbook الاستعادة للفريق"
+          ],
+          "why": "منظومة DR الاحترافية بتبدأ بالأرشفة والنسخ المحمي ضد الفدية، وتكتمل باختبارات الاستعادة الدورية وقياس الـ RPO/RTO الفعلي."
+        },
+        {
+          "id": "b6-4",
+          "type": "patch",
+          "prompt": "أنهي المهمة بتحصين جدول payments: فعّل RLS، أجبره بـ FORCE، واكتب سياسة tenant_pay لدور app_user فيها USING و WITH CHECK باستخدام current_setting('app.tenant_id', true)::uuid.",
+          "coach": "تأكد من وجود ENABLE و FORCE و CREATE POLICY مع USING و WITH CHECK.",
+          "start": "ALTER TABLE payments ENABLE ROW LEVEL SECURITY;\n-- كمّل FORCE وسياسة tenant_pay هنا\n",
+          "chips": [
+            "ALTER TABLE payments FORCE ROW LEVEL SECURITY;",
+            "CREATE POLICY tenant_pay ON payments FOR ALL TO app_user",
+            "USING (tenant_id = current_setting('app.tenant_id', true)::uuid)",
+            "WITH CHECK (tenant_id = current_setting('app.tenant_id', true)::uuid);"
+          ],
+          "checks": [
+            {
+              "regex": "FORCE\\s+ROW\\s+LEVEL\\s+SECURITY",
+              "fail": "أضف ALTER TABLE payments FORCE ROW LEVEL SECURITY;"
+            },
+            {
+              "regex": "CREATE\\s+POLICY\\s+tenant_pay\\s+ON\\s+payments",
+              "fail": "أنشئ السياسة باسم tenant_pay على جدول payments."
+            },
+            {
+              "regex": "USING\\s*\\([^)]*current_setting\\s*\\(\\s*'app\\.tenant_id'\\s*,\\s*true\\s*\\)",
+              "fail": "ضيف شرط USING مع current_setting('app.tenant_id', true)."
+            },
+            {
+              "regex": "WITH\\s+CHECK\\s*\\([^)]*current_setting\\s*\\(\\s*'app\\.tenant_id'\\s*,\\s*true\\s*\\)",
+              "fail": "ضيف شرط WITH CHECK مع current_setting('app.tenant_id', true) لحماية INSERT/UPDATE."
+            }
+          ],
+          "solution": "ALTER TABLE payments ENABLE ROW LEVEL SECURITY;\nALTER TABLE payments FORCE ROW LEVEL SECURITY;\nCREATE POLICY tenant_pay ON payments FOR ALL TO app_user\n  USING (tenant_id = current_setting('app.tenant_id', true)::uuid)\n  WITH CHECK (tenant_id = current_setting('app.tenant_id', true)::uuid);"
+        }
+      ]
+    }
+  ],
+  "recall": [
+    {
+      "q": "ليه مينفعش التطبيق يتصل بقاعدة بيانات الإنتاج باستخدام دور SUPERUSER؟",
+      "a": "لأن الـ SUPERUSER بيتجاوز كل الصلاحيات وسياسات Row-Level Security، ويقدر يمسح قواعد البيانات أو ينفذ أوامر على نظام التشغيل؛ لازم دور محدود بـ Least Privilege."
+    },
+    {
+      "q": "إيه أفضل إعدادات أمان في ملف pg_hba.conf لبيئة الإنتاج؟",
+      "a": "استخدام hostssl لإجبار TLS، وتحديد نطاق الـ VPC الخاص بدل 0.0.0.0/0، واستخدام scram-sha-256 للمصادقة بدل md5 أو trust."
+    },
+    {
+      "q": "إيه الفرق بين ENABLE ROW LEVEL SECURITY و FORCE ROW LEVEL SECURITY؟",
+      "a": "ENABLE بتفعّل RLS على غير مالكي الجدول فقط، بينما FORCE بتجبر حتى مالك الجدول (Table Owner) نفسه على الالتزام بسياسات RLS."
+    },
+    {
+      "q": "إيه الفرق بين USING و WITH CHECK داخل جملة CREATE POLICY؟",
+      "a": "USING بتفلتر الصفوف الموجودة في SELECT و UPDATE و DELETE، بينما WITH CHECK بتتحقق من الصفوف الجديدة أو المعدّلة في INSERT و UPDATE."
+    },
+    {
+      "q": "ليه بنمرر true كباراميتر تاني في current_setting('app.tenant_id', true)؟",
+      "a": "عشان لو المتغير ماتضبطش في المعاملة ترجع الدالة NULL (فالمقارنة تفشل بأمان — Fail Closed — بدون إرجاع أي بيانات) بدل ما ترمي Error."
+    },
+    {
+      "q": "إمتى نختار pg_dump/pg_restore وإمتى نختار pg_basebackup؟",
+      "a": "pg_dump (بصيغة -Fc أو -Fd) مثالي للنسخ المنطقي واستعادة جدول مفرد أو الترقية بين Major Versions. أما pg_basebackup فهو للكلسترات الضخمة والاستعادة السريعة وأساس الـ PITR والـ Replicas."
+    },
+    {
+      "q": "إزاي بيشتغل Point-in-Time Recovery (PITR) في PostgreSQL؟",
+      "a": "بنفك آخر Base Backup فيزيائي، ونضيف recovery.signal و restore_command و recovery_target_time، فيعيد PostgreSQL تطبيق ملفات WAL المؤرشفة ويقف بالثانية قبل الكارثة."
+    },
+    {
+      "q": "ليه الـ Read Replica مش بديل للـ Backup؟ وإيه الفرق بين RPO و RTO؟",
+      "a": "لأن أي DROP TABLE أو DELETE بيتنقل فوراً للـ Replica! أما RPO فهو أقصى بيانات مسموح بفقدانها زمنياً (يتقلل بـ archive_timeout)، و RTO هو أقصى وقت توقف مسموح للاستعادة."
+    }
+  ]
+}

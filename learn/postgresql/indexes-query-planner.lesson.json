@@ -1,0 +1,956 @@
+{
+  "id": "postgresql-indexes-query-planner",
+  "title": "فهارس PostgreSQL وتحسين الاستعلامات",
+  "subtitle": "من شجرة B-Tree وفهارس GIN و BRIN لحد تشريح EXPLAIN (ANALYZE, BUFFERS) في الإنتاج",
+  "accent": "#15808D",
+  "lang": "sql",
+  "summary": [
+    "فهمت إزاي شجرة B-Tree شغالة وإزاي ترتب أعمدة الـ Composite Index بقاعدة Equality الأول وبعدين Range (Leftmost Prefix).",
+    "عرفت إمتى تستخدم Covering Index بـ INCLUDE عشان توصل لـ Index-Only Scan وإمتى تصغّر حجم الفهرس بـ Partial Index.",
+    "فرّقت بين B-Tree و GIN لـ JSONB و Full-Text و BRIN للجداول الزمنية الضخمة اللي بتوفر 99% من الـ RAM.",
+    "اتعلّمت تشرح EXPLAIN (ANALYZE, BUFFERS) وتفرّق بين Seq Scan و Index Scan و Bitmap Heap Scan وتكشف الـ Heap Fetches.",
+    "بقيت تبني الفهارس في الإنتاج بـ CREATE INDEX CONCURRENTLY من غير ما تقفل الكتابة، وتقيس تكلفة Write Amplification."
+  ],
+  "levels": [
+    {
+      "id": "lvl-1",
+      "num": 1,
+      "title": "شجرة B-Tree والـ Composite Index",
+      "en": "B-Tree Internals & Leftmost Prefix Rule",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "شجرة B-Tree من جوا",
+          "heading": "إزاي B-Tree بيلقى الصف في أقل من ميلي ثانية؟",
+          "body": [
+            "الفهرس الافتراضي في <bdi><code>PostgreSQL</code></bdi> هو <bdi><code>B-Tree</code></bdi> (Balanced Tree). بدل ما المحرك يلف على جدول فيه 10 مليون صف صفحة بصفحة (8KB لكل صفحة)، الـ <bdi><code>B-Tree</code></bdi> بيرتب المفاتيح في شجرة متوازنة من 3 أو 4 مستويات بس: <bdi><code>Root</code></bdi> → <bdi><code>Branch</code></bdi> → <bdi><code>Leaf</code></bdi>. كل ورقة (<bdi><code>Leaf</code></bdi>) فيها القيمة ومؤشر <bdi><code>ctid</code></bdi> بيشاور على مكان الصف الفعلي في الـ <bdi><code>Heap</code></bdi>.",
+            "قوة <bdi><code>B-Tree</code></bdi> إنها بتدعم المساواة (<bdi><code>=</code></bdi>) والنطاقات (<bdi><code>&lt;, &gt;, &lt;=, &gt;=, BETWEEN</code></bdi>) والترتيب (<bdi><code>ORDER BY</code></bdi>) وحتى البحث اللي بيبدأ ببادئة ثابتة زي <bdi><code>LIKE 'cairo%'</code></bdi> (بشرط استخدام <bdi><code>text_pattern_ops</code></bdi> أو <bdi><code>C</code></bdi> collation). إنما <bdi><code>LIKE '%cairo%'</code></bdi> مش بيقدر يستخدم B-Tree عادي لأنه مفيش بداية يمسك منها الشجرة.",
+            "نقطة إنتاجية مهمة: لو الـ Primary Key بتاعك <bdi><code>UUIDv4</code></bdi> عشوائي، كل <bdi><code>INSERT</code></bdi> بيروح لورقة عشوائية في الشجرة وبيعمل <bdi><code>Page Splits</code></bdi> وتضخم في الفهرس. عشان كده <bdi><code>UUIDv7</code></bdi> أو <bdi><code>BIGINT</code></bdi> المرتّب زمنياً بيكتب دايماً على أقصى يمين الشجرة وبيحافظ على الكاش."
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "فكّر فيها زي فهرس كتاب متقسّم حروف 📚",
+            "text": "لو بتدوّر على كلمة «قاهرة» في قاموس 1000 صفحة، مش بتقرأ من صفحة 1! بتفتح النص، تلاقي حرف القاف، وتنط في 3 خطوات بس. ده بالظبط اللي بيعمله <bdi><code>B-Tree</code></bdi> في ملايين الصفوف."
+          },
+          "tip": "الـ <bdi><code>PRIMARY KEY</code></bdi> و الـ <bdi><code>UNIQUE</code></bdi> في بوستجريس بيعملوا فهرس <bdi><code>B-Tree</code></bdi> أوتوماتيك، بس الـ <bdi><code>FOREIGN KEY</code></bdi> مش بيعمل فهرس لوحده! لازم تعمل فهرس يدوي على أعمدة الـ Foreign Key اللي بتعمل عليها <bdi><code>JOIN</code></bdi> أو <bdi><code>DELETE</code></bdi>.",
+          "filename": "btree_basics.sql",
+          "code": "-- فهرس B-Tree على Foreign Key لتسريع JOIN و WHERE\n[[0|CREATE INDEX]] idx_orders_customer\nON orders [[1|(customer_id)]];\n\n-- فهرس B-Tree بيخدم Equality و Range و ORDER BY\nSELECT id, total, created_at\nFROM orders\nWHERE [[2|customer_id = 42]]\nORDER BY created_at DESC;",
+          "spots": [
+            {
+              "title": "CREATE INDEX الافتراضي",
+              "say": "من غير USING، بوستجريس بيبني فهرس B-Tree افتراضياً لأنه الأنسب لأغلب استعلامات المقارنة والترتيب."
+            },
+            {
+              "title": "فهرسة الـ Foreign Key",
+              "say": "بوستجريس مش بيفهرس الـ Foreign Key تلقائياً؛ الفهرس ده بيمنع Seq Scan وقت الـ JOIN أو وقت حذف الأب."
+            },
+            {
+              "title": "شرط المساواة =",
+              "say": "البحث بقيمة محددة على عمود مفهرس بينزل من Root للـ Leaf في 3 قراءات صفحات بس بدل مسح الجدول."
+            }
+          ],
+          "console": [
+            "CREATE INDEX",
+            "-- Lookup depth: 3 B-Tree levels (Root -> Branch -> Leaf)",
+            "-- Estimated cost: 0.43..8.45  (rows=12)"
+          ]
+        },
+        {
+          "tab": "قاعدة Leftmost Prefix",
+          "heading": "ترتيب الأعمدة في الـ Composite Index هو السر",
+          "body": [
+            "لما تعمل فهرس مركّب (<bdi><code>Composite Index</code></bdi>) على أكتر من عمود زي <bdi><code>(tenant_id, status, created_at)</code></bdi>، بوستجريس بيرتب القيم أولاً حسب <bdi><code>tenant_id</code></bdi>، وجوا كل tenant حسب <bdi><code>status</code></bdi>، وجوا كل status حسب <bdi><code>created_at</code></bdi>.",
+            "هنا بتيجي <strong>قاعدة البادئة اليسرى (<bdi><code>Leftmost Prefix Rule</code></bdi>)</strong>: الفهرس بيشتغل بأقصى كفاءة لو استعلامك بدأ بأول عمود من الشمال (<bdi><code>tenant_id</code></bdi>)، أو <bdi><code>(tenant_id, status)</code></bdi>، أو التلاتة مع بعض. إنما لو بحثت بـ <bdi><code>WHERE created_at &gt;= '2026-01-01'</code></bdi> لوحدها من غير <bdi><code>tenant_id</code></bdi>، الشجرة مش مرتبة بالتاريخ بشكل عام، فغالباً المخطّط هيعمل <bdi><code>Seq Scan</code></bdi>.",
+            "القاعدة الذهبية لترتيب الأعمدة هي <strong>Equality ثم Range/Sort (قاعدة E-R)</strong>: حط الأعمدة اللي عليها <bdi><code>=</code></bdi> الأول، وبعدها العمود اللي عليه نطاق (<bdi><code>&gt;, &lt;, BETWEEN</code></bdi>) أو <bdi><code>ORDER BY</code></bdi>. لو عكست وحطيت عمود الـ Range الأول، الفهرس هيضطر يمسح نطاقات متفرقة لباقي الأعمدة."
+          ],
+          "cards": [
+            {
+              "title": "يستخدم الفهرس بالكامل ✅",
+              "code": "WHERE tenant_id=5 AND status='paid' AND created_at>'2026-01-01'",
+              "desc": "بدأ بالمساواة على الأعمدة الأولى وبعدين Range على الأخير."
+            },
+            {
+              "title": "يفقد كفاءة الفهرس ❌",
+              "code": "WHERE status='paid' AND created_at>'2026-01-01'",
+              "desc": "تجاهل أول عمود (<bdi><code>tenant_id</code></bdi>) فمقدرش يمشي على البادئة اليسرى."
+            }
+          ],
+          "warning": "تحذير مهم: لو لفيت العمود جوا دالة زي <bdi><code>WHERE LOWER(email) = 'a@b.com'</code></bdi> أو <bdi><code>WHERE DATE(created_at) = '2026-05-01'</code></bdi>، الفهرس العادي على العمود بيتعطّل! الحل إما تكتب range صريح زي <bdi><code>created_at &gt;= '2026-05-01' AND created_at &lt; '2026-05-02'</code></bdi> أو تعمل <bdi><code>Expression Index</code></bdi> على <bdi><code>LOWER(email)</code></bdi>.",
+          "filename": "composite_index.sql",
+          "code": "-- ترتيب ذكي: Equality أولاً ثم Range / Sort\nCREATE INDEX idx_orders_tenant_status_date\nON orders ([[0|tenant_id, status]], [[1|created_at DESC]]);\n\n-- الاستعلام بيطابق البادئة اليسرى والترتيب\nSELECT id, total\nFROM orders\nWHERE tenant_id = 7\n  AND status = 'paid'\n  AND [[2|created_at >= '2026-01-01']]\nORDER BY created_at DESC\nLIMIT 20;",
+          "spots": [
+            {
+              "title": "أعمدة المساواة أولاً",
+              "say": "tenant_id و status بيتفلتروا بـ = فبيضيّقوا البحث لجزء واحد متصل جوا شجرة الـ B-Tree."
+            },
+            {
+              "title": "عمود الـ Range والـ Sort في الآخر",
+              "say": "جوا نفس الـ tenant و الـ status، الصفوف مرتبة جاهزة بـ created_at DESC فمش محتاجين خطوة Sort إضافية!"
+            },
+            {
+              "title": "شرط SARGable نظيف",
+              "say": "مفيش دوال ملفوفة حوالين created_at فبوستجريس يقدر ينزل على الفهرس مباشرة."
+            }
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s1-1",
+          "type": "explore",
+          "prompt": "استكشف أجزاء الـ Composite Index ده واعرف ليه كل جزء محطوط في مكانه بالظبط.",
+          "coach": "اضغط على الأجزاء المتعلّمة في الكود عشان تشوف إزاي قاعدة Leftmost Prefix شغالة.",
+          "code": "CREATE INDEX idx_invoices_lookup\nON invoices ([[0|company_id, status]], [[1|issued_at DESC]]);\n\nSELECT id, amount\nFROM invoices\nWHERE company_id = 12\n  AND status = 'unpaid'\n  AND [[2|issued_at >= '2026-03-01']]\nORDER BY issued_at DESC;",
+          "spots": [
+            {
+              "title": "أعمدة الـ Equality",
+              "say": "company_id و status محطوطين الأول لأن عليهم = فبيحصروا البحث في نطاق ضيق ومرتب."
+            },
+            {
+              "title": "عمود الـ Range والترتيب",
+              "say": "issued_at DESC في الآخر بيخدم شرط >= وكمان بيلغي خطوة الـ Sort في الذاكرة."
+            },
+            {
+              "title": "شرط قابل للفهرسة",
+              "say": "مقارنة العمود مباشرة بالتاريخ بتخلي المخطط يستخدم Index Scan من غير ما يعطّل الفهرس بدالة."
+            }
+          ]
+        },
+        {
+          "id": "s1-2",
+          "type": "choice",
+          "prompt": "عندك فهرس على (user_id, status, created_at). أي استعلام من دول مش هيقدر يستفيد من البادئة اليسرى للفهرس؟",
+          "coach": "افتكر قاعدة Leftmost Prefix: لازم تبدأ بأول عمود من الشمال.",
+          "options": [
+            {
+              "t": "WHERE user_id = 99",
+              "why": "ده بيستخدم أول عمود من الشمال (user_id) فالفهرس شغال معاه بكفاءة عالية."
+            },
+            {
+              "t": "WHERE user_id = 99 AND status = 'open'",
+              "why": "ده بيستخدم أول عمودين بالترتيب (user_id, status) فالفهرس شغال تمام."
+            },
+            {
+              "t": "WHERE status = 'open' AND created_at > '2026-01-01'",
+              "why": "مظبوط! هنا تجاهلنا user_id اللي هو أول عمود في الشجرة، فبوستجريس مش هيقدر يعمل Index Seek على البادئة اليسرى."
+            },
+            {
+              "t": "WHERE user_id = 99 AND status = 'open' AND created_at > '2026-01-01'",
+              "why": "ده بيستخدم التلات أعمدة بالكامل وبترتيب Equality ثم Range، يعني مثالي للفهرس."
+            }
+          ],
+          "answer": 2
+        },
+        {
+          "id": "s1-3",
+          "type": "slot",
+          "prompt": "رتّب أعمدة الـ Composite Index صح حسب قاعدة Equality أولاً ثم Range عشان تسرّع الاستعلام.",
+          "coach": "بص على شروط WHERE و ORDER BY وحدد أنهي عمودين يدخلوا الأول وأنهي واحد في الآخر.",
+          "code": "-- Query: WHERE store_id = 4 AND paid = true AND total > 500\nCREATE INDEX idx_sales_fast\nON sales ([[0]], [[1]], [[2]]);",
+          "tokens": [
+            "store_id",
+            "paid",
+            "total",
+            "created_at"
+          ],
+          "answer": [
+            "store_id",
+            "paid",
+            "total"
+          ],
+          "hint": "الأعمدة اللي عليها = بتيجي قبل العمود اللي عليه >.",
+          "why": "store_id و paid عليهم مساواة (=) فبييجوا الأول، وبعدهم total اللي عليه نطاق (> 500)."
+        }
+      ]
+    },
+    {
+      "id": "lvl-2",
+      "num": 2,
+      "title": "الفهارس المغطّية والجزئية",
+      "en": "Covering Indexes (INCLUDE) & Partial Indexes (WHERE)",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "Covering Index و INCLUDE",
+          "heading": "ازاي تخلي الاستعلام يخلص من الفهرس بس (Index-Only Scan)؟",
+          "body": [
+            "في <bdi><code>Index Scan</code></bdi> العادي، بوستجريس بيلاقي المفاتيح في شجرة الـ <bdi><code>B-Tree</code></bdi>، وبعدين بيضطر يروح لجدول الـ <bdi><code>Heap</code></bdi> عشان يجيب باقي الأعمدة اللي في <bdi><code>SELECT</code></bdi> (زي <bdi><code>total</code></bdi> أو <bdi><code>email</code></bdi>). كل نقزة للـ Heap دي اسمها <bdi><code>Heap Fetch</code></bdi> وبتزود الـ Random I/O.",
+            "الحل الذكي هو <strong>Covering Index</strong> باستخدام جملة <bdi><code>INCLUDE</code></bdi>: بتخزّن أعمدة البحث في مفاتيح الشجرة نفسها، وتخزّن أعمدة العرض الإضافية في ورق الشجرة (<bdi><code>Leaf pages</code></bdi>) بس! وقتها المحرك يلاقي كل الأعمدة المطلوبة جوا الفهرس ويعمل <bdi><code>Index-Only Scan</code></bdi> من غير ما يلمس الجدول الأصلي.",
+            "عشان الـ <bdi><code>Index-Only Scan</code></bdi> يشتغل بجد من غير <bdi><code>Heap Fetches</code></bdi>، بوستجريس بيبص على الـ <bdi><code>Visibility Map (VM)</code></bdi> عشان يتأكد إن الصف مرئي لكل المعاملات. عشان كده تشغيل <bdi><code>AUTOVACUUM</code></bdi> بانتظام ضروري جداً لتحديث الـ Visibility Map."
+          ],
+          "callout": {
+            "kind": "tip",
+            "title": "ليه INCLUDE أحسن من إضافة العمود جوا مفتاح الفهرس؟ 💡",
+            "text": "الأعمدة اللي جوا <bdi><code>INCLUDE</code></bdi> مش بتتدخل في ترتيب الشجرة ولا في قيود <bdi><code>UNIQUE</code></bdi>، فبتخلي الفروع العليا في الشجرة أصغر وأسرع وبتشتغل حتى مع أنواع بيانات ملهاش ترتيب B-Tree."
+          },
+          "filename": "covering_index.sql",
+          "code": "-- فهرس مغطّي: customer_id للبحث و total, status للعرض\nCREATE INDEX idx_orders_cover\nON orders ([[0|customer_id]])\n[[1|INCLUDE (total, status)]];\n\n-- كل أعمدة SELECT موجودة في الفهرس -> Index-Only Scan!\nSELECT [[2|total, status]]\nFROM orders\nWHERE customer_id = 105;",
+          "spots": [
+            {
+              "title": "مفتاح البحث (Key Column)",
+              "say": "customer_id هو اللي الشجرة مترتبة عليه عشان نلاقي صفوف العميل بسرعة."
+            },
+            {
+              "title": "أعمدة Payload بـ INCLUDE",
+              "say": "بتتخزن في ورق الشجرة بس عشان نرجعها فوراً من غير زيارة الـ Heap."
+            },
+            {
+              "title": "تغطية كاملة للـ SELECT",
+              "say": "لو زودت عمود تالت مش في الفهرس زي notes، بوستجريس هيرجع يعمل Index Scan عادي."
+            }
+          ],
+          "console": [
+            "Index Only Scan using idx_orders_cover on orders",
+            "  Index Cond: (customer_id = 105)",
+            "  Heap Fetches: 0",
+            "Execution Time: 0.084 ms"
+          ]
+        },
+        {
+          "tab": "Partial Indexes بـ WHERE",
+          "heading": "ليه تفهرس 10 مليون صف لو انت بتدوّر في 2% بس؟",
+          "body": [
+            "تخيل جدول <bdi><code>orders</code></bdi> فيه 20 مليون طلب، منهم 19.6 مليون حالتهم <bdi><code>'completed'</code></bdi> و 400 ألف بس حالتهم <bdi><code>'pending'</code></bdi>. لو عملت فهرس عادي على <bdi><code>status</code></bdi>، إنت بتحجز جيجابايت من الـ RAM والقرص لصفوف محدش بيدوّر عليها في لوحة المتابعة!",
+            "الحل هو <strong>Partial Index</strong>: بتضيف شرط <bdi><code>WHERE</code></bdi> في نهاية <bdi><code>CREATE INDEX</code></bdi>. الفهرس ده بيبقى حجمه أصغر بـ 95%، بيقعد مرتاح في الـ RAM، ومش بيتعدّل أصلاً لما صف <bdi><code>'completed'</code></bdi> يتحدث (توفير ضخم في الكتابة).",
+            "شرط واحد مهم عشان المخطّط يختاره: لازم جملة <bdi><code>WHERE</code></bdi> في استعلامك تضمن منطقياً نفس شرط الفهرس (مثلاً <bdi><code>WHERE status = 'pending'</code></bdi> أو <bdi><code>WHERE deleted_at IS NULL</code></bdi>). كمان تقدر تعمل <bdi><code>CREATE UNIQUE INDEX ... WHERE deleted_at IS NULL</code></bdi> عشان تفرض فرادة الإيميل للمستخدمين النشطين بس مع Soft Delete!"
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "زي درج الملفات المفتوحة على مكتبك 🗂️",
+            "text": "بدل ما تحط أرشيف الشركة من سنة 2015 على مكتبك، بتحط بس ملفات الشهر اللي شغال عليه في الدرج القريب. ده بالظبط الـ <bdi><code>Partial Index</code></bdi>."
+          },
+          "filename": "partial_index.sql",
+          "code": "-- فهرس جزئي للطلبات المعلقة بس (أصغر بـ 95%!)\nCREATE INDEX idx_orders_pending\nON orders (created_at)\n[[0|WHERE status = 'pending']];\n\n-- فهرس فريد جزئي مع Soft Delete\nCREATE [[1|UNIQUE]] INDEX idx_users_active_email\nON users (email)\n[[2|WHERE deleted_at IS NULL]];",
+          "spots": [
+            {
+              "title": "شرط الفهرس الجزئي",
+              "say": "بيفهرس الصفوف المعلقة فقط؛ أي طلب مكتمل مش بياخد ولا بايت في الفهرس ده."
+            },
+            {
+              "title": "UNIQUE جزئي",
+              "say": "بيسمح للمستخدم يحذف حسابه ويسجل تاني بنفس الإيميل، مع منع تكرار الإيميل بين الحسابات النشطة."
+            },
+            {
+              "title": "تطابق شرط Soft Delete",
+              "say": "الاستعلامات اللي فيها WHERE deleted_at IS NULL هتستفيد من الفهرس الصغير ده فوراً."
+            }
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s2-1",
+          "type": "explore",
+          "prompt": "افحص الـ Covering Index ده وشوف إزاي بيحقق Index-Only Scan بصفر Heap Fetches.",
+          "coach": "اضغط على التلات أجزاء المتعلمة عشان تعرف دور كل واحد.",
+          "code": "CREATE INDEX idx_products_sku_cover\nON products ([[0|sku]])\n[[1|INCLUDE (name, price)]];\n\nSELECT name, price\nFROM products\nWHERE [[2|sku = 'LAP-900']];",
+          "spots": [
+            {
+              "title": "مفتاح الفهرس",
+              "say": "sku هو عمود البحث المرتب جوا الشجرة."
+            },
+            {
+              "title": "الأعمدة المضمّنة INCLUDE",
+              "say": "name و price متخزنين في الـ Leaf pages عشان يتقروا من الفهرس مباشرة."
+            },
+            {
+              "title": "الاستعلام المغطى",
+              "say": "الاستعلام بيطلب name و price بس، فالمحرك مش محتاج يروح لجدول products أصلاً."
+            }
+          ]
+        },
+        {
+          "id": "s2-2",
+          "type": "patch",
+          "prompt": "حوّل الفهرس ده لـ Partial Index يفهرس فقط المهام اللي حالتها 'queued' عشان نوفر 90% من المساحة.",
+          "coach": "ضيف شرط WHERE status = 'queued' في نهاية أمر إنشاء الفهرس.",
+          "start": "CREATE INDEX idx_jobs_queued\nON jobs (run_at);",
+          "chips": [
+            "WHERE status = 'queued'",
+            "INCLUDE (payload)",
+            "USING BRIN"
+          ],
+          "checks": [
+            {
+              "regex": "CREATE\\s+INDEX\\s+idx_jobs_queued",
+              "fail": "سيب اسم الفهرس idx_jobs_queued زي ما هو."
+            },
+            {
+              "regex": "WHERE\\s+status\\s*=\\s*'queued'",
+              "fail": "لازم تضيف شرط WHERE status = 'queued' عشان يبقى Partial Index."
+            }
+          ],
+          "solution": "CREATE INDEX idx_jobs_queued\nON jobs (run_at)\nWHERE status = 'queued';"
+        },
+        {
+          "id": "s2-3",
+          "type": "bughunt",
+          "prompt": "الفهرس الجزئي معمول صح، بس الاستعلام ده مش هيقدر يستخدمه! اصطاد السبب في الكود.",
+          "coach": "قارن شرط WHERE في الفهرس بشرط WHERE في الاستعلام.",
+          "code": "[[ok|CREATE INDEX idx_active_users ON users (email) WHERE is_active = true;]]\n\nSELECT id, email\nFROM users\nWHERE [[0|email = 'sara@shop.eg']];",
+          "bugs": [
+            {
+              "why": "الاستعلام نسي يحط AND is_active = true! من غير الشرط ده، بوستجريس مش ضامن إن الصف المطلوب موجود في الـ Partial Index فهيتجاهله."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "lvl-3",
+      "num": 3,
+      "title": "فهارس GIN و BRIN المتخصصة",
+      "en": "GIN (JSONB / Full-Text) & BRIN (Time-Series)",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "فهارس GIN المعكوسة",
+          "heading": "GIN: المحرك السري لـ JSONB والمصفوفات والبحث النصي",
+          "body": [
+            "فهرس <bdi><code>B-Tree</code></bdi> بيعامل كل خلية كقيمة واحدة، لكن إيه اللي يحصل لما الخلية تكون مستند <bdi><code>JSONB</code></bdi> فيه 15 مفتاح، أو مصفوفة <bdi><code>TEXT[]</code></bdi>، أو نص <bdi><code>tsvector</code></bdi> للبحث النصي الكامل (<bdi><code>Full-Text Search</code></bdi>)؟ هنا <bdi><code>B-Tree</code></bdi> بيعجز تماماً.",
+            "الحل هو <strong>GIN (Generalized Inverted Index)</strong>: بيفكك كل قيمة مركّبة لعناصرها (مفاتيح/قيم JSONB أو كلمات النص) ويبني فهرس معكوس بيشاور من كل عنصر على كل الصفوف اللي بتحتويه. بفضل GIN، استعلامات زي <bdi><code>metadata @&gt; '{\"brand\":\"Apple\"}'</code></bdi> أو <bdi><code>search_vec @@ to_tsquery('postgres')</code></bdi> بتخلص في أقل من 1ms.",
+            "المقايضة (Trade-off): فهارس GIN أبطأ في الكتابة وأكبر في البناء من B-Tree لأن صف واحد بيتفكك لعشرات المدخلات. بوستجريس بيعالج ده مؤقتاً بـ <bdi><code>fastupdate</code></bdi> (Pending List) تتدمج لاحقاً في الشجرة، ومع <bdi><code>JSONB</code></bdi> تقدر تستخدم <bdi><code>jsonb_path_ops</code></bdi> لتقليل حجم الفهرس 60% لو بتستخدم <bdi><code>@&gt;</code></bdi> بس."
+          ],
+          "filename": "gin_indexes.sql",
+          "code": "-- 1. فهرس GIN لمستندات JSONB بـ jsonb_path_ops الأخف\nCREATE INDEX idx_products_meta_gin\nON products [[0|USING GIN]] (metadata [[1|jsonb_path_ops]]);\n\n-- 2. فهرس GIN للبحث النصي الكامل Full-Text Search\nCREATE INDEX idx_articles_fts\nON articles USING GIN (search_vector);\n\nSELECT id, title FROM products\nWHERE metadata [[2|@>]] '{\"inStock\": true}';",
+          "spots": [
+            {
+              "title": "USING GIN",
+              "say": "بيحدد محرك الفهرس المعكوس المناسب للقيم المركبة زي JSONB و Arrays و tsvector."
+            },
+            {
+              "title": "jsonb_path_ops",
+              "say": "أصغر وأسرع بكتير في مشغل الاحتواء @>، لكن مش بيدعم مشغلات وجود المفتاح مثل ?."
+            },
+            {
+              "title": "مشغل الاحتواء @>",
+              "say": "بيسأل هل مستند metadata بيحتوي على الجزء ده؟ وGIN بيجاوبه فوراً من غير مسح الجدول."
+            }
+          ]
+        },
+        {
+          "tab": "فهارس BRIN للـ Time-Series",
+          "heading": "BRIN: فهرس بحجم الكيلوبايت لمئات الملايين من الصفوف",
+          "body": [
+            "تخيل جدول <bdi><code>audit_logs</code></bdi> أو <bdi><code>iot_metrics</code></bdi> فيه 500 مليون صف بيتضافوا بالترتيب الزمني (<bdi><code>append-only</code></bdi>). لو عملت فهرس <bdi><code>B-Tree</code></bdi> على <bdi><code>created_at</code></bdi>، حجم الفهرس لوحده ممكن يعدّي 12GB من الـ RAM!",
+            "هنا بيلمع <strong>BRIN (Block Range Index)</strong>: بدل ما يخزّن مؤشر لكل صف، بيقسّم الجدول لنطاقات صفحات (افتراضياً كل 128 صفحة = 1MB) ويخزّن بس أقل قيمة وأكبر قيمة (<bdi><code>Min / Max</code></bdi>) في كل نطاق! النتيجة: حجم الفهرس بيكون بضع عشرات كيلوبايت بس (توفير 99% من الذاكرة) وتكلفة كتابته شبه معدومة.",
+            "لكن احذر: <bdi><code>BRIN</code></bdi> بيشتغل كويس <strong>فقط</strong> لما تكون البيانات مرتبة فيزيائياً على القرص مع قيمة العمود (علاقة <bdi><code>correlation</code></bdi> قريبة من 1 أو -1). لو الصفوف متبعثرة عشوائياً (زي <bdi><code>email</code></bdi> أو <bdi><code>UUIDv4</code></bdi>)، كل نطاق هيحتوي على كل القيم تقريباً وBRIN هيبقى عديم الفائدة."
+          ],
+          "callout": {
+            "kind": "warn",
+            "title": "متى يفشل BRIN تماماً؟ ⚠️",
+            "text": "لو جدولك فيه عمليات <bdi><code>UPDATE</code></bdi> عشوائية كتير على عمود التاريخ، أو بتفهرس عمود غير مرتب زمنياً زي <bdi><code>user_id</code></bdi>، الـ Min/Max في كل بلوك هيتداخلوا وبوستجريس هيضطر يقرأ الجدول كله. وقتها <bdi><code>B-Tree</code></bdi> هو الصح."
+          },
+          "filename": "brin_timeseries.sql",
+          "code": "-- فهرس BRIN لجدول سجلات ضخم مرتب زمنياً\nCREATE INDEX idx_logs_created_brin\nON audit_logs [[0|USING BRIN]] (created_at)\nWITH ([[1|pages_per_range = 64]]);\n\n-- بيستبعد 99% من بلوكات القرص اللي برا نطاق التاريخ\nSELECT event_type, count(*)\nFROM audit_logs\nWHERE [[2|created_at >= NOW() - INTERVAL '1 day']]\nGROUP BY event_type;",
+          "spots": [
+            {
+              "title": "USING BRIN",
+              "say": "بيخزن ملخص Min/Max لكل نطاق بلوكات فبيوفر 99% من مساحة B-Tree."
+            },
+            {
+              "title": "pages_per_range",
+              "say": "بيتحكم في دقة النطاق (الافتراضي 128 صفحة). تقليله لـ 64 بيزود الدقة مع زيادة طفيفة جداً في الحجم."
+            },
+            {
+              "title": "استعلام نطاق زمني",
+              "say": "BRIN بيشوف أنهي بلوكات الـ Max بتاعها أكبر من تاريخ امبارح ويقرأها هي بس."
+            }
+          ]
+        },
+        {
+          "tab": "مقارنة محركات الفهارس",
+          "heading": "إمتى تختار B-Tree ولا GIN ولا BRIN؟",
+          "body": [
+            "اختيار نوع الفهرس الغلط بيكلفك رامات وبطء كتابة من غير أي فايدة في القراءة. الجدول ده بيلخّص القرار الهندسي الصح في ثواني:"
+          ],
+          "table": {
+            "headers": [
+              "نوع الفهرس",
+              "أفضل استخدام",
+              "المشغلات المدعومة",
+              "الحجم وتكلفة الكتابة"
+            ],
+            "rows": [
+              [
+                "<code>B-Tree</code>",
+                "الأرقام، النصوص، التواريخ، المفاتيح، الترتيب",
+                "<code>=, &lt;, &gt;, BETWEEN, ORDER BY</code>",
+                "متوسط الحجم — كتابة سريعة"
+              ],
+              [
+                "<code>GIN</code>",
+                "مستندات <code>JSONB</code>، المصفوفات، <code>Full-Text</code>",
+                "<code>@&gt;, ?, ?|, ?&amp;, @@</code>",
+                "حجم كبير — كتابة أبطأ نسبياً"
+              ],
+              [
+                "<code>BRIN</code>",
+                "جداول ضخمة مرتبة فيزيائياً (Logs / IoT)",
+                "<code>=, &lt;, &gt;, BETWEEN</code> على بيانات مرتبة",
+                "ضئيل جداً (KB) — كتابة فائقة السرعة"
+              ],
+              [
+                "<code>GiST</code>",
+                "الخرائط الجغرافية <code>PostGIS</code> والنطاقات <code>tstzrange</code>",
+                "<code>&amp;&amp;, &lt;-&gt;, @&gt;</code>",
+                "متوسط — ممتاز للبحث المكاني"
+              ]
+            ]
+          },
+          "filename": "index_catalog.sql",
+          "code": "-- مقارنة حجم الفهارس على نفس الجدول\nSELECT indexrelname,\n  pg_size_pretty(pg_relation_size(indexrelid)) AS idx_size\nFROM pg_stat_user_indexes\nWHERE relname = 'audit_logs';",
+          "console": [
+            " idx_logs_created_btree | 1140 MB",
+            " idx_logs_created_brin  | 48 kB   <-- 99.9% smaller!"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s3-1",
+          "type": "buckets",
+          "layout": "columns",
+          "prompt": "صنّف كل سيناريو في نوع الفهرس الأنسب ليه في PostgreSQL.",
+          "coach": "ركز في طبيعة البيانات: هل هي قيم مفردة، ولا مستندات مركبة، ولا سجلات زمنية ضخمة؟",
+          "buckets": [
+            {
+              "id": "btree",
+              "label": "B-Tree"
+            },
+            {
+              "id": "gin",
+              "label": "GIN"
+            },
+            {
+              "id": "brin",
+              "label": "BRIN"
+            }
+          ],
+          "items": [
+            {
+              "t": "البحث في عمود email بقيمة دقيقة =",
+              "b": "btree",
+              "why": "B-Tree هو الملك في المطابقة الدقيقة (=) والترتيب على الأعمدة العادية."
+            },
+            {
+              "t": "البحث جوا JSONB بـ @> عن خصائص المنتج",
+              "b": "gin",
+              "why": "GIN بيفكك مستند الـ JSONB ويدعم مشغل الاحتواء @> بسرعة فائقة."
+            },
+            {
+              "t": "جدول 400 مليون سجل حساسات مرتب بـ created_at",
+              "b": "brin",
+              "why": "BRIN بيخزن Min/Max لكل نطاق بلوكات ويوفر 99% من الـ RAM للبيانات المرتبة زمنياً."
+            },
+            {
+              "t": "البحث النصي الكامل Full-Text على tsvector بـ @@",
+              "b": "gin",
+              "why": "GIN مصمم للفهارس المعكوسة زي كلمات البحث النصي tsvector."
+            },
+            {
+              "t": "فرز الطلبات بـ ORDER BY total DESC",
+              "b": "btree",
+              "why": "B-Tree بيحفظ القيم مرتبة جاهزة لعمليات الفرز والنطاقات."
+            }
+          ]
+        },
+        {
+          "id": "s3-2",
+          "type": "match",
+          "prompt": "وصّل كل نوع فهرس بالميزة أو الشرط الأساسي اللي بيميزه.",
+          "coach": "اربط كل محرك فهرسة بالوظيفة الصح بتاعته.",
+          "pairs": [
+            [
+              "GIN (jsonb_path_ops)",
+              "أصغر بـ 60% ومخصص لمشغل الاحتواء @>"
+            ],
+            [
+              "BRIN",
+              "يحتاج ترتيب فيزيائي للبيانات على القرص"
+            ],
+            [
+              "Covering Index (INCLUDE)",
+              "يمكّن Index-Only Scan بدون زيارة الـ Heap"
+            ],
+            [
+              "Partial Index (WHERE)",
+              "يفهرس شريحة محددة فقط من الصفوف"
+            ]
+          ]
+        },
+        {
+          "id": "s3-3",
+          "type": "slot",
+          "prompt": "كمّل أوامر إنشاء فهرس GIN لـ JSONB وفهرس BRIN لجدول السجلات الزمني.",
+          "coach": "اختار محرك الفهرس والـ operator class المناسبين لكل جدول.",
+          "code": "CREATE INDEX idx_items_specs\nON items USING [[0]] (specs [[1]]);\n\nCREATE INDEX idx_events_time\nON events USING [[2]] (logged_at);",
+          "tokens": [
+            "GIN",
+            "jsonb_path_ops",
+            "BRIN",
+            "HASH",
+            "BTREE"
+          ],
+          "answer": [
+            "GIN",
+            "jsonb_path_ops",
+            "BRIN"
+          ],
+          "hint": "الـ JSONB ياخد GIN مع jsonb_path_ops، وجدول الأحداث الزمني ياخد BRIN.",
+          "why": "GIN مع jsonb_path_ops مثالي للبحث بـ @> في JSONB، وBRIN مثالي لعمود logged_at المرتب زمنياً."
+        }
+      ]
+    },
+    {
+      "id": "lvl-4",
+      "num": 4,
+      "title": "تشريح EXPLAIN وخطط المسح",
+      "en": "EXPLAIN (ANALYZE, BUFFERS) & Scan Types",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "قراءة EXPLAIN (ANALYZE, BUFFERS)",
+          "heading": "ما تخمّنش سبب البطء — اقرأ خطة التنفيذ بالأرقام",
+          "body": [
+            "أمر <bdi><code>EXPLAIN</code></bdi> لوحده بيعرضلك <strong>توقّع</strong> المخطّط (<bdi><code>Planner</code></bdi>) بس من غير ما ينفذ الاستعلام. أما <bdi><code>EXPLAIN (ANALYZE, BUFFERS)</code></bdi> فبينفذ الاستعلام فعلياً ويوريك الوقت الحقيقي، عدد الصفوف الفعلي مقارنة بالتقدير، والأهم: كام صفحة قراها من الكاش (<bdi><code>shared hit</code></bdi>) وكام صفحة اضطر يقرأها من القرص (<bdi><code>shared read</code></bdi>).",
+            "قاعدة قراءة أي خطة: اقرأ من جوا لبرا ومن تحت لفوق (الأكثر إزاحة بيتنفذ الأول). وركز دايماً على تلات إشارات خطر: 1) فرق ضخم بين <bdi><code>rows</code></bdi> المتوقّعة والفعلية (معناه الإحصائيات قديمة ومحتاج <bdi><code>ANALYZE table;</code></bdi>)، 2) رقم <bdi><code>Rows Removed by Filter</code></bdi> ضخم، 3) رقم <bdi><code>Buffers: shared read</code></bdi> عالي.",
+            "تحذير إنتاجي خطير: لأن <bdi><code>EXPLAIN ANALYZE</code></bdi> بينفذ الاستعلام فعلاً، لو جربته على <bdi><code>DELETE</code></bdi> أو <bdi><code>UPDATE</code></bdi> هيعدّل الداتا بجد! عشان كده في الإنتاج لازم تغلفه جوا <bdi><code>BEGIN; EXPLAIN ANALYZE UPDATE ...; ROLLBACK;</code></bdi>."
+          ],
+          "callout": {
+            "kind": "warn",
+            "title": "اوعى تشغل EXPLAIN ANALYZE على DELETE مباشرة! 🚨",
+            "text": "أمر <bdi><code>EXPLAIN ANALYZE</code></bdi> بينفذ الأمر فعلياً! لو عايز تقيس سرعة <bdi><code>UPDATE</code></bdi> أو <bdi><code>DELETE</code></bdi>، ابدأ بـ <bdi><code>BEGIN;</code></bdi> وفي الآخر اعمل <bdi><code>ROLLBACK;</code></bdi>."
+          },
+          "filename": "explain_buffers.sql",
+          "code": "-- قياس حقيقي للوقت واستهلاك صفحات الذاكرة والقرص\n[[0|EXPLAIN (ANALYZE, BUFFERS)]]\nSELECT id, total\nFROM orders\nWHERE customer_id = 42\n  AND status = 'paid';",
+          "spots": [
+            {
+              "title": "ANALYZE + BUFFERS",
+              "say": "ANALYZE بتقيس الوقت الحقيقي، وBUFFERS بتكشفلك كام صفحة اتقرت من الـ RAM (hit) ومن القرص (read)."
+            }
+          ],
+          "console": [
+            "Index Scan using idx_orders_cust_status on orders",
+            "  (cost=0.43..12.80 rows=6 width=16)",
+            "  (actual time=0.042..0.068 rows=6 loops=1)",
+            "  Index Cond: ((customer_id = 42) AND (status = 'paid'))",
+            "  Buffers: shared hit=5",
+            "Planning Time: 0.140 ms | Execution Time: 0.095 ms"
+          ]
+        },
+        {
+          "tab": "أنواع الـ Scan الأربعة",
+          "heading": "Seq Scan vs Index Scan vs Bitmap Heap Scan",
+          "body": [
+            "المخطّط في بوستجريس بيختار بين 4 طرق مسح حسب <strong>تكلفة القراءة (Cost-Based Optimizer)</strong> مش حسب وجود الفهرس وبس. يعني لو عملت فهرس ولقيت بوستجريس اختار <bdi><code>Seq Scan</code></bdi>، مش بالضرورة فيه غلطة! لو الجدول صغير (كام مية صف) أو الاستعلام هيرجع أكتر من 15-20% من الجدول، القراءة المتسلسلة <bdi><code>Seq Scan</code></bdi> أسرع بكتير من التنطيط العشوائي في الفهرس.",
+            "أما <bdi><code>Bitmap Index Scan</code></bdi> + <bdi><code>Bitmap Heap Scan</code></bdi> فده الحل الوسط العبقري: لما الاستعلام يرجع عدد متوسط من الصفوف (مثلاً 5,000 صف)، بوستجريس بيجمع أرقام الصفحات من الفهرس الأول في خريطة بتات (<bdi><code>Bitmap</code></bdi>) ويرتبها حسب مكانها على القرص، وبعدين يقرأ كل صفحة مرة واحدة بالترتيب! وكمان يقدر يدمج فهرسين مختلفين بـ <bdi><code>BitmapAnd</code></bdi> أو <bdi><code>BitmapOr</code></bdi>."
+          ],
+          "table": {
+            "headers": [
+              "نوع المسح",
+              "إمتى يختاره المخطط؟",
+              "نقطة الانتباه"
+            ],
+            "rows": [
+              [
+                "<code>Seq Scan</code>",
+                "جدول صغير أو استرجاع نسبة كبيرة من الصفوف",
+                "كارثي لو على جدول ضخم وبيرجع صفوف قليلة"
+              ],
+              [
+                "<code>Index Scan</code>",
+                "استرجاع عدد صغير من الصفوف بقيمة انتقائية عالية",
+                "يزور الفهرس ثم يزور الـ Heap لكل صف"
+              ],
+              [
+                "<code>Index-Only Scan</code>",
+                "كل الأعمدة المطلوبة موجودة جوا الفهرس",
+                "الأسرع على الإطلاق لو <code>Heap Fetches: 0</code>"
+              ],
+              [
+                "<code>Bitmap Heap Scan</code>",
+                "عدد متوسط من الصفوف أو دمج أكتر من فهرس",
+                "لو الـ <code>work_mem</code> قليل بيتحول لـ lossy ويحتاج Recheck"
+              ]
+            ]
+          },
+          "filename": "bitmap_scan.sql",
+          "code": "-- دمج فهرسين منفصلين تلقائياً عبر BitmapAnd\nEXPLAIN (ANALYZE, BUFFERS)\nSELECT id, total\nFROM orders\nWHERE [[0|region = 'EG']]\n  AND [[1|payment_method = 'card']];",
+          "spots": [
+            {
+              "title": "فهرس 1: region",
+              "say": "بيبني Bitmap بأرقام الصفحات اللي فيها region = 'EG'."
+            },
+            {
+              "title": "فهرس 2: payment_method",
+              "say": "بيبني Bitmap تاني ويدمجهم بـ BitmapAnd ثم يقرأ الصفحات المتقاطعة بالترتيب."
+            }
+          ],
+          "console": [
+            "Bitmap Heap Scan on orders (actual time=1.8..4.2 rows=1420)",
+            "  Recheck Cond: ((region = 'EG') AND (payment_method = 'card'))",
+            "  Heap Blocks: exact=310",
+            "  -> BitmapAnd",
+            "       -> Bitmap Index Scan on idx_orders_region",
+            "       -> Bitmap Index Scan on idx_orders_payment"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s4-1",
+          "type": "explore",
+          "prompt": "اقرا مخرجات EXPLAIN (ANALYZE, BUFFERS) دي وافحص كل مؤشر أداء فيها.",
+          "coach": "اضغط على الأجزاء المتعلمة عشان تعرف إزاي تكتشف المشكلة من الخطة.",
+          "code": "[[0|Seq Scan on orders]] (cost=0.00..24810.00 [[1|rows=120]])\n  (actual time=18.2..194.5 rows=15 loops=1)\n  Filter: (email = 'ali@mail.com')\n  [[2|Rows Removed by Filter: 999985]]\n  Buffers: shared read=14810",
+          "spots": [
+            {
+              "title": "Seq Scan على جدول مليون صف",
+              "say": "المخطط اضطر يمسح الجدول بالكامل لأنه مفيش فهرس على email."
+            },
+            {
+              "title": "تقدير الصفوف المتوقع",
+              "say": "المخطط توقّع 120 صف والفعل كان 15؛ لو الفرق ضخم جداً شغّل ANALYZE orders لتحديث الإحصائيات."
+            },
+            {
+              "title": "Rows Removed by Filter",
+              "say": "المحرك قرا ورمى 999,985 صف عشان يلاقي 15 صف بس! دي أكبر علامة إنك محتاج فهرس فوراً."
+            }
+          ]
+        },
+        {
+          "id": "s4-2",
+          "type": "order",
+          "prompt": "رتّب خطوات تشخيص استعلام بطيء في PostgreSQL بالترتيب الهندسي السليم.",
+          "coach": "ابدأ بالقياس قبل أي تعديل، واختم بالتحقق بعد إضافة الفهرس.",
+          "items": [
+            "تشغيل EXPLAIN (ANALYZE, BUFFERS) لقياس الوقت والصفحات المقروءة فعلياً",
+            "تحديد العقدة الأبطأ وفحص Rows Removed by Filter وتقدير الصفوف",
+            "إنشاء الفهرس المناسب (Composite أو Partial أو Covering) حسب نمط الاستعلام",
+            "إعادة تشغيل EXPLAIN (ANALYZE, BUFFERS) للتأكد من انخفاض الـ Buffers والزمن"
+          ],
+          "why": "الهندسة الصح بتعتمد على القياس الأول، بعدين التشخيص، بعدين الحل، وفي الآخر التحقق بالأرقام."
+        },
+        {
+          "id": "s4-3",
+          "type": "choice",
+          "prompt": "في خطة التنفيذ لقيت Buffers: shared hit=420 shared read=0. ده معناه إيه؟",
+          "coach": "فرّق بين hit (من الذاكرة) و read (من القرص/النظام).",
+          "options": [
+            {
+              "t": "الاستعلام قرا 420 صفحة من الـ Disk مباشرة ومفيش كاش",
+              "why": "العكس تماماً! القراءة من القرص بتظهر في shared read مش shared hit."
+            },
+            {
+              "t": "كل الـ 420 صفحة اتقرت من الـ shared_buffers في الـ RAM من غير قراءة قرص",
+              "why": "تمام! shared hit معناها الصفحة موجودة جاهزة في كاش بوستجريس في الذاكرة، وshared read=0 يعني صفر Disk I/O."
+            },
+            {
+              "t": "الاستعلام فشل ورجع 0 صفوف",
+              "why": "Buffers بتقيس الصفحات المقروءة مش عدد الصفوف الراجعة."
+            },
+            {
+              "t": "الفهرس تالف ومحتاج REINDEX",
+              "why": "shared hit مؤشر طبيعي وممتاز على إن الكاش دافي وشغال."
+            }
+          ],
+          "answer": 1
+        }
+      ]
+    },
+    {
+      "id": "lvl-5",
+      "num": 5,
+      "title": "فهارس الإنتاج وتكلفة الكتابة",
+      "en": "CREATE INDEX CONCURRENTLY & Write Amplification",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "بناء الفهارس بـ CONCURRENTLY",
+          "heading": "إزاي تبني فهرس على جدول شغال في الإنتاج من غير ما توقع الموقع؟",
+          "body": [
+            "أكبر غلطة بتوقع مواقع في الإنتاج هي تشغيل <bdi><code>CREATE INDEX</code></bdi> العادي على جدول ضخم عليه ترافيك! الأمر العادي بياخد قفل <bdi><code>SHARE Lock</code></bdi> على الجدول بالكامل، وده بيسمح بالقراءة (<bdi><code>SELECT</code></bdi>) بس <strong>بيوقف كل عمليات الكتابة</strong> (<bdi><code>INSERT, UPDATE, DELETE</code></bdi>) لحد ما بناء الفهرس يخلص — ولو الجدول فيه 50 مليون صف، موقعك هيقف 15 دقيقة!",
+            "الحل الإلزامي في الإنتاج هو <strong><bdi><code>CREATE INDEX CONCURRENTLY</code></bdi></strong>: بوستجريس بيعمل مسحين للجدول في الخلفية ويبني الفهرس من غير ما يمنع القراءة ولا الكتابة. بياخد وقت أطول شوية ومجهود CPU أكتر، لكن زيرو توقف للخدمة (<bdi><code>Zero Downtime</code></bdi>).",
+            "نقطتين مهمين في الـ <bdi><code>CONCURRENTLY</code></bdi>: 1) مينفعش يتنفذ جوا Transaction block (<bdi><code>BEGIN ... COMMIT</code></bdi>)، فلو بتستخدم Migration tool زي Prisma أو Flyway لازم تعطل الـ transaction في الملف ده. 2) لو فشل في النص (مثلاً بسبب <bdi><code>UNIQUE</code></bdi> مكرر)، بيسيب فهرس بحالة <bdi><code>INVALID</code></bdi> مش بيستخدمه المخطط بس بيبطّأ الكتابة! لازم تمسحه بـ <bdi><code>DROP INDEX CONCURRENTLY</code></bdi> وتعيد بناءه."
+          ],
+          "callout": {
+            "kind": "warn",
+            "title": "احذر الفهرس الـ INVALID بعد فشل CONCURRENTLY! ⚠️",
+            "text": "لو <bdi><code>CREATE INDEX CONCURRENTLY</code></bdi> اتقطع أو فشل، الفهرس بيفضل موجود في الجدول وعليه علامة <bdi><code>INVALID</code></bdi>. افحص <bdi><code>pg_index WHERE NOT indisvalid</code></bdi> دايماً وامسحه قبل ما تحاول تاني."
+          },
+          "filename": "concurrent_index.sql",
+          "code": "-- ✅ الطريقة الآمنة في الإنتاج (بدون قفل الكتابة)\n[[0|CREATE INDEX CONCURRENTLY]] idx_orders_user_date\nON orders (user_id, created_at DESC);\n\n-- فحص لو فيه أي فهارس INVALID بعد فشل بناء\nSELECT indexrelid::regclass\nFROM pg_index\nWHERE [[1|NOT indisvalid]];\n\n-- حذف فهرس قديم بدون قفل الجدول\n[[2|DROP INDEX CONCURRENTLY]] IF EXISTS idx_orders_old;",
+          "spots": [
+            {
+              "title": "CONCURRENTLY",
+              "say": "بيبني الفهرس في الخلفية من غير SHARE lock فـ INSERT و UPDATE بيفضلوا شغالين عادي."
+            },
+            {
+              "title": "كشف الفهارس INVALID",
+              "say": "أي فهرس indisvalid=false بيكلفك كتابة على الفاضي من غير ما يسرّع القراءة."
+            },
+            {
+              "title": "DROP INDEX CONCURRENTLY",
+              "say": "حتى حذف الفهرس في الإنتاج يفضل يكون CONCURRENTLY عشان ما ياخدش AccessExclusiveLock يوقف الاستعلامات."
+            }
+          ]
+        },
+        {
+          "tab": "Write Amplification وفهارس ميتة",
+          "heading": "كل فهرس زيادة ليه تمن بتدفعه في كل INSERT و UPDATE",
+          "body": [
+            "الفهارس مش مجانية! لو عندك جدول عليه 12 فهرس، كل <bdi><code>INSERT</code></bdi> واحد مش بيكتب في الجدول بس — ده بيعدّل في 12 شجرة فهرس كمان وبيولّد <bdi><code>WAL</code></bdi> (Write-Ahead Log) أضعاف حجم الصف الأصلي. الظاهرة دي اسمها <strong>Write Amplification</strong>.",
+            "والأخطر في بوستجريس: فيه ميزة عظيمة اسمها <strong>HOT Updates (Heap-Only Tuples)</strong> بتخلّي الـ <bdi><code>UPDATE</code></bdi> ما يعدّلش الفهارس خالص لو العمود اللي اتغير <strong>مش مفهرس</strong> وفيه مساحة في نفس الصفحة. لكن لو فهرست أعمدة بتتغير كتير (زي <bdi><code>last_seen_at</code></bdi> أو <bdi><code>view_count</code></bdi>) من غير داعي، إنت بتقتل الـ HOT Updates وبتزود تضخم الفهارس (<bdi><code>Index Bloat</code></bdi>).",
+            "عشان كده أي DBA شاطر بيراجع جدول <bdi><code>pg_stat_user_indexes</code></bdi> كل فترة، ويمسح الفهارس المكررة (زي فهرس على <bdi><code>(user_id)</code></bdi> لما يكون عندك أصلاً فهرس على <bdi><code>(user_id, created_at)</code></bdi>) أو الفهارس اللي <bdi><code>idx_scan = 0</code></bdi>."
+          ],
+          "filename": "unused_indexes.sql",
+          "code": "-- كشف الفهارس غير المستخدمة في الإنتاج\nSELECT relname AS table_name,\n  indexrelname AS index_name,\n  [[0|idx_scan]] AS scans,\n  pg_size_pretty(pg_relation_size(indexrelid)) AS size\nFROM [[1|pg_stat_user_indexes]]\nWHERE idx_scan = 0\n  AND indexrelname NOT LIKE '%_pkey'\nORDER BY pg_relation_size(indexrelid) DESC;",
+          "spots": [
+            {
+              "title": "عداد idx_scan",
+              "say": "لو الفهرس بقاله شهور في الإنتاج وidx_scan = 0 (ومش UNIQUE constraint)، غالباً ده حمل زائد على الكتابة."
+            },
+            {
+              "title": "pg_stat_user_indexes",
+              "say": "الـ System View اللي بيسجل إحصائيات استخدام كل فهرس في قاعدة البيانات."
+            }
+          ],
+          "console": [
+            " table_name | index_name            | scans | size",
+            " orders     | idx_orders_legacy_ref |     0 | 420 MB"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s5-1",
+          "type": "bughunt",
+          "prompt": "المطور كتب Migration عشان يضيف فهرس على جدول فيه 40 مليون صف في الإنتاج. اصطاد الغلطتين الكارثيتين!",
+          "coach": "بص على Transaction block وعلى قفل الكتابة وقت بناء الفهرس.",
+          "code": "[[0|BEGIN;]]\n[[1|CREATE INDEX]] idx_payments_ref\nON payments [[ok|(reference_code)]];\nCOMMIT;",
+          "bugs": [
+            {
+              "why": "لما نستخدم CONCURRENTLY مينفعش نحطه جوا BEGIN...COMMIT؛ لازم يتنفذ برا Transaction block."
+            },
+            {
+              "why": "CREATE INDEX من غير CONCURRENTLY هيقفل جدول payments ضد أي INSERT أو UPDATE طول مدة بناء الفهرس ويوقع الدفع!"
+            }
+          ]
+        },
+        {
+          "id": "s5-2",
+          "type": "patch",
+          "prompt": "اكتب أمر إنشاء فهرس آمن للإنتاج (بدون قفل الكتابة) اسمه idx_events_user على جدول events لعمود user_id.",
+          "coach": "استخدم CREATE INDEX CONCURRENTLY.",
+          "start": "CREATE INDEX idx_events_user\nON events (user_id);",
+          "chips": [
+            "CONCURRENTLY",
+            "USING BRIN",
+            "WHERE active = true"
+          ],
+          "checks": [
+            {
+              "regex": "CREATE\\s+INDEX\\s+CONCURRENTLY\\s+idx_events_user",
+              "fail": "لازم تضيف CONCURRENTLY بعد CREATE INDEX مباشرة."
+            },
+            {
+              "regex": "ON\\s+events\\s*\\(\\s*user_id\\s*\\)",
+              "fail": "اتأكد إن الفهرس على جدول events وعمود (user_id)."
+            }
+          ],
+          "solution": "CREATE INDEX CONCURRENTLY idx_events_user\nON events (user_id);"
+        },
+        {
+          "id": "s5-3",
+          "type": "buckets",
+          "layout": "columns",
+          "prompt": "صنّف كل ممارسة هل هي آمنة للإنتاج ولا خطر يسبب توقف أو Write Amplification.",
+          "coach": "فكر في قفل الجداول، الفهارس المكررة، والـ HOT Updates.",
+          "buckets": [
+            {
+              "id": "safe",
+              "label": "ممارسة إنتاجية صح ✅"
+            },
+            {
+              "id": "danger",
+              "label": "خطر على الأداء أو التوفر 🚨"
+            }
+          ],
+          "items": [
+            {
+              "t": "بناء فهرس بـ CREATE INDEX CONCURRENTLY برا transaction",
+              "b": "safe",
+              "why": "بيبني الفهرس بدون حظر الكتابة وبدون تعارض مع Transaction block."
+            },
+            {
+              "t": "إضافة فهرس على (user_id) رغم وجود فهرس على (user_id, created_at)",
+              "b": "danger",
+              "why": "فهرس مكرر لأن (user_id, created_at) بيخدم user_id لوحده بقاعدة Leftmost Prefix!"
+            },
+            {
+              "t": "مراجعة pg_stat_user_indexes وحذف الفهارس الميتة بـ DROP INDEX CONCURRENTLY",
+              "b": "safe",
+              "why": "بيقلل Write Amplification ومساحة القرص بدون قفل الجدول."
+            },
+            {
+              "t": "فهرسة عمود last_ping_at اللي بيتحدث كل ثانيتين لكل مستخدم",
+              "b": "danger",
+              "why": "بيكسر الـ HOT Updates ويسبب Index Bloat ضخم وWrite Amplification."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "lvl-6",
+      "num": 6,
+      "title": "امتحان الكابتن: تحسين الاستعلامات",
+      "en": "Boss Exam: Indexing & Query Planner",
+      "boss": true,
+      "stages": [
+        {
+          "id": "b6-1",
+          "type": "choice",
+          "prompt": "استعلام بيشتغل 2000 مرة في الثانية: SELECT total FROM orders WHERE user_id = $1 AND status = 'open'. عايزين 0 Heap Fetches. إيه أفضل فهرس؟",
+          "coach": "فكر في دمج Partial Index أو Composite مع Covering Index.",
+          "options": [
+            {
+              "t": "CREATE INDEX ON orders (status, user_id);",
+              "why": "ده مش مغطّي عمود total، فهيعمل Index Scan ويروح للـ Heap في كل مرة."
+            },
+            {
+              "t": "CREATE INDEX ON orders (user_id) INCLUDE (total) WHERE status = 'open';",
+              "why": "اختيار معماري ممتاز! Partial Index بيصغّر الحجم لـ 'open' بس، وINCLUDE (total) بيحقق Index-Only Scan بصفر Heap Fetches."
+            },
+            {
+              "t": "CREATE INDEX ON orders USING BRIN (user_id);",
+              "why": "user_id مش مرتب فيزيائياً على القرص، فـ BRIN مش هيفيد هنا."
+            },
+            {
+              "t": "CREATE INDEX ON orders USING GIN (total);",
+              "why": "GIN للقيم المركبة زي JSONB مش للأرقام المفردة."
+            }
+          ],
+          "answer": 1
+        },
+        {
+          "id": "b6-2",
+          "type": "bughunt",
+          "prompt": "عندك فهرس B-Tree على عمود created_at في جدول orders، بس الاستعلام ده لسه بيعمل Seq Scan! اصطاد السبب.",
+          "coach": "دور على حاجة بتعطل استخدام الفهرس على عمود التاريخ.",
+          "code": "[[ok|SELECT id, total]]\nFROM orders\nWHERE [[0|DATE(created_at) = '2026-05-10']]\n[[ok|ORDER BY id LIMIT 50;]]",
+          "bugs": [
+            {
+              "why": "تغليف العمود جوا دالة DATE(created_at) بيعطّل فهرس B-Tree العادي! الحل نكتب created_at >= '2026-05-10' AND created_at < '2026-05-11'."
+            }
+          ]
+        },
+        {
+          "id": "b6-3",
+          "type": "slot",
+          "prompt": "كمّل جملة فحص خطة تنفيذ تعديل UPDATE بأمان في الإنتاج من غير ما الداتا تتغيّر فعلياً.",
+          "coach": "لازم تغلف EXPLAIN ANALYZE جوا Transaction وترجع فيها في الآخر.",
+          "code": "[[0]];\nEXPLAIN ([[1]], [[2]])\nUPDATE orders SET status = 'archived' WHERE year = 2020;\n[[3]];",
+          "tokens": [
+            "BEGIN",
+            "ANALYZE",
+            "BUFFERS",
+            "ROLLBACK",
+            "COMMIT"
+          ],
+          "answer": [
+            "BEGIN",
+            "ANALYZE",
+            "BUFFERS",
+            "ROLLBACK"
+          ],
+          "hint": "ابدأ بـ BEGIN، وشغل ANALYZE و BUFFERS، وانهي بـ ROLLBACK عشان التعديل يتلغي.",
+          "why": "EXPLAIN (ANALYZE, BUFFERS) بينفذ الأمر فعلاً، فالـ BEGIN ... ROLLBACK بيقيس الأداء الحقيقي من غير ما يغيّر الداتا."
+        },
+        {
+          "id": "b6-4",
+          "type": "patch",
+          "prompt": "اكتب فهرس Covering Index آمن للإنتاج اسمه idx_users_email_cov على جدول users للبحث بـ email وتغطية عمود full_name بدون زيارة الـ Heap.",
+          "coach": "استخدم CONCURRENTLY و INCLUDE (full_name).",
+          "start": "CREATE INDEX idx_users_email_cov\nON users (email);",
+          "chips": [
+            "CONCURRENTLY",
+            "INCLUDE (full_name)",
+            "WHERE active = true"
+          ],
+          "checks": [
+            {
+              "regex": "CREATE\\s+INDEX\\s+CONCURRENTLY\\s+idx_users_email_cov",
+              "fail": "ضيف CONCURRENTLY عشان البناء يبقى آمن في الإنتاج."
+            },
+            {
+              "regex": "INCLUDE\\s*\\(\\s*full_name\\s*\\)",
+              "fail": "ضيف INCLUDE (full_name) عشان الفهرس يغطي العمود."
+            }
+          ],
+          "solution": "CREATE INDEX CONCURRENTLY idx_users_email_cov\nON users (email)\nINCLUDE (full_name);"
+        },
+        {
+          "id": "b6-5",
+          "type": "choice",
+          "prompt": "بعد ما عملت فهرس على عمود is_verified (نعم/لا)، لاحظت في EXPLAIN إن بوستجريس تجاهله وعمل Seq Scan على 80% من الصفوف. ليه؟",
+          "coach": "افتكر إزاي Cost-Based Optimizer بيقارن تكلفة القراءة العشوائية بالمتسلسلة.",
+          "options": [
+            {
+              "t": "بوستجريس مش بيدعم فهارس على أعمدة Boolean",
+              "why": "بيدعمها عادي، خصوصاً في Partial Indexes، لكن المشكلة في نسبة الصفوف الراجعة."
+            },
+            {
+              "t": "لأن الاستعلام هيرجع 80% من الجدول، فالمسح المتسلسل Seq Scan أرخص وأسرع من التنطيط في الفهرس",
+              "why": "مظبوط! لما الانتقائية تكون ضعيفة والنتيجة نسبة كبيرة من الجدول، Seq Scan بيقرأ صفحات متجاورة أسرع بكتير من Random I/O."
+            },
+            {
+              "t": "لأن الفهرس محتاج USING GIN",
+              "why": "GIN مش للأعمدة البوليانية المفردة."
+            },
+            {
+              "t": "لأن جدول pg_stat_user_indexes مقفول",
+              "why": "الـ Planner بيعتمد على pg_stats مش على pg_stat_user_indexes."
+            }
+          ],
+          "answer": 1
+        }
+      ]
+    }
+  ],
+  "recall": [
+    {
+      "q": "إيه هي قاعدة Leftmost Prefix وترتيب Equality vs Range في الـ Composite Index؟",
+      "a": "الاستعلام لازم يبدأ بأول عمود من الشمال في الفهرس المركّب، والأفضل دايماً تحط أعمدة المساواة (=) الأول وبعدها عمود الـ Range (>, <, BETWEEN) أو ORDER BY."
+    },
+    {
+      "q": "إزاي Covering Index بـ INCLUDE بيحقق Index-Only Scan؟",
+      "a": "بيخزّن أعمدة العرض الإضافية جوا الـ Leaf pages في الفهرس نفسه، فلو كل أعمدة SELECT موجودة في الفهرس والـ Visibility Map محدثة، بوستجريس مش بيلمس الـ Heap (Heap Fetches: 0)."
+    },
+    {
+      "q": "إمتى تستخدم Partial Index بـ WHERE؟",
+      "a": "لما تكون استعلاماتك بتستهدف شريحة صغيرة من الجدول بس (زي status = 'pending' أو deleted_at IS NULL)، فبتصغّر حجم الفهرس لحد 95% وتسرّع الكتابة."
+    },
+    {
+      "q": "إيه الفرق بين GIN و BRIN وإمتى تستخدم كل واحد؟",
+      "a": "GIN فهرس معكوس للقيم المركبة (JSONB, Arrays, Full-Text) ويدعم @> و @@. أما BRIN فيخزن Min/Max لكل نطاق بلوكات وممتاز للجداول الزمنية الضخمة المرتبة فيزيائياً على القرص."
+    },
+    {
+      "q": "ليه CREATE INDEX العادي خطر في الإنتاج وإيه البديل؟",
+      "a": "العادي بياخد SHARE Lock بيوقف كل INSERT/UPDATE/DELETE طول فترة البناء. البديل الآمن هو CREATE INDEX CONCURRENTLY (ولازم يتنفذ برا BEGIN...COMMIT)."
+    },
+    {
+      "q": "إيه الفرق بين shared hit و shared read في EXPLAIN (ANALYZE, BUFFERS)؟",
+      "a": "shared hit معناها صفحات اتقرت من كاش بوستجريس في الـ RAM (سريعة جداً)، أما shared read فمعناها صفحات اتقرت من نظام التشغيل أو القرص (أبطأ)."
+    },
+    {
+      "q": "إمتى بوستجريس يختار Bitmap Heap Scan؟",
+      "a": "لما عدد الصفوف الراجعة يكون متوسط (مش قليل أوي لـ Index Scan ولا ضخم لـ Seq Scan) أو لما يدمج أكتر من فهرس بـ BitmapAnd / BitmapOr عشان يقرأ صفحات القرص بالترتيب."
+    },
+    {
+      "q": "يعني إيه Write Amplification و HOT Updates في PostgreSQL؟",
+      "a": "كل فهرس زيادة بيبطّأ الكتابة ويزود حجم الـ WAL. والـ HOT Update ميزة بتخلي UPDATE ما يعدّلش الفهارس لو العمود المتغير مش مفهرس وفيه مكان في نفس الصفحة."
+    }
+  ]
+}

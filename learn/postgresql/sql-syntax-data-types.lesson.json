@@ -1,0 +1,616 @@
+{
+  "id": "postgresql-sql-syntax-data-types",
+  "title": "أوامر SQL وأنواع بيانات PostgreSQL المتقدمة",
+  "subtitle": "من DDL/DML و UPSERT لحد UUIDv7 و NUMERIC و TIMESTAMPTZ و JSONB والمصفوفات — بالعامية المصرية",
+  "accent": "#15808D",
+  "lang": "sql",
+  "summary": [
+    "فرّقت بين أوامر DDL لتصميم الجداول وأوامر DML لمعالجة البيانات، وأتقنت RETURNING و UPSERT بـ ON CONFLICT.",
+    "عرفت ليه IDENTITY أحدث وأأمن من SERIAL، وإزاي UUIDv7 بيحمي فهرس الـ B-Tree من التبعثر مقارنة بـ UUIDv4.",
+    "فهمت إن TEXT و VARCHAR نفس الأداء في PostgreSQL، وإن NUMERIC(14,2) إجباري للفلوس بدل FLOAT.",
+    "أتقنت التعامل مع التواريخ العالمية بـ TIMESTAMPTZ عشان تتفادى كوارث المناطق الزمنية بين الدول.",
+    "عرفت تستخدم أنواع بوستجريس الهجينة: JSONB بـ @> و ->>، والمصفوفات الأصلية، وقيود CHECK و ENUM."
+  ],
+  "levels": [
+    {
+      "id": "lvl-1",
+      "num": 1,
+      "title": "أوامر DDL و DML وسحر UPSERT",
+      "en": "DDL vs DML, RETURNING & Atomic UPSERT (ON CONFLICT)",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "أوامر DDL و DML",
+          "heading": "الفرق بين بناء الهيكل (DDL) وتحريك البيانات (DML)",
+          "body": [
+            "أوامر <bdi>SQL</bdi> متقسمة لعائلات واضحة. عائلة <strong>DDL (Data Definition Language)</strong> مسؤولة عن الهيكل نفسه: <bdi><code>CREATE</code></bdi> لإنشاء جدول، <bdi><code>ALTER</code></bdi> لتعديل أعمدته أو قيوده، <bdi><code>DROP</code></bdi> لحذفه بالكامل، و <bdi><code>TRUNCATE</code></bdi> لتفريغ كل صفوفه بسرعة البرق.",
+            "أما عائلة <strong>DML (Data Manipulation Language)</strong> فمسؤولة عن الصفوف والبيانات جوا الجدول: <bdi><code>SELECT</code></bdi> للقراءة، <bdi><code>INSERT</code></bdi> للإضافة، <bdi><code>UPDATE</code></bdi> للتعديل، و <bdi><code>DELETE</code></bdi> للحذف.",
+            "ميزة جبارة في <bdi>PostgreSQL</bdi> مش موجودة في قواعد بيانات تانية كتير: <strong>Transactional DDL</strong>! يعني تقدر تحط <bdi><code>CREATE TABLE</code></bdi> و <bdi><code>ALTER TABLE</code></bdi> جوا <bdi><code>BEGIN ... COMMIT</code></bdi>، ولو خطوة في الـ Migration فشلت، <bdi><code>ROLLBACK</code></bdi> بيرجّع هيكل الجداول كأن شيئاً لم يكن!"
+          ],
+          "table": {
+            "headers": ["العائلة", "الأوامر الأساسية", "بتأثر على إيه؟"],
+            "rows": [
+              ["<bdi><strong>DDL</strong></bdi>", "<bdi><code>CREATE, ALTER, DROP, TRUNCATE</code></bdi>", "هيكل الجدول والأعمدة والقيود والفهارس"],
+              ["<bdi><strong>DML</strong></bdi>", "<bdi><code>SELECT, INSERT, UPDATE, DELETE</code></bdi>", "البيانات والصفوف داخل الجدول"],
+              ["<bdi><strong>TCL</strong></bdi>", "<bdi><code>BEGIN, COMMIT, ROLLBACK, SAVEPOINT</code></bdi>", "التحكم في المعاملات وضمانات ACID"]
+            ]
+          },
+          "filename": "ddl-dml.sql",
+          "code": "-- DDL: إنشاء وتعديل الهيكل\n[[0|CREATE TABLE]] users (\n  id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,\n  email TEXT UNIQUE NOT NULL\n);\n\n[[1|ALTER TABLE]] users ADD COLUMN role TEXT DEFAULT 'member';\n\n-- DML: تعديل البيانات\n[[2|UPDATE]] users SET role = 'admin' WHERE id = 1;",
+          "spots": [
+            { "title": "DDL — CREATE TABLE", "say": "بيبني هيكل الجدول الجديد في الـ Schema." },
+            { "title": "DDL — ALTER TABLE", "say": "في PostgreSQL 11+، إضافة عمود بـ DEFAULT ثابت بتحصل في لحظة بدون إعادة كتابة الجدول!" },
+            { "title": "DML — UPDATE", "say": "بيعدّل صفوف فعلية؛ ودايماً اتأكد من وجود WHERE عشان متعدّلش الجدول كله بالغلط." }
+          ],
+          "console": [
+            "CREATE TABLE",
+            "ALTER TABLE",
+            "UPDATE 1"
+          ]
+        },
+        {
+          "tab": "سحر RETURNING",
+          "heading": "جلب الصف المضاف أو المعدّل في رحلة شبكة واحدة",
+          "body": [
+            "في قواعد بيانات قديمة، لما تضيف مستخدم جديد بـ <bdi><code>INSERT</code></bdi> وتحتاج تعرف الـ <bdi><code>id</code></bdi> والـ <bdi><code>created_at</code></bdi> اللي الداتابيز ولّدتهم، كنت بتضطر تبعت استعلام <bdi><code>SELECT</code></bdi> تاني! ده بيضاعف رحلات الشبكة (Round-trips) وممكن يعمل Race Condition.",
+            "في <bdi>PostgreSQL</bdi>، تقدر تلزق <bdi><code>RETURNING id, created_at</code></bdi> في آخر أي <bdi><code>INSERT</code></bdi> أو <bdi><code>UPDATE</code></bdi> أو <bdi><code>DELETE</code></bdi>، وترجّع الصفوف المتأثرة فوراً في نفس العملية."
+          ],
+          "callout": {
+            "kind": "tip",
+            "title": "نصيحة للـ Backend Developers ⚡",
+            "text": "في Node.js مع مكتبة <bdi><code>pg</code></bdi>، استخدام <bdi><code>RETURNING</code></bdi> بيختصر عليك نصف الاستعلامات في كل POST و PATCH و DELETE Endpoint، وكمان بيديك القيم الدقيقة اللي المحرك حسبها."
+          },
+          "filename": "returning-demo.sql",
+          "code": "INSERT INTO users (email)\nVALUES ('karim@codehub.eg')\n[[0|RETURNING id, email, role]];\n\nDELETE FROM users\nWHERE id = 42\n[[1|RETURNING id, email]];",
+          "spots": [
+            { "title": "INSERT ... RETURNING", "say": "بيرجّعلك الـ id المتولّد والقيم الافتراضية في نفس اللحظة بدون SELECT إضافي." },
+            { "title": "DELETE ... RETURNING", "say": "عبقري للـ Audit Log: بيمسح الصف وبيرجّعلك نسخة منه قبل ما يختفي." }
+          ],
+          "console": [
+            "id=1 | email=karim@codehub.eg | role=member"
+          ]
+        },
+        {
+          "tab": "UPSERT بـ ON CONFLICT",
+          "heading": "أضِف لو مش موجود، وعدّل لو موجود — في أمر واحد ذري!",
+          "body": [
+            "سيناريو يومي في أي تطبيق: عايز تضيف منتج في السلة، بس لو المنتج ده موجود أصلاً في السلة تزوّد الكمية بتاعته بدل ما تضرب <bdi><code>UNIQUE violation</code></bdi>. لو عملت <bdi><code>SELECT</code></bdi> الأول وبعدها <bdi><code>INSERT</code></bdi> في كود Node.js، طلبين متزامنين هيضربوا في بعض (Race Condition)!",
+            "الحل الاحترافي في <bdi>PostgreSQL</bdi> هو <strong>UPSERT</strong> عن طريق <bdi><code>INSERT ... ON CONFLICT</code></bdi>. بتحدد العمود اللي عليه <bdi><code>UNIQUE</code></bdi> أو <bdi><code>PRIMARY KEY</code></bdi>، وتقوله يا إما <bdi><code>DO NOTHING</code></bdi> (طنّش التكرار بهدوء)، يا إما <bdi><code>DO UPDATE SET ...</code></bdi> باستخدام كلمة <bdi><code>EXCLUDED</code></bdi> اللي بتمثل الصف الجديد اللي كان داخل."
+          ],
+          "filename": "upsert-conflict.sql",
+          "code": "INSERT INTO cart_items (cart_id, product_id, qty)\nVALUES (10, 505, 2)\n[[0|ON CONFLICT (cart_id, product_id)]]\n[[1|DO UPDATE SET]]\n  qty = cart_items.qty + [[2|EXCLUDED.qty]]\nRETURNING *;",
+          "spots": [
+            { "title": "شرط التعارض ON CONFLICT", "say": "لازم الأعمدة دي يكون عليها PRIMARY KEY أو UNIQUE Index عشان المحرك يرصد التكرار." },
+            { "title": "DO UPDATE SET", "say": "لو الصف موجود فعلاً، بوستجريس بتحول العملية لتحديث ذري بدل ما تطلع Error." },
+            { "title": "جدول EXCLUDED الافتراضي", "say": "بيشيل القيم اللي كنت بتحاول تضيفها (هنا 2) عشان تجمعها على الكمية القديمة." }
+          ],
+          "console": [
+            "cart_id=10 | product_id=505 | qty=5"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s1-1",
+          "type": "buckets",
+          "layout": "columns",
+          "prompt": "صنّف كل أمر SQL لعائلته الصح: DDL لتعديل الهيكل ولا DML للتعامل مع الصفوف؟",
+          "coach": "افتكر: DDL بيلعب في الجداول والأعمدة، إنما DML بيلعب في الصفوف اللي جواها.",
+          "buckets": [
+            { "id": "ddl", "label": "DDL (الهيكل)" },
+            { "id": "dml", "label": "DML (البيانات)" }
+          ],
+          "items": [
+            { "t": "ALTER TABLE orders ADD COLUMN notes TEXT", "b": "ddl", "why": "ALTER TABLE بيعدل هيكل الجدول نفسه، يبقى DDL." },
+            { "t": "INSERT INTO orders ... RETURNING id", "b": "dml", "why": "INSERT بيضيف صفوف بيانات جوا الجدول، يبقى DML." },
+            { "t": "DROP TABLE temp_logs", "b": "ddl", "why": "DROP TABLE بيهدم هيكل الجدول بالكامل، يبقى DDL." },
+            { "t": "UPDATE wallets SET balance = 500 WHERE id = 2", "b": "dml", "why": "UPDATE بيعدل قيم صفوف موجودة، يبقى DML." },
+            { "t": "TRUNCATE TABLE audit_cache", "b": "ddl", "why": "TRUNCATE أمر DDL سريع بيفضي ملف الجدول بالكامل بدون فحص صف صف." }
+          ]
+        },
+        {
+          "id": "s1-2",
+          "type": "explore",
+          "prompt": "افحص تشريح أمر الـ UPSERT الذري في PostgreSQL — اضغط على كل علامة مضيئة.",
+          "coach": "ركّز على دور ON CONFLICT و EXCLUDED و RETURNING في سطر واحد.",
+          "code": "INSERT INTO user_stats (user_id, visits)\nVALUES (7, 1)\n[[0|ON CONFLICT (user_id)]]\n[[1|DO UPDATE SET]]\n  visits = user_stats.visits + [[2|EXCLUDED.visits]]\n[[3|RETURNING user_id, visits]];",
+          "spots": [
+            { "title": "رصد التعارض على المفتاح", "say": "لو user_id = 7 موجود أصلاً (بفضل PK أو UNIQUE)، هندخل مسار التحديث." },
+            { "title": "تحديث تلقائي بدل Error", "say": "DO UPDATE SET بتمنع فشل الاستعلام وتنفذ التحديث بشكل ذري آمن من Race Conditions." },
+            { "title": "قيمة EXCLUDED", "say": "EXCLUDED.visits بتساوي 1 (القيمة اللي كانت جاية في جملة VALUES)." },
+            { "title": "RETURNING في نفس الرحلة", "say": "بترجّعلك عدد الزيارات الجديد فوراً في استعلام واحد." }
+          ]
+        },
+        {
+          "id": "s1-3",
+          "type": "slot",
+          "prompt": "كمّل أمر إضافة الإيميل بحيث لو الإيميل متسجل قبل كده يطنّشه بهدوء، ولو اتضاف جديد يرجّع الـ id بتاعه.",
+          "coach": "عايزين UPSERT بيتجاهل التكرار ويرجع الـ id عند الإضافة.",
+          "code": "INSERT INTO newsletter (email)\nVALUES ('nada@codehub.eg')\n[[0]] (email) [[1]]\n[[2]] id;",
+          "tokens": ["ON CONFLICT", "DO NOTHING", "RETURNING", "DO UPDATE", "IGNORE"],
+          "answer": ["ON CONFLICT", "DO NOTHING", "RETURNING"],
+          "hint": "نبدأ بـ ON CONFLICT ثم DO NOTHING للتجاهل ثم RETURNING لإرجاع الـ id.",
+          "why": "ON CONFLICT (email) DO NOTHING بيمنع خطأ التكرار، و RETURNING id بيرجّع المعرّف لو الصف اتضاف فعلاً."
+        }
+      ]
+    },
+    {
+      "id": "lvl-2",
+      "num": 2,
+      "title": "المفاتيح: IDENTITY ضد SERIAL و UUIDv7",
+      "en": "Primary Key Strategies: IDENTITY vs SERIAL vs UUIDv4 & UUIDv7",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "IDENTITY ضد SERIAL",
+          "heading": "ليه PostgreSQL بطّلت تنصح بـ SERIAL؟",
+          "body": [
+            "زمان الناس كلها كانت بتكتب <bdi><code>id SERIAL PRIMARY KEY</code></bdi>. بس <bdi><code>SERIAL</code></bdi> مش نوع بيانات حقيقي أصلاً؛ ده اختصار قديم بيعمل <bdi><code>INTEGER</code></bdi> (بيقف عند 2 مليار صف بس!) مع Sequence مخفية بتسبب مشاكل في الصلاحيات ونسخ الجداول، وكمان لو حد دخل رقم يدوي ممكن يبوظ الـ Sequence.",
+            "المعيار الرسمي والحديث في <bdi>PostgreSQL 10+</bdi> هو <bdi><code>BIGINT GENERATED ALWAYS AS IDENTITY</code></bdi>. أولاً <bdi><code>BIGINT</code></bdi> بيشيل أرقام فلكية (لحد 9 كوينتيليون صف). ثانياً <bdi><code>GENERATED ALWAYS</code></bdi> بيمنع أي حد يدخل ID يدوي بالغلط إلا لو كتب <bdi><code>OVERRIDING SYSTEM VALUE</code></bdi>."
+          ],
+          "callout": {
+            "kind": "tip",
+            "title": "استخدم BIGINT مش INT دايماً 🔢",
+            "text": "توفير 4 بايت باستخدام <bdi><code>INT</code></bdi> بدل <bdi><code>BIGINT</code></bdi> للمفتاح الأساسي مقلب قديم؛ لو مشروعك كبر ووصل 2.1 مليار صف (زي ما حصل لشركات عالمية)، تغيير الـ PK في الإنتاج كابوس بيوقف الموقع ساعات!"
+          },
+          "filename": "identity-pk.sql",
+          "code": "-- الطريقة القديمة (تجنبها في المشاريع الجديدة)\n-- id SERIAL PRIMARY KEY\n\n-- المعيار الحديث والمعتمد في PostgreSQL\nCREATE TABLE invoices (\n  [[0|id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY]],\n  customer_id BIGINT NOT NULL\n);",
+          "spots": [
+            { "title": "GENERATED ALWAYS AS IDENTITY", "say": "معيار SQL الرسمي: آمن، مرتبط بصلاحيات الجدول تلقائياً، وبيمنع حقن IDs يدوية بالغلط." }
+          ],
+          "console": [
+            "CREATE TABLE"
+          ]
+        },
+        {
+          "tab": "UUIDv4 ضد UUIDv7",
+          "heading": "حماية الـ IDs بدون تدمير فهرس الـ B-Tree!",
+          "body": [
+            "أوقات بنحتاج معرّفات غير قابلة للتخمين عشان محدش يجرب <bdi><code>/orders/101</code></bdi> و <bdi><code>/orders/102</code></bdi> (ثغرة IDOR) أو يعرف عدد عملاء شركتك، أو عشان تولّد الـ IDs في أنظمة موزعة (Microservices). هنا بنستخدم <bdi><code>UUID</code></bdi> (16 بايت، زي <bdi><code>gen_random_uuid()</code></bdi> اللي بتولّد <strong>UUIDv4</strong>).",
+            "المشكلة الخفية في <strong>UUIDv4</strong> إنه عشوائي بالكامل! ولما تدخل ملايين الصفوف العشوائية في فهرس <bdi><code>B-Tree</code></bdi>، كل <bdi><code>INSERT</code></bdi> بيضطر يفتح صفحة عشوائية في نص الشجرة ويعمل <strong>Page Splits</strong> وتبعثر في الفهرس (Index Fragmentation) واستهلاك رهيب للـ RAM والـ WAL!",
+            "الحل الثوري هو <strong>UUIDv7</strong> (مدعوم أصلياً في <bdi>PostgreSQL 18</bdi> بـ <bdi><code>uuidv7()</code></bdi>): أول 48 بت فيه هما <strong>طابع زمني (Unix Timestamp)</strong> وباقي البتات عشوائية! فبيطلع غير قابل للتخمين وفي نفس الوقت <strong>مرتّب زمنياً تصاعدياً</strong>، فيكتب دايماً في أقصى يمين شجرة الـ B-Tree بنفس سرعة الـ BIGINT!"
+          ],
+          "table": {
+            "headers": ["النوع", "الحجم", "ترتيب الـ B-Tree", "قابلية التخمين"],
+            "rows": [
+              ["<bdi><code>BIGINT IDENTITY</code></bdi>", "8 بايت", "متتالي فائق السرعة", "سهل التخمين (1, 2, 3)"],
+              ["<bdi><code>UUIDv4</code></bdi>", "16 بايت", "عشوائي (يسبب Page Splits)", "مستحيل التخمين"],
+              ["<bdi><code>UUIDv7</code></bdi>", "16 بايت", "مرتّب زمنياً (سريع جداً)", "غير قابل للتخمين (74 بت عشوائي)"]
+            ]
+          },
+          "filename": "uuid-pk.sql",
+          "code": "CREATE TABLE accounts (\n  -- UUIDv4 مدمج من PG 13+\n  id UUID PRIMARY KEY [[0|DEFAULT gen_random_uuid()]],\n  -- في PG 18+ بنفضل uuidv7() لترتيب B-Tree\n  email TEXT UNIQUE NOT NULL\n);",
+          "spots": [
+            { "title": "توليد UUID تلقائي", "say": "gen_random_uuid() بتولّد UUIDv4، وفي PG 18 دالة uuidv7() بتولّد UUID مرتّب زمنياً يحافظ على سرعة الفهرس." }
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s2-1",
+          "type": "choice",
+          "prompt": "إيه الميزة المعمارية الأساسية لـ UUIDv7 مقارنة بـ UUIDv4 كمفتاح أساسي في جدول عليه 50 مليون صف؟",
+          "coach": "فكّر في طريقة تخزين شجرة الـ B-Tree لما تدخل مفاتيح عشوائية مقابل مفاتيح مرتبة زمنياً.",
+          "options": [
+            { "t": "UUIDv7 بيبدأ بطابع زمني فبيترتب تصاعدياً في الـ B-Tree ويمنع تبعثر الفهرس و Page Splits.", "why": "مظبوط 100%! بيديك أمان الـ UUID مع سرعة الكتابة المتتالية بتاعة الـ BIGINT." },
+            { "t": "UUIDv7 مساحته 4 بايت بس مقارنة بـ 16 بايت لـ UUIDv4.", "why": "الاتنين نفس الحجم بالظبط: 128 بت (16 بايت)." },
+            { "t": "UUIDv7 بيتشفّر بـ AES-256 تلقائياً على القرص.", "why": "مفيش تشفير AES هنا؛ الفرق هو وجود Unix Timestamp في أول 48 بت." },
+            { "t": "UUIDv7 مبيحتاجش قيد PRIMARY KEY.", "why": "طبعاً بيحتاج PRIMARY KEY عادي زي أي مفتاح أساسي." }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "s2-2",
+          "type": "match",
+          "prompt": "وصّل كل نوع مفتاح أساسي بالخاصية اللي بتميزه في PostgreSQL.",
+          "coach": "قارن بين الحجم، الترتيب في الـ B-Tree، وحداثة المعيار.",
+          "pairs": [
+            ["BIGINT GENERATED ALWAYS AS IDENTITY", "المعيار الحديث بدل SERIAL؛ 8 بايت ومتتالي"],
+            ["SERIAL", "اختصار قديم على INT (حد أقصى 2.1 مليار)"],
+            ["UUIDv4 (gen_random_uuid)", "عشوائي بالكامل؛ يسبب تبعثر في فهرس B-Tree"],
+            ["UUIDv7", "مرتّب زمنياً + عشوائي؛ ممتاز للجداول الموزعة الضخمة"]
+          ]
+        },
+        {
+          "id": "s2-3",
+          "type": "bughunt",
+          "prompt": "في غلطتين في تعريف المفاتيح الأساسية في الجدولين دول. اصطادهم!",
+          "coach": "بص على صياغة IDENTITY وعلى نوع عمود الـ UUID.",
+          "code": "CREATE TABLE logs (\n  id BIGINT [[0|GENERATED ALWAYS IDENTITY]] PRIMARY KEY,\n  msg TEXT [[ok|NOT NULL]]\n);\n\nCREATE TABLE tokens (\n  id [[1|INT]] PRIMARY KEY DEFAULT gen_random_uuid(),\n  user_id BIGINT [[ok|NOT NULL]]\n);",
+          "bugs": [
+            { "why": "ناقص كلمة AS! الصياغة الصح هي GENERATED ALWAYS AS IDENTITY." },
+            { "why": "gen_random_uuid() بترجّع UUID مش INT! لازم نوع العمود يكون UUID." }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "lvl-3",
+      "num": 3,
+      "title": "النصوص والأرقام المالية: TEXT و NUMERIC",
+      "en": "Strings & Monetary Precision: TEXT vs VARCHAR & NUMERIC vs FLOAT",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "TEXT ضد VARCHAR",
+          "heading": "خرافة VARCHAR(255) في PostgreSQL!",
+          "body": [
+            "لو جاي من MySQL أو SQL Server، غالباً متعود تكتب <bdi><code>VARCHAR(255)</code></bdi> في كل حتة عشان فاكر إن <bdi><code>TEXT</code></bdi> أبطأ. في <bdi>PostgreSQL</bdi> المعلومة دي <strong>خرافة تماماً</strong>! تحت الغطاء، <bdi><code>TEXT</code></bdi> و <bdi><code>VARCHAR(n)</code></bdi> متخزنين بنفس الهيكل بالظبط (<bdi><code>varlena</code></bdi>) وبنفس السرعة، بل إن <bdi><code>VARCHAR(n)</code></bdi> بيعمل فحص طول إضافي مع كل كتابة!",
+            "ولو احتجت حد أقصى لطول النص (زي كود دولة حرفين أو اسم مستخدم)، الأفضل في بوستجريس تستخدم <bdi><code>TEXT</code></bdi> مع قيد <bdi><code>CHECK (length(code) = 2)</code></bdi> لأن تعديل قيد الـ CHECK أسهل بكتير من تعديل طول الـ VARCHAR على جدول ضخم.",
+            "وابعد تماماً عن <bdi><code>CHAR(n)</code></bdi> (أو <bdi><code>CHARACTER(n)</code></bdi>)؛ لأنه بيحشو المسافات الفاضية على اليمين بـ Spaces بتبوظ المقارنات وتضيّع مساحة على الفاضي!"
+          ],
+          "callout": {
+            "kind": "tip",
+            "title": "قاعدة النصوص في PostgreSQL ✍️",
+            "text": "استخدم <bdi><code>TEXT</code></bdi> كخيارك الافتراضي دايماً، وحط قيد <bdi><code>CHECK (char_length(col) <= 100)</code></bdi> لما البيزنس يحتاج حد أقصى."
+          },
+          "filename": "text-vs-varchar.sql",
+          "code": "CREATE TABLE countries (\n  -- TEXT مع CHECK أسهل في التعديل لاحقاً\n  code [[0|TEXT PRIMARY KEY]]\n    [[1|CHECK (char_length(code) = 2)]],\n  name TEXT NOT NULL\n);",
+          "spots": [
+            { "title": "استخدام TEXT كافتراضي", "say": "في PostgreSQL مفيش أي فرق سرعة بين TEXT و VARCHAR، لكن TEXT أريح بكتير في الـ Migrations." },
+            { "title": "قيد الطول بـ CHECK", "say": "تقدر تعدّل قيد الطول في المستقبل بسهولة بدون ما تقفل الجدول وتعيد كتابته." }
+          ]
+        },
+        {
+          "tab": "الفلوس: NUMERIC ضد FLOAT",
+          "heading": "أوعى تستخدم FLOAT أو REAL مع الفلوس!",
+          "body": [
+            "أنواع الفاصلة العائمة زي <bdi><code>FLOAT</code></bdi> و <bdi><code>REAL</code></bdi> و <bdi><code>DOUBLE PRECISION</code></bdi> شغالة بنظام ثنائي (<bdi>IEEE 754</bdi>) تقريبي. النظام ده ميعرفش يمثّل عدد بسيط زي <bdi><code>0.1</code></bdi> بدقة 100%؛ فجرب تحسب <bdi><code>0.1::float8 + 0.2::float8</code></bdi> هتلاقي النتيجة <bdi><code>0.30000000000000004</code></bdi>! في نظام بنكي أو متجر، القروش دي بتتراكم وتعمل عجز في الحسابات.",
+            "الحل الصارم للفلوس والأسعار هو <bdi><code>NUMERIC(p, s)</code></bdi> (أو مرادفه <bdi><code>DECIMAL(p, s)</code></bdi>). الرقم الأول <bdi><code>p</code></bdi> هو إجمالي عدد الأرقام (Precision) والتاني <bdi><code>s</code></bdi> هو عدد الأرقام بعد العلامة العشرية (Scale). مثلاً <bdi><code>NUMERIC(12, 2)</code></bdi> بيشيل لحد 9,999,999,999.99 بدقة <strong>100% بدون أي خطأ تقريب</strong>.",
+            "وبديل تاني مشهور في أنظمة الـ Fintech (زي Stripe): تخزين المبلغ بالقروش (Minor Units) كـ <bdi><code>BIGINT</code></bdi> (يعني 150.25 جنيه تتخزن <bdi><code>15025</code></bdi>)، وده بيكون دقيق 100% وسريع جداً في الحسابات."
+          ],
+          "warning": "النوع <bdi><code>MONEY</code></bdi> الموجود في PostgreSQL لا يُنصح به في الإنتاج لأنه مرتبط بإعدادات الـ Locale بتاعة السيرفر وبيسبب مشاكل لما تدعم أكتر من عملة. التزم بـ <bdi><code>NUMERIC(14, 2)</code></bdi> مع عمود <bdi><code>currency CHAR/TEXT</code></bdi>!",
+          "filename": "money-numeric.sql",
+          "code": "-- كارثة: 0.1 + 0.2 != 0.3 في FLOAT!\nSELECT (0.1::float8 + 0.2::float8) = 0.3::float8;\n-- النتيجة: false!\n\n-- الحل المالي المعتمد: NUMERIC\nCREATE TABLE wallets (\n  id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,\n  balance [[0|NUMERIC(14, 2)]] NOT NULL DEFAULT 0.00\n    [[1|CHECK (balance >= 0)]],\n  currency TEXT NOT NULL DEFAULT 'EGP'\n);",
+          "spots": [
+            { "title": "NUMERIC(14, 2)", "say": "14 رقم إجمالي منهم رقمين بعد العلامة؛ حساب عشري دقيق 100% بدون أي كسور ضائعة." },
+            { "title": "حماية الرصيد بـ CHECK", "say": "الجمع بين NUMERIC الدقيق و CHECK (balance >= 0) بيحصّن المحفظة على مستوى المحرك." }
+          ],
+          "console": [
+            "false  -- FLOAT comparison failed!",
+            "CREATE TABLE"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s3-1",
+          "type": "explore",
+          "prompt": "افحص تعريف جدول المنتجات المحصّن بأنواع PostgreSQL الصح — اضغط على كل علامة مضيئة.",
+          "coach": "لاحظ إزاي استغنينا عن VARCHAR(255) و FLOAT وستخدمنا البدائل الدقيقة.",
+          "code": "CREATE TABLE products (\n  id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,\n  title [[0|TEXT NOT NULL]] CHECK (char_length(title) <= 120),\n  price [[1|NUMERIC(10, 2)]] NOT NULL [[2|CHECK (price >= 0)]],\n  currency TEXT NOT NULL DEFAULT 'EGP'\n);",
+          "spots": [
+            { "title": "TEXT بدل VARCHAR", "say": "في PostgreSQL لهم نفس الأداء بالظبط، و TEXT مع CHECK أسهل بكتير في التعديل لاحقاً." },
+            { "title": "NUMERIC(10, 2) للأسعار", "say": "بيمنع أخطاء التقريب IEEE 754 اللي بتحصل مع FLOAT و DOUBLE PRECISION." },
+            { "title": "قيد السعر غير السالب", "say": "يمنع أي خطأ برمجي يبيع منتج بسعر سالب ويدفع فلوس للعميل!" }
+          ]
+        },
+        {
+          "id": "s3-2",
+          "type": "choice",
+          "prompt": "أنهي نوع بيانات في PostgreSQL ممنوع تماماً تستخدمه لتخزين أرصدة المحافظ والفواتير عشان بيسبب أخطاء تقريب IEEE 754؟",
+          "coach": "تذكّر نتيجة 0.1 + 0.2 = 0.30000000000000004!",
+          "options": [
+            { "t": "FLOAT8 / DOUBLE PRECISION", "why": "مظبوط! الأنواع العائمة التقريبية (REAL / FLOAT / DOUBLE PRECISION) بتضيع القروش في الحسابات المالية." },
+            { "t": "NUMERIC(14, 2)", "why": "لأ، NUMERIC هو النوع المعتمد والدقيق 100% للعملات والأسعار." },
+            { "t": "DECIMAL(12, 2)", "why": "DECIMAL هو مرادف حرفي لـ NUMERIC في PostgreSQL ودقيق 100%." },
+            { "t": "BIGINT (لتخزين القروش كأرقام صحيحة)", "why": "تخزين المبلغ بالقروش (Minor Units) في BIGINT طريقة دقيقة ومشهورة جداً في Fintech." }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "s3-3",
+          "type": "patch",
+          "prompt": "أصلح جدول transactions ده: غيّر FLOAT لـ NUMERIC(14, 2)، وحوّل CHAR(3) لـ TEXT مع CHECK (char_length(currency) = 3).",
+          "coach": "شيل الأنواع المعيوبة وحط البدائل الاحترافية في PostgreSQL.",
+          "start": "CREATE TABLE transactions (\n  id BIGINT PRIMARY KEY,\n  amount FLOAT NOT NULL,\n  currency CHAR(3) NOT NULL\n);",
+          "chips": ["NUMERIC(14, 2)", "TEXT NOT NULL", "CHECK (char_length(currency) = 3)"],
+          "checks": [
+            { "regex": "amount\\s+NUMERIC\\s*\\(\\s*14\\s*,\\s*2\\s*\\)", "fail": "لازم تغيّر نوع amount إلى NUMERIC(14, 2)." },
+            { "notRegex": "\\bFLOAT\\b", "fail": "شيل نوع FLOAT تماماً من جدول المعاملات المالية!" },
+            { "regex": "currency\\s+TEXT\\s+NOT\\s+NULL", "fail": "غيّر نوع currency إلى TEXT NOT NULL بدل CHAR(3)." },
+            { "regex": "CHECK\\s*\\(\\s*char_length\\s*\\(\\s*currency\\s*\\)\\s*=\\s*3\\s*\\)", "fail": "ضيف CHECK (char_length(currency) = 3) للتأكد من كود العملة." }
+          ],
+          "solution": "CREATE TABLE transactions (\n  id BIGINT PRIMARY KEY,\n  amount NUMERIC(14, 2) NOT NULL,\n  currency TEXT NOT NULL CHECK (char_length(currency) = 3)\n);"
+        }
+      ]
+    },
+    {
+      "id": "lvl-4",
+      "num": 4,
+      "title": "التواريخ العالمية: TIMESTAMPTZ ضد TIMESTAMP",
+      "en": "Time & Timezones: Why TIMESTAMPTZ Always Wins",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "كارثة TIMESTAMP",
+          "heading": "ليه TIMESTAMP WITHOUT TIME ZONE مقلب عالمي؟",
+          "body": [
+            "النوع <bdi><code>TIMESTAMP</code></bdi> (اللي هو اختصار <bdi><code>TIMESTAMP WITHOUT TIME ZONE</code></bdi>) بيخزن التاريخ والوقت كأرقام خام مجردة زي <bdi><code>2026-05-10 10:00:00</code></bdi> من غير ما يعرف الساعة 10 دي بتوقيت القاهرة ولا طوكيو ولا نيويورك!",
+            "تخيّل مستخدم في طوكيو (<bdi><code>UTC+9</code></bdi>) حجز اجتماع الساعة 10:00 صباحاً، وزميله في نيويورك (<bdi><code>UTC-5</code></bdi>) فتح التطبيق. لو العمود <bdi><code>TIMESTAMP</code></bdi>، هيظهر عند بتاع نيويورك 10:00 صباحاً بتوقيت نيويورك — يعني فارق <strong>14 ساعة غلط</strong>! كمان التوقيت الصيفي (DST) بيخلي ساعات تختفي أو تتكرر مرتين!",
+            "الحل القاطع في <bdi>PostgreSQL</bdi>: استخدم <bdi><code>TIMESTAMPTZ</code></bdi> (<bdi><code>TIMESTAMP WITH TIME ZONE</code></bdi>) دايماً في كل أعمدة <bdi><code>created_at</code></bdi> و <bdi><code>updated_at</code></bdi> و <bdi><code>scheduled_at</code></bdi>."
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "خُد بالك من الاسم المخادع! 🕰️",
+            "text": "<bdi><code>TIMESTAMPTZ</code></bdi> <strong>مبيخزنش اسم المنطقة الزمنية</strong> على القرص! هو بيحوّل أي وقت داخل لـ <strong>UTC</strong> ويخزنه كرقم واحد موحد (8 بايت ميكروثانية)، ولما تقرأه بيحوّله تلقائياً للمنطقة الزمنية بتاعة جلسة العميل (<bdi><code>TimeZone</code></bdi>)."
+          },
+          "filename": "timestamptz-utc.sql",
+          "code": "CREATE TABLE meetings (\n  id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,\n  title TEXT NOT NULL,\n  starts_at [[0|TIMESTAMPTZ NOT NULL]],\n  created_at TIMESTAMPTZ NOT NULL [[1|DEFAULT CURRENT_TIMESTAMP]]\n);\n\n-- إدخال وقت بتوقيت القاهرة (UTC+2) يُحفظ تلقائيا بـ UTC\nINSERT INTO meetings (title, starts_at)\nVALUES ('Sprint Review', [[2|'2026-06-01 12:00:00+02']]);",
+          "spots": [
+            { "title": "TIMESTAMPTZ للمواعيد", "say": "بيحول الإدخال لـ UTC عند الحفظ ويحوله لتوقيت كل مستخدم عند العرض." },
+            { "title": "DEFAULT CURRENT_TIMESTAMP", "say": "أو now() — الاتنين بيسجلوا لحظة بداية الـ Transaction بدقة وتوقيت موحد." },
+            { "title": "إدخال بـ Offset واضح", "say": "+02 معناها توقيت القاهرة؛ بوستجريس بتخزنها 10:00:00 UTC تلقائياً." }
+          ],
+          "console": [
+            "CREATE TABLE",
+            "INSERT 0 1"
+          ]
+        },
+        {
+          "tab": "عمليات الوقت",
+          "heading": "AT TIME ZONE وحسابات INTERVAL النظيفة",
+          "body": [
+            "بوستجريس بتديك نوع بيانات عبقري اسمه <bdi><code>INTERVAL</code></bdi> عشان تجمع أو تطرح مدة زمنية من أي تاريخ بشكل مقروء جداً زي <bdi><code>now() - INTERVAL '30 days'</code></bdi> أو <bdi><code>starts_at + INTERVAL '2 hours'</code></bdi>.",
+            "ولو احتجت تعرض <bdi><code>TIMESTAMPTZ</code></bdi> بتوقيت مدينة معينة بغض النظر عن توقيت السيرفر، استخدم <bdi><code>starts_at AT TIME ZONE 'Africa/Cairo'</code></bdi>. وللحالات النادرة اللي بتحتاج تاريخ ميلاد بدون وقت أصلاً، استخدم النوع <bdi><code>DATE</code></bdi> (4 بايت بس)."
+          ],
+          "filename": "time-intervals.sql",
+          "code": "-- استخراج الاجتماعات في آخر 7 أيام بتوقيت القاهرة\nSELECT\n  title,\n  starts_at [[0|AT TIME ZONE 'Africa/Cairo']] AS cairo_time\nFROM meetings\nWHERE starts_at >= now() - [[1|INTERVAL '7 days']];",
+          "spots": [
+            { "title": "AT TIME ZONE", "say": "بيحوّل اللحظة المخزنة بـ UTC لعرض محلي دقيق بتوقيت القاهرة مع مراعاة التوقيت الصيفي." },
+            { "title": "نوع INTERVAL", "say": "بيسمحلك تكتب مدد زمنية واضحة ('7 days', '15 minutes', '1 month') بدون حسابات ثواني معقدة." }
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s4-1",
+          "type": "order",
+          "prompt": "رتّب خطوات معالجة وقت محفوظ في عمود TIMESTAMPTZ من لحظة الإدخال في طوكيو لحد عرضه لمستخدم في القاهرة.",
+          "coach": "افتكر: UTC هو المحطة الوسطى اللي بيتخزن بيها الوقت على القرص!",
+          "items": [
+            "مستخدم في طوكيو يرسل وقت الاجتماع مع فارق التوقيت (+09)",
+            "PostgreSQL تحوّل الوقت فوراً وتخزنه داخلياً بصيغة UTC (8 بايت)",
+            "مستخدم في القاهرة يفتح الجلسة بإعداد TimeZone = 'Africa/Cairo'",
+            "PostgreSQL تحوّل وقت الـ UTC المخزن وتعرضه بتوقيت القاهرة الدقيق"
+          ],
+          "why": "TIMESTAMPTZ دايماً بيوحّد التخزين على UTC، ويحوّل العرض تلقائياً حسب المنطقة الزمنية لكل عميل."
+        },
+        {
+          "id": "s4-2",
+          "type": "choice",
+          "prompt": "إيه الحقيقة الدقيقة عن طريقة تخزين عمود TIMESTAMPTZ على القرص داخل PostgreSQL؟",
+          "coach": "ماتتخدعش بكلمة WITH TIME ZONE في الاسم!",
+          "options": [
+            { "t": "بيحوّل الوقت لـ UTC ويخزنه كرقم ميكروثانية (8 بايت) بدون ما يخزن اسم المنطقة الزمنية.", "why": "إجابة سينيور! الـ Timezone بيُستخدم للتحويل عند الإدخال والعرض بس، مش بيتخزن مع الصف." },
+            { "t": "بيخزن اسم المنطقة الزمنية كنص (زي 'Africa/Cairo') جنب كل صف.", "why": "لأ! لو عايز تحتفظ باسم المنطقة الزمنية الأصلية بتاعة الحدث، لازم تخزنه في عمود TEXT منفصل." },
+            { "t": "بيخزن التاريخ بس بدون ساعات أو دقائق.", "why": "اللي بيخزن التاريخ بس هو نوع DATE؛ إنما TIMESTAMPTZ فيه دقة ميكروثانية." },
+            { "t": "مساحته ضعف مساحة TIMESTAMP العادي.", "why": "الاتنين نفس الحجم بالظبط على القرص: 8 بايت!" }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "s4-3",
+          "type": "slot",
+          "prompt": "كمّل استعلام جلب الطلبات اللي اتعملت في آخر 30 يوم وعرض وقتها بتوقيت القاهرة.",
+          "coach": "استخدم AT TIME ZONE و INTERVAL.",
+          "code": "SELECT id, ordered_at [[0]] 'Africa/Cairo' AS local_t\nFROM orders\nWHERE ordered_at >= [[1]] - [[2]] '30 days';",
+          "tokens": ["AT TIME ZONE", "now()", "INTERVAL", "TIMESTAMP", "UTC"],
+          "answer": ["AT TIME ZONE", "now()", "INTERVAL"],
+          "hint": "للتحويل نكتب AT TIME ZONE، وللوقت الحالي now()، وللمدة الزمنية INTERVAL.",
+          "why": "AT TIME ZONE بيحوّل العرض للمنطقة المطلوبة، و now() - INTERVAL '30 days' طريقة قياسية لفلترة آخر شهر."
+        }
+      ]
+    },
+    {
+      "id": "lvl-5",
+      "num": 5,
+      "title": "أنواع بوستجريس الهجينة: JSONB والمصفوفات و ENUM",
+      "en": "Hybrid Types: JSONB vs JSON, Native Arrays & ENUM vs CHECK",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "JSONB ضد JSON",
+          "heading": "قوة الـ NoSQL جوا قلب PostgreSQL بـ JSONB!",
+          "body": [
+            "في <bdi>PostgreSQL</bdi> عندك نوعين للـ JSON: نوع قديم اسمه <bdi><code>JSON</code></bdi> (بيحفظ النص حرفياً زي ما هو ويعيد عمل Parsing ليه في كل استعلام ومبيدعمش فهارس GIN)، والنوع الجبار <bdi><code>JSONB</code></bdi> (<strong>Binary JSON</strong>).",
+            "<bdi><code>JSONB</code></bdi> بيفكّك المستند وقت الإدخال ويخزنه بصيغة ثنائية منظمة بدون مسافات أو مفاتيح مكررة. ده بيخليه <strong>فائق السرعة في القراءة</strong> وبيدعم فهارس <strong>GIN</strong> عشان تستعلم جوا حقول الـ JSON في أجزاء من الميلي ثانية!",
+            "اتعلّم أهم 3 مشغّلات لـ <bdi><code>JSONB</code></bdi>: السهم الواحد <bdi><code>-></code></bdi> بيرجّع القيمة كـ JSONB، السهمين <bdi><code>->></code></bdi> بيرجّع القيمة كنص <bdi><code>TEXT</code></bdi> جاهز للمقارنة، ومشغّل الاحتواء <bdi><code>@></code></bdi> (Containment) هو اللي بيستفيد من فهرس GIN مباشرة."
+          ],
+          "filename": "jsonb-ops.sql",
+          "code": "CREATE TABLE products (\n  id BIGINT PRIMARY KEY,\n  specs [[0|JSONB]] NOT NULL DEFAULT '{}'\n);\n\n-- فهرس GIN لتسريع البحث جوا specs\nCREATE INDEX idx_specs ON products USING GIN (specs);\n\n-- البحث بـ @> (يستخدم الفهرس) واستخراج النص بـ ->>\nSELECT specs[[1|->>]]'brand' AS brand\nFROM products\nWHERE specs [[2|@>]] '{\"color\": \"black\"}';",
+          "spots": [
+            { "title": "النوع الثنائي JSONB", "say": "المعيار القياسي في الإنتاج؛ متفكك ثنائياً وقابل للفهرسة بـ GIN." },
+            { "title": "مشغّل السهمين ->>", "say": "بيستخرج قيمة المفتاح كنص TEXT عادي بدل JSONB." },
+            { "title": "مشغّل الاحتواء @>", "say": "بيسأل: هل مستند specs يحتوي على الكائن {\"color\": \"black\"}؟ وسريع جداً مع GIN Index." }
+          ]
+        },
+        {
+          "tab": "المصفوفات الأصلية",
+          "heading": "Native Arrays: قوائم بسيطة بدون جداول وسيطة",
+          "body": [
+            "في <bdi>PostgreSQL</bdi>، أي نوع بيانات تقدر تخليه مصفوفة أصلية بإضافة أقواس مربعة زي <bdi><code>TEXT[]</code></bdi> أو <bdi><code>INT[]</code></bdi>. ده ممتاز للقوائم البسيطة زي وسوم المقال (<bdi><code>tags</code></bdi>) أو الأدوار، وكمان تقدر تفهرسها بـ <strong>GIN Index</strong>!",
+            "تقدر تبحث جوا المصفوفة بـ <bdi><code>'sql' = ANY(tags)</code></bdi> أو بمشغّل الاحتواء <bdi><code>tags @> ARRAY['sql', 'pg']</code></bdi>. وخُد بالك من تفصيلة مهمة: ترقيم المصفوفات في SQL بيبدأ من <strong>1</strong> مش 0 (<bdi><code>tags[1]</code></bdi> هو أول عنصر!).",
+            "بس امتى متستخدمش Array وتعمل جدول مستقل؟ لما كل عنصر في القائمة يحتاج <bdi><code>FOREIGN KEY</code></bdi> أو أعمدة إضافية تخصه (زي كمية وسعر كل منتج في الطلب)."
+          ],
+          "filename": "native-arrays.sql",
+          "code": "CREATE TABLE articles (\n  id BIGINT PRIMARY KEY,\n  tags [[0|TEXT]] ARRAY NOT NULL DEFAULT '{}'\n);\n\n-- البحث بمشغّل ANY أو الاحتواء @>\nSELECT id, [[1|tags]] FROM articles\nWHERE 'postgres' = [[2|ANY(tags)]]\n  AND tags [[3|@>]] ARRAY['sql'];",
+          "spots": [
+            { "title": "عمود مصفوفة TEXT", "say": "ممكن تتكتب TEXT[] أو TEXT ARRAY، والاتنين بيخزنوا مصفوفة نصوص أصلية." },
+            { "title": "أول عنصر يبدأ من 1", "say": "لو عايز أول عنصر تكتب tags[1] مش tags[0]، لأن SQL 1-indexed." },
+            { "title": "مشغّل ANY()", "say": "يتأكد هل القيمة 'postgres' موجودة ضمن أي عنصر داخل مصفوفة tags." },
+            { "title": "مشغّل الاحتواء @>", "say": "يتحقق إن المصفوفة تحتوي على كل العناصر المذكورة ويشتغل بسرعة مع GIN Index." }
+          ]
+        },
+        {
+          "tab": "ENUM ضد CHECK",
+          "heading": "تقييد الحالات: ENUM ولا CHECK ولا Lookup Table؟",
+          "body": [
+            "عندك عمود <bdi><code>status</code></bdi> بيقبل بس <bdi><code>'pending'</code></bdi> أو <bdi><code>'paid'</code></bdi> أو <bdi><code>'shipped'</code></bdi>. في بوستجريس عندك 3 طرق: الأول <bdi><code>CREATE TYPE order_status AS ENUM (...)</code></bdi> — بيخزن الحالة في 4 بايت بس وسريع جداً، لكن عيبه إن <strong>حذف قيمة</strong> من الـ ENUM في المستقبل صعب جداً وبيحتاج إعادة بناء النوع!",
+            "التاني هو <bdi><code>TEXT CHECK (status IN ('pending', 'paid', 'shipped'))</code></bdi> — مرن جداً في التعديل والحذف والإضافة في أي Migration. التالت هو <strong>Lookup Table</strong> (جدول حالات مستقل بـ FK) لما الحالات بتتغير ديناميكياً من لوحة التحكم أو ليها وصف وألوان.",
+            "وكمان تقدر تستخدم Regex جوا قيد <bdi><code>CHECK</code></bdi> بمشغّل <bdi><code>~*</code></bdi> (Case-insensitive regex) للتأكد من صيغة الإيميل على مستوى المحرك."
+          ],
+          "filename": "enum-vs-check.sql",
+          "code": "-- الطريقة المرنة المفضلة غالبا: TEXT + CHECK\nCREATE TABLE orders (\n  id BIGINT PRIMARY KEY,\n  status TEXT NOT NULL DEFAULT 'pending'\n    [[0|CHECK (status IN ('pending', 'paid', 'shipped'))]],\n  contact_email TEXT NOT NULL\n    CHECK ([[1|contact_email ~*]] '^[^@]+@[^@]+\\.[^@]+$')\n);",
+          "spots": [
+            { "title": "CHECK (status IN (...))", "say": "مرن جداً في إضافة أو حذف الحالات لاحقاً بدون قيود الـ ENUM الصارمة." },
+            { "title": "التحقق بـ Regex (~*)", "say": "المشغّل ~* بيطابق تعبير نمطي بدون حساسية لحالة الأحرف عشان يمنع الإيميلات البايظة." }
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s5-1",
+          "type": "explore",
+          "prompt": "اكشف أدوات الـ JSONB وقيود CHECK في الاستعلام ده — اضغط على كل علامة مضيئة.",
+          "coach": "فرّق بين استخراج نص بـ ->> والبحث المفهرس بـ @>.",
+          "code": "SELECT\n  id,\n  meta[[0|->>]]'tier' AS user_tier\nFROM accounts\nWHERE meta [[1|@>]] '{\"active\": true}'\n  AND 'vip' = [[2|ANY(tags)]];",
+          "spots": [
+            { "title": "استخراج نص بـ ->>", "say": "بيرجّع قيمة tier من مستند الـ JSONB كنص TEXT جاهز للعرض." },
+            { "title": "فلترة بالاحتواء @>", "say": "أفضل مشغّل للاستعلام جوا JSONB لأنه بيستخدم فهرس GIN مباشرة." },
+            { "title": "البحث في المصفوفة بـ ANY", "say": "يتأكد إن وسم 'vip' موجود داخل عمود المصفوفة tags." }
+          ]
+        },
+        {
+          "id": "s5-2",
+          "type": "buckets",
+          "layout": "columns",
+          "prompt": "اختار النوع الأنسب لكل حالة بيانات في نظام متجر إلكتروني.",
+          "coach": "فكّر: هل البيانات شبه منظمة، ولا قائمة وسوم، ولا حالات ثابتة، ولا فلوس؟",
+          "buckets": [
+            { "id": "jsonb", "label": "JSONB" },
+            { "id": "arr", "label": "TEXT[]" },
+            { "id": "num", "label": "NUMERIC(12,2)" }
+          ],
+          "items": [
+            { "t": "خصائص تقنية متغيرة لكل منتج (لون، رام، بطارية)", "b": "jsonb", "why": "الخصائص الديناميكية المتغيرة من منتج للتاني مكانها المثالي JSONB مع GIN Index." },
+            { "t": "قائمة وسوم المقال مثل ['sql', 'backend', 'tips']", "b": "arr", "why": "قائمة بسيطة من نفس النوع بدون أعمدة إضافية مناسبة جداً لـ TEXT[]." },
+            { "t": "إجمالي مبلغ الفاتورة والضريبة المضافة", "b": "num", "why": "الفلوس دايماً NUMERIC(12,2) لمنع أخطاء التقريب." },
+            { "t": "إعدادات واجهة المستخدم (theme, lang, notifications)", "b": "jsonb", "why": "كائن إعدادات مرن بيتطور مع الوقت مثالي في JSONB." }
+          ]
+        },
+        {
+          "id": "s5-3",
+          "type": "match",
+          "prompt": "وصّل كل مشغّل أو نوع في PostgreSQL بالوظيفة الصح بتاعته.",
+          "coach": "دي المشغّلات اليومية اللي هتكتبها مع JSONB و Arrays و Regex.",
+          "pairs": [
+            ["->>", "استخراج حقل من JSONB كنص TEXT"],
+            ["@>", "فحص الاحتواء في JSONB أو Arrays (يدعم GIN)"],
+            ["~*", "مطابقة Regex غير حساسة لحالة الأحرف"],
+            ["TEXT CHECK (status IN ...)", "بديل مرن لـ ENUM سهل التعديل في Migrations"]
+          ]
+        }
+      ]
+    },
+    {
+      "id": "lvl-6",
+      "num": 6,
+      "title": "امتحان الوحش: DDL/DML وأنواع PostgreSQL",
+      "en": "Boss Exam: Production Schema Design & Advanced Types",
+      "boss": true,
+      "stages": [
+        {
+          "id": "b6-1",
+          "type": "bughunt",
+          "prompt": "الجدول ده فيه 3 أخطاء إنتاجية قاتلة في اختيار أنواع البيانات! اصطادهم التلاتة.",
+          "coach": "راجع نوع الفلوس، نوع الوقت العالمي، ونوع مستند الـ JSON.",
+          "code": "CREATE TABLE subscriptions (\n  id BIGINT [[ok|GENERATED ALWAYS AS IDENTITY PRIMARY KEY]],\n  price [[0|FLOAT8]] NOT NULL,\n  renews_at [[1|TIMESTAMP]] NOT NULL,\n  settings [[2|JSON]] NOT NULL DEFAULT '{}'\n);",
+          "bugs": [
+            { "why": "FLOAT8 بيسبب أخطاء تقريب في الفلوس! لازم NUMERIC(12, 2)." },
+            { "why": "TIMESTAMP العادي بيتجاهل المناطق الزمنية؛ لازم TIMESTAMPTZ." },
+            { "why": "JSON العادي بيخزن نص خام ومبيدعمش فهارس GIN؛ لازم JSONB." }
+          ]
+        },
+        {
+          "id": "b6-2",
+          "type": "choice",
+          "prompt": "ليه بنفضّل JSONB على JSON في 99% من حالات الإنتاج في PostgreSQL؟",
+          "coach": "قارن بين طريقة التخزين وإمكانية الفهرسة في النوعين.",
+          "options": [
+            { "t": "JSONB بيتخزن بصيغة ثنائية مفككة فبيكون سريع جداً في القراءة وبيدعم فهارس GIN ومشغّل @>.", "why": "بالظبط! JSON العادي بيضطر يعمل Parsing للنص في كل استعلام ومبيدعمش GIN." },
+            { "t": "JSON العادي مبيقبلش أرقام أو مصفوفات جواه.", "why": "الاتنين بيقبلوا نفس بنية الـ JSON؛ الفرق في التخزين الثنائي والفهرسة." },
+            { "t": "JSONB بيحافظ على المسافات الزيادة وترتيب المفاتيح حرفياً.", "why": "العكس! JSON العادي هو اللي بيحافظ على النص والمسافات حرفياً، إنما JSONB بيفكّكه وينظفه." },
+            { "t": "JSONB مبيشتغلش إلا مع Node.js بس.", "why": "JSONB نوع أصلي في PostgreSQL بيشتغل مع أي لغة برمجة." }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "b6-3",
+          "type": "patch",
+          "prompt": "اكتب أمر UPSERT لجدول inventory (product_id, stock): ضيف (101, 5) ولو product_id موجود زوّد stock بـ EXCLUDED.stock ورجّع الصف كله بـ RETURNING *.",
+          "coach": "استخدم ON CONFLICT (product_id) DO UPDATE SET و EXCLUDED و RETURNING *.",
+          "start": "INSERT INTO inventory (product_id, stock)\nVALUES (101, 5);",
+          "chips": ["ON CONFLICT (product_id)", "DO UPDATE SET stock = inventory.stock + EXCLUDED.stock", "RETURNING *"],
+          "checks": [
+            { "regex": "ON\\s+CONFLICT\\s*\\(\\s*product_id\\s*\\)", "fail": "ضيف ON CONFLICT (product_id) لرصد تكرار المنتج." },
+            { "regex": "DO\\s+UPDATE\\s+SET", "fail": "استخدم DO UPDATE SET عشان تحدّث الرصيد لو المنتج موجود." },
+            { "regex": "EXCLUDED\\.stock", "fail": "استخدم EXCLUDED.stock عشان تجمع الكمية الجديدة على القديمة." },
+            { "regex": "RETURNING\\s+\\*", "fail": "ضيف RETURNING * في الآخر عشان ترجّع الصف المحدّث في نفس الرحلة." }
+          ],
+          "solution": "INSERT INTO inventory (product_id, stock)\nVALUES (101, 5)\nON CONFLICT (product_id)\nDO UPDATE SET stock = inventory.stock + EXCLUDED.stock\nRETURNING *;"
+        },
+        {
+          "id": "b6-4",
+          "type": "order",
+          "prompt": "رتّب خطوات تصميم جدول إنتاجي محصّن في PostgreSQL من الأول للآخر.",
+          "coach": "ابدأ بنوع المفتاح الأساسي ثم الأنواع الدقيقة ثم القيود ثم الفهارس.",
+          "items": [
+            "اختيار المفتاح الأساسي (BIGINT GENERATED ALWAYS AS IDENTITY أو UUIDv7)",
+            "تحديد الأنواع الدقيقة (TEXT, NUMERIC للفلوس, TIMESTAMPTZ للوقت, JSONB)",
+            "إضافة قيود الحماية (NOT NULL, UNIQUE, CHECK, FOREIGN KEY)",
+            "إنشاء فهارس الـ Foreign Keys وفهارس GIN لأعمدة JSONB و Arrays"
+          ],
+          "why": "الترتيب ده بيضمنلك جدول سريع، دقيق، محمي من البيانات البايظة، وجاهز للاستعلامات من أول يوم."
+        },
+        {
+          "id": "b6-5",
+          "type": "choice",
+          "prompt": "لو عندك عمود tags TEXT[] فيه القيمة {'sql', 'pg', 'node'}، إيه نتيجة tags[1] في PostgreSQL؟",
+          "coach": "انتبه! ترقيم المصفوفات في SQL مختلف عن JavaScript!",
+          "options": [
+            { "t": "'sql' لأن مصفوفات SQL بتبدأ الترقيم من 1 مش 0.", "why": "ممتاز! تفصيلة مهمة جداً للمبرمجين اللي جايين من JS/Python: أول عنصر هو [1]." },
+            { "t": "'pg' لأن الترقيم بيبدأ من 0.", "why": "ده في JavaScript بس! في PostgreSQL المصفوفات 1-indexed." },
+            { "t": "NULL لأن TEXT[] مبيدعمش Indexing.", "why": "بيدعم Indexing عادي جداً، وبيرجع NULL بس لو طلبت Index بره حدود المصفوفة." },
+            { "t": "Syntax Error لأن الأقواس المربعة ممنوعة في SELECT.", "why": "مسموحة تماماً في SELECT لاستخراج عناصر المصفوفة." }
+          ],
+          "answer": 0
+        }
+      ]
+    }
+  ],
+  "recall": [
+    {
+      "q": "إيه الفرق بين DDL و DML في SQL، وإيه ميزة Transactional DDL في PostgreSQL؟",
+      "a": "DDL لتصميم وتعديل هيكل الجداول (CREATE, ALTER, DROP, TRUNCATE) و DML لمعالجة الصفوف (SELECT, INSERT, UPDATE, DELETE). في PostgreSQL تقدر تحط DDL جوا Transaction وتعملها ROLLBACK لو الـ Migration فشلت."
+    },
+    {
+      "q": "إزاي INSERT ... ON CONFLICT DO UPDATE (UPSERT) بيشتغل وليه أحسن من SELECT ثم INSERT؟",
+      "a": "بيتنفذ كأمر واحد ذري جوا المحرك بدون Race Conditions؛ بيراقب قيد PK/UNIQUE ولو حصل تعارض يحدّث الصف باستخدام قيم EXCLUDED."
+    },
+    {
+      "q": "ليه نستخدم BIGINT GENERATED ALWAYS AS IDENTITY بدل SERIAL؟",
+      "a": "لأنه معيار SQL الرسمي، بيشيل أرقام ضخمة (BIGINT بدل 2.1 مليار)، بيدير الصلاحيات تلقائياً مع الجدول، وبيمنع إدخال IDs يدوية بالغلط."
+    },
+    {
+      "q": "ليه UUIDv7 أفضل بكتير من UUIDv4 كمفتاح أساسي في الجداول الكبيرة؟",
+      "a": "UUIDv7 بيبدأ بـ 48-bit Unix Timestamp فبيكون مرتّب زمنياً تصاعدياً؛ بيكتب في آخر شجرة الـ B-Tree ويمنع تبعثر الفهرس و Page Splits اللي بيسببها UUIDv4 العشوائي."
+    },
+    {
+      "q": "هل في فرق أداء بين TEXT و VARCHAR(255) في PostgreSQL؟",
+      "a": "لا! الاتنين متخزنين بنفس البنية (varlena) وبنفس السرعة. يُفضّل استخدام TEXT كافتراضي مع CHECK (char_length(col) <= n) عند الحاجة."
+    },
+    {
+      "q": "ليه ممنوع نستخدم FLOAT أو DOUBLE PRECISION مع الفلوس؟",
+      "a": "لأنها أنواع فاصلة عائمة تقريبية (IEEE 754) بتسبب أخطاء زي 0.1 + 0.2 = 0.30000000000000004. لازم نستخدم NUMERIC(p, s) أو BIGINT للقروش."
+    },
+    {
+      "q": "إزاي TIMESTAMPTZ بيحل مشاكل المناطق الزمنية في التطبيقات العالمية؟",
+      "a": "بيحوّل أي وقت داخل لـ UTC ويخزنه كـ 8 بايت ميكروثانية، وعند القراءة بيحوّله تلقائياً للمنطقة الزمنية بتاعة جلسة العميل أو عبر AT TIME ZONE."
+    },
+    {
+      "q": "إيه الفرق بين JSON و JSONB، وإيه الفرق بين -> و ->> و @>؟",
+      "a": "JSONB بيتخزن ثنائياً ومفككاً وبيدعم فهارس GIN (على عكس JSON النصي). -> بيرجّع JSONB، و ->> بيرجّع TEXT، و @> بيفحص الاحتواء ويستخدم GIN Index."
+    }
+  ]
+}

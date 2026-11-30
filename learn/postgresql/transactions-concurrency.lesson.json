@@ -1,0 +1,860 @@
+{
+  "id": "postgresql-transactions-concurrency",
+  "title": "المعاملات والتزامن والأقفال في PostgreSQL",
+  "subtitle": "من ACID و SAVEPOINT ومعمارية MVCC لحد مستويات العزل و SKIP LOCKED ومنع الـ Deadlocks",
+  "accent": "#15808D",
+  "lang": "sql",
+  "summary": [
+    "أصبحت تبني معاملات ذرية بـ BEGIN و COMMIT و ROLLBACK وتستخدم SAVEPOINT للرجوع الجزئي من غير ما تلغي المعاملة كلها.",
+    "فهمت معمارية MVCC وأعمدة xmin و xmax وإزاي AUTOVACUUM بينضّف الـ Dead Tuples ويمنع Table Bloat.",
+    "فرّقت بين تشوهات القراءة (Dirty / Non-Repeatable / Phantom / Write Skew) ومستويات العزل Read Committed و Repeatable Read و Serializable.",
+    "عرفت إمتى تستخدم القفل التشاؤمي SELECT FOR UPDATE / SKIP LOCKED في طوابير المهام وإمتى تستخدم القفل المتفائل بعمود version.",
+    "اتعلّمت إزاي بيحصل الـ Deadlock وإزاي تمنعه بالترتيب الحتمي للأقفال وتقصير عمر المعاملة وضبط lock_timeout."
+  ],
+  "levels": [
+    {
+      "id": "lvl-1",
+      "num": 1,
+      "title": "المعاملات الذرية و SAVEPOINT",
+      "en": "ACID Transactions: BEGIN, COMMIT, ROLLBACK & SAVEPOINT",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "أساسيات BEGIN و COMMIT و ROLLBACK",
+          "heading": "الكل ينجح سوا أو الكل يرجع زي ما كان (Atomicity)",
+          "body": [
+            "في أي نظام مالي أو حجز، تحويل 500 جنيه من حساب سارة لحساب علي بيتكوّن من خطوتين: خصم من سارة وإضافة لعلي. لو الكهرباء قطعت أو السيرفر وقع بعد الخصم وقبل الإضافة، الفلوس هتختفي! عشان كده بنجمع العمليتين جوا <strong>Transaction</strong> بين <bdi><code>BEGIN</code></bdi> و <bdi><code>COMMIT</code></bdi>.",
+            "خصائص <bdi><code>ACID</code></bdi> في بوستجريس بتضمنلك أربع حاجات: <strong>Atomicity</strong> (يا كله يتم يا ولا حاجة)، <strong>Consistency</strong> (كل القيود زي <bdi><code>CHECK</code></bdi> و <bdi><code>FOREIGN KEY</code></bdi> تفضل سليمة)، <strong>Isolation</strong> (المعاملات المتزامنة ما تبوّظش بعض)، و <strong>Durability</strong> (بمجرد <bdi><code>COMMIT</code></bdi> التعديل بيتكتب في <bdi><code>WAL</code></bdi> ومش بيضيع حتى لو السيرفر فصل).",
+            "ملحوظة خاصة بـ PostgreSQL: لو حصل أي خطأ جوا Transaction مفتوحة، الجلسة بتدخل في حالة <bdi><code>aborted</code></bdi> وبوستجريس بيرفض أي أمر جديد لحد ما تعمل <bdi><code>ROLLBACK</code></bdi>."
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "فكّر فيها زي ظرف مقفول في البنك ✉️",
+            "text": "طول ما إنت بين <bdi><code>BEGIN</code></bdi> و <bdi><code>COMMIT</code></bdi>، إنت بتجهز الورق جوا الظرف ومحدش شايفه. لحظة <bdi><code>COMMIT</code></bdi> بتختم الظرف وتسلمه دفعة واحدة، ولو غيرت رأيك <bdi><code>ROLLBACK</code></bdi> بترميه كله."
+          },
+          "filename": "acid_transfer.sql",
+          "code": "[[0|BEGIN;]]\n\nUPDATE wallets\nSET balance = balance - 500\nWHERE user_id = 10 AND balance >= 500;\n\nUPDATE wallets\nSET balance = balance + 500\nWHERE user_id = 20;\n\n[[1|COMMIT;]] -- تثبيت العمليتين ذرياً في WAL",
+          "spots": [
+            {
+              "title": "بداية المعاملة BEGIN",
+              "say": "بتفتح وحدة عمل ذرية؛ أي تعديلات بعدها تفضل غير مرئية للآخرين لحد COMMIT."
+            },
+            {
+              "title": "تثبيت المعاملة COMMIT",
+              "say": "بيثبّت كل التعديلات دفعة واحدة في الـ WAL ويخليها مرئية؛ ولو حصل خطأ قبلها بننادي ROLLBACK."
+            }
+          ]
+        },
+        {
+          "tab": "نقاط الحفظ SAVEPOINT",
+          "heading": "إزاي تتراجع عن خطوة واحدة بس جوا المعاملة؟",
+          "body": [
+            "أحياناً جوا معاملة طويلة (زي استيراد طلب مع كود خصم اختياري)، عايز تجرب خطوة ولو فشلت تتراجع عنها هي بس وتكمّل باقي المعاملة من غير ما تعمل <bdi><code>ROLLBACK</code></bdi> للكل. هنا بنستخدم <bdi><code>SAVEPOINT</code></bdi>.",
+            "أمر <bdi><code>SAVEPOINT sp_coupon;</code></bdi> بيحط علامة أمان. لو الخطوة اللي بعدها فشلت، <bdi><code>ROLLBACK TO SAVEPOINT sp_coupon;</code></bdi> بيرجّع الحالة للعلامة دي بالظبط وتقدر تكمل وتعمل <bdi><code>COMMIT</code></bdi> عادي. ولما تتأكد إنها نجحت تقدر تفكها بـ <bdi><code>RELEASE SAVEPOINT</code></bdi>.",
+            "نصيحة أداء مهمة: بلاش تعمل آلاف الـ <bdi><code>SAVEPOINT</code></bdi> جوا معاملة واحدة (مثلاً جوا loop لـ 10,000 صف)، لأن بوستجريس بيعمل <bdi><code>Subtransaction</code></bdi> لكل Savepoint وبعد 64 Subtransaction متداخلة بيحصل <bdi><code>Subtrans SLRU overflow</code></bdi> يبطّأ السيرفر كله!"
+          ],
+          "filename": "savepoint_demo.sql",
+          "code": "BEGIN;\nINSERT INTO orders (id, user_id, total) VALUES (901, 10, 800);\n\n[[0|SAVEPOINT before_coupon;]]\n\n-- لو الكوبون منتهي أو مخالف لـ CHECK constraint\nINSERT INTO order_coupons (order_id, code) VALUES (901, 'OLD');\n[[1|ROLLBACK TO SAVEPOINT before_coupon;]]\n\n-- الطلب الأصلي 901 لسه موجود وبنكمل عادي!\n[[2|COMMIT;]]",
+          "spots": [
+            {
+              "title": "إنشاء نقطة حفظ",
+              "say": "بتسجل نقطة أمان جوا المعاملة عشان نرجعلها لو الخطوة الاختيارية فشلت."
+            },
+            {
+              "title": "الرجوع الجزئي",
+              "say": "بيلغي التعديلات اللي بعد before_coupon بس، وبيسيب صف الطلب 901 سليم."
+            },
+            {
+              "title": "تثبيت المعاملة",
+              "say": "بيحفظ الطلب 901 في قاعدة البيانات رغم فشل خطوة الكوبون."
+            }
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s1-1",
+          "type": "explore",
+          "prompt": "افحص المعاملة دي اللي بتستخدم SAVEPOINT وشوف إيه اللي بيتحفظ وإيه اللي بيتلغي عند COMMIT.",
+          "coach": "اضغط على الأجزاء المتعلمة عشان تتابع حالة المعاملة خطوة بخطوة.",
+          "code": "BEGIN;\n[[0|INSERT INTO invoices (id, total) VALUES (50, 1200);]]\n[[1|SAVEPOINT sp_tax;]]\nINSERT INTO invoice_notes (invoice_id, note) VALUES (50, NULL);\n[[2|ROLLBACK TO SAVEPOINT sp_tax;]]\nCOMMIT;",
+          "spots": [
+            {
+              "title": "العملية الأساسية قبل الـ Savepoint",
+              "say": "فاتورة رقم 50 اتضافت قبل نقطة الحفظ فهتفضل موجودة وتتحفظ عند COMMIT."
+            },
+            {
+              "title": "نقطة الحفظ sp_tax",
+              "say": "حفظنا حالة المعاملة هنا قبل تنفيذ خطوة قد تفشل."
+            },
+            {
+              "title": "تراجع جزئي آمن",
+              "say": "لغينا الخطوة الفاشلة ورجعنا لـ sp_tax فالمعاملة خرجت من حالة الخطأ وقدرت تعمل COMMIT."
+            }
+          ]
+        },
+        {
+          "id": "s1-2",
+          "type": "order",
+          "prompt": "رتّب خطوات تنفيذ تحويل بنكي آمن مع كوبون اختياري في PostgreSQL بالترتيب الصح.",
+          "coach": "ابدأ بفتح المعاملة، بعدين العملية الأساسية، بعدين نقطة الحفظ، وفي الآخر التثبيت.",
+          "items": [
+            "فتح المعاملة بـ BEGIN",
+            "خصم المبلغ من المحفظة وإنشاء سجل الطلب الأساسي",
+            "وضع SAVEPOINT لتجربة تطبيق الكوبون الاختياري",
+            "تنفيذ ROLLBACK TO SAVEPOINT لو فشل الكوبون فقط",
+            "تثبيت الطلب الأساسي بـ COMMIT"
+          ],
+          "why": "الترتيب ده بيضمن إن الطلب الأساسي محمي ذرياً، وفشل الكوبون ما يضيعش المعاملة كلها."
+        },
+        {
+          "id": "s1-3",
+          "type": "slot",
+          "prompt": "كمّل أوامر المعاملة دي عشان تتراجع عن خطوة البونص بس وتحفظ الحساب الجديد.",
+          "coach": "اختار الأوامر الصح من التوكنز عشان الـ SAVEPOINT يشتغل مظبوط.",
+          "code": "[[0]];\nINSERT INTO accounts (id, name) VALUES (7, 'Nour');\n[[1]] sp_bonus;\nINSERT INTO bonuses (acc_id, pts) VALUES (7, -10);\n[[2]] TO SAVEPOINT sp_bonus;\n[[3]];",
+          "tokens": [
+            "BEGIN",
+            "SAVEPOINT",
+            "ROLLBACK",
+            "COMMIT",
+            "RELEASE"
+          ],
+          "answer": [
+            "BEGIN",
+            "SAVEPOINT",
+            "ROLLBACK",
+            "COMMIT"
+          ],
+          "hint": "نبدأ بـ BEGIN، نعمل SAVEPOINT، نرجع بـ ROLLBACK TO SAVEPOINT، ونثبت بـ COMMIT.",
+          "why": "التسلسل ده بيحفظ حساب Nour ويلغي إدخال البونص السالب فقط."
+        }
+      ]
+    },
+    {
+      "id": "lvl-2",
+      "num": 2,
+      "title": "معمارية MVCC والـ VACUUM",
+      "en": "MVCC Internals (xmin/xmax), Dead Tuples & Autovacuum",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "إزاي MVCC شغالة بـ xmin و xmax؟",
+          "heading": "القراء ما بيعطّلوش الكتّاب، والكتّاب ما بيعطّلوش القراء!",
+          "body": [
+            "قوة <bdi><code>PostgreSQL</code></bdi> الخارقة في التزامن جاية من معمارية <strong>MVCC (Multi-Version Concurrency Control)</strong>. بدل ما الـ <bdi><code>UPDATE</code></bdi> يمسح الصف القديم في مكانه ويقفل الجدول على القراء، بوستجريس <strong>بيسيب النسخة القديمة مكانها</strong> ويكتب نسخة جديدة (<bdi><code>Tuple</code></bdi>) من الصف!",
+            "كل صف في بوستجريس فيه عمودين خفيين للنظام: <bdi><code>xmin</code></bdi> (رقم المعاملة اللي أنشأت النسخة دي) و <bdi><code>xmax</code></bdi> (رقم المعاملة اللي حذفت أو عدّلت النسخة دي، بيكون <bdi><code>0</code></bdi> طول ما الصف حي). لما تعمل <bdi><code>UPDATE</code></bdi>، بوستجريس بيكتب رقم معاملتك في <bdi><code>xmax</code></bdi> بتاع النسخة القديمة، وينشئ نسخة جديدة برقم معاملتك في <bdi><code>xmin</code></bdi>.",
+            "بكل بساطة: كل استعلام بيشوف <strong>Snapshot</strong> (لقطة زمنية) فيها أرقام المعاملات اللي اتثبتت قبله، فيشوف بس النسخ اللي <bdi><code>xmin</code></bdi> بتاعها اتثبت و <bdi><code>xmax</code></bdi> بتاعها لسه ما اتثبتش. وبكده ألف مستخدم يقرأوا الصف في نفس اللحظة اللي مستخدم تاني بيعدّله من غير أي انتظار!"
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "زي Git commits لكل صف في الجدول 📸",
+            "text": "لو واحد فاتح نسخة commit قديمة بيقرأها، ومطور تاني عمل commit جديد، الأولاني مش بيتأثر ولا بيستنى — كل واحد شايف النسخة اللي تخص لقطته الزمنية."
+          },
+          "filename": "mvcc_inspect.sql",
+          "code": "-- تقدر تشوف أعمدة MVCC الخفية في أي جدول!\nSELECT [[0|xmin]], [[1|xmax]], [[2|ctid]], balance\nFROM wallets\nWHERE user_id = 10;\n\n-- بعد UPDATE: النسخة القديمة تاخد xmax والجديدة تاخد ctid و xmin جداد\nUPDATE wallets SET balance = 950 WHERE user_id = 10;",
+          "spots": [
+            {
+              "title": "عمود xmin",
+              "say": "رقم الـ Transaction ID اللي أنشأت نسخة الصف دي."
+            },
+            {
+              "title": "عمود xmax",
+              "say": "0 لو النسخة حية، أو رقم الـ Transaction اللي عدّلتها أو حذفتها."
+            },
+            {
+              "title": "عمود ctid",
+              "say": "العنوان الفيزيائي للنسخة على القرص (رقم الصفحة، رقم الصف جوا الصفحة) وبيتغيّر مع كل UPDATE."
+            }
+          ],
+          "console": [
+            "  xmin | xmax | ctid  | balance",
+            "  8412 |    0 | (0,1) | 1000.00   -- قبل التعديل",
+            "  8415 |    0 | (0,2) |  950.00   -- بعد التعديل (نسخة جديدة!)"
+          ]
+        },
+        {
+          "tab": "الـ Dead Tuples و AUTOVACUUM",
+          "heading": "إيه اللي بيحصل للنسخ القديمة؟ قصة الـ Bloat والـ VACUUM",
+          "body": [
+            "التمن اللي بتدفعه عشان معمارية <bdi><code>MVCC</code></bdi> هو إن النسخ القديمة بعد <bdi><code>UPDATE</code></bdi> و <bdi><code>DELETE</code></bdi> بتتحول لـ <strong>Dead Tuples</strong> (صفوف ميتة) لسه واخدة مساحة على القرص. لو محدش نضّفها، حجم الجدول والفهارس بيتضخم بشكل جنوني (<strong>Table Bloat</strong>) والاستعلامات بتبقى أبطأ وأبطأ.",
+            "هنا بيجي بطل الخلفية: <strong><bdi><code>AUTOVACUUM</code></bdi></strong>. بيصحى تلقائياً ويمسح الصفوف الميتة اللي مفيش ولا معاملة مفتوحة محتاجاها، ويعلم مساحتها في الـ <bdi><code>Free Space Map (FSM)</code></bdi> عشان عمليات الـ <bdi><code>INSERT</code></bdi> الجديدة تعيد استخدامها (بدون ما يقفل الجدول)، وكمان بيحدث الـ <bdi><code>Visibility Map</code></bdi> وبيحمي القاعدة من كارثة <bdi><code>Transaction ID Wraparound</code></bdi> بـ <bdi><code>FREEZE</code></bdi>.",
+            "فرق حيوي جداً في الإنتاج: <bdi><code>VACUUM</code></bdi> العادي آمن وبيشتغل أونلاين لكن مش بيرجّع المساحة لنظام التشغيل؛ أما <bdi><code>VACUUM FULL</code></bdi> فبيرجّع المساحة للقرص لكنه بياخد <bdi><code>ACCESS EXCLUSIVE LOCK</code></bdi> ويوقف القراءة والكتابة تماماً على الجدول! في الإنتاج بنستخدم أداة زي <bdi><code>pg_repack</code></bdi> بدل <bdi><code>VACUUM FULL</code></bdi>."
+          ],
+          "warning": "أوعى تعطل <bdi><code>autovacuum</code></bdi> أبداً أو تسيب Transaction مفتوحة <bdi><code>idle in transaction</code></bdi> بالساعات! المعاملة المفتوحة بتمنع <bdi><code>VACUUM</code></bdi> من تنضيف أي Dead Tuple اتولّد بعدها وبتنفخ الداتابيز في دقايق.",
+          "filename": "vacuum_health.sql",
+          "code": "-- مراقبة الصفوف الميتة ونسبة الـ Bloat في الجداول\nSELECT relname,\n  n_live_tup,\n  [[0|n_dead_tup]],\n  last_autovacuum\nFROM [[1|pg_stat_user_tables]]\nORDER BY n_dead_tup DESC\nLIMIT 5;\n\n-- تنضيف آمن أونلاين بدون قفل القراءة والكتابة\n[[2|VACUUM (ANALYZE) orders;]]",
+          "spots": [
+            {
+              "title": "عداد الصفوف الميتة n_dead_tup",
+              "say": "لو الرقم ده بيعلى باستمرار والـ last_autovacuum قديم، فيه bloat أو معاملة مفتوحة مانعة التنضيف."
+            },
+            {
+              "title": "pg_stat_user_tables",
+              "say": "الـ View الأساسي لمراقبة صحة الجداول ونشاط الـ Autovacuum."
+            },
+            {
+              "title": "VACUUM (ANALYZE)",
+              "say": "بينضف الـ Dead Tuples ويحدث إحصائيات المخطط في نفس الوقت من غير ما يوقف الترافيك."
+            }
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s2-1",
+          "type": "explore",
+          "prompt": "افحص الاستعلام ده على نظام MVCC واعرف دور كل عمود في مراقبة النسخ والصفوف الميتة.",
+          "coach": "اضغط على التلات أجزاء المتعلمة عشان تربط بين MVCC و VACUUM.",
+          "code": "SELECT [[0|xmin]], [[1|xmax]], ctid, status\nFROM shipments WHERE id = 44;\n\nSELECT relname, n_live_tup, [[2|n_dead_tup]]\nFROM pg_stat_user_tables\nWHERE relname = 'shipments';",
+          "spots": [
+            {
+              "title": "xmin — معاملة الإنشاء",
+              "say": "بيحدد أنهي Transaction خلقت النسخة دي عشان بوستجريس يقرر هل هي مرئية ليك ولا لأ."
+            },
+            {
+              "title": "xmax — معاملة الحذف أو التعديل",
+              "say": "أول ما الصف يتعدل أو يتمسح، xmax بياخد رقم المعاملة ويتحول النسخة القديمة لمرشح Dead Tuple."
+            },
+            {
+              "title": "n_dead_tup — مؤشر الـ Bloat",
+              "say": "بيعد النسخ الميتة المستنية Autovacuum يفرّغ مكانها في الـ Free Space Map."
+            }
+          ]
+        },
+        {
+          "id": "s2-2",
+          "type": "choice",
+          "prompt": "لاحظت إن جدول orders حجمه اتضاعف بسبب Dead Tuples وفيه ترافيك شغال 24/7. إيه اللي يحصل لو شغّلت VACUUM FULL orders في وقت الذروة؟",
+          "coach": "افتكر الفرق الجوهري بين VACUUM العادي و VACUUM FULL.",
+          "options": [
+            {
+              "t": "هينضف الجدول في الخلفية من غير أي تأثير على المستخدمين",
+              "why": "ده سلوك VACUUM العادي أو pg_repack، مش VACUUM FULL!"
+            },
+            {
+              "t": "هياخد ACCESS EXCLUSIVE LOCK ويوقف كل القراءة والكتابة على جدول orders لحد ما يعيد كتابته بالكامل",
+              "why": "مظبوط! VACUUM FULL بيبني نسخة جديدة من الجدول وبيقفل الجدول بالكامل طول المدة، فبيعمل Downtime حقيقي."
+            },
+            {
+              "t": "هيمسح كل الصفوف الحية والصفوف الميتة سوا",
+              "why": "لأ، VACUUM FULL بيحافظ على الصفوف الحية بس بيقفل الجدول وقت إعادة البناء."
+            },
+            {
+              "t": "هيعطّل معمارية MVCC نهائياً",
+              "why": "MVCC هي قلب بوستجريس وما بتتعطلش بأمر VACUUM."
+            }
+          ],
+          "answer": 1
+        },
+        {
+          "id": "s2-3",
+          "type": "match",
+          "prompt": "وصّل كل مصطلح من عالم MVCC و VACUUM بوظيفته الصح.",
+          "coach": "اربط كل مكون داخلي بدوره الحقيقي في المحرك.",
+          "pairs": [
+            [
+              "xmin / xmax",
+              "تحديد رؤية نسخة الصف لكل Transaction"
+            ],
+            [
+              "Free Space Map (FSM)",
+              "خريطة المساحات الفارغة القابلة لإعادة الاستخدام"
+            ],
+            [
+              "Dead Tuple",
+              "نسخة قديمة بعد UPDATE أو DELETE مستنية VACUUM"
+            ],
+            [
+              "idle in transaction",
+              "معاملة مفتوحة ناسية تقفل فبتمنع تنضيف الصفوف الميتة"
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "id": "lvl-3",
+      "num": 3,
+      "title": "تشوهات القراءة ومستويات العزل",
+      "en": "Read Anomalies & Isolation Levels",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "تشوهات القراءة الأربعة",
+          "heading": "إيه اللي ممكن يبوظ لما معاملتين يقرأوا ويكتبوا سوا؟",
+          "body": [
+            "لما أكتر من Transaction يشتغلوا في نفس اللحظة، ممكن تحصل 4 أنواع من الـ <strong>Read/Concurrency Anomalies</strong>:",
+            "1) <strong>Dirty Read</strong>: تقرأ بيانات عدّلتها معاملة تانية لسه ما عملتش <bdi><code>COMMIT</code></bdi> (ولو عملت <bdi><code>ROLLBACK</code></bdi> إنت بنيت قرارك على وهم!). في PostgreSQL ده <strong>مستحيل يحصل أصلاً</strong> في أي مستوى عزل.<br>2) <strong>Non-Repeatable Read</strong>: تقرأ نفس الصف مرتين جوا نفس المعاملة وتلاقي قيمته اتغيرت في النص لأن معاملة تانية عدّلته وعملت <bdi><code>COMMIT</code></bdi>.",
+            "3) <strong>Phantom Read</strong>: تشغّل نفس استعلام الـ <bdi><code>WHERE</code></bdi> مرتين جوا نفس المعاملة وتلاقي صفوف جديدة ظهرت في النتيجة لأن معاملة تانية عملت <bdi><code>INSERT</code></bdi> و <bdi><code>COMMIT</code></bdi>.<br>4) <strong>Write Skew (Serialization Anomaly)</strong>: معاملتين يقرأوا نفس الشرط (مثلاً: فيه دكتورين مناوبين، ولازم يفضل واحد على الأقل)، كل واحد يشوف إن التاني موجود فيأخد إجازة في نفس اللحظة، والاتنين ينجحوا وتفضل المستشفى من غير دكاترة!"
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "قصة الدكاترة المناوبين (Write Skew) 🏥",
+            "text": "دكتور أحمد ودكتور منى مناوبين. الاتنين فتحوا السيستم في نفس الثانية، كل واحد شاف إن فيه 2 مناوبين، فأحمد سحب نفسه ومنى سحبت نفسها — كل واحد عدّل صف مختلف عن التاني، لكن القاعدة الكلية اتكسرت! ده الـ <bdi><code>Write Skew</code></bdi>."
+          },
+          "filename": "anomalies_example.sql",
+          "code": "-- سيناريو Write Skew: كل معاملة بتعدّل صف مختلف!\n-- Tx A (أحمد) و Tx B (منى) يبدأوا سوا في Repeatable Read:\nSELECT count(*) FROM on_call WHERE shift = 'night'; -- يرجع 2 للاثنين!\n\n-- Tx A:\n[[0|UPDATE on_call SET active = false WHERE doctor = 'Ahmed';]]\n-- Tx B:\n[[1|UPDATE on_call SET active = false WHERE doctor = 'Mona';]]\n-- النتيجة: 0 دكاترة مناوبين! الحل: SERIALIZABLE",
+          "spots": [
+            {
+              "title": "تعديل صف أحمد",
+              "say": "مفيش تعارض صفوف مباشر مع منى لأن كل واحد بيعدّل صف مختلف."
+            },
+            {
+              "title": "تعديل صف منى",
+              "say": "في Repeatable Read الاتنين هيعملوا COMMIT! عشان تمنع ده لازم SERIALIZABLE (SSI)."
+            }
+          ]
+        },
+        {
+          "tab": "مستويات العزل في PostgreSQL",
+          "heading": "Read Committed vs Repeatable Read vs Serializable",
+          "body": [
+            "في PostgreSQL عندك فعلياً 3 مستويات عزل (حتى لو طلبت <bdi><code>READ UNCOMMITTED</code></bdi> بوستجريس بيرفعه أوتوماتيك لـ <bdi><code>READ COMMITTED</code></bdi>):",
+            "• <strong>Read Committed (الافتراضي)</strong>: كل <em>استعلام</em> جوا المعاملة بياخد Snapshot جديدة، فبيشوف أي <bdi><code>COMMIT</code></bdi> حصل قبله. سريع ومناسب لأغلب الـ CRUD، لكنه يسمح بـ Non-Repeatable و Phantom Reads.<br>• <strong>Repeatable Read</strong>: المعاملة كلها بتاخد Snapshot واحدة عند أول استعلام وتفضل ثابتة! الميزة الجبارة في PostgreSQL إن <bdi><code>Repeatable Read</code></bdi> بيمنع <strong>الـ Phantom Reads كمان</strong> (أقوى من معيار SQL)، لكنه ممكن يرمي خطأ <bdi><code>40001</code></bdi> لو حصل تعارض تعديل على نفس الصف.<br>• <strong>Serializable</strong>: أقوى مستوى، بيستخدم تقنية <strong>SSI (Serializable Snapshot Isolation)</strong> عشان يكتشف ويمنع حتى الـ <bdi><code>Write Skew</code></bdi>، بشرط إن تطبيقك يعمل <strong>Retry</strong> أوتوماتيك لما يستلم كود الخطأ <bdi><code>40001</code></bdi>."
+          ],
+          "table": {
+            "headers": [
+              "مستوى العزل",
+              "Dirty Read",
+              "Non-Repeatable",
+              "Phantom Read",
+              "Write Skew"
+            ],
+            "rows": [
+              [
+                "<code>Read Committed</code> (افتراضي)",
+                "ممنوع ✅",
+                "ممكن يحصل",
+                "ممكن يحصل",
+                "ممكن يحصل"
+              ],
+              [
+                "<code>Repeatable Read</code>",
+                "ممنوع ✅",
+                "ممنوع ✅",
+                "ممنوع في PG ✅",
+                "ممكن يحصل"
+              ],
+              [
+                "<code>Serializable</code> (SSI)",
+                "ممنوع ✅",
+                "ممنوع ✅",
+                "ممنوع ✅",
+                "ممنوع ✅ (مع Retry)"
+              ]
+            ]
+          },
+          "filename": "isolation_levels.sql",
+          "code": "-- 1. لتقارير مالية متماسكة (لقطة واحدة ثابتة)\n[[0|BEGIN ISOLATION LEVEL REPEATABLE READ;]]\nSELECT SUM(amount) FROM ledger;\nSELECT category, SUM(amount) FROM ledger GROUP BY category;\nCOMMIT;\n\n-- 2. لمنع Write Skew تماماً (تجهيز Retry لـ SQLSTATE 40001)\n[[1|BEGIN ISOLATION LEVEL SERIALIZABLE;]]\n-- ... check invariant & update ...\nCOMMIT;",
+          "spots": [
+            {
+              "title": "REPEATABLE READ للتقارير",
+              "say": "بيضمن إن الاستعلامين يشوفوا نفس اللقطة الزمنية فمجموع الأقسام يساوي الإجمالي بالقرش."
+            },
+            {
+              "title": "SERIALIZABLE للقواعد المركّبة",
+              "say": "بيراقب تبعيات القراءة والكتابة (SIREAD locks) ويرفض المعاملة المتعارضة بكود 40001."
+            }
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s3-1",
+          "type": "buckets",
+          "layout": "columns",
+          "prompt": "صنّف كل ظاهرة تزامن تحت اسم الـ Anomaly الصح بتاعها.",
+          "coach": "فرق بين قراءة بيانات مش متثبتة، تغير صف، ظهور صف جديد، وكسر قاعدة عبر صفين مختلفين.",
+          "buckets": [
+            {
+              "id": "dirty",
+              "label": "Dirty Read"
+            },
+            {
+              "id": "nonrep",
+              "label": "Non-Repeatable / Phantom"
+            },
+            {
+              "id": "skew",
+              "label": "Write Skew"
+            }
+          ],
+          "items": [
+            {
+              "t": "قراءة رصيد عدّلته معاملة تانية لسه ما عملتش COMMIT",
+              "b": "dirty",
+              "why": "دي Dirty Read ومستحيل تحصل في PostgreSQL أصلاً."
+            },
+            {
+              "t": "قراءة نفس الصف مرتين جوا معاملة واحدة والرصيد اتغير بينهم",
+              "b": "nonrep",
+              "why": "ده Non-Repeatable Read وبيحصل في Read Committed ويختفي في Repeatable Read."
+            },
+            {
+              "t": "تشغيل نفس WHERE مرتين وظهور صفوف جديدة اتضافت في النص",
+              "b": "nonrep",
+              "why": "ده Phantom Read وPostgreSQL بيمنعه بداية من Repeatable Read."
+            },
+            {
+              "t": "دكتورين قرأوا نفس الشرط وعدّل كل واحد صفه ففضيت النبطشية",
+              "b": "skew",
+              "why": "ده Write Skew (Serialization Anomaly) ومحتاج SERIALIZABLE أو قفل صريح."
+            }
+          ]
+        },
+        {
+          "id": "s3-2",
+          "type": "choice",
+          "prompt": "تطبيقك بيستخدم ISOLATION LEVEL SERIALIZABLE واستلم فجأة خطأ SQLSTATE 40001 (could not serialize access). إيه التصرف الهندسي الصح؟",
+          "coach": "افتكر إن Serializable في PostgreSQL بيشتغل بـ SSI التفاؤلي.",
+          "options": [
+            {
+              "t": "توقف السيرفر وتعمل REINDEX لكل الجداول",
+              "why": "ده مش عطل في القاعدة؛ ده سلوك طبيعي من محرك العزل لحماية البيانات."
+            },
+            {
+              "t": "تعمل Retry للمعاملة كلها من أولها في كود التطبيق (مع backoff بسيط)",
+              "why": "مظبوط! SSI بيرفض إحدى المعاملتين المتعارضتين بكود 40001، ومطلوب من التطبيق يعيد المحاولة عشان تقرأ الحالة الجديدة."
+            },
+            {
+              "t": "تنزل لـ READ UNCOMMITTED عشان الخطأ يختفي",
+              "why": "أولاً PG مفيهوش Read Uncommitted حقيقي، ثانياً كده هتفتح باب الـ Write Skew وتبوّظ الداتا."
+            },
+            {
+              "t": "تتجاهل الخطأ وتعمل COMMIT وخلاص",
+              "why": "المعاملة اتلغت بالفعل وبوستجريس مش هيقبل COMMIT بعد خطأ 40001."
+            }
+          ],
+          "answer": 1
+        },
+        {
+          "id": "s3-3",
+          "type": "patch",
+          "prompt": "عدّل بداية المعاملة دي عشان تشغّل التقرير المالي بمستوى عزل REPEATABLE READ لضمان تطابق الإجمالي مع تفاصيل الأقسام.",
+          "coach": "ضيف ISOLATION LEVEL REPEATABLE READ بعد BEGIN.",
+          "start": "BEGIN;\nSELECT SUM(amount) FROM invoices;\nSELECT dept, SUM(amount) FROM invoices GROUP BY dept;\nCOMMIT;",
+          "chips": [
+            "ISOLATION LEVEL REPEATABLE READ",
+            "ISOLATION LEVEL SERIALIZABLE",
+            "READ ONLY"
+          ],
+          "checks": [
+            {
+              "regex": "BEGIN\\s+(TRANSACTION\\s+)?ISOLATION\\s+LEVEL\\s+REPEATABLE\\s+READ",
+              "fail": "لازم تحدد ISOLATION LEVEL REPEATABLE READ بعد BEGIN."
+            },
+            {
+              "regex": "COMMIT;",
+              "fail": "سيب COMMIT; في نهاية المعاملة."
+            }
+          ],
+          "solution": "BEGIN ISOLATION LEVEL REPEATABLE READ;\nSELECT SUM(amount) FROM invoices;\nSELECT dept, SUM(amount) FROM invoices GROUP BY dept;\nCOMMIT;"
+        }
+      ]
+    },
+    {
+      "id": "lvl-4",
+      "num": 4,
+      "title": "القفل التشاؤمي والمتفائل",
+      "en": "Pessimistic (FOR UPDATE / SKIP LOCKED) vs Optimistic Locking",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "القفل التشاؤمي و SKIP LOCKED",
+          "heading": "SELECT FOR UPDATE و SKIP LOCKED لطوابير المهام",
+          "body": [
+            "لو مستخدمين بيحجزوا آخر تذكرة في نفس الميلي ثانية، القراءة العادية <bdi><code>SELECT</code></bdi> مش بتقفل الصف! الاتنين هيلاقوا <bdi><code>stock = 1</code></bdi> والاتنين هيدفعوا (<strong>Double Booking</strong>). الحل التشاؤمي (<bdi><code>Pessimistic Locking</code></bdi>) هو <bdi><code>SELECT ... FOR UPDATE</code></bdi>: بيقفل الصف المختار حصرياً ويجبر أي معاملة تانية عايزة تعدّله أو تقفله إنها تستنى لحد <bdi><code>COMMIT</code></bdi>.",
+            "عندك خيارين عبقريين مع <bdi><code>FOR UPDATE</code></bdi>:<br>• <strong><bdi><code>NOWAIT</code></bdi></strong>: بدل ما المعاملة التانية تستنى، بوستجريس يرميلها خطأ فوراً (<bdi><code>could not obtain lock</code></bdi>) عشان ترد على المستخدم بسرعة.<br>• <strong><bdi><code>SKIP LOCKED</code></bdi></strong>: ده الكنز بتاع الـ <strong>Job Queues</strong>! لما 20 Worker يسحبوا مهام من جدول <bdi><code>jobs</code></bdi> في نفس اللحظة، كل Worker بيقفز فوق الصفوف المقفولة وياخد أول مهمة فاضية من غير أي انتظار أو تعارض!"
+          ],
+          "callout": {
+            "kind": "tip",
+            "title": "ليه SKIP LOCKED بيغنيك أحياناً عن Redis Queue؟ 🚀",
+            "text": "بسطر واحد <bdi><code>SELECT id FROM jobs WHERE status='pending' ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED</code></bdi> بتبني طابور مهام ACID بالكامل جوا PostgreSQL بـ zero contention بين الـ Workers."
+          },
+          "filename": "pessimistic_locks.sql",
+          "code": "-- 1. حجز رصيد أو مقعد بقفل تشاؤمي\nBEGIN;\nSELECT balance FROM wallets\nWHERE user_id = 10 [[0|FOR UPDATE]];\n-- خصم وتثبيت...\nCOMMIT;\n\n-- 2. طابور مهام عالي التزامن بـ SKIP LOCKED\nWITH next_job AS (\n  SELECT id FROM jobs\n  WHERE status = 'queued'\n  ORDER BY created_at\n  LIMIT 1\n  [[1|FOR UPDATE SKIP LOCKED]]\n)\nUPDATE jobs SET status = 'running'\nWHERE id = (SELECT id FROM next_job)\nRETURNING *;",
+          "spots": [
+            {
+              "title": "FOR UPDATE",
+              "say": "يقفل الصف حصرياً؛ أي معاملة تانية تحاول تعدّله أو تقفله هتستنى لحد COMMIT أو ROLLBACK."
+            },
+            {
+              "title": "FOR UPDATE SKIP LOCKED",
+              "say": "بيسحب أول مهمة مش مقفولة من Worker تاني؛ صفر انتظار وصفر شغل مكرر!"
+            }
+          ]
+        },
+        {
+          "tab": "القفل المتفائل بعمود version",
+          "heading": "Optimistic Locking: من غير أقفال في قاعدة البيانات خالص!",
+          "body": [
+            "القفل التشاؤمي ممتاز لما التعارض عالي والمعاملة سريعة جداً (أجزاء من الميلي ثانية). لكن تخيل مستخدم فتح فورم تعديل منتج في المتصفح وقعد يفكر 5 دقايق قبل ما يدوس «حفظ»! طبعاً مستحيل تسيب <bdi><code>FOR UPDATE</code></bdi> مفتوح 5 دقايق!",
+            "الحل هو <strong>القفل المتفائل (<bdi><code>Optimistic Locking</code></bdi>)</strong>: بنضيف عمود <bdi><code>version INT NOT NULL DEFAULT 1</code></bdi> في الجدول. لما المستخدم يفتح الصفحة بيقرا <bdi><code>version = 3</code></bdi>. ولما يدوس حفظ، بنشغّل <bdi><code>UPDATE ... SET price = 250, version = version + 1 WHERE id = 9 AND version = 3</code></bdi>.",
+            "لو محدش عدّل المنتج في الخمس دقايق دول، الـ <bdi><code>UPDATE</code></bdi> بيعدّل صف واحد (<bdi><code>rowCount = 1</code></bdi>) والـ version يبقى 4. أما لو حد تاني عدّله قبله، الشرط <bdi><code>version = 3</code></bdi> هيرجع <strong>0 صفوف</strong> (<bdi><code>rowCount = 0</code></bdi>)، فالتطبيق يكتشف التعارض ويقول للمستخدم: «المنتج اتعدّل، حدث الصفحة وجرب تاني»!"
+          ],
+          "filename": "optimistic_lock.sql",
+          "code": "-- 1. قراءة المنتج ورقم النسخة بدون أي قفل\nSELECT id, price, [[0|version]] FROM products WHERE id = 9;\n-- النتيجة: price = 200, version = 3\n\n-- 2. عند الحفظ: نتحقق إن الـ version لسه 3 ونزوده 1 ذرياً\nUPDATE products\nSET price = 250,\n    [[1|version = version + 1]]\nWHERE id = 9\n  AND [[2|version = 3]]\nRETURNING version;",
+          "spots": [
+            {
+              "title": "قراءة رقم النسخة",
+              "say": "بنبعته للفرونت إند مع بيانات الفورم من غير ما نحجز أي قفل في الداتابيز."
+            },
+            {
+              "title": "زيادة النسخة ذرياً",
+              "say": "كل تعديل ناجح بيزود version عشان أي محاولة حفظ قديمة تكتشف التغيير."
+            },
+            {
+              "title": "شرط الحماية WHERE version = 3",
+              "say": "لو 0 صفوف اتعدلت، معناها حد سبقك وعدّل الصف — ده بيمنع Lost Update تماماً."
+            }
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s4-1",
+          "type": "explore",
+          "prompt": "استكشف استعلام سحب المهام ده وشوف إزاي بيمنع إن اتنين Workers يشتغلوا على نفس المهمة.",
+          "coach": "اضغط على الأجزاء المتعلمة عشان تفهم كل تفصيلة في الـ Job Queue.",
+          "code": "WITH picked AS (\n  SELECT id FROM email_jobs\n  WHERE status = 'pending'\n  ORDER BY id\n  [[0|LIMIT 1]]\n  [[1|FOR UPDATE SKIP LOCKED]]\n)\nUPDATE email_jobs SET status = 'processing'\nWHERE id = (SELECT id FROM picked)\n[[2|RETURNING id, recipient;]]",
+          "spots": [
+            {
+              "title": "LIMIT 1",
+              "say": "كل Worker بيسحب مهمة واحدة بس في المرة عشان نوزع الشغل بعدل."
+            },
+            {
+              "title": "FOR UPDATE SKIP LOCKED",
+              "say": "لو الصف الأول مقفول من Worker تاني، بيتخطاه فوراً وياخد الصف اللي بعده من غير انتظار."
+            },
+            {
+              "title": "RETURNING",
+              "say": "بيرجع بيانات المهمة اللي اتحجزت في نفس الاستعلام الذري من غير جولة تانية للداتابيز."
+            }
+          ]
+        },
+        {
+          "id": "s4-2",
+          "type": "slot",
+          "prompt": "كمّل استعلام الـ Optimistic Locking عشان تمنع مشكلة Lost Update لما موظفين يعدّلوا نفس المنتج في نفس الوقت.",
+          "coach": "لازم تزود الـ version وتتحقق من الـ version القديم في WHERE.",
+          "code": "UPDATE inventory\nSET qty = 15,\n    [[0]] = version + 1\nWHERE product_id = 88\n  AND [[1]] = 4\n[[2]] version;",
+          "tokens": [
+            "version",
+            "version",
+            "RETURNING",
+            "FOR UPDATE",
+            "SKIP LOCKED"
+          ],
+          "answer": [
+            "version",
+            "version",
+            "RETURNING"
+          ],
+          "hint": "نحدث عمود version، ونتحقق من version = 4 في WHERE، ونرجعه بـ RETURNING.",
+          "why": "لو حد عدّل الصف قبلك هيبقى version = 5، فشرط WHERE version = 4 مش هيطابق ويرجع 0 صفوف."
+        },
+        {
+          "id": "s4-3",
+          "type": "bughunt",
+          "prompt": "الكود ده بيحاول يمنع الحجز المزدوج لآخر مقعد، لكن لسه فيه ثغرة Race Condition! اصطاد السطر الناقص قفل.",
+          "coach": "لو طلبين دخلوا في نفس الميلي ثانية، إيه اللي هيمنعهم يقرأوا نفس المقعد سوا؟",
+          "code": "[[ok|BEGIN;]]\n[[0|SELECT id FROM seats WHERE id = 12 AND booked = false;]]\n-- لو رجع صف، بنحجزه:\n[[ok|UPDATE seats SET booked = true WHERE id = 12;]]\nCOMMIT;",
+          "bugs": [
+            {
+              "why": "استعلام SELECT من غير FOR UPDATE مش بيقفل الصف! طلبين هيقرأوا booked = false في نفس اللحظة والاتنين هينفذوا UPDATE (Double Booking)."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "lvl-5",
+      "num": 5,
+      "title": "الـ Deadlocks والوقاية منها",
+      "en": "Deadlocks: Detection, Lock Ordering & Timeouts",
+      "boss": false,
+      "docs": [
+        {
+          "tab": "إزاي بيحصل الـ Deadlock؟",
+          "heading": "انتظار دائري قاتل — وإزاي بوستجريس بيفك الاشتباك",
+          "body": [
+            "تخيل تحويلين في نفس اللحظة: المعاملة A بتحوّل من حساب 1 لحساب 2 (فقفلت 1 وطلبت 2)، والمعاملة B بتحوّل من حساب 2 لحساب 1 (فقفلت 2 وطلبت 1). هنا A مستنية B، وB مستنية A للأبد! دي حالة <strong>Deadlock</strong>.",
+            "في <bdi><code>PostgreSQL</code></bdi>، فيه <strong>Deadlock Detector</strong> ذكي بيستنى مهلة <bdi><code>deadlock_timeout</code></bdi> (افتراضياً 1 ثانية) عشان ما يضيعش CPU في فحص كل انتظار قصير. لو الانتظار عدّى ثانية، المحرك بيفحص رسم الأقفال (<bdi><code>Wait-For Graph</code></bdi>)، وأول ما يلاقي دايرة مغلقة، بيضحي بإحدى المعاملتين فوراً ويرميلها خطأ <bdi><code>ERROR: deadlock detected (SQLSTATE 40P01)</code></bdi> عشان التانية تكمّل."
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "زي عربيتين في حارة ضيقة وشهم في وش بعض 🚗🚕",
+            "text": "كل واحد مستني التاني يرجع لورا عشان يعدي! الحل يا إما شرطي المرور (Deadlock Detector) يجبر واحد يرجع، يا إما من الأول نعمل الحارة اتجاه واحد (الترتيب الحتمي للأقفال)."
+          },
+          "filename": "deadlock_scenario.sql",
+          "code": "-- 🚨 سيناريو Deadlock كلاسيكي:\n-- Tx A:\nBEGIN;\nUPDATE wallets SET balance = balance - 10 WHERE id = 1;\n-- Tx B (في نفس اللحظة):\n-- BEGIN; UPDATE wallets SET balance = balance - 10 WHERE id = 2;\n\n-- الآن Tx A تطلب id=2 و Tx B تطلب id=1 -> DEADLOCK!\n[[0|UPDATE wallets SET balance = balance + 10 WHERE id = 2;]]",
+          "spots": [
+            {
+              "title": "نقطة الاشتباك",
+              "say": "بوستجريس هيستنى deadlock_timeout (ثانية) وبعدين يقتل إحدى المعاملتين بكود 40P01."
+            }
+          ],
+          "console": [
+            "ERROR:  deadlock detected",
+            "DETAIL: Process 4120 waits for ShareLock on transaction 9812;",
+            "        blocked by process 4125.",
+            "HINT:   See server log for query details."
+          ]
+        },
+        {
+          "tab": "قواعد الوقاية الذهبية",
+          "heading": "إزاي تمنع الـ Deadlocks بنسبة 99% في كودك؟",
+          "body": [
+            "1) <strong>الترتيب الحتمي للأقفال (Consistent Lock Ordering)</strong>: القاعدة الذهبية! لما تقفل أكتر من صف في معاملة واحدة (زي حسابين في تحويل)، رتبهم دايماً بنفس الترتيب (مثلاً <bdi><code>ORDER BY id ASC</code></bdi>). كده سواء التحويل من 1 لـ 2 أو من 2 لـ 1، المعاملتين هيقفلوا <strong>حساب 1 الأول</strong> وبعدين 2 — فمستحيل تحصل دايرة انتظار!",
+            "2) <strong>خلّي المعاملات قصيرة جداً</strong>: أوعى تنادي API خارجي (زي Stripe أو بوابة SMS) وإنت فاتح Transaction وقافل صفوف! اعمل الشغل البطيء برا المعاملة، وافتح المعاملة للحظة القراءة والتحديث بس.<br>3) <strong>اضبط Timeouts وقائية</strong>: استخدم <bdi><code>SET LOCAL lock_timeout = '3s'</code></bdi> و <bdi><code>idle_in_transaction_session_timeout = '30s'</code></bdi> عشان مفيش قفل منسي يعلق السيرفر كله."
+          ],
+          "filename": "deadlock_prevention.sql",
+          "code": "-- ✅ قفل الحسابين دايماً بترتيب ID تصاعدي لمنع الـ Deadlock\nBEGIN;\n[[0|SET LOCAL lock_timeout = '3s';]]\n\nSELECT id FROM wallets\nWHERE id IN (10, 20)\n[[1|ORDER BY id ASC]]\n[[2|FOR UPDATE;]]\n\n-- بعد ما قفلنا الاتنين بأمان، نحدّث بأي ترتيب\nUPDATE wallets SET balance = balance - 100 WHERE id = 20;\nUPDATE wallets SET balance = balance + 100 WHERE id = 10;\nCOMMIT;",
+          "spots": [
+            {
+              "title": "lock_timeout وقائي",
+              "say": "بيمنع المعاملة تقف مستنية للأبد لو فيه قفل معلق؛ بتفشل بسرعة وتقدر تعيد المحاولة."
+            },
+            {
+              "title": "ORDER BY id ASC",
+              "say": "بيضمن إن كل المعاملات تقفل الصفوف بنفس الترتيب الحتمي، فبيكسر شرط الدائرة المقفولة نهائياً."
+            },
+            {
+              "title": "قفل الصفوف دفعة واحدة",
+              "say": "بيحجز الصفين 10 ثم 20 بالترتيب قبل تنفيذ أي UPDATE."
+            }
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s5-1",
+          "type": "bughunt",
+          "prompt": "الكود ده بيحوّل فلوس بين حسابين وبيعمل Deadlocks كتير في الإنتاج! اصطاد الغلطتين فيه.",
+          "coach": "بص على ترتيب القفل وعلى استدعاء الخدمة الخارجية جوا المعاملة.",
+          "code": "[[ok|BEGIN;]]\n[[0|SELECT id FROM wallets WHERE id IN ($from, $to) FOR UPDATE;]]\n-- [[1|await callExternalBankWebhook(); -- يستغرق 4 ثواني!]]\n[[ok|UPDATE wallets SET balance = balance - $amt WHERE id = $from;]]\nCOMMIT;",
+          "bugs": [
+            {
+              "why": "مفيش ORDER BY id ASC قبل FOR UPDATE! لو معاملة بتحول من 1 لـ 2 والتانية من 2 لـ 1 هيقفلوا بترتيب معكوس ويعملوا Deadlock."
+            },
+            {
+              "why": "استدعاء API خارجي (4 ثواني) جوا معاملة مفتوحة بيحتجز أقفال الصفوف ويزوّد احتمالية الـ Deadlocks واختناق الاتصالات!"
+            }
+          ]
+        },
+        {
+          "id": "s5-2",
+          "type": "patch",
+          "prompt": "عدّل استعلام قفل المحافظ ده عشان يرتّب الصفوف تصاعدياً بـ id قبل القفل ويمنع الـ Deadlocks.",
+          "coach": "ضيف ORDER BY id ASC قبل FOR UPDATE.",
+          "start": "SELECT id FROM wallets\nWHERE id IN ($1, $2)\nFOR UPDATE;",
+          "chips": [
+            "ORDER BY id ASC",
+            "SKIP LOCKED",
+            "NOWAIT"
+          ],
+          "checks": [
+            {
+              "regex": "ORDER\\s+BY\\s+id(\\s+ASC)?\\s+FOR\\s+UPDATE",
+              "fail": "لازم تضيف ORDER BY id ASC قبل FOR UPDATE مباشرة."
+            },
+            {
+              "regex": "WHERE\\s+id\\s+IN",
+              "fail": "سيب شرط WHERE id IN ($1, $2) زي ما هو."
+            }
+          ],
+          "solution": "SELECT id FROM wallets\nWHERE id IN ($1, $2)\nORDER BY id ASC\nFOR UPDATE;"
+        },
+        {
+          "id": "s5-3",
+          "type": "buckets",
+          "layout": "columns",
+          "prompt": "صنّف كل سلوك هل هو يقلل الـ Deadlocks ولا يسبب Deadlocks واختناق أقفال.",
+          "coach": "افتكر قواعد ترتيب الأقفال وعمر المعاملة والـ Timeouts.",
+          "buckets": [
+            {
+              "id": "good",
+              "label": "يمنع الـ Deadlocks ✅"
+            },
+            {
+              "id": "bad",
+              "label": "يسبب Deadlocks واختناق 🚨"
+            }
+          ],
+          "items": [
+            {
+              "t": "قفل الصفوف دايماً بترتيب ORDER BY id ASC",
+              "b": "good",
+              "why": "الترتيب الحتمي بيكسر إمكانية حدوث دايرة انتظار متبادل."
+            },
+            {
+              "t": "استدعاء Stripe API وإرسال إيميل جوا Transaction مفتوحة",
+              "b": "bad",
+              "why": "بيطوّل عمر القفل ثواني كاملة وبيزود التعارض والـ Deadlocks."
+            },
+            {
+              "t": "ضبط lock_timeout و idle_in_transaction_session_timeout",
+              "b": "good",
+              "why": "بيحمي السيرفر من المعاملات المنسية وطوابير الأقفال الطويلة."
+            },
+            {
+              "t": "قفل صفوف الحسابات حسب الترتيب اللي بعته المستخدم في الـ Request",
+              "b": "bad",
+              "why": "الترتيب العشوائي بيسمح لمعاملتين يقفلوا نفس الحسابين بالعكس ويعملوا Deadlock."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "lvl-6",
+      "num": 6,
+      "title": "امتحان الكابتن: المعاملات والتزامن",
+      "en": "Boss Exam: Transactions, MVCC & Locking",
+      "boss": true,
+      "stages": [
+        {
+          "id": "b6-1",
+          "type": "choice",
+          "prompt": "في PostgreSQL، عندك 15 Worker بيسحبوا مهام من جدول tasks في نفس اللحظة. أي جملة تضمن عدم تكرار المهمة وعدم انتظار الـ Workers لبعض؟",
+          "coach": "دور على جملة القفل المخصصة لطوابير المهام.",
+          "options": [
+            {
+              "t": "SELECT * FROM tasks WHERE status='new' LIMIT 1;",
+              "why": "من غير قفل، كل الـ 15 Worker هيسحبوا نفس المهمة وينفذوها 15 مرة!"
+            },
+            {
+              "t": "SELECT * FROM tasks WHERE status='new' LIMIT 1 FOR UPDATE;",
+              "why": "هيمنع التكرار لكن الـ 14 Worker التانيين هيقفوا مستنيين الأولاني يخلص بدل ما يسحبوا مهام تانية."
+            },
+            {
+              "t": "SELECT * FROM tasks WHERE status='new' ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED;",
+              "why": "مظبوط! SKIP LOCKED بيخلي كل Worker يتخطى الصفوف المحجوزة ويسحب أول مهمة متاحة فوراً."
+            },
+            {
+              "t": "SELECT * FROM tasks WHERE status='new' LIMIT 1 FOR SHARE;",
+              "why": "FOR SHARE بيسمح للجميع يقرأوا نفس الصف في نفس الوقت فالمهمة هتتكرر."
+            }
+          ],
+          "answer": 2
+        },
+        {
+          "id": "b6-2",
+          "type": "bughunt",
+          "prompt": "شركة شغّلت السكريبت ده كل يوم الصبح عشان تقلل حجم جدول orders (50 مليون صف)، فالموقع بيقف نص ساعة كل يوم! اصطاد السبب.",
+          "coach": "بص على نوع أمر الـ VACUUM المستخدم.",
+          "code": "-- Cron job running at 09:00 AM daily\n[[0|VACUUM FULL orders;]]\n[[ok|ANALYZE orders;]]",
+          "bugs": [
+            {
+              "why": "VACUUM FULL بياخد ACCESS EXCLUSIVE LOCK ويوقف القراءة والكتابة تماماً على الجدول! الصح نعتمد على AUTOVACUUM أو VACUUM العادي (أو pg_repack عند اللزوم)."
+            }
+          ]
+        },
+        {
+          "id": "b6-3",
+          "type": "slot",
+          "prompt": "كمّل المعاملة دي عشان تحمي قاعدة العمل من Write Skew بمستوى العزل الأقوى في PostgreSQL.",
+          "coach": "اختار مستوى العزل المناسب وقفل الصفوف بالترتيب.",
+          "code": "BEGIN ISOLATION LEVEL [[0]];\nSET LOCAL [[1]] = '2s';\nSELECT id, balance FROM accounts\nWHERE id IN (1, 2)\nORDER BY id [[2]]\nFOR UPDATE;",
+          "tokens": [
+            "SERIALIZABLE",
+            "lock_timeout",
+            "ASC",
+            "READ UNCOMMITTED",
+            "VACUUM"
+          ],
+          "answer": [
+            "SERIALIZABLE",
+            "lock_timeout",
+            "ASC"
+          ],
+          "hint": "أقوى مستوى عزل هو SERIALIZABLE، ومهلة القفل اسمها lock_timeout، والترتيب تصاعدي ASC.",
+          "why": "SERIALIZABLE يمنع Write Skew، وlock_timeout يحمي من الانتظار الطويل، وORDER BY id ASC يمنع الـ Deadlock."
+        },
+        {
+          "id": "b6-4",
+          "type": "patch",
+          "prompt": "حوّل استعلام تعديل الطلب ده لـ Optimistic Locking عن طريق زيادة عمود version والتحقق من version = 7 في WHERE.",
+          "coach": "ضيف version = version + 1 في SET و AND version = 7 في WHERE.",
+          "start": "UPDATE orders\nSET status = 'shipped'\nWHERE id = 300;",
+          "chips": [
+            ", version = version + 1",
+            "AND version = 7",
+            "FOR UPDATE"
+          ],
+          "checks": [
+            {
+              "regex": "version\\s*=\\s*version\\s*\\+\\s*1",
+              "fail": "لازم تزود version = version + 1 جوا جملة SET."
+            },
+            {
+              "regex": "AND\\s+version\\s*=\\s*7",
+              "fail": "لازم تضيف AND version = 7 في جملة WHERE عشان تكتشف التعارض."
+            }
+          ],
+          "solution": "UPDATE orders\nSET status = 'shipped', version = version + 1\nWHERE id = 300\n  AND version = 7;"
+        },
+        {
+          "id": "b6-5",
+          "type": "choice",
+          "prompt": "إيه السبب إن معاملة واحدة فضلت مفتوحة idle in transaction لمدة 4 ساعات على جدول بيتحدث كتير ممكن تنفخ حجم الجدول (Table Bloat)؟",
+          "coach": "افتكر إزاي MVCC و AUTOVACUUM بيقرروا إمتى الصف الميت ينفع يتمسح.",
+          "options": [
+            {
+              "t": "لأن المعاملة المفتوحة بتحجز Snapshot قديمة، فـ AUTOVACUUM ممنوع يمسح أي Dead Tuple اتولّد بعدها",
+              "why": "مظبوط! بوستجريس بيحافظ على كل النسخ اللي ممكن المعاملة القديمة تحتاج تشوفها، فالمساحة بتتراكم وما بترجعش للـ FSM."
+            },
+            {
+              "t": "لأن idle in transaction بتوقف الـ WAL نهائياً",
+              "why": "الـ WAL بيفضل شغال عادي، المشكلة في أفق الرؤية (xmin horizon) اللي بيمنع تنضيف الـ Dead Tuples."
+            },
+            {
+              "t": "لأنها بتحول كل فهارس B-Tree لفهارس GIN",
+              "why": "مفيش أي علاقة بتحويل أنواع الفهارس."
+            },
+            {
+              "t": "لأنها بتلغي عمود xmin من كل الصفوف",
+              "why": "xmin بيفضل موجود في كل صف، المشكلة إن الـ VACUUM مش قادر يعيد تدوير النسخ الميتة."
+            }
+          ],
+          "answer": 0
+        }
+      ]
+    }
+  ],
+  "recall": [
+    {
+      "q": "إيه وظيفة SAVEPOINT وإمتى نحذر من الإفراط فيه؟",
+      "a": "SAVEPOINT بيسمحلك تعمل ROLLBACK جزئي لخطوة واحدة جوا المعاملة وتكمل بـ COMMIT. لكن الإفراط فيه جوا Loops ضخمة بيعمل Subtransactions كتير ممكن تبطّأ السيرفر."
+    },
+    {
+      "q": "إزاي MVCC في PostgreSQL بتخلي القراءة والكتابة ما يعطّلوش بعض؟",
+      "a": "كل UPDATE بيعمل نسخة جديدة من الصف (Tuple) وبيسجل أرقام المعاملات في xmin و xmax، فالقراء بيشوفوا النسخة القديمة المتوافقة مع لقطتهم الزمنية من غير ما يستنوا."
+    },
+    {
+      "q": "إيه الفرق بين VACUUM العادي و VACUUM FULL؟",
+      "a": "VACUUM العادي أونلاين وآمن ويعلم مساحة الـ Dead Tuples في الـ FSM لإعادة الاستخدام. أما VACUUM FULL فيقفل الجدول بالكامل (ACCESS EXCLUSIVE LOCK) لحد ما يعيد كتابته ويرجّع المساحة للقرص."
+    },
+    {
+      "q": "إيه الفرق بين Read Committed و Repeatable Read و Serializable في PostgreSQL؟",
+      "a": "Read Committed بياخد Snapshot لكل استعلام؛ Repeatable Read بياخد Snapshot للمعاملة كلها ويمنع Non-Repeatable و Phantom Reads؛ وSerializable (SSI) يمنع حتى Write Skew مع Retry لكود 40001."
+    },
+    {
+      "q": "إيه ميزة SELECT ... FOR UPDATE SKIP LOCKED؟",
+      "a": "ممتازة لطوابير المهام (Job Queues): كل Worker بيقفل أول صف متاح ويتخطى الصفوف اللي قافلها Workers تانيين من غير انتظار ولا تكرار."
+    },
+    {
+      "q": "إمتى تختار Optimistic Locking بعمود version بدل Pessimistic Locking؟",
+      "a": "لما يكون فيه تفاعل بشري طويل (فورم مفتوح لدقايق) أو التعارض نادر؛ بنقرأ version ونحدث بشرط WHERE version = old_ver من غير حجز أقفال في الداتابيز."
+    },
+    {
+      "q": "إزاي تمنع الـ Deadlocks في كود التطبيق؟",
+      "a": "اقفل الصفوف دايماً بترتيب حتمي ثابت (ORDER BY id ASC)، خلّي المعاملات قصيرة (مفيش HTTP calls جواها)، واضبط lock_timeout."
+    },
+    {
+      "q": "هل Dirty Read ممكن يحصل في PostgreSQL؟",
+      "a": "لأ أبداً! حتى لو طلبت READ UNCOMMITTED، بوستجريس بيشغّله كـ READ COMMITTED وما بيسمحش بقراءة بيانات غير متثبتة."
+    }
+  ]
+}

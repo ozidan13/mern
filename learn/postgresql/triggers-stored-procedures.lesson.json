@@ -1,0 +1,911 @@
+{
+  "id": "postgresql-triggers-stored-procedures",
+  "title": "دوال PL/pgSQL والـ Triggers والـ Audit Logging والأعمدة المولّدة",
+  "subtitle": "من Functions vs Procedures وتصنيفات Volatility لحد JSONB Audit Triggers و GENERATED ALWAYS AS STORED في PostgreSQL 16+",
+  "accent": "#15808D",
+  "theme": "sql",
+  "lang": "sql",
+  "summary": [
+    "فرّقنا بين CREATE FUNCTION (بترجّع قيمة وتتنده بـ SELECT) و CREATE PROCEDURE (بتتنده بـ CALL وتقدر تعمل COMMIT/ROLLBACK جواها).",
+    "كتبنا دوال PL/pgSQL محترفة بـ DECLARE و BEGIN و EXCEPTION و RETURN QUERY، وفهمنا تأثير IMMUTABLE و STABLE و VOLATILE على الـ Query Planner والفهارس.",
+    "أتقنّا Triggers بـ BEFORE vs AFTER و FOR EACH ROW vs STATEMENT ومتغيرات NEW و OLD و TG_OP وشرط WHEN لتحسين الأداء.",
+    "بنينا نظام Audit Logging أوتوماتيكي عام بـ JSONB (to_jsonb(OLD) و to_jsonb(NEW)) وربطناه بهوية مستخدم التطبيق عبر SET LOCAL و current_setting.",
+    "استخدمنا GENERATED ALWAYS AS (...) STORED كبديل أسرع وأنظف من الـ Triggers للحسابات الحتمية، وحددنا إمتى المنطق يبقى في الداتابيز وإمتى في الـ App Layer."
+  ],
+  "levels": [
+    {
+      "id": "lvl-1",
+      "num": 1,
+      "title": "دوال PL/pgSQL والـ Stored Procedures",
+      "en": "Functions vs Stored Procedures (CALL), PL/pgSQL Blocks & EXCEPTION Handling",
+      "docs": [
+        {
+          "tab": "Function vs Procedure",
+          "heading": "إمتى تكتب CREATE FUNCTION وإمتى CREATE PROCEDURE؟",
+          "body": [
+            "في <bdi>PostgreSQL 11+</bdi>، عندك أداتين لكتابة منطق برمجي جوا الداتابيز: الـ <bdi>Function</bdi> والـ <bdi>Stored Procedure</bdi>. الفرق الجوهري مش في الاسم — الفرق في **النتيجة والتحكم في المعاملات (<bdi>Transaction Control</bdi>)**!",
+            "الـ <code>FUNCTION</code> لازم ترجّع قيمة (أو جدول بـ <code>RETURNS TABLE</code> أو <code>VOID</code>)، وبتتنده جوا أي جملة <code>SELECT</code> أو <code>WHERE</code>. لكن ممنوع تعمل <code>COMMIT</code> أو <code>ROLLBACK</code> جواها لأنها شغالة كجزء من الـ Transaction بتاعة الاستعلام اللي نداها.",
+            "أما الـ <code>PROCEDURE</code> فبتتنده بأمر <code>CALL my_proc(...)</code>، ومبترجعش Result Set بالمعنى التقليدي (بس بتدعم <code>INOUT</code> parameters)، وأهم قوة فيها إنها **تقدر تعمل <code>COMMIT</code> و <code>ROLLBACK</code> جواها** — مثالية للـ Batch Jobs اللي بتعالج مليون صف على دفعات عشان متمسكش Locks طويلة!"
+          ],
+          "table": {
+            "headers": ["المقارنة", "CREATE FUNCTION", "CREATE PROCEDURE"],
+            "rows": [
+              ["طريقة الاستدعاء", "<code>SELECT fn(10);</code> أو جوا <code>WHERE</code>", "<code>CALL proc(10);</code> فقط"],
+              ["إرجاع قيمة/جدول", "أساسي (<code>RETURNS INT / TABLE</code>)", "لا (إلا عبر <code>INOUT</code> params)"],
+              ["<code>COMMIT / ROLLBACK</code> جواها", "ممنوع تماماً (يرمي Error)", "مسموح! (ممتاز للـ Batch Processing)"]
+            ]
+          },
+          "filename": "func-vs-proc.sql",
+          "code": "-- 1) Procedure: تقدر تعمل COMMIT بعد كل دفعة\nCREATE OR REPLACE PROCEDURE [[0|transfer_funds]](\n  from_acc INT, to_acc INT, amt NUMERIC\n)\nLANGUAGE plpgsql AS $$\nBEGIN\n  UPDATE accounts SET balance = balance - amt WHERE id = from_acc;\n  UPDATE accounts SET balance = balance + amt WHERE id = to_acc;\n  [[1|COMMIT;]]\nEND;\n$$;\n\n-- الاستدعاء بـ CALL\n[[2|CALL transfer_funds(1, 2, 500.00);]]",
+          "spots": [
+            {
+              "title": "Stored Procedure",
+              "say": "إجراء مخزّن بيتنفّذ كأمر مستقل ومثالي للعمليات اللي بتحتاج تحكم صريح في المعاملات."
+            },
+            {
+              "title": "Internal COMMIT",
+              "say": "الميزة الحصرية للـ Procedure: تقدر تقفل الـ Transaction جواها (ممنوع جوا Function!)."
+            },
+            {
+              "title": "CALL Statement",
+              "say": "الـ Procedures بتتنده بـ CALL ومينفعش تتحط جوا SELECT أو WHERE."
+            }
+          ],
+          "console": [
+            "CALL transfer_funds(1, 2, 500.00);",
+            "CALL  -- committed cleanly"
+          ]
+        },
+        {
+          "tab": "تشريح بلوك PL/pgSQL",
+          "heading": "DECLARE و BEGIN و RETURN QUERY و Dollar-Quoting $$",
+          "body": [
+            "لغة <bdi>PL/pgSQL</bdi> هي اللغة الإجرائية الافتراضية جوا بوستجريس. جسم الدالة بيتكتب بين علامتين <code>$$ ... $$</code> (<bdi>Dollar-Quoting</bdi>) عشان متضطرش تعمل Escape للـ single quotes <code>'</code> اللي جوا استعلامات SQL!",
+            "البلوك بيتكوّن من 3 أقسام: <code>DECLARE</code> لتعريف المتغيرات (زي <code>v_total NUMERIC := 0;</code>)، و <code>BEGIN ... END;</code> لكتابة المنطق والحلقات والـ <code>IF</code> و <code>SELECT ... INTO</code>، وقسم <code>EXCEPTION</code> الاختياري لمسك الأخطاء.",
+            "ولو عايز الدالة ترجّع صفوف كتير زي جدول، بتكتب <code>RETURNS TABLE (...)</code> وتستخدم <code>RETURN QUERY SELECT ...;</code> عشان تبعت نتيجة الاستعلام مباشرة للعميل."
+          ],
+          "tip": "سمّي متغيرات الـ <bdi><code>DECLARE</code></bdi> ببادئة زي <bdi><code>v_</code></bdi> والـ Parameters ببادئة <bdi><code>p_</code></bdi> (زي <code>p_user_id</code>) عشان متتلخبطش مع أسماء أعمدة الجداول (<bdi>Ambiguous Column Reference</bdi>)!",
+          "filename": "plpgsql-function.sql",
+          "code": "CREATE OR REPLACE FUNCTION get_user_orders(p_uid INT)\n[[0|RETURNS TABLE (order_id INT, total NUMERIC)]]\nLANGUAGE plpgsql AS $$\n[[1|DECLARE]]\n  v_min_amt NUMERIC := 100.00;\nBEGIN\n  [[2|RETURN QUERY]]\n  SELECT id, amount\n  FROM orders\n  WHERE user_id = p_uid AND amount >= v_min_amt\n  ORDER BY created_at DESC;\nEND;\n$$;",
+          "spots": [
+            {
+              "title": "RETURNS TABLE",
+              "say": "بيعرّف شكل الجدول اللي هترجّعه الدالة، فتقدر تعمل عليها SELECT * FROM get_user_orders(5)."
+            },
+            {
+              "title": "DECLARE Section",
+              "say": "مكان تعريف المتغيرات المحلية، وعلامة التعيين في PL/pgSQL هي := مش =."
+            },
+            {
+              "title": "RETURN QUERY",
+              "say": "بتنفّذ جملة SELECT وتضيف صفوفها مباشرة لمخرجات الدالة من غير ما تقفل الدالة لو حبيت تكمل."
+            }
+          ],
+          "console": [
+            "SELECT * FROM get_user_orders(5);",
+            "order_id=91 | total=450.00"
+          ]
+        },
+        {
+          "tab": "الأخطاء و EXCEPTION",
+          "heading": "إزاي تمسك الأخطاء بـ EXCEPTION وتبعت رسائل بـ RAISE؟",
+          "body": [
+            "جوا <code>BEGIN ... END</code> تقدر ترمي خطأ مخصص بـ <code>RAISE EXCEPTION 'الرصيد غير كافي: %', v_bal;</code> — وده بيوقف الدالة فوراً ويعمل Rollback للـ Transaction الحالية ويرجّع الرسالة لتطبيق الـ Node.js.",
+            "ولو عايز تمسك خطأ متوقع (زي تكرار إيميل <code>unique_violation</code> كود <code>23505</code>) وتتعامل معاه من غير ما العملية كلها تقع، بتضيف بلوك <code>EXCEPTION WHEN unique_violation THEN ...</code>.",
+            "خد بالك من تفصيلة أداء مهمة جداً في الإنتاج: كل بلوك فيه <code>EXCEPTION</code> بيفتح داخلياً <bdi>Subtransaction (Savepoint)</bdi>! لو حطيت بلوك <code>EXCEPTION</code> جوا <code>LOOP</code> بيلف 100 ألف مرة، هتستهلك <bdi>Transaction IDs (XID)</bdi> وتبطّئ السيرفر جامد. استعمل <code>INSERT ... ON CONFLICT DO NOTHING</code> بدل ما تمسك <code>unique_violation</code> في Loop!"
+          ],
+          "warning": "تجنّب وضع بلوك <bdi><code>EXCEPTION</code></bdi> جوا حلقات <bdi><code>LOOP</code></bdi> ضخمة؛ كل دخلة على بلوك فيه <code>EXCEPTION</code> بتنشئ <bdi>Subtransaction</bdi> بتستهلك XIDs وتضغط على الكاش!",
+          "filename": "plpgsql-exception.sql",
+          "code": "CREATE OR REPLACE FUNCTION withdraw(p_id INT, p_amt NUMERIC)\nRETURNS NUMERIC LANGUAGE plpgsql AS $$\nDECLARE\n  v_bal NUMERIC;\nBEGIN\n  SELECT balance INTO v_bal FROM accounts WHERE id = p_id FOR UPDATE;\n  IF v_bal < p_amt THEN\n    [[0|RAISE EXCEPTION 'Insufficient funds: %', v_bal]]\n      USING ERRCODE = 'P0001';\n  END IF;\n  UPDATE accounts SET balance = balance - p_amt WHERE id = p_id\n  RETURNING balance INTO v_bal;\n  RETURN v_bal;\n[[1|EXCEPTION WHEN division_by_zero THEN]]\n  RETURN 0;\nEND;\n$$;",
+          "spots": [
+            {
+              "title": "RAISE EXCEPTION",
+              "say": "بيرمي خطأ مخصص مع ERRCODE يقدر تطبيق Express يمسكه في catch(err) ويقرأ err.code."
+            },
+            {
+              "title": "EXCEPTION Block",
+              "say": "بيمسك أخطاء محددة بالاسم أو SQLSTATE ويعالجها بأمان، بس نستخدمه بحذر برّه الـ Loops."
+            }
+          ],
+          "console": [
+            "ERROR: Insufficient funds: 120.00 (SQLSTATE P0001)"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s1-1",
+          "type": "explore",
+          "prompt": "افحص دالة الـ PL/pgSQL دي واكشف وظيفة كل جزء من الـ 3 أجزاء المتلوّنة.",
+          "coach": "اضغط على كل جزء متلوّن ولاحظ طريقة تعريف المتغيرات و SELECT INTO و RAISE EXCEPTION.",
+          "code": "CREATE OR REPLACE FUNCTION get_discount(p_uid INT)\nRETURNS NUMERIC LANGUAGE plpgsql AS $$\n[[0|DECLARE]]\n  v_tier TEXT;\nBEGIN\n  [[1|SELECT tier INTO v_tier FROM users WHERE id = p_uid;]]\n  IF NOT FOUND THEN\n    [[2|RAISE EXCEPTION 'User % not found', p_uid;]]\n  END IF;\n  RETURN CASE WHEN v_tier = 'vip' THEN 0.20 ELSE 0.05 END;\nEND;\n$$;",
+          "spots": [
+            {
+              "title": "DECLARE Block",
+              "say": "بنعرّف فيه المتغير المحلي v_tier اللي هيستقبل نتيجة الاستعلام."
+            },
+            {
+              "title": "SELECT INTO",
+              "say": "بيخزّن نتيجة العمود مباشرة في المتغير v_tier، وبيظبط المتغير المدمج FOUND بـ true أو false."
+            },
+            {
+              "title": "RAISE EXCEPTION",
+              "say": "لو المستخدم مش موجود، الدالة بتوقف وتعمل Rollback وترجّع رسالة واضحة للتطبيق."
+            }
+          ]
+        },
+        {
+          "id": "s1-2",
+          "type": "buckets",
+          "prompt": "صنّف كل خاصية: هل هي تبع CREATE FUNCTION ولا CREATE PROCEDURE في PostgreSQL؟",
+          "coach": "افتكر مين بيتنده بـ CALL ومين يقدر يعمل COMMIT ومين بيتحط جوا SELECT.",
+          "layout": "columns",
+          "buckets": [
+            { "id": "fn", "label": "CREATE FUNCTION" },
+            { "id": "proc", "label": "CREATE PROCEDURE" }
+          ],
+          "items": [
+            {
+              "t": "ينفع تعمل COMMIT و ROLLBACK جواها على دفعات (Batch)",
+              "b": "proc",
+              "why": "التحكم في المعاملات بـ COMMIT/ROLLBACK مسموح بس جوا Stored Procedures."
+            },
+            {
+              "t": "ينفع تندها مباشرة جوا SELECT أو WHERE أو ORDER BY",
+              "b": "fn",
+              "why": "الـ Functions بتشتغل كجزء من الاستعلام وبترجّع قيمة أو جدول."
+            },
+            {
+              "t": "بتتنده باستخدام الأمر CALL فقط",
+              "b": "proc",
+              "why": "الـ Procedures بتتنده بأمر CALL ومينفعش تتحط جوا SELECT."
+            },
+            {
+              "t": "بتدعم RETURNS TABLE و RETURN QUERY لإرجاع صفوف",
+              "b": "fn",
+              "why": "إرجاع جداول بـ RETURNS TABLE و RETURN QUERY ميزة أساسية في Functions."
+            }
+          ]
+        },
+        {
+          "id": "s1-3",
+          "type": "slot",
+          "prompt": "كمّل الـ Stored Procedure دي عشان تحدث أرشيف الفواتير وتقفل المعاملة بـ COMMIT وتندها صح.",
+          "coach": "الـ Procedure بتتعرف بـ PROCEDURE، وبتقفل المعاملة بـ COMMIT، وبتتنده بـ CALL.",
+          "code": "CREATE OR REPLACE [[0]] archive_old_invoices()\nLANGUAGE plpgsql AS $$\nBEGIN\n  UPDATE invoices SET archived = true\n  WHERE created_at < CURRENT_DATE - INTERVAL '2 years';\n  [[1]];\nEND;\n$$;\n\n[[2]] archive_old_invoices();",
+          "tokens": ["PROCEDURE", "COMMIT", "CALL", "FUNCTION", "SELECT"],
+          "answer": ["PROCEDURE", "COMMIT", "CALL"],
+          "hint": "نستخدم PROCEDURE عشان نقدر نكتب COMMIT جواها، وبعدين نندها بأمر CALL.",
+          "why": "CREATE PROCEDURE بتسمحلك تتحكم في المعاملة بـ COMMIT جوا الجسم، وبتتنده بأمر CALL."
+        }
+      ]
+    },
+    {
+      "id": "lvl-2",
+      "num": 2,
+      "title": "تصنيفات الـ Volatility وأداء الـ Planner",
+      "en": "Function Volatility: IMMUTABLE vs STABLE vs VOLATILE & Index Rules",
+      "docs": [
+        {
+          "tab": "IMMUTABLE / STABLE / VOLATILE",
+          "heading": "إيه هي الـ Volatility وليه بوستجريس بيهتم بيها أوي؟",
+          "body": [
+            "كل دالة في PostgreSQL ليها تصنيف <bdi>Volatility</bdi> بيقول للـ <bdi>Query Planner</bdi>: «الدالة دي بتتغير نتيجتها إمتى؟ وهل ليها <bdi>Side Effects</bdi> على الداتابيز؟» — ولو مكتبتش تصنيف، الافتراضي دايماً هو <code>VOLATILE</code> (الأكتر حذراً والأبطأ!).",
+            "• <code>VOLATILE</code> (الافتراضي): ممكن ترجّع نتيجة مختلفة حتى لنفس المدخلات جوا نفس الصف (زي <code>random()</code>، <code>clock_timestamp()</code>، <code>nextval()</code>) أو بتعمل <code>INSERT/UPDATE/DELETE</code>. المحرك ممنوع يكاش نتيجتها وبيعيد تشغيلها لكل صف!\n• <code>STABLE</code>: مبترحش تعدّل في الداتابيز، وبترجّع **نفس النتيجة لنفس المدخلات طول مدة الاستعلام الواحد** (زي <code>NOW()</code> أو دالة بتعمل <code>SELECT</code> من جدول). الـ Planner يقدر يحسبها مرة واحدة ويستخدمها في <bdi>Index Scan</bdi>!\n• <code>IMMUTABLE</code>: دالة رياضية نقية (<bdi>Pure Function</bdi>) — نفس المدخلات بترجّع نفس النتيجة **للأبد** من غير ما تقرأ أي جدول أو وقت أو إعدادات (زي <code>lower(text)</code> أو حساب الضريبة <code>price * 1.14</code>)."
+          ],
+          "table": {
+            "headers": ["التصنيف", "تعديل داتابيز؟", "ثبات النتيجة", "مثال شهير"],
+            "rows": [
+              ["<code>IMMUTABLE</code>", "ممنوع", "ثابتة للأبد لنفس المدخلات", "<code>price * 1.14</code>، <code>md5()</code>"],
+              ["<code>STABLE</code>", "ممنوع", "ثابتة جوا الاستعلام الواحد", "<code>NOW()</code>، <code>CURRENT_DATE</code>"],
+              ["<code>VOLATILE</code>", "مسموح", "ممكن تتغير في أي لحظة", "<code>random()</code>، <code>gen_random_uuid()</code>"]
+            ]
+          },
+          "filename": "volatility-levels.sql",
+          "code": "-- 1) IMMUTABLE: حساب نقي ثابت للأبد (ينفع في Index!)\nCREATE FUNCTION calc_vat(p_amt NUMERIC) RETURNS NUMERIC\nLANGUAGE sql [[0|IMMUTABLE]] AS $$\n  SELECT ROUND(p_amt * 0.14, 2);\n$$;\n\n-- 2) STABLE: بتقرأ من جدول بس مبتعدلش فيه\nCREATE FUNCTION get_rate(p_curr TEXT) RETURNS NUMERIC\nLANGUAGE sql [[1|STABLE]] AS $$\n  SELECT rate FROM fx_rates WHERE code = p_curr;\n$$;",
+          "spots": [
+            {
+              "title": "IMMUTABLE Tag",
+              "say": "الـ Planner يقدر يعمل Constant Folding (يحسب calc_vat(100) مرة واحدة قبل التنفيذ) وتنفع في Expression Indexes."
+            },
+            {
+              "title": "STABLE Tag",
+              "say": "بتسمح للـ Planner باستخدام نتيجة الدالة كشرط في Index Scan بدل Seq Scan لكل صف."
+            }
+          ],
+          "console": [
+            "IMMUTABLE -> Constant folded at plan time!",
+            "STABLE    -> Index Scan allowed on WHERE created_at > fn()"
+          ]
+        },
+        {
+          "tab": "تأثيرها على الفهارس",
+          "heading": "ليه CREATE INDEX و GENERATED Columns بيرفضوا غير IMMUTABLE؟",
+          "body": [
+            "تخيّل عملت <bdi>Expression Index</bdi> زي <code>CREATE INDEX ON users (my_normalize(email))</code>. الفهرس بيخزّن القيمة المحسوبة على الديسك وقت الـ <code>INSERT</code>. لو الدالة دي كانت <code>STABLE</code> أو <code>VOLATILE</code> (مثلاً بتعتمد على <code>NOW()</code> أو <code>timezone</code> السيرفر)، فالقيمة اللي اتخزنت امبارح مش هتطابق القيمة اللي هتتحسب النهارده — والفهرس هيبوظ!",
+            "عشان كده PostgreSQL **بيمنع تماماً** استخدام أي دالة غير <code>IMMUTABLE</code> جوا <code>CREATE INDEX</code> أو جوا <code>GENERATED ALWAYS AS (...) STORED</code>، وبيرميلك Error واضح: <bdi><code>functions in index expression must be marked IMMUTABLE</code></bdi>.",
+            "ومثال شهير بيقع فيه مطورين كتير: دالة <code>to_char(timestamptz, 'YYYY-MM')</code> هي <code>STABLE</code> مش <code>IMMUTABLE</code> لأن نتيجتها بتعتمد على الـ <code>TimeZone</code> بتاعة الجلسة! لو عايز تفهرسها لازم تثبّت المنطقة الزمنية الأول بـ <code>AT TIME ZONE 'UTC'</code>."
+          ],
+          "callout": {
+            "kind": "warn",
+            "title": "ممنوع تكذب على الـ Planner! 🚨",
+            "text": "أخطر غلطة إنك تحط <bdi><code>IMMUTABLE</code></bdi> بالعافية على دالة بتقرأ من جدول أو بتستعمل <bdi><code>NOW()</code></bdi> بس عشان تعدّي Error الفهرس! بوستجريس هيصدقك، بس نتايج الاستعلامات هتطلع غلط والـ Index هيفضل فيه بيانات قديمة (<bdi>Silent Corruption</bdi>)!"
+          },
+          "filename": "immutable-index.sql",
+          "code": "-- ✅ دالة IMMUTABLE لتطبيع الإيميل\nCREATE OR REPLACE FUNCTION norm_email(p_email TEXT)\nRETURNS TEXT LANGUAGE sql [[0|IMMUTABLE STRICT]] AS $$\n  SELECT lower(trim(p_email));\n$$;\n\n-- ✅ دلوقتي نقدر نعمل عليها Expression Index!\nCREATE UNIQUE INDEX idx_users_norm_email\nON users ([[1|norm_email(email)]]);",
+          "spots": [
+            {
+              "title": "IMMUTABLE STRICT",
+              "say": "IMMUTABLE تسمح بالفهرسة، و STRICT معناها لو المدخل NULL رجّع NULL فوراً من غير تشغيل الدالة."
+            },
+            {
+              "title": "Expression Index",
+              "say": "بوستجريس بيخزّن ناتج norm_email(email) في الـ B-Tree ويضمن إن Ali@x.com و ali@x.com ميتكرروش."
+            }
+          ],
+          "console": [
+            "CREATE INDEX idx_users_norm_email -> SUCCESS",
+            "Index Scan using idx_users_norm_email (0.04 ms)"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s2-1",
+          "type": "match",
+          "prompt": "وصّل كل تصنيف Volatility بالمثال والتعريف الصح بتاعه في PostgreSQL.",
+          "coach": "افتكر: مين الافتراضي، ومين مسموح في Expression Index، ومين ثابت جوا الاستعلام الواحد.",
+          "pairs": [
+            ["IMMUTABLE", "حساب نقي ثابت للأبد — الوحيد المسموح في Expression Index و Generated Columns"],
+            ["STABLE", "ثابت جوا الاستعلام الواحد وميعدّلش بيانات (زي NOW() أو SELECT من جدول)"],
+            ["VOLATILE", "التصنيف الافتراضي — يسمح بتعديل البيانات أو إرجاع قيم متغيرة زي random()"],
+            ["STRICT", "لو أي Parameter قيمته NULL ترجّع NULL فوراً من غير تنفيذ جسم الدالة"]
+          ]
+        },
+        {
+          "id": "s2-2",
+          "type": "choice",
+          "prompt": "مطور كتب دالة calc_age(birth_date) بتحسب العمر باستخدام CURRENT_DATE وعلّمها IMMUTABLE عشان يحطها في Index. إيه الكارثة اللي هتحصل؟",
+          "coach": "هل نتيجة calc_age(birth_date) هتفضل ثابتة السنة الجاية؟",
+          "options": [
+            {
+              "t": "مفيش مشكلة، PostgreSQL بيحدّث الـ Index أوتوماتيك كل يوم الساعة 12 بالليل",
+              "why": "لأ! بوستجريس مش بيحدّث Expression Indexes تلقائياً مع مرور الوقت؛ الفهرس بيتحسب وقت الإدخال/التعديل بس."
+            },
+            {
+              "t": "الـ Index هيفضل شايل أعمار قديمة غلط، والاستعلامات هترجّع نتايج خاطئة بصمت (Silent Corruption)",
+              "why": "صح 100%! الكذب على الـ Planner بـ IMMUTABLE على دالة بتعتمد على CURRENT_DATE بيخلي الفهرس قديم ومش متطابق مع الواقع."
+            },
+            {
+              "t": "الداتابيز هتعمل Crash وتقفل السيرفر فوراً",
+              "why": "مش بتعمل Crash — للأسف بتكمل شغل بس بنتائج غلط في البحث والفلترة!"
+            },
+            {
+              "t": "الدالة هتتحوّل أوتوماتيك لـ STABLE وقت التنفيذ",
+              "why": "لأ، بوستجريس بيثق في تصنيف المطور في PL/pgSQL ومش بيغيّره تلقائياً."
+            }
+          ],
+          "answer": 1
+        },
+        {
+          "id": "s2-3",
+          "type": "bughunt",
+          "prompt": "الدالة دي فيها غلطتين في الـ Volatility والتصنيف هيوقعوا الأداء أو هيسببوا بيانات غلط. اصطاد الاتنين!",
+          "coach": "دالة بتعمل UPDATE في جدول (Side Effect) متعلّمة STABLE؟ ودالة حساب ضريبة نقية متعلّمة VOLATILE؟",
+          "code": "CREATE FUNCTION add_tax(p NUMERIC) RETURNS NUMERIC\nLANGUAGE sql [[0|VOLATILE]] AS $$\n  SELECT [[ok|ROUND(p * 1.14, 2)]];\n$$;\n\nCREATE FUNCTION log_visit(p_uid INT) RETURNS VOID\nLANGUAGE sql [[1|STABLE]] AS $$\n  INSERT INTO visits(user_id) VALUES (p_uid);\n$$;",
+          "bugs": [
+            {
+              "why": "حساب p * 1.14 دالة نقية تماماً! تركها VOLATILE بيمنع الـ Planner من Constant Folding وبيمنع استخدامها في Indexes — لازم تبقى IMMUTABLE."
+            },
+            {
+              "why": "دالة بتعمل INSERT (تعديل بيانات) ممنوع تكون STABLE! بوستجريس هيرمي Error: INSERT is not allowed in a non-volatile function — لازم تبقى VOLATILE."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "lvl-3",
+      "num": 3,
+      "title": "معمارية الـ Triggers في PostgreSQL",
+      "en": "BEFORE vs AFTER, FOR EACH ROW vs STATEMENT, NEW/OLD/TG_OP & WHEN",
+      "docs": [
+        {
+          "tab": "تشريح الـ Trigger",
+          "heading": "خطوتين ثابتين: Trigger Function + CREATE TRIGGER",
+          "body": [
+            "على عكس MySQL، في <bdi>PostgreSQL</bdi> الـ <bdi>Trigger</bdi> دايماً بيتكوّن من خطوتين منفصلتين: أولاً بتعمل دالة عادية نوع إرجاعها <code>RETURNS TRIGGER</code> (من غير Parameters في الأقواس)، وثانياً بتربطها بجدول معين بـ <code>CREATE TRIGGER ... ON table_name EXECUTE FUNCTION fn_name();</code>.",
+            "الميزة المعمارية في الفصل ده إنك تقدر تكتب **دالة Trigger واحدة عامة** (زي تحديث <code>updated_at</code> أو تسجيل الـ Audit Log) وتربطها بـ 30 جدول مختلف من غير ما تكرر سطر كود واحد!",
+            "جوا دالة الـ Trigger، بوستجريس بيديك متغيرات جاهزة سحرية: <code>NEW</code> (الصف الجديد في <code>INSERT/UPDATE</code>)، <code>OLD</code> (الصف القديم في <code>UPDATE/DELETE</code>)، <code>TG_OP</code> (نوع العملية: <code>'INSERT'</code> أو <code>'UPDATE'</code> أو <code>'DELETE'</code>)، و <code>TG_TABLE_NAME</code> (اسم الجدول اللي اشتغل عليه الـ Trigger)."
+          ],
+          "filename": "trigger-updated-at.sql",
+          "code": "-- 1) دالة عامة لتحديث updated_at (تُعاد استخدامها لكل الجداول)\nCREATE OR REPLACE FUNCTION set_updated_at()\n[[0|RETURNS TRIGGER]] LANGUAGE plpgsql AS $$\nBEGIN\n  [[1|NEW.updated_at := NOW();]]\n  RETURN NEW;\nEND;\n$$;\n\n-- 2) ربطها بجدول orders\nCREATE TRIGGER trg_orders_updated_at\n[[2|BEFORE UPDATE]] ON orders\nFOR EACH ROW\nEXECUTE FUNCTION set_updated_at();",
+          "spots": [
+            {
+              "title": "RETURNS TRIGGER",
+              "say": "أي دالة هتتربط بـ Trigger لازم ترجّع النوع الخاص TRIGGER ومبتاخدش Arguments عادية."
+            },
+            {
+              "title": "Mutating NEW in BEFORE",
+              "say": "نقدر نعدّل NEW.updated_at هنا بس لأننا في BEFORE Trigger، قبل ما الصف يتكتب على الديسك!"
+            },
+            {
+              "title": "BEFORE UPDATE",
+              "say": "بيشتغل قبل كتابة التعديل، ولو رجّعنا NEW التعديل الجديد بيتحفظ مع الصف في نفس الكتابة."
+            }
+          ],
+          "console": [
+            "UPDATE orders SET status = 'paid' WHERE id = 7;",
+            "-- updated_at automatically bumped to 2026-11-28 15:30:00+00"
+          ]
+        },
+        {
+          "tab": "BEFORE vs AFTER & ROW vs STATEMENT",
+          "heading": "إمتى BEFORE وإمتى AFTER؟ والفرق بين ROW و STATEMENT",
+          "body": [
+            "اختيار التوقيت (<code>BEFORE</code> vs <code>AFTER</code>) قرار جوهري جداً:\n• <code>BEFORE</code>: استخدمه لما عايز **تعدّل قيم الصف <code>NEW</code>** قبل ما يتحفظ (زي <code>updated_at</code> أو تطبيع الإيميل) أو **تمنع/تلغي العملية** قبل ما تلمس الديسك (لو رجّعت <code>RETURN NULL;</code> في <code>BEFORE ROW</code>، بوستجريس بيلغي العملية للصف ده بس بصمت!).\n• <code>AFTER</code>: استخدمه لما عايز **تكتب في جدول تاني** (زي <code>audit_logs</code> أو تحديث رصيد ملخص) لأن هنا كل الـ Constraints (زي <code>UNIQUE</code> و <code>FOREIGN KEY</code>) وكل الـ <code>BEFORE</code> Triggers التانية خلصت بنجاح، والصف بقى نهائي!",
+            "أما النطاق:\n• <code>FOR EACH ROW</code>: الدالة بتشتغل مرة لكل صف اتأثر (لو الـ <code>UPDATE</code> عدّل 1000 صف، الدالة هتشتغل 1000 مرة، ومعاك <code>NEW</code> و <code>OLD</code>).\n• <code>FOR EACH STATEMENT</code>: الدالة بتشتغل **مرة واحدة بس** للجملة كلها حتى لو عدّلت 0 أو مليون صف! (فيها <code>NEW/OLD</code> بـ <code>NULL</code>، بس تقدر تستخدم <code>REFERENCING NEW TABLE AS ...</code> للوصول للصفوف كلها مرة واحدة)."
+          ],
+          "table": {
+            "headers": ["الاختيار", "تعديل NEW؟", "الاستخدام المثالي"],
+            "rows": [
+              ["<code>BEFORE ... FOR EACH ROW</code>", "نعم (يُحفظ مع الصف)", "تعديل <code>updated_at</code>، تطبيع نصوص، تحقق مخصص"],
+              ["<code>AFTER ... FOR EACH ROW</code>", "لا (يُتجاهل)", "Audit Logging، إرسال إشعارات، مزامنة جداول تانية"],
+              ["<code>AFTER ... FOR EACH STATEMENT</code>", "لا (مرة واحدة للجملة)", "تحديث Materialized Summary أو تسجيل إحصاء مجمّع"]
+            ]
+          },
+          "warning": "غلطة قاتلة للمبتدئين: لو نسيت <code>RETURN NEW;</code> (أو رجّعت <code>RETURN NULL;</code> بالغلط) في <code>BEFORE INSERT/UPDATE FOR EACH ROW</code>، الصف بيتبلع ومش بيتحفظ في الجدول من غير أي Error!",
+          "filename": "before-vs-after.sql",
+          "code": "-- ✅ شرط WHEN بيمنع تشغيل الـ Trigger لو العمود متغيرش أصلاً!\nCREATE TRIGGER trg_price_audit\n[[0|AFTER UPDATE]] ON products\nFOR EACH ROW\n[[1|WHEN (OLD.price IS DISTINCT FROM NEW.price)]]\nEXECUTE FUNCTION log_price_change();",
+          "spots": [
+            {
+              "title": "AFTER UPDATE",
+              "say": "لأننا بنسجل في جدول تاني، فـ AFTER بيضمن إن التعديل نجح وعدّى كل الـ Constraints."
+            },
+            {
+              "title": "WHEN Optimization Guard",
+              "say": "IS DISTINCT FROM بتتعامل مع NULL بأمان! لو العميل عدّل الاسم بس، الـ Trigger مش هيشتغل أصلاً!"
+            }
+          ],
+          "console": [
+            "UPDATE products SET name = 'Pro'   -> trigger SKIPPED (0 overhead)",
+            "UPDATE products SET price = 999.00 -> trigger FIRED!"
+          ]
+        },
+        {
+          "tab": "فخ الحلقات اللانهائية",
+          "heading": "إزاي تحمي الـ Triggers من الـ Infinite Recursion؟",
+          "body": [
+            "لو عملت <code>AFTER UPDATE</code> Trigger على جدول <code>orders</code>، وجوا دالة الـ Trigger عملت <code>UPDATE orders SET ...</code> على نفس الجدول — الـ Trigger هينادي نفسه للأبد لحد ما بوستجريس يوقفك بـ <bdi><code>stack depth limit exceeded</code></bdi>!",
+            "الحلول الهندسية النظيفة 3: أولاً، لو عايز تعدّل نفس الصف استعمل <code>BEFORE UPDATE</code> وعدّل <code>NEW.col</code> مباشرة (كده مفيش <code>UPDATE</code> تاني أصلاً!). ثانياً، ضيف شرط <code>WHEN (OLD.col IS DISTINCT FROM NEW.col)</code> على الـ Trigger. ثالثاً، تقدر تفحص عمق الاستدعاء بـ <code>IF pg_trigger_depth() > 1 THEN RETURN NEW; END IF;</code> كصمّام أمان أخير."
+          ],
+          "tip": "استعمل <bdi><code>OLD.col IS DISTINCT FROM NEW.col</code></bdi> بدل <code>OLD.col != NEW.col</code>؛ لأن مع القيم الـ <code>NULL</code>، مشغل <code>!=</code> بيرجّع <code>UNKNOWN</code>، أما <code>IS DISTINCT FROM</code> فبيعرف إن <code>NULL</code> مختلف عن <code>100</code>!",
+          "filename": "trigger-depth-guard.sql",
+          "code": "CREATE OR REPLACE FUNCTION safe_sync()\nRETURNS TRIGGER LANGUAGE plpgsql AS $$\nBEGIN\n  -- صمّام أمان لمنع الاستدعاء المتكرر للـ Trigger\n  IF [[0|pg_trigger_depth() > 1]] THEN\n    RETURN NEW;\n  END IF;\n  -- منطق المزامنة هنا...\n  RETURN NEW;\nEND;\n$$;",
+          "spots": [
+            {
+              "title": "pg_trigger_depth()",
+              "say": "بترجّع عمق الـ Trigger الحالي (1 في أول استدعاء، 2 لو اتنده من جوا Trigger تاني)."
+            }
+          ],
+          "console": [
+            "pg_trigger_depth() = 1 -> runs once and stops safely"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s3-1",
+          "type": "explore",
+          "prompt": "اكشف الـ 3 أجزاء الأساسية في الـ Trigger ده اللي بيطبّع الإيميل قبل الحفظ.",
+          "coach": "اضغط على كل جزء متلوّن وشوف إزاي BEFORE بيعدّل NEW وإمتى WHEN بيشتغل.",
+          "code": "CREATE TRIGGER trg_norm_user_email\n[[0|BEFORE INSERT OR UPDATE]] ON users\nFOR EACH ROW\n[[1|WHEN (NEW.email IS NOT NULL)]]\nEXECUTE FUNCTION [[2|normalize_user_email()]];",
+          "spots": [
+            {
+              "title": "BEFORE INSERT OR UPDATE",
+              "say": "بيشتغل قبل الكتابة على الديسك في حالتين الإدخال والتعديل عشان نقدر نعدّل NEW.email."
+            },
+            {
+              "title": "WHEN Condition",
+              "say": "بيفلتر تشغيل الـ Trigger على مستوى المحرك قبل حتى ما ينادي دالة PL/pgSQL."
+            },
+            {
+              "title": "EXECUTE FUNCTION",
+              "say": "الصيغة الحديثة من PostgreSQL 11+ (بدلاً من EXECUTE PROCEDURE القديمة)."
+            }
+          ]
+        },
+        {
+          "id": "s3-2",
+          "type": "order",
+          "prompt": "رتّب تسلسل التنفيذ الفعلي جوا PostgreSQL لما تنفّذ جملة UPDATE على صف واحد عليه Triggers و Constraints.",
+          "coach": "فكّر: إيه اللي بيشتغل قبل كتابة الصف، وإيه اللي بيتحقق من القيود، وإيه اللي بيشتغل بعد ما الصف يثبت؟",
+          "items": [
+            "تشغيل BEFORE UPDATE Triggers وتعديل قيم NEW لو موجودة",
+            "كتابة نسخة الصف الجديدة والتحقق من قيود الجدول (NOT NULL / CHECK / UNIQUE)",
+            "تشغيل AFTER UPDATE FOR EACH ROW Triggers (مثل Audit Logging)",
+            "تشغيل AFTER UPDATE FOR EACH STATEMENT Triggers مرة واحدة للجملة كلها"
+          ],
+          "why": "الترتيب ده بيوضح ليه بنعدّل NEW في BEFORE (قبل الكتابة) ونسجل Audit Logs في AFTER (بعد ما نضمن إن كل القيود عدّت بنجاح)."
+        },
+        {
+          "id": "s3-3",
+          "type": "patch",
+          "prompt": "صلّح الـ Trigger ده: حالياً مكتوب AFTER UPDATE فمش هيحفظ تعديل NEW.updated_at، وناقصه شرط يمنع تشغيله لو الصف متغيرش فعلياً.",
+          "coach": "غيّر AFTER UPDATE لـ BEFORE UPDATE، وأضف WHEN (OLD IS DISTINCT FROM NEW) قبل EXECUTE FUNCTION.",
+          "start": "CREATE TRIGGER trg_orders_ts\nAFTER UPDATE ON orders\nFOR EACH ROW\nEXECUTE FUNCTION set_updated_at();",
+          "chips": ["BEFORE UPDATE", "WHEN (OLD IS DISTINCT FROM NEW)"],
+          "checks": [
+            {
+              "regex": "BEFORE\\s+UPDATE\\s+ON\\s+orders",
+              "fail": "لازم تبقى BEFORE UPDATE عشان التعديل على NEW.updated_at يتحفظ مع الصف!"
+            },
+            {
+              "regex": "WHEN\\s*\\([^)]*IS\\s+DISTINCT\\s+FROM",
+              "fail": "أضف شرط WHEN (OLD IS DISTINCT FROM NEW) عشان نمنع تشغيل الـ Trigger على الفاضي."
+            }
+          ],
+          "solution": "CREATE TRIGGER trg_orders_ts\nBEFORE UPDATE ON orders\nFOR EACH ROW\nWHEN (OLD IS DISTINCT FROM NEW)\nEXECUTE FUNCTION set_updated_at();"
+        }
+      ]
+    },
+    {
+      "id": "lvl-4",
+      "num": 4,
+      "title": "نظام Audit Logging أوتوماتيكي بـ JSONB",
+      "en": "Generic JSONB Audit Log Trigger with to_jsonb(OLD)/to_jsonb(NEW) & Actor Context",
+      "docs": [
+        {
+          "tab": "تصميم جدول audit_logs",
+          "heading": "جدول واحد بـ JSONB يراقب كل جداول السيستم!",
+          "body": [
+            "في أي نظام مالي أو طبي أو مؤسسي، لازم تعرف: «مين عدّل الفاتورة رقم 55؟ وإمتى؟ وكانت قيمتها إيه قبل التعديل وبعده؟». لو عملت الـ Audit Log في كود <bdi>Express</bdi> بس، أي تعديل من Script صيانة أو Admin Panel أو Migration هيهرب من المراقبة!",
+            "الحل المعماري الأمتن هو **Generic Audit Trigger** على مستوى <bdi>PostgreSQL</bdi> بيكتب في جدول <code>audit_logs</code> موحّد. بدل ما تعمل جدول Audit لكل جدول، بتخزّن اللقطة القديمة في <code>old_data JSONB</code> واللقطة الجديدة في <code>new_data JSONB</code> — وبكده نفس الجدول يراقب <code>orders</code> و <code>users</code> و <code>wallets</code> حتى لو أضفت أعمدة جديدة بكرة!",
+            "وباستخدام دوال <code>to_jsonb(OLD)</code> و <code>to_jsonb(NEW)</code>، بوستجريس بيحوّل الصف كامل لكائن <code>JSONB</code> في خطوة واحدة، وتقدر تفهرسه بـ <bdi>GIN Index</bdi> وتبحث جواه لاحقاً."
+          ],
+          "filename": "audit-table.sql",
+          "code": "CREATE TABLE audit_logs (\n  id         BIGSERIAL PRIMARY KEY,\n  table_name TEXT NOT NULL,\n  operation  TEXT NOT NULL CHECK (operation IN ('INSERT','UPDATE','DELETE')),\n  actor_id   TEXT,\n  [[0|old_data   JSONB]],\n  [[1|new_data   JSONB]],\n  changed_at TIMESTAMPTZ NOT NULL DEFAULT NOW()\n);\n\nCREATE INDEX idx_audit_table_time\nON audit_logs (table_name, changed_at DESC);",
+          "spots": [
+            {
+              "title": "old_data JSONB",
+              "say": "بيشيل الصف قبل التعديل في UPDATE و DELETE، وبيبقى NULL في حالة INSERT."
+            },
+            {
+              "title": "new_data JSONB",
+              "say": "بيشيل الصف الجديد في INSERT و UPDATE، وبيبقى NULL في حالة DELETE."
+            }
+          ],
+          "console": [
+            "CREATE TABLE audit_logs -> schema-agnostic JSONB audit trail!"
+          ]
+        },
+        {
+          "tab": "دالة الـ Audit Trigger",
+          "heading": "دالة واحدة تتعامل مع INSERT و UPDATE و DELETE بـ TG_OP",
+          "body": [
+            "جوا الدالة، بنفحص المتغير المدمج <code>TG_OP</code>: في حالة <code>INSERT</code> بنمرّر <code>NULL</code> لـ <code>old_data</code> و <code>to_jsonb(NEW)</code> لـ <code>new_data</code>. في حالة <code>UPDATE</code> بنمرّر الاتنين. وفي حالة <code>DELETE</code> بنمرّر <code>to_jsonb(OLD)</code> و <code>NULL</code> لـ <code>new_data</code>.",
+            "لاحظ تفصيلة حرجة جداً: دالة الـ Trigger في حالة <code>AFTER INSERT OR UPDATE OR DELETE</code> بتتجاهل القيمة المرجعة، لكن كـ Best Practice بنكتب <code>RETURN COALESCE(NEW, OLD);</code> عشان لو حد ربطها بـ <code>BEFORE</code> بالغلط متلغيش الصف في الـ <code>DELETE</code> (لأن <code>NEW</code> بيبقى <code>NULL</code> في <code>DELETE</code>!).",
+            "ولو الجدول فيه أعمدة حساسة زي <code>password_hash</code>، تقدر تشيلها بسهولة من الـ JSONB قبل التخزين بعلامة الطرح: <code>to_jsonb(NEW) - 'password_hash'</code>!"
+          ],
+          "tip": "ميزة روعة في <bdi>JSONB</bdi>: لو عايز تخفي كلمة السر من الـ Audit Log، اكتب <bdi><code>to_jsonb(NEW) - 'password_hash'</code></bdi> وبوستجريس هيشيل المفتاح ده من الكائن قبل الحفظ!",
+          "filename": "audit-trigger-fn.sql",
+          "code": "CREATE OR REPLACE FUNCTION audit_row_changes()\nRETURNS TRIGGER LANGUAGE plpgsql AS $$\nDECLARE\n  v_actor TEXT := [[0|current_setting('app.current_user_id', true)]];\nBEGIN\n  INSERT INTO audit_logs(table_name, operation, actor_id, old_data, new_data)\n  VALUES (\n    [[1|TG_TABLE_NAME]], TG_OP, v_actor,\n    CASE WHEN TG_OP IN ('UPDATE','DELETE') THEN to_jsonb(OLD) END,\n    CASE WHEN TG_OP IN ('INSERT','UPDATE') THEN to_jsonb(NEW) END\n  );\n  RETURN [[2|COALESCE(NEW, OLD)]];\nEND;\n$$;",
+          "spots": [
+            {
+              "title": "Safe Session Variable",
+              "say": "المعامل الثاني true في current_setting معناه لو المتغير مش متضبط رجّع NULL بدل ما ترمي Error!"
+            },
+            {
+              "title": "TG_TABLE_NAME & TG_OP",
+              "say": "بيسجلوا أوتوماتيك اسم الجدول ونوع العملية (INSERT/UPDATE/DELETE) لأي جدول تتربط بيه الدالة."
+            },
+            {
+              "title": "COALESCE(NEW, OLD)",
+              "say": "في DELETE بيكون NEW = NULL فبيرجّع OLD؛ وده أأمن Return في الـ Triggers المشتركة."
+            }
+          ],
+          "console": [
+            "INSERT -> old_data=NULL, new_data={\"id\":7,\"balance\":500}",
+            "UPDATE -> old_data={\"balance\":500}, new_data={\"balance\":300}"
+          ]
+        },
+        {
+          "tab": "ربط هوية المستخدم (Node.js)",
+          "heading": "إزاي الداتابيز تعرف مين المستخدم اللي بعت الطلب من Express؟",
+          "body": [
+            "سؤال ذكي جداً في المقابلات: «لو التطبيق كله بيتصل بـ PostgreSQL بيوزر واحد اسمه <code>app_user</code> عبر Connection Pool، إزاي الـ Trigger هيعرف إن المستخدم رقم <code>u_42</code> هو اللي عدّل الفاتورة؟»",
+            "الحل القياسي في PostgreSQL هو **Transaction-Scoped Custom Config Variable**: أول ما تبدأ Transaction في <bdi>Node.js / Express</bdi>، بتنفّذ أمر <code>SET LOCAL app.current_user_id = 'u_42';</code> (أو <code>SELECT set_config('app.current_user_id', $1, true)</code> — والـ <code>true</code> معناها <code>LOCAL</code> للـ Transaction دي بس!).",
+            "ليه <code>LOCAL</code> مهم أوي مع Connection Pooling زي <code>PgBouncer</code> أو <code>pg.Pool</code>؟ لأن بمجرد ما الـ Transaction تخلص بـ <code>COMMIT</code> أو <code>ROLLBACK</code>، المتغير بيتصفّر أوتوماتيك ومش بيتسرّب لطلب المستخدم اللي بعده على نفس الاتصال!"
+          ],
+          "callout": {
+            "kind": "warn",
+            "title": "إياك تستخدم SET من غير LOCAL مع Connection Pool! 🚨",
+            "text": "أمر <bdi><code>SET</code></bdi> العادي بيثبّت المتغير على الـ Connection كلها! لو استخدمته مع <bdi><code>pg.Pool</code></bdi> أو <bdi><code>PgBouncer</code></bdi>، طلب المستخدم التاني هيتسجل باسم المستخدم الأول! دايماً استخدم <bdi><code>SET LOCAL</code></bdi> أو <bdi><code>set_config(..., true)</code></bdi> جوا Transaction."
+          },
+          "filename": "set-local-actor.sql",
+          "code": "-- جوا Transaction في Node.js/Express قبل تعديل البيانات:\nBEGIN;\n\n-- ✅ آمن 100% مع Connection Pooling (يموت مع COMMIT/ROLLBACK)\nSELECT [[0|set_config('app.current_user_id', 'usr_904', true)]];\n\nUPDATE invoices SET status = 'void' WHERE id = 55;\n-- الـ Trigger هنا هيقرأ 'usr_904' من current_setting تلقائياً!\n\nCOMMIT;",
+          "spots": [
+            {
+              "title": "set_config(..., is_local=true)",
+              "say": "المعامل الثالث true يعادل SET LOCAL، وبيسمح بتمرير $1 كـ Parameter آمن ضد SQL Injection!"
+            }
+          ],
+          "console": [
+            "audit_logs row: table=invoices, op=UPDATE, actor_id='usr_904'"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s4-1",
+          "type": "slot",
+          "prompt": "كمّل دالة الـ Audit Trigger دي عشان تحفظ اللقطة القديمة والجديدة بـ JSONB وتقرأ هوية المستخدم بأمان.",
+          "coach": "استخدم current_setting مع true، و to_jsonb(OLD)، و to_jsonb(NEW).",
+          "code": "CREATE OR REPLACE FUNCTION fn_audit()\nRETURNS TRIGGER LANGUAGE plpgsql AS $$\nBEGIN\n  INSERT INTO audit_logs(tbl, op, actor, old_row, new_row)\n  VALUES (\n    TG_TABLE_NAME, [[0]],\n    current_setting('app.user_id', [[1]]),\n    CASE WHEN TG_OP <> 'INSERT' THEN [[2]] END,\n    CASE WHEN TG_OP <> 'DELETE' THEN to_jsonb(NEW) END\n  );\n  RETURN COALESCE(NEW, OLD);\nEND;\n$$;",
+          "tokens": ["TG_OP", "true", "to_jsonb(OLD)", "false", "TG_WHEN"],
+          "answer": ["TG_OP", "true", "to_jsonb(OLD)"],
+          "hint": "TG_OP بتديك نوع العملية، و true بتمنع الخطأ لو المتغير مش متضبط، و to_jsonb(OLD) بتحوّل الصف القديم.",
+          "why": "TG_OP تسجل نوع العملية، و true تجعل current_setting ترجع NULL بأمان لو المتغير غير موجود، و to_jsonb(OLD) تحوّل الصف القديم لـ JSONB."
+        },
+        {
+          "id": "s4-2",
+          "type": "choice",
+          "prompt": "ليه بنستخدم set_config('app.user_id', $1, true) (أو SET LOCAL) بدل SET العادية لما نمرّر هوية المستخدم للـ Audit Trigger في تطبيق Node.js؟",
+          "coach": "فكّر إيه اللي بيحصل للـ Connections في pg.Pool أو PgBouncer بعد ما الطلب يخلص.",
+          "options": [
+            {
+              "t": "لأن SET العادية مش شغالة مع النصوص (TEXT)",
+              "why": "لأ، SET العادية بتشتغل مع النصوص عادي، المشكلة في مدة بقاء القيمة على الـ Connection."
+            },
+            {
+              "t": "لأن الـ Connection بترجع للـ Pool، فـ SET LOCAL بيصفّر المتغير أوتوماتيك مع نهاية الـ Transaction ويمنع تسربه لمستخدم تاني",
+              "why": "بالظبط! بدون LOCAL، المتغير بيفضل لازق في الـ Connection والطلب اللي بعده على نفس الاتصال هيتسجل باسم مستخدم غلط."
+            },
+            {
+              "t": "لأن SET LOCAL بيشفر اسم المستخدم بـ AES-256",
+              "why": "لأ، ده ملوش علاقة بالتشفير — ده لتحديد نطاق عمر المتغير بالـ Transaction الحالية فقط."
+            },
+            {
+              "t": "لأن current_setting بتقرأ بس المتغيرات اللي اتعملت بـ LOCAL",
+              "why": "لأ، current_setting بتقرأ الاتنين، لكن LOCAL هي اللي بتحمي من تسريب الهوية في الـ Pool."
+            }
+          ],
+          "answer": 1
+        },
+        {
+          "id": "s4-3",
+          "type": "bughunt",
+          "prompt": "دالة الـ Audit Trigger دي فيها غلطتين خطيرتين في الإنتاج: واحدة هترمي Error لو مفيش user_id متضبط، والتانية هتسرّب password_hash في اللوجات. اصطادهم!",
+          "coach": "بص على المعامل التاني في current_setting وعلى to_jsonb(NEW) لجدول users.",
+          "code": "CREATE OR REPLACE FUNCTION audit_users()\nRETURNS TRIGGER LANGUAGE plpgsql AS $$\nBEGIN\n  INSERT INTO audit_logs(tbl, op, actor, new_data)\n  VALUES (\n    [[ok|TG_TABLE_NAME]], [[ok|TG_OP]],\n    [[0|current_setting('app.user_id')]],\n    [[1|to_jsonb(NEW)]]\n  );\n  RETURN COALESCE(NEW, OLD);\nEND;\n$$;",
+          "bugs": [
+            {
+              "why": "ناقص المعامل التاني true! بدون current_setting('app.user_id', true)، أي تعديل من Script صيانة أو Migration هيرمي Error ويوقّف العملية."
+            },
+            {
+              "why": "تخزين to_jsonb(NEW) على جدول users بيسرّب password_hash في الـ Audit Logs! لازم تشيل الحقل الحساس بـ to_jsonb(NEW) - 'password_hash'."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "lvl-5",
+      "num": 5,
+      "title": "الأعمدة المولّدة والقرار المعماري (DB vs App)",
+      "en": "GENERATED ALWAYS AS (...) STORED Columns & DB Logic vs App Layer Trade-offs",
+      "docs": [
+        {
+          "tab": "GENERATED ALWAYS AS STORED",
+          "heading": "بديل أنظف وأسرع من الـ Triggers للأعمدة المحسوبة!",
+          "body": [
+            "زمان لو عايز عمود <code>line_total</code> يساوي <code>qty * unit_price</code> أو عمود <code>search_vector</code> للـ Full-Text Search يتحدث أوتوماتيك مع كل <code>INSERT</code> و <code>UPDATE</code>، كنت بتضطر تكتب <code>BEFORE</code> Trigger ودالة PL/pgSQL!",
+            "من <bdi>PostgreSQL 12+</bdi>، بقى عندك ميزة <code>GENERATED ALWAYS AS (...) STORED</code>: بتعرّف المعادلة جوا <code>CREATE TABLE</code> نفسها، وبوستجريس بيحسبها ويخزّنها فيزيائياً على الديسك أوتوماتيك عند كل إدخال أو تعديل، والأجمل إنك **تقدر تعمل عليها Index (B-Tree أو GIN)**!",
+            "وميزتها القاتلة على الـ Trigger: مفيش استدعاء لـ PL/pgSQL، مفيش خطر نسيان <code>RETURN NEW</code>، وبوستجريس بيمنع أي حد يكتب قيمة يدوية متعارضة جوا العمود ده (إلا بكلمة <code>DEFAULT</code>)!"
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "زي معادلة Excel جوا العمود 📊",
+            "text": "الـ <bdi>Generated Column</bdi> عاملة زي خلية في <bdi>Excel</bdi> مكتوب فيها <code>=B2*C2</code>: أول ما تغيّر الكمية أو السعر، الإجمالي بيتحدّث لوحده فوراً ومحدش يقدر يبوظه بقيمة غلط!"
+          },
+          "filename": "generated-columns.sql",
+          "code": "CREATE TABLE order_items (\n  id         SERIAL PRIMARY KEY,\n  qty        INT NOT NULL CHECK (qty > 0),\n  unit_price NUMERIC(10,2) NOT NULL CHECK (unit_price >= 0),\n  [[0|line_total NUMERIC(12,2) GENERATED ALWAYS AS (qty * unit_price) STORED]]\n);\n\n-- مثال 2: عمود بحث نصي مولّد ومفهرس بـ GIN\nALTER TABLE articles ADD COLUMN search_vec tsvector\n  [[1|GENERATED ALWAYS AS (to_tsvector('english', title || ' ' || body)) STORED]];\n\nCREATE INDEX idx_articles_search ON articles USING GIN ([[2|search_vec]]);",
+          "spots": [
+            {
+              "title": "STORED Generated Column",
+              "say": "بيتحسب ويتخزّن على الديسك أوتوماتيك في كل INSERT و UPDATE ومينفعش حد يدخّل فيه رقم غلط."
+            },
+            {
+              "title": "Auto-Maintained tsvector",
+              "say": "بدل ما تكتب Trigger معقد لتحديث متجه البحث، العمود المولّد بيتحدث تلقائياً مع أي تعديل للعنوان أو المحتوى."
+            },
+            {
+              "title": "Indexable Column",
+              "say": "لأنه STORED على الديسك، تقدر تبني عليه GIN أو B-Tree Index عادي جداً."
+            }
+          ],
+          "console": [
+            "INSERT INTO order_items(qty, unit_price) VALUES (3, 150.00);",
+            "-> line_total automatically stored as 450.00"
+          ]
+        },
+        {
+          "tab": "قيود الأعمدة المولّدة",
+          "heading": "إمتى GENERATED Column متنفعش وتحتاج Trigger؟",
+          "body": [
+            "الأعمدة المولّدة ممتازة، بس ليها 4 قيود صارمة في <bdi>PostgreSQL</bdi> لازم تكون حافظها:\n1. التعبير لازم يكون <code>IMMUTABLE</code> 100% — يعني ممنوع تستخدم <code>NOW()</code> أو <code>CURRENT_DATE</code> أو <code>random()</code>!\n2. ممنوع تقرأ من جدول تاني أو تكتب <code>Subquery</code> جوا المعادلة.\n3. ممنوع عمود مولّد يعتمد على عمود مولّد تاني.\n4. في الـ <code>INSERT</code> و <code>UPDATE</code> ممنوع تمرّر قيمة صريحة للعمود المولّد (يا تسيبه برّه قائمة الأعمدة يا تكتب <code>DEFAULT</code>).",
+            "عشان كده: لحساب <code>qty * unit_price</code> أو <code>first_name || ' ' || last_name</code> أو <code>tsvector</code> -> استخدم <code>GENERATED ALWAYS AS ... STORED</code>. أما لتحديث <code>updated_at := NOW()</code> أو كتابة <code>audit_logs</code> في جدول تاني -> هنا الـ <code>TRIGGER</code> هو الحل الوحيد!"
+          ],
+          "cards": [
+            {
+              "title": "Generated Column",
+              "code": "IMMUTABLE Same-Row",
+              "desc": "حسابات حتمية من أعمدة نفس الصف زي <code>line_total</code> و <code>search_vec</code>."
+            },
+            {
+              "title": "Trigger",
+              "code": "NOW() & Cross-Table",
+              "desc": "تحديث <code>updated_at</code>، الـ Audit Logging، والتحقق عبر جداول تانية."
+            }
+          ],
+          "filename": "generated-vs-trigger.sql",
+          "code": "-- ❌ ممنوع: NOW() مش IMMUTABLE في Generated Column!\n-- created_day DATE GENERATED ALWAYS AS (NOW()::DATE) STORED;\n\n-- ✅ صح: حساب IMMUTABLE من أعمدة نفس الصف\nCREATE TABLE profiles (\n  first_name TEXT NOT NULL,\n  last_name  TEXT NOT NULL,\n  full_name  TEXT [[0|GENERATED ALWAYS AS (first_name || ' ' || last_name) STORED]]\n);\n\n-- ✅ الإدخال بدون ذكر العمود المولّد\nINSERT INTO profiles([[1|first_name, last_name]]) VALUES ('Omar', 'Adel');",
+          "spots": [
+            {
+              "title": "Pure Same-Row Formula",
+              "say": "دمج نصّين عملية IMMUTABLE على نفس الصف، فـ GENERATED Column مثالية وأسرع من Trigger."
+            },
+            {
+              "title": "Omit on INSERT",
+              "say": "مبتكتبش full_name في INSERT؛ ولو حاولت تديلها قيمة يدوية بوستجريس هيرمي Error."
+            }
+          ],
+          "console": [
+            "SELECT full_name FROM profiles; -> 'Omar Adel'"
+          ]
+        },
+        {
+          "tab": "منطق الـ DB vs App Layer",
+          "heading": "القرار المعماري: إمتى تحط المنطق في PostgreSQL وإمتى في Node.js؟",
+          "body": [
+            "سؤال سينيور كلاسيكي: «ليه منحطش كل الـ Business Logic في Stored Procedures و Triggers؟» — الإجابة المختصرة: لأن **الداتابيز أصعب في الـ Horizontal Scaling والـ Unit Testing والـ Debugging والـ Version Control** مقارنة بكود التطبيق (<bdi>Node.js / Express</bdi>)!",
+            "لو حطيت قواعد التسعير المتغيرة وإرسال الإيميلات والتكامل مع Stripe جوا Triggers، الكود هيتبعثر بين طبقتين، والـ Triggers هتعمل «سحر خفي» (<bdi>Hidden Side Effects</bdi>) يدوّخ الفريق، وهتستهلك CPU الداتابيز اللي هو أغلى وأصعب مورد في التوسيع.",
+            "القاعدة الذهبية المتوازنة في الإنتاج:\n• **في الداتابيز (<bdi>DB Layer</bdi>)**: حط **ضمانات سلامة البيانات (<bdi>Data Invariants</bdi>)** اللي ممنوع أبداً تتكسر من أي مصدر (<code>CHECK</code>، <code>UNIQUE</code>، <code>FOREIGN KEY</code>، <code>GENERATED</code> columns، <code>updated_at</code> trigger، والـ <code>Audit Logging</code>، والعمليات اللي بتحتاج تقليل <bdi>Network Round-Trips</bdi> في Batch jobs).\n• **في التطبيق (<bdi>App Layer</bdi>)**: حط قواعد البيزنس المتغيرة، الـ Workflows، استدعاءات الـ External APIs (الدفع/الإيميل/Queues)، والـ Authorization المعقّد."
+          ],
+          "table": {
+            "headers": ["المهمة", "المكان الصح", "السبب المعماري"],
+            "rows": [
+              ["منع رصيد سالب + Audit Log", "DB Layer (CHECK + Trigger)", "خط دفاع أخير ضد أي Bug أو Script صيانة"],
+              ["حساب <code>line_total</code> و <code>tsvector</code>", "DB Layer (Generated Column)", "حتمي وسريع وقابل للفهرسة بدون Triggers"],
+              ["إرسال إيميل / شحن كارت Stripe", "App Layer (Node.js + Queue)", "ممنوع Network I/O جوا Transaction الداتابيز!"],
+              ["قواعد خصم موسمية وعروض معقدة", "App Layer (Node.js)", "أسهل في الـ Unit Tests والـ Deploy والتوسيع"]
+            ]
+          },
+          "filename": "db-vs-app-boundary.sql",
+          "code": "-- ✅ DB Layer: حماية Invariants (مستحيل تنكسر من أي مصدر)\nALTER TABLE wallets\n  ADD CONSTRAINT [[0|chk_non_negative]] CHECK (balance >= 0);\n\n-- ❌ Anti-Pattern: أبداً متعملش HTTP Call أو إرسال إيميل جوا Trigger!\n-- خليه في App Layer بعد ما الـ COMMIT ينجح (أو عبر Outbox Pattern).",
+          "spots": [
+            {
+              "title": "Database Invariant",
+              "say": "قيد CHECK بيحمي الرصيد حتى لو حد عمل UPDATE يدوي من psql أو من خدمة تانية."
+            }
+          ],
+          "console": [
+            "DB Layer  = Invariants, Audit, Generated Columns, Batch SQL",
+            "App Layer = Workflows, External APIs, Complex Business Rules"
+          ]
+        }
+      ],
+      "stages": [
+        {
+          "id": "s5-1",
+          "type": "explore",
+          "prompt": "افحص تعريف الجدول ده واكشف إزاي بنجمع بين CHECK و GENERATED ALWAYS AS STORED و GIN Index.",
+          "coach": "اضغط على كل جزء متلوّن وشوف ليه ماحتاجناش Trigger هنا.",
+          "code": "CREATE TABLE products (\n  id      SERIAL PRIMARY KEY,\n  price   NUMERIC(10,2) [[0|CHECK (price >= 0)]],\n  tax_pct NUMERIC(4,2) DEFAULT 0.14,\n  gross   NUMERIC(10,2) [[1|GENERATED ALWAYS AS (ROUND(price * (1 + tax_pct), 2)) STORED]],\n  tsv     tsvector [[2|GENERATED ALWAYS AS (to_tsvector('english', name)) STORED]],\n  name    TEXT NOT NULL\n);",
+          "spots": [
+            {
+              "title": "CHECK Invariant",
+              "say": "قيد على مستوى المحرك يمنع أي سعر سالب يدخل الجدول من أي تطبيق."
+            },
+            {
+              "title": "Stored Generated Price",
+              "say": "بيحسب السعر شامل الضريبة ويخزّنه أوتوماتيك من غير Trigger، ومسموح لأن المعادلة IMMUTABLE."
+            },
+            {
+              "title": "Generated Search Vector",
+              "say": "بيتحدث تلقائياً أول ما اسم المنتج يتغير وجاهز لبناء GIN Index عليه فوراً."
+            }
+          ]
+        },
+        {
+          "id": "s5-2",
+          "type": "buckets",
+          "prompt": "كـ Architect، وزّع كل متطلب على الأداة والطبقة الصح في الإنتاج.",
+          "coach": "فرّق بين الحساب الحتمي على نفس الصف، مراقبة التعديلات، والمنطق اللي بيتكلم مع خدمات خارجية.",
+          "layout": "columns",
+          "buckets": [
+            { "id": "gen", "label": "Generated Column (DB)" },
+            { "id": "trg", "label": "Trigger (DB)" },
+            { "id": "app", "label": "App Layer (Node.js)" }
+          ],
+          "items": [
+            {
+              "t": "عمود line_total = qty * unit_price مطلوب نعمل عليه Index",
+              "b": "gen",
+              "why": "معادلة IMMUTABLE على نفس الصف وقابلة للفهرسة — Generated Column أسرع وأنظف من Trigger."
+            },
+            {
+              "t": "تسجيل لقطة OLD و NEW في جدول audit_logs مع كل تعديل",
+              "b": "trg",
+              "why": "الكتابة في جدول تاني لا يمكن عملها بـ Generated Column؛ الـ AFTER Trigger هو الحل المضمون."
+            },
+            {
+              "t": "إرسال فاتورة PDF على الإيميل واستدعاء بوابة دفع Stripe",
+              "b": "app",
+              "why": "ممنوع تماماً عمل Network I/O أو استدعاء APIs خارجية جوا Transaction الداتابيز!"
+            },
+            {
+              "t": "تحديث عمود updated_at بقيمة NOW() تلقائياً عند كل UPDATE",
+              "b": "trg",
+              "why": "NOW() ليست IMMUTABLE فمينفعش تتحط في Generated Column؛ لازم BEFORE UPDATE Trigger."
+            },
+            {
+              "t": "عمود full_name يدمج first_name و last_name",
+              "b": "gen",
+              "why": "عملية دمج نصوص حتمية على نفس الصف — مثالية لـ GENERATED ALWAYS AS (...) STORED."
+            }
+          ]
+        },
+        {
+          "id": "s5-3",
+          "type": "patch",
+          "prompt": "أضف عموداً مولّداً اسمه total_cents نوعه BIGINT يساوي (qty * price_cents) ومخزّناً فيزيائياً بـ GENERATED ALWAYS AS (...) STORED.",
+          "coach": "أضف سطر total_cents BIGINT GENERATED ALWAYS AS (qty * price_cents) STORED جوا CREATE TABLE.",
+          "start": "CREATE TABLE cart_items (\n  id          SERIAL PRIMARY KEY,\n  qty         INT NOT NULL,\n  price_cents BIGINT NOT NULL\n);",
+          "chips": ["GENERATED ALWAYS AS (qty * price_cents) STORED", "total_cents BIGINT "],
+          "checks": [
+            {
+              "regex": "total_cents\\s+BIGINT",
+              "fail": "لازم تعرّف العمود باسم total_cents ونوعه BIGINT."
+            },
+            {
+              "regex": "GENERATED\\s+ALWAYS\\s+AS\\s*\\([^)]*qty\\s*\\*\\s*price_cents[^)]*\\)\\s+STORED",
+              "fail": "استخدم الصيغة الكاملة: GENERATED ALWAYS AS (qty * price_cents) STORED."
+            }
+          ],
+          "solution": "CREATE TABLE cart_items (\n  id          SERIAL PRIMARY KEY,\n  qty         INT NOT NULL,\n  price_cents BIGINT NOT NULL,\n  total_cents BIGINT GENERATED ALWAYS AS (qty * price_cents) STORED\n);"
+        }
+      ]
+    },
+    {
+      "id": "lvl-6",
+      "num": 6,
+      "title": "امتحان البوس — مهندس الأتمتة في PostgreSQL",
+      "en": "Boss Exam: PL/pgSQL, Volatility, Triggers, JSONB Audit & Generated Columns",
+      "boss": true,
+      "stages": [
+        {
+          "id": "b6-1",
+          "type": "choice",
+          "prompt": "عندك Batch Job هتمسح 5 مليون صف قديم على دفعات كل دفعة 10,000 صف وتعمل COMMIT بعد كل دفعة عشان متمسكش Locks طويلة. تختار إيه؟",
+          "coach": "افتكر مين الوحيد في PostgreSQL اللي مسموحله يعمل COMMIT جوا جسمه.",
+          "options": [
+            {
+              "t": "CREATE FUNCTION بلغة PL/pgSQL مع COMMIT جوا LOOP",
+              "why": "لأ! PostgreSQL بيمنع COMMIT و ROLLBACK تماماً جوا Functions وهيرمي Error."
+            },
+            {
+              "t": "CREATE PROCEDURE بلغة PL/pgSQL مع COMMIT بعد كل دفعة وتُستدعى بـ CALL",
+              "why": "صح 100%! الـ Stored Procedure هي اللي بتدعم Transaction Control بـ COMMIT/ROLLBACK جواها."
+            },
+            {
+              "t": "BEFORE DELETE Trigger على الجدول بيعمل COMMIT",
+              "why": "لأ، Triggers هي Functions وممنوع تعمل COMMIT جواها تماماً."
+            },
+            {
+              "t": "GENERATED ALWAYS AS STORED column",
+              "why": "الـ Generated Column لحساب قيم أعمدة بس، ملهاش علاقة بمسح دفعات أو COMMIT."
+            }
+          ],
+          "answer": 1
+        },
+        {
+          "id": "b6-2",
+          "type": "slot",
+          "prompt": "كمّل الدالة والـ Expression Index ده عشان نضمن إن أسماء المستخدمين (username) فريدة من غير حساسية لحالة الحروف.",
+          "coach": "الـ Index بيشترط دالة IMMUTABLE، واستخدم lower(trim(...)) جوا الدالة.",
+          "code": "CREATE OR REPLACE FUNCTION norm_user(p TEXT)\nRETURNS TEXT LANGUAGE sql [[0]] STRICT AS $$\n  SELECT [[1]](trim(p));\n$$;\n\nCREATE UNIQUE INDEX idx_norm_user\nON users ([[2]]);",
+          "tokens": ["IMMUTABLE", "lower", "norm_user(username)", "STABLE", "VOLATILE"],
+          "answer": ["IMMUTABLE", "lower", "norm_user(username)"],
+          "hint": "Expression Index بيفرض IMMUTABLE، و lower بتصغّر الحروف، والـ Index بيتبني على norm_user(username).",
+          "why": "تعليم الدالة بـ IMMUTABLE يسمح ببناء Unique Expression Index على norm_user(username) فيمنع تكرار Ahmed و ahmed."
+        },
+        {
+          "id": "b6-3",
+          "type": "bughunt",
+          "prompt": "الـ BEFORE UPDATE Trigger ده فيه غلطتين كارثيتين: واحدة هتبلع كل التعديلات في الجدول وتلغيها بصمت، والتانية هتسبب Infinite Loop! اصطاد الاتنين.",
+          "coach": "بص على جملة UPDATE اللي جوا دالة الـ Trigger، وبص على جملة RETURN في الآخر!",
+          "code": "CREATE OR REPLACE FUNCTION touch_order()\nRETURNS [[ok|TRIGGER]] LANGUAGE plpgsql AS $$\nBEGIN\n  [[0|UPDATE orders SET updated_at = NOW() WHERE id = NEW.id;]]\n  [[1|RETURN NULL;]]\nEND;\n$$;",
+          "bugs": [
+            {
+              "why": "عمل UPDATE على نفس الجدول جوا Trigger بيسبب Infinite Recursion! في BEFORE Trigger بتعدّل NEW.updated_at := NOW(); مباشرة."
+            },
+            {
+              "why": "RETURN NULL في BEFORE ROW Trigger بتلغي العملية تماماً وتمسح التعديل بصمت! لازم ترجّع RETURN NEW;."
+            }
+          ]
+        },
+        {
+          "id": "b6-4",
+          "type": "order",
+          "prompt": "رتّب خطوات بناء وتشغيل نظام Audit Logging متكامل من Node.js لحد PostgreSQL.",
+          "coach": "ابدأ بإنشاء جدول اللوجات، ثم دالة الـ Trigger، ثم ربطها، ثم تمرير هوية المستخدم وقت التنفيذ.",
+          "items": [
+            "إنشاء جدول audit_logs بأعمدة old_data JSONB و new_data JSONB و actor_id",
+            "كتابة دالة RETURNS TRIGGER تقرأ current_setting('app.user_id', true) وتحفظ to_jsonb(OLD/NEW)",
+            "ربط الدالة بالجدول عبر CREATE TRIGGER ... AFTER INSERT OR UPDATE OR DELETE FOR EACH ROW",
+            "فتح Transaction في Node.js وتنفيذ set_config('app.user_id', $1, true) قبل جملة التعديل"
+          ],
+          "why": "ده التدفق الإنتاجي الكامل اللي بيضمن تسجيل كل تعديل مع هوية المستخدم الحقيقية بأمان تام مع Connection Pooling."
+        },
+        {
+          "id": "b6-5",
+          "type": "patch",
+          "prompt": "تحدي البوس الأخير: صلّح الـ Audit Trigger function دي بإضافة true لـ current_setting، وإزالة الحقل الحساس 'secret_key' من to_jsonb(NEW)، وإرجاع COALESCE(NEW, OLD).",
+          "coach": "عدّل 3 أماكن: current_setting(..., true)، و to_jsonb(NEW) - 'secret_key'، و RETURN COALESCE(NEW, OLD);.",
+          "start": "CREATE OR REPLACE FUNCTION audit_api_keys()\nRETURNS TRIGGER LANGUAGE plpgsql AS $$\nBEGIN\n  INSERT INTO audit_logs(tbl, op, actor, new_data)\n  VALUES (\n    TG_TABLE_NAME, TG_OP,\n    current_setting('app.user_id'),\n    to_jsonb(NEW)\n  );\n  RETURN NEW;\nEND;\n$$;",
+          "chips": ["current_setting('app.user_id', true)", "to_jsonb(NEW) - 'secret_key'", "RETURN COALESCE(NEW, OLD);"],
+          "checks": [
+            {
+              "regex": "current_setting\\s*\\(\\s*'app\\.user_id'\\s*,\\s*true\\s*\\)",
+              "fail": "لازم تمرّر true كمعامل تاني في current_setting('app.user_id', true) عشان ميرميش Error لو المتغير مش متضبط."
+            },
+            {
+              "regex": "to_jsonb\\s*\\(\\s*NEW\\s*\\)\\s*-\\s*'secret_key'",
+              "fail": "شيل الحقل الحساس من الـ JSONB باستخدام to_jsonb(NEW) - 'secret_key'."
+            },
+            {
+              "regex": "RETURN\\s+COALESCE\\s*\\(\\s*NEW\\s*,\\s*OLD\\s*\\)",
+              "fail": "استخدم RETURN COALESCE(NEW, OLD); عشان الدالة تفضل آمنة في حالة DELETE."
+            }
+          ],
+          "solution": "CREATE OR REPLACE FUNCTION audit_api_keys()\nRETURNS TRIGGER LANGUAGE plpgsql AS $$\nBEGIN\n  INSERT INTO audit_logs(tbl, op, actor, new_data)\n  VALUES (\n    TG_TABLE_NAME, TG_OP,\n    current_setting('app.user_id', true),\n    to_jsonb(NEW) - 'secret_key'\n  );\n  RETURN COALESCE(NEW, OLD);\nEND;\n$$;"
+        }
+      ]
+    }
+  ],
+  "recall": [
+    {
+      "q": "إيه الفرق الجوهري بين CREATE FUNCTION و CREATE PROCEDURE في PostgreSQL؟",
+      "a": "الـ Function بترجّع قيمة/جدول وتتنده جوا SELECT وممنوع تعمل COMMIT/ROLLBACK جواها؛ أما الـ Procedure بتتنده بـ CALL وتقدر تعمل COMMIT/ROLLBACK جواها للـ Batch Jobs."
+    },
+    {
+      "q": "إيه الفرق بين IMMUTABLE و STABLE و VOLATILE، وإيه التصنيف الافتراضي؟",
+      "a": "الافتراضي VOLATILE (ممكن تتغير أو تعدل بيانات). STABLE ثابتة جوا الاستعلام الواحد بدون تعديل بيانات (زي NOW()). IMMUTABLE ثابتة للأبد لنفس المدخلات وهي الوحيدة المسموحة في Expression Indexes و Generated Columns."
+    },
+    {
+      "q": "إيه اللي بيحصل لو رجّعت RETURN NULL في BEFORE INSERT/UPDATE FOR EACH ROW Trigger؟",
+      "a": "بوستجريس بيلغي العملية للصف ده بصمت ومش بيتحفظ في الجدول ولا بتشتغل الـ AFTER Triggers بتاعته من غير ما يرمي Error!"
+    },
+    {
+      "q": "ليه بنحط Audit Logging في AFTER Trigger مش BEFORE Trigger؟",
+      "a": "لأن في AFTER بيكون الصف عدّى كل الـ Constraints (CHECK/UNIQUE/FK) وكل الـ BEFORE Triggers التانية، فنضمن إن اللوج بيسجّل التغيير النهائي اللي اتحفظ فعلاً."
+    },
+    {
+      "q": "إزاي نمنع تشغيل Trigger لو العمود المطلوب متغيرش في جملة UPDATE؟",
+      "a": "باستخدام شرط WHEN (OLD.col IS DISTINCT FROM NEW.col) في CREATE TRIGGER؛ و IS DISTINCT FROM آمنة مع قيم NULL على عكس !=."
+    },
+    {
+      "q": "إزاي نمرّر هوية مستخدم التطبيق (user_id) للـ Audit Trigger بأمان مع Connection Pooling؟",
+      "a": "باستخدام SET LOCAL أو SELECT set_config('app.user_id', $1, true) جوا Transaction، وقراءته في الـ Trigger بـ current_setting('app.user_id', true) عشان يتصفّر تلقائياً مع نهاية الـ Transaction."
+    },
+    {
+      "q": "إمتى نستخدم GENERATED ALWAYS AS (...) STORED بدل Trigger؟",
+      "a": "لما الحساب يكون IMMUTABLE ويعتمد على أعمدة نفس الصف بس (زي qty * price أو tsvector) — لأنه أسرع وأنظف وقابل للفهرسة وبيمنع الكتابة اليدوية الغلط. أما NOW() أو الكتابة في جدول تاني فلازم Trigger."
+    },
+    {
+      "q": "إيه القاعدة المعمارية لتوزيع المنطق بين DB Layer و App Layer؟",
+      "a": "في الداتابيز نحط Data Invariants (CHECK/UNIQUE/FK) و Generated Columns و Audit Logging و Batch SQL. في App Layer نحط قواعد البيزنس المتغيرة والـ Workflows وأي Network I/O أو External APIs."
+    }
+  ]
+}
