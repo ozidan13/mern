@@ -1,9 +1,9 @@
 # CodeHub MERN — `/lesson-game` Conversion Continuation Guide
 
-- **Last Updated**: `2026-11-30` (All Phases 0–9 Complete)
+- **Last Updated**: `2026-11-30` (All Phases 0–10 Complete — Headerless Studio Update Applied Across All 106 Lessons)
 - **Repository Root**: `F:\work\mern`
 - **Active Git Branch**: `main` *(STAY on `main` — NEVER create a new local branch)*
-- **Overall Progress**: **`106 / 106` lessons (`2,021` interactive stages) completely converted, packed, linted, studio-indexed (`data/curriculum.js` + `data/search-index.js` + `check-content.mjs`), and 8-viewport Chrome QA verified (`26,584 / 26,584` checks)** across all 8 tracks!
+- **Overall Progress**: **`106 / 106` lessons (`2,021` interactive stages) converted to headerless `/lesson-game` Mode A studios, packed, linted, studio-indexed (`data/curriculum.js` + `data/search-index.js` + `check-content.mjs`), and 8-viewport Chrome QA verified (`26,584 / 26,584` checks)** across all 8 tracks!
 
 > **How to use this document with another AI**: Provide this file together with the `/lesson-game` skill (`C:\Users\almoh\.gemini\config\skills\lesson-game\SKILL.md`). It contains the exact verified repository state, every phase's completion matrix, non-negotiable quality rules, already-built helper scripts, hard-won bug workarounds, and exact next actions so work continues seamlessly with zero duplicated effort.
 
@@ -82,6 +82,14 @@ All **14 lessons** in `learn/architecture/` (`280` interactive stages, `8` recal
    - Ran `node scripts/gen-curriculum.mjs` → **`106` lessons indexed into `data/curriculum.js`** with triple-escaped `&amp;amp;amp;` entities cleaned up.
 2. **Task 9.2 — Git Commit & Push Remaining 5 Tracks (`DONE`)**:
    - Staged, committed, and pushed all 58 newly converted lessons (`express`, `postgresql`, `prisma`, `mongodb`, `architecture` — 116 lesson `.lesson.json`/`.html` files), updated repo scripts/indexes (`scripts/check-content.mjs`, `scripts/build-search-index.mjs`, `data/curriculum.js`, `data/search-index.js`), and this guide directly on branch `main` → `origin/main`.
+
+### Phase 10 — Global Top Header Removal (`<header class="topbar">`) Across All 106 Lessons (`DONE`)
+
+- Removed `<header class="topbar" id="topbar"></header>` and its `50px` / `42px` grid row from `.app` across all **106** packed HTML lessons via `repack-no-header-all.mjs` (`grid-template-rows: minmax(0,1fr)`).
+- Relocated `#railToggle` cleanly into `.ws-heading` (for Explain/Play sections, Recall, and Summary views) so desktop sidebar collapse/expand and mobile drawer opening continue to work identically.
+- Relocated compact progress + XP (`done/total · XP`) to `.rail-head` and `#navRecall` / `#navSummary` buttons to `.rail-foot`.
+- Preserved all `9` clean `<meta name="fsa-*">` tags per file (`0` `&amp;amp;`).
+- Re-verified: `lesson-tool.mjs lint` (`0` errors, `0` warnings across all 106 HTMLs), `node scripts/check-content.mjs` (`106` files `PASSED`), Headless Chrome 8-viewport QA (`26,584 / 26,584` checks with `0` overflow and `0` console/page errors), visual screenshot checks (`desktop-explain.png`, `desktop-play.png`, `mobile-drawer.png`), and pushed all 106 updated HTMLs + this guide to `origin/main`.
 
 ---
 

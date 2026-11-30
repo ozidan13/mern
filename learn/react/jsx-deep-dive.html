@@ -4,16 +4,16 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <title>تشريح الـ JSX ومحول React 19 — CodeHub Game</title>
-<meta name="description" content="من React.createElement إلى Automatic JSX Transform ودرع $typeof — شرح وتطبيق">
-<meta name="fsa-track" content="react">
-<meta name="fsa-lesson" content="jsx-deep-dive">
-<meta name="fsa-level" content="1">
-<meta name="fsa-order" content="2">
-<meta name="fsa-title" content="JSX Under the Hood: React.createElement, Compilation &amp; React 19 JSX Transform">
-<meta name="fsa-est-minutes" content="30">
-<meta name="fsa-teaches-version" content="React 19.x &amp; JSX Transform">
-<meta name="fsa-pattern-label" content="Virtual DOM &amp; AST Compilation">
-<meta name="fsa-root" content="../../">
+<meta name="description" content="من React.createElement إلى Automatic JSX Transform ودرع $$typeof — شرح وتطبيق">
+  <meta name="fsa-track" content="react">
+  <meta name="fsa-lesson" content="jsx-deep-dive">
+  <meta name="fsa-level" content="1">
+  <meta name="fsa-order" content="2">
+  <meta name="fsa-title" content="JSX Under the Hood: React.createElement, Compilation &amp; React 19 JSX Transform">
+  <meta name="fsa-est-minutes" content="30">
+  <meta name="fsa-teaches-version" content="React 19.x &amp; JSX Transform">
+  <meta name="fsa-pattern-label" content="Virtual DOM &amp; AST Compilation">
+  <meta name="fsa-root" content="../../">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Readex+Pro:wght@500;600;700&display=swap" rel="stylesheet">
@@ -82,7 +82,7 @@ code{
 /* ─── Root Full-Viewport App Shell (L1, L2) ─────────────────────────────── */
 .app{
   display:grid;height:100vh;height:100dvh;min-height:0;overflow:hidden;
-  grid-template-rows:50px minmax(0,1fr);background:var(--bg);
+  grid-template-rows:minmax(0,1fr);background:var(--bg);
 }
 .topbar,.studio,.rail,.workspace,.ws-body,.doc-split,.doc-prose-wrap,.lab-col,.game-shell,.playfield{min-width:0;min-height:0}
 
@@ -205,9 +205,11 @@ code{
 .sec-tab.active .sec-stat{color:var(--text-soft)}
 
 .rail-foot{
-  display:flex;align-items:center;justify-content:space-between;gap:8px;
-  padding:9px 14px;border-top:1px solid var(--border);flex-shrink:0;
+  display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;
+  padding:9px 10px;border-top:1px solid var(--border);flex-shrink:0;
 }
+.rail-foot .util-btn{flex:1;justify-content:center;padding:0 8px;height:30px;font-size:12px}
+.rail-xp{font-family:var(--mono);font-size:11px;font-weight:600;color:var(--amber);direction:ltr}
 .rail-foot-note{font-size:11.5px;color:var(--muted)}
 .rail-link{display:inline-flex;align-items:center;gap:5px;font-size:12px;font-weight:600;color:var(--accent);text-decoration:none}
 .rail-link:hover{text-decoration:underline;color:var(--accent-hi)}
@@ -228,7 +230,7 @@ code{
   display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;
   padding:11px 22px 8px;
 }
-.ws-heading{display:flex;align-items:baseline;gap:10px;min-width:0;flex-wrap:wrap}
+.ws-heading{display:flex;align-items:center;gap:10px;min-width:0;flex-wrap:wrap}
 .ws-sec-id{
   font-family:var(--mono);font-size:12px;font-weight:600;color:var(--accent);flex-shrink:0;
 }
@@ -723,7 +725,6 @@ code{
   .prog-meter{display:none}
 }
 @media (max-height:480px){
-  .app{grid-template-rows:42px minmax(0,1fr)}
   .ws-head-top{padding:6px 14px 5px}
   .ws-heading h1{font-size:15px}
   .ws-en{display:none}
@@ -777,7 +778,6 @@ code{
 </svg>
 
 <div class="app">
-  <header class="topbar" id="topbar"></header>
   <div class="studio" id="studio">
     <div class="drawer-backdrop" id="drawerBackdrop" aria-hidden="true"></div>
     <aside class="rail" id="rail" aria-label="أقسام المحاضرة"></aside>
@@ -793,14 +793,14 @@ code{
 {
   "id": "react-jsx-deep-dive",
   "title": "تشريح الـ JSX ومحول React 19",
-  "subtitle": "من React.createElement إلى Automatic JSX Transform ودرع $typeof — شرح وتطبيق",
+  "subtitle": "من React.createElement إلى Automatic JSX Transform ودرع $$typeof — شرح وتطبيق",
   "accent": "#15808D",
   "theme": "js",
   "lang": "js",
   "summary": [
     "الـ JSX مش HTML جوا JavaScript؛ ده Syntactic Sugar بيترجم عبر Babel أو SWC لاستدعاءات دوال بترجّع كائنات JS عادية اسمها React Elements.",
     "في React 19 المحول التلقائي (Automatic JSX Transform) بيستورد _jsx() من react/jsx-runtime تلقائياً من غير ما تحتاج تكتب import React from 'react'.",
-    "خاصية $typeof: Symbol.for('react.element') بتحمي التطبيق من هجمات XSS لأن بيانات JSON القادمة من السيرفر مستحيل تحتوي على Symbol.",
+    "خاصية $$typeof: Symbol.for('react.element') بتحمي التطبيق من هجمات XSS لأن بيانات JSON القادمة من السيرفر مستحيل تحتوي على Symbol.",
     "أقواس {} جوا JSX بتقبل Expressions بس (زي ternary و array.map) ومش بتقبل Statements زي if أو for.",
     "دوال JavaScript بترجّع قيمة واحدة بس، عشان كده بنجمع العناصر المتجاورة في React.Fragment (<>...<\/>) من غير ما نضيف div زيادة في الـ DOM."
   ],
@@ -842,12 +842,12 @@ code{
           "heading": "الفرق بين React Element و Real DOM",
           "body": [
             "ناتج ترجمة الـ <bdi>JSX<\/bdi> مش عنصر <bdi>DOM<\/bdi> حقيقي من <bdi>document.createElement<\/bdi>؛ ده كائن <bdi>Plain JS Object<\/bdi> خفيف جداً في الذاكرة بيوصف عقدة في الـ <bdi>Virtual DOM<\/bdi>.",
-            "الكائن ده فيه أهم الحقول: <bdi>type<\/bdi> (نوع التاج أو المكون)، <bdi>props<\/bdi> (الخصائص والأبناء)، <bdi>key<\/bdi> (لهوية القوائم)، ودرع الأمان <bdi>$typeof<\/bdi>."
+            "الكائن ده فيه أهم الحقول: <bdi>type<\/bdi> (نوع التاج أو المكون)، <bdi>props<\/bdi> (الخصائص والأبناء)، <bdi>key<\/bdi> (لهوية القوائم)، ودرع الأمان <bdi>$$typeof<\/bdi>."
           ],
           "cards": [
             {
               "title": "React Element",
-              "code": "{ type, props, $typeof }",
+              "code": "{ type, props, $$typeof }",
               "desc": "كائن <bdi>JS<\/bdi> خفيف غير قابل للتعديل يوصف شكل الواجهة."
             },
             {
@@ -857,10 +857,10 @@ code{
             }
           ],
           "filename": "mock-jsx.js",
-          "code": "function mockJsx(type, props, ...children) {\n  const kids = children.length === 1 ? children[0] : children;\n  return {\n    [[0|$typeof: Symbol.for('react.element')]],\n    type,\n    props: { ...props, [[1|children: kids]] }\n  };\n}",
+          "code": "function mockJsx(type, props, ...children) {\n  const kids = children.length === 1 ? children[0] : children;\n  return {\n    [[0|$$typeof: Symbol.for('react.element')]],\n    type,\n    props: { ...props, [[1|children: kids]] }\n  };\n}",
           "spots": [
             {
-              "title": "بصمة الأمان $typeof",
+              "title": "بصمة الأمان $$typeof",
               "say": "رمز Symbol يثبت لـ React إن الكائن ده اتبنى من كودك فعلاً ومش JSON مخترق."
             },
             {
@@ -881,7 +881,7 @@ code{
           "prompt": "اضغط على الجزئين المعلّمين في كائن React Element الناتج من ترجمة JSX.",
           "coach": "شوف إزاي الوسم بيتحول لكائن JavaScript بسيط في الذاكرة.",
           "hint": "اضغط على السطرين اللي تحتهم خط في الكود.",
-          "code": "const buttonElement = {\n  $typeof: Symbol.for('react.element'),\n  [[0|type: 'button']],\n  props: {\n    className: 'btn-save',\n    [[1|children: 'حفظ التغييرات']]\n  }\n};",
+          "code": "const buttonElement = {\n  $$typeof: Symbol.for('react.element'),\n  [[0|type: 'button']],\n  props: {\n    className: 'btn-save',\n    [[1|children: 'حفظ التغييرات']]\n  }\n};",
           "spots": [
             {
               "title": "نوع العنصر (type)",
@@ -1104,16 +1104,16 @@ code{
     {
       "id": "lvl-3",
       "num": 3,
-      "title": "درع الأمان $typeof ضد هجمات XSS",
-      "en": "Security Shield: $typeof Symbol",
+      "title": "درع الأمان $$typeof ضد هجمات XSS",
+      "en": "Security Shield: $$typeof Symbol",
       "boss": false,
       "docs": [
         {
-          "tab": "إزاي $typeof بيمنع XSS؟",
+          "tab": "إزاي $$typeof بيمنع XSS؟",
           "heading": "ليه JSON ما تقدرش تزوّر عنصر React؟",
           "body": [
             "تخيل إن في ثغرة في السيرفر خلت مهاجم يبعتلك كائن <bdi>JSON<\/bdi> شكله بالظبط زي <bdi>React Element<\/bdi>: <bdi>{ \"type\": \"script\", \"props\": ... }<\/bdi>. لو <bdi>React<\/bdi> رسمت الكائن ده، التطبيق هيُخترق بهجمة <bdi>XSS<\/bdi>!",
-            "عشان كده فريق <bdi>React<\/bdi> حط حقل سري على كل عنصر حقيقي: <bdi>$typeof: Symbol.for('react.element')<\/bdi>. صيغة <bdi>JSON<\/bdi> مستحيل تخزن <bdi>JavaScript Symbol<\/bdi>، فلو أي كائن جاي من السيرفر حاول يزوّر عنصر، <bdi>React<\/bdi> هترفضه فوراً!"
+            "عشان كده فريق <bdi>React<\/bdi> حط حقل سري على كل عنصر حقيقي: <bdi>$$typeof: Symbol.for('react.element')<\/bdi>. صيغة <bdi>JSON<\/bdi> مستحيل تخزن <bdi>JavaScript Symbol<\/bdi>، فلو أي كائن جاي من السيرفر حاول يزوّر عنصر، <bdi>React<\/bdi> هترفضه فوراً!"
           ],
           "callout": {
             "kind": "analogy",
@@ -1121,11 +1121,11 @@ code{
             "text": "ممكن أي طابعة تطبع شكل ورقة الفلوس (<bdi>JSON<\/bdi>)، لكن العلامة المائية المحفورة (<bdi>Symbol<\/bdi>) مستحيل تتقلد في <bdi>JSON.parse<\/bdi>؛ أول ما <bdi>React<\/bdi> ما تلاقيهاش بترفض الورقة فوراً."
           },
           "filename": "xss-shield.js",
-          "code": "// محاولة حقن عنصر مزيف جاي كـ JSON من API\nconst fakeFromApi = JSON.parse(\n  '{\"type\":\"div\",\"props\":{\"children\":\"hack\"}}'\n);\n\n// فحص بصمة الأمان في React\nconst isValid = [[0|typeof fakeFromApi.$typeof === 'symbol']];\n[[1|console.log('Valid React node?', isValid);]]",
+          "code": "// محاولة حقن عنصر مزيف جاي كـ JSON من API\nconst fakeFromApi = JSON.parse(\n  '{\"type\":\"div\",\"props\":{\"children\":\"hack\"}}'\n);\n\n// فحص بصمة الأمان في React\nconst isValid = [[0|typeof fakeFromApi.$$typeof === 'symbol']];\n[[1|console.log('Valid React node?', isValid);]]",
           "spots": [
             {
               "title": "فحص نوع الـ Symbol",
-              "say": "لأن JSON ما فيهاش Symbols، قيمة $typeof في الكائن المزيف هتطلع undefined مش symbol."
+              "say": "لأن JSON ما فيهاش Symbols، قيمة $$typeof في الكائن المزيف هتطلع undefined مش symbol."
             },
             {
               "title": "رفض الكائن المزيف",
@@ -1140,7 +1140,7 @@ code{
           "tab": "تطهير النصوص التلقائي",
           "heading": "حماية إضافية للـ Strings جوا JSX",
           "body": [
-            "فوق درع <bdi>$typeof<\/bdi>، أي نص (<bdi>String<\/bdi>) بتعرضه جوا أقواس <bdi>{userInput}<\/bdi>، <bdi>React<\/bdi> بتعمله <bdi>Escaping<\/bdi> تلقائياً قبل ما يتحط في الـ <bdi>DOM<\/bdi>.",
+            "فوق درع <bdi>$$typeof<\/bdi>، أي نص (<bdi>String<\/bdi>) بتعرضه جوا أقواس <bdi>{userInput}<\/bdi>، <bdi>React<\/bdi> بتعمله <bdi>Escaping<\/bdi> تلقائياً قبل ما يتحط في الـ <bdi>DOM<\/bdi>.",
             "يعني لو مستخدم كتب <bdi>&lt;script&gt;alert(1)&lt;/script&gt;<\/bdi> في تعليق، هيتعرض كنص عادي غير ضار ومش هيتنفذ ككود أبداً — طالما ما استخدمتش <bdi>dangerouslySetInnerHTML<\/bdi> بدون تنقية (<bdi>Sanitization<\/bdi>)."
           ],
           "warning": "استخدام <bdi>dangerouslySetInnerHTML<\/bdi> بيلغي حماية <bdi>JSX<\/bdi> التلقائية؛ ما تستخدموش أبداً مع بيانات جاية من المستخدم بدون مكتبة تعقيم موثوقة زي <bdi>DOMPurify<\/bdi>.",
@@ -1161,10 +1161,10 @@ code{
           "prompt": "اضغط على خطوتي الحماية الأمنية في كود React Element عشان تفهم إزاي بيصد هجمات XSS.",
           "coach": "بص على نوع الـ Symbol وإزاي JSX بيعرض النصوص.",
           "hint": "اضغط على الجزئين المعلّمين جوا الكود.",
-          "code": "const el = {\n  [[0|$typeof: Symbol.for('react.element')]],\n  type: 'p',\n  props: { [[1|children: '<script>steal()<\/script>']] }\n};",
+          "code": "const el = {\n  [[0|$$typeof: Symbol.for('react.element')]],\n  type: 'p',\n  props: { [[1|children: '<script>steal()<\/script>']] }\n};",
           "spots": [
             {
-              "title": "درع $typeof Symbol",
+              "title": "درع $$typeof Symbol",
               "say": "بيمنع أي كائن JSON خبيث جاي من السيرفر إنه يتنكر كعنصر React حقيقي."
             },
             {
@@ -1182,15 +1182,15 @@ code{
           "items": [
             "السيرفر يرجّع كائن JSON خبيث يشبه شكل React Element",
             "JSON.parse تحوّل النص لكائن JS بدون أي Symbol",
-            "React تفحص حقل $typeof قبل رسم العنصر",
+            "React تفحص حقل $$typeof قبل رسم العنصر",
             "React تكتشف غياب Symbol.for('react.element') وترفض الكائن"
           ],
-          "why": "لأن JSON ما تدعمش Symbols، فحص $typeof بيوقف محاولات تزوير عناصر React قبل ما توصل للـ DOM."
+          "why": "لأن JSON ما تدعمش Symbols، فحص $$typeof بيوقف محاولات تزوير عناصر React قبل ما توصل للـ DOM."
         },
         {
           "id": "jsx-3-choice",
           "type": "choice",
-          "prompt": "إيه السبب إن React اختارت Symbol لقيمة $typeof مش String عادي؟",
+          "prompt": "إيه السبب إن React اختارت Symbol لقيمة $$typeof مش String عادي؟",
           "coach": "فكّر في أنواع البيانات اللي JSON بتدعمها واللي مش بتدعمها.",
           "hint": "لو كانت String كان ممكن تتبعت عادي جوا JSON!",
           "options": [
@@ -1204,7 +1204,7 @@ code{
             },
             {
               "t": "عشان يسرّع تحميل ملفات CSS في المتصفح",
-              "why": "حقل $typeof خاص بأمان عناصر React ومنع XSS ومالوش علاقة بـ CSS."
+              "why": "حقل $$typeof خاص بأمان عناصر React ومنع XSS ومالوش علاقة بـ CSS."
             }
           ],
           "answer": 0
@@ -1511,7 +1511,7 @@ code{
           "hint": "كائن JavaScript خفيف يمثل عقدة في الـ Virtual DOM.",
           "options": [
             {
-              "t": "كائن JavaScript عادي يمثل عقدة في الـ Virtual DOM ({ type, props, $typeof })",
+              "t": "كائن JavaScript عادي يمثل عقدة في الـ Virtual DOM ({ type, props, $$typeof })",
               "why": "بالظبط! JSX بيترجم لاستدعاء دالة ترجّع كائن وصفي خفيف."
             },
             {
@@ -1528,7 +1528,7 @@ code{
         {
           "id": "jsx-boss-2",
           "type": "choice",
-          "prompt": "إيه الدور الأمني لخاصية $typeof: Symbol.for('react.element') في عناصر React؟",
+          "prompt": "إيه الدور الأمني لخاصية $$typeof: Symbol.for('react.element') في عناصر React؟",
           "coach": "افتكر إيه اللي JSON ما بتقدرش تخزنه.",
           "hint": "بتحمي من هجمات XSS عن طريق كائنات JSON المزيفة.",
           "options": [
@@ -1602,7 +1602,7 @@ code{
       "a": "لأن JSX بيترجم لـ JavaScript، وكلمتي class و for كلمات محجوزة في اللغة، فـ React بتستخدم أسماء DOM Properties."
     },
     {
-      "q": "إزاي $typeof بيحمي التطبيق من XSS؟",
+      "q": "إزاي $$typeof بيحمي التطبيق من XSS؟",
       "a": "لأن قيمته Symbol.for('react.element')، وبيانات JSON القادمة من السيرفر مستحيل تحتوي على Symbol، فـ React بترفض أي كائن مزيف."
     },
     {
@@ -1758,7 +1758,6 @@ let recallQ = [], recallIdx = 0, recallFlipped = false;
 let railCollapsed = Store.getRailCollapsed();
 let drawerOpen = false;
 
-const $top = document.getElementById('topbar');
 const $studio = document.getElementById('studio');
 const $rail = document.getElementById('rail');
 const $backdrop = document.getElementById('drawerBackdrop');
@@ -1862,51 +1861,20 @@ function attachDrag(el, { onTap, onDrop }){
   el.addEventListener('pointercancel', end);
 }
 
-/* ─── Render Global Header & Collapsible Chapter Sidebar ────────────────── */
+/* ─── Render Collapsible Chapter Sidebar (No Global Header) ─────────────── */
 function renderChrome(){
   const doneS = solvedCountAll();
-  const pct = totalStagesAll ? Math.round((doneS / totalStagesAll) * 100) : 0;
-  const comboHtml = S.streak >= 3 ? `<span class="combo-chip" title="سلسلة إجابات صحيحة">×2</span>` : '';
-  const xpCls = bumpXpNext ? 'xp-chip bump' : 'xp-chip';
-  bumpXpNext = false;
-
-  $top.innerHTML = `
-    <div class="top-start">
-      <button class="icon-btn" id="railToggle" aria-label="إظهار أو إخفاء فهرس الأقسام" aria-controls="rail" aria-expanded="${isDrawerMode() ? drawerOpen : !railCollapsed}">${ico('panel')}</button>
-      <div class="brand">
-        <span class="brand-mark">${ico(emblemId())}</span>
-        <div class="brand-txt">
-          <div class="brand-title">${esc(LESSON.title)}</div>
-          <div class="brand-sub">${esc(LESSON.subtitle || '')}</div>
-        </div>
-      </div>
-    </div>
-    <div class="top-end">
-      <div class="prog-meter" aria-label="التقدم الإجمالي ${pct}% (${doneS} من ${totalStagesAll})">
-        <span class="prog-lbl">التقدّم</span>
-        <div class="prog-bar"><div class="prog-fill ${pct===100?'full':''}" style="width:${pct}%"></div></div>
-        <span class="prog-val">${doneS}/${totalStagesAll}</span>
-      </div>
-      ${comboHtml}
-      <span class="${xpCls}" aria-label="${S.xp} نقطة خبرة">${ico('bolt','ic-sm')} ${S.xp} XP</span>
-      <span class="top-div" aria-hidden="true"></span>
-      ${LESSON.recall?.length ? `<button class="util-btn ${view==='recall'?'active':''}" id="navRecall">${ico('cards','ic-sm')} <span class="util-lbl">مراجعة (${ar(LESSON.recall.length)})</span></button>` : ''}
-      <button class="util-btn ${view==='summary'?'active':''}" id="navSummary">${ico('summary','ic-sm')} <span class="util-lbl">ملخص التسليم</span></button>
-    </div>`;
-
-  document.getElementById('railToggle').onclick = toggleRail;
-  const nr = document.getElementById('navRecall');
-  if(nr) nr.onclick = () => { view = 'recall'; closeDrawer(); renderAll(); };
-  document.getElementById('navSummary').onclick = () => { view = 'summary'; closeDrawer(); renderAll(); };
-
-  const readLink = LESSON.readUrl ? `<a class="rail-link" href="${esc(LESSON.readUrl)}" target="_blank" rel="noopener">نسخة القراءة ${ico('ext','ic-sm')}</a>` : '<span></span>';
+  const readLink = LESSON.readUrl ? `<a class="rail-link" href="${esc(LESSON.readUrl)}" target="_blank" rel="noopener">نسخة القراءة ${ico('ext','ic-sm')}</a>` : '';
   $rail.innerHTML = `
     <div class="rail-head">
       <div class="rail-head-title">
         <span>فهرس المحاضرة</span>
         <span class="rail-count">${ar(LESSON.levels.length)}</span>
       </div>
-      <button class="icon-btn" id="railClose" aria-label="طي الفهرس">${ico('close','ic-sm')}</button>
+      <div style="display:flex;align-items:center;gap:6px">
+        <span class="rail-xp">${doneS}/${totalStagesAll} · ${S.xp} XP</span>
+        <button class="icon-btn" id="railClose" aria-label="طي الفهرس">${ico('close','ic-sm')}</button>
+      </div>
     </div>
     <nav class="rail-list scroll" role="tablist" aria-label="التنقل بين أقسام المحاضرة">
       ${LESSON.levels.map((L,i) => {
@@ -1925,11 +1893,15 @@ function renderChrome(){
       }).join('')}
     </nav>
     <div class="rail-foot">
-      <span class="rail-foot-note">كل الأقسام متاحة مباشرة</span>
+      ${LESSON.recall?.length ? `<button class="util-btn ${view==='recall'?'active':''}" id="navRecall">${ico('cards','ic-sm')} <span>مراجعة (${ar(LESSON.recall.length)})</span></button>` : ''}
+      <button class="util-btn ${view==='summary'?'active':''}" id="navSummary">${ico('summary','ic-sm')} <span>ملخص التسليم</span></button>
       ${readLink}
     </div>`;
 
   document.getElementById('railClose').onclick = toggleRail;
+  const nr = document.getElementById('navRecall');
+  if(nr) nr.onclick = () => { view = 'recall'; closeDrawer(); renderAll(); };
+  document.getElementById('navSummary').onclick = () => { view = 'summary'; closeDrawer(); renderAll(); };
   $rail.querySelectorAll('.sec-tab').forEach(btn => {
     btn.onclick = () => { selectSection(+btn.dataset.li); closeDrawer(); };
   });
@@ -1972,6 +1944,7 @@ function renderSectionWorkspace(){
     <div class="ws-head">
       <div class="ws-head-top">
         <div class="ws-heading">
+          <button class="icon-btn" id="railToggle" aria-label="إظهار أو إخفاء فهرس الأقسام" aria-controls="rail" aria-expanded="${isDrawerMode() ? drawerOpen : !railCollapsed}">${ico('panel')}</button>
           <span class="ws-sec-id ${L.boss?'boss':''}">${L.boss ? 'التحدي النهائي' : `قسم ${pad2(L.num)}`}</span>
           <h1>${esc(L.title)}</h1>
           ${L.en ? `<span class="ws-en">${esc(L.en)}</span>` : ''}
@@ -1987,6 +1960,8 @@ function renderSectionWorkspace(){
     <div class="ws-body" id="wsBody"></div>
     <footer class="ws-dock" id="wsDock"></footer>`;
 
+  const rt = document.getElementById('railToggle'); if(rt) rt.onclick = toggleRail;
+  syncRailState();
   const me = document.getElementById('mExplain');
   const mp = document.getElementById('mPlay');
   if(me) me.onclick = () => { mode = 'explain'; renderSectionWorkspace(); };
@@ -2580,7 +2555,7 @@ function renderRecallView(){
   const finished = recallIdx >= recallQ.length;
   const card = recallQ[recallIdx];
   $ws.innerHTML = `
-    <div class="ws-head"><div class="ws-head-top"><div class="ws-heading"><span class="ws-sec-id">مراجعة سريعة</span><h1>ثبّت أهم أفكار المحاضرة</h1></div></div></div>
+    <div class="ws-head"><div class="ws-head-top"><div class="ws-heading"><button class="icon-btn" id="railToggle" aria-label="إظهار أو إخفاء فهرس الأقسام" aria-controls="rail" aria-expanded="${isDrawerMode() ? drawerOpen : !railCollapsed}">${ico('panel')}</button><span class="ws-sec-id">مراجعة سريعة</span><h1>ثبّت أهم أفكار المحاضرة</h1></div></div></div>
     <div class="recall-wrap scroll">
       ${finished ? `<div class="flashcard"><div class="clear-ring">${ico('check')}</div><div class="flash-q">خلّصت كل بطاقات المراجعة!</div><div><button class="btn-sec" id="recRestart">${ico('reset','ic-sm')} راجع من الأول</button></div></div>` : `
         <div class="flashcard">
@@ -2596,6 +2571,8 @@ function renderRecallView(){
       <div class="toast info">اضغط على أي قسم من الفهرس في أي وقت</div>
       <button class="btn-primary" id="goSum">${ico('summary','ic-sm')} ملخص التسليم</button>
     </footer>`;
+  const rt = document.getElementById('railToggle'); if(rt) rt.onclick = toggleRail;
+  syncRailState();
   const fl = document.getElementById('recFlip'); if(fl) fl.onclick = () => { recallFlipped=true; renderRecallView(); };
   const ok = document.getElementById('recOk'); if(ok) ok.onclick = () => { recallIdx++; recallFlipped=false; renderRecallView(); };
   const no = document.getElementById('recNo'); if(no) no.onclick = () => { if(!card.retried) recallQ.push({...card, retried:true}); recallIdx++; recallFlipped=false; renderRecallView(); };
@@ -2607,7 +2584,7 @@ function renderRecallView(){
 function renderSummaryView(){
   checkHandler = revealHandler = null;
   $ws.innerHTML = `
-    <div class="ws-head"><div class="ws-head-top"><div class="ws-heading"><span class="ws-sec-id">ملخص التسليم</span><h1>نقط مهمة تكتبها في «تقديم الحل» تحت</h1></div></div></div>
+    <div class="ws-head"><div class="ws-head-top"><div class="ws-heading"><button class="icon-btn" id="railToggle" aria-label="إظهار أو إخفاء فهرس الأقسام" aria-controls="rail" aria-expanded="${isDrawerMode() ? drawerOpen : !railCollapsed}">${ico('panel')}</button><span class="ws-sec-id">ملخص التسليم</span><h1>نقط مهمة تكتبها في «تقديم الحل» تحت</h1></div></div></div>
     <div class="recall-wrap scroll" style="justify-content:flex-start">
       <div class="insight tip" style="width:min(720px,100%)"><span class="insight-ico">${ico('tip')}</span><div><strong>إزاي تقفّل المهمة في CodeHub:</strong> افتح لوحة «تقديم الحل» تحت الشاشة واكتب ملخصك بأسلوبك مغطي النقط دي:</div></div>
       <ul class="sum-list">${(LESSON.summary||[]).map((s,i)=>`<li><span class="sum-num">${ar(i+1)}</span><span>${esc(s)}</span></li>`).join('')}</ul>
@@ -2617,6 +2594,8 @@ function renderSummaryView(){
       <div class="toast ok">إجمالي نقطك لحد دلوقتي: ${S.xp} XP</div>
       <button class="btn-primary" id="goRec">${ico('cards','ic-sm')} بطاقات المراجعة</button>
     </footer>`;
+  const rt = document.getElementById('railToggle'); if(rt) rt.onclick = toggleRail;
+  syncRailState();
   document.getElementById('backSec').onclick = () => { view='section'; renderAll(); };
   document.getElementById('goRec').onclick = () => { view='recall'; renderAll(); };
 }
