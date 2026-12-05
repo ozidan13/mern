@@ -136,11 +136,27 @@
           ],
           "warning": "الحد الأقصى هو <strong>64 فهرس</strong> لكل Collection، لكن في الإنتاج الاحترافي نادراً ما تحتاج أكتر من 5 لـ 8 فهارس مدروسة كويس على نفس الـ Collection.",
           "table": {
-            "headers": ["العملية", "تأثير زيادة الفهارس", "السبب الهندسي"],
+            "headers": [
+              "العملية",
+              "تأثير زيادة الفهارس",
+              "السبب الهندسي"
+            ],
             "rows": [
-              ["<code>find() / sort()</code>", "أسرع 10x – 1000x", "القفز المباشر في B-Tree بدل قراءة كل المستندات"],
-              ["<code>insert / update</code>", "أبطأ مع كل فهرس إضافي", "تحديث شجرة B-Tree لكل فهرس متأثر بالتعديل"],
-              ["استهلاك الـ RAM", "يزيد طردياً مع حجم الفهارس", "لازم الفهارس النشطة تفضل في WiredTiger Cache"]
+              [
+                "<code>find() / sort()</code>",
+                "أسرع 10x – 1000x",
+                "القفز المباشر في B-Tree بدل قراءة كل المستندات"
+              ],
+              [
+                "<code>insert / update</code>",
+                "أبطأ مع كل فهرس إضافي",
+                "تحديث شجرة B-Tree لكل فهرس متأثر بالتعديل"
+              ],
+              [
+                "استهلاك الـ RAM",
+                "يزيد طردياً مع حجم الفهارس",
+                "لازم الفهارس النشطة تفضل في WiredTiger Cache"
+              ]
             ]
           },
           "filename": "index-cost.js",
@@ -296,7 +312,172 @@
           "console": [
             "Winning Plan: IXSCAN { category: 1, rating: -1, price: 1 }",
             "Blocking SORT stage: NONE (0ms sort overhead)"
-          ]
+          ],
+          "scene": {
+            "title": "مسح شجرة B-Tree بقاعدة ESR مقابل COLLSCAN",
+            "nodes": [
+              {
+                "id": "app",
+                "icon": "client",
+                "label": "Query Request",
+                "sub": "find + sort"
+              },
+              {
+                "id": "plan",
+                "icon": "api",
+                "label": "Query Planner",
+                "sub": "IXSCAN vs COLLSCAN"
+              },
+              {
+                "id": "btree",
+                "icon": "cache",
+                "label": "ESR B-Tree",
+                "sub": "cat → rat → price"
+              },
+              {
+                "id": "docs",
+                "icon": "db",
+                "label": "products Coll",
+                "sub": "FETCH Docs"
+              }
+            ],
+            "steps": [
+              {
+                "title": "استقبال الاستعلام بـ E + R + S",
+                "say": "الاستعلام فيه مساواة <bdi>category</bdi>، نطاق <bdi>price</bdi>، وترتيب <bdi>rating</bdi>.",
+                "from": "app",
+                "to": "plan",
+                "tone": "amber",
+                "packet": "find(E,R).sort(S)",
+                "codeLine": [
+                  2,
+                  5
+                ],
+                "facts": [
+                  [
+                    "E",
+                    "category: tech"
+                  ],
+                  [
+                    "S",
+                    "rating: -1"
+                  ]
+                ]
+              },
+              {
+                "title": "اختيار فهرس ESR المركب",
+                "say": "المخطط يختار فهرس <bdi>{ category: 1, rating: -1, price: 1 }</bdi> بدل ما يعمل <bdi>COLLSCAN</bdi>.",
+                "from": "plan",
+                "to": "btree",
+                "tone": "accent",
+                "packet": "IXSCAN Plan",
+                "codeLine": [
+                  8,
+                  12
+                ],
+                "facts": [
+                  [
+                    "STAGE",
+                    "IXSCAN"
+                  ],
+                  [
+                    "SORT",
+                    "In-Index (0ms)"
+                  ]
+                ]
+              },
+              {
+                "title": "مسح الشجرة بالترتيب الجاهز",
+                "say": "لأن <bdi>Sort</bdi> قبل <bdi>Range</bdi>، الشجرة بتطلع المفاتيح مترتبة جاهزة من غير <bdi>Blocking Sort</bdi>!",
+                "from": "btree",
+                "to": "btree",
+                "tone": "ok",
+                "packet": "Zero Sort RAM",
+                "codeLine": 10,
+                "facts": [
+                  [
+                    "MEM SORT",
+                    "None"
+                  ],
+                  [
+                    "KEYS",
+                    "Narrow Range"
+                  ]
+                ],
+                "inspect": {
+                  "summary": "ESR Index Scan vs Bad Order",
+                  "segments": [
+                    {
+                      "name": "E: category=tech",
+                      "bytes": 30,
+                      "tone": "accent"
+                    },
+                    {
+                      "name": "S: rating DESC",
+                      "bytes": 24,
+                      "tone": "ok"
+                    },
+                    {
+                      "name": "R: price 100..500",
+                      "bytes": 20,
+                      "tone": "violet"
+                    }
+                  ],
+                  "layers": [
+                    {
+                      "name": "ESR WINNER",
+                      "tone": "ok",
+                      "fields": [
+                        [
+                          "plan",
+                          "IXSCAN → FETCH"
+                        ],
+                        [
+                          "blockingSort",
+                          "false"
+                        ]
+                      ]
+                    },
+                    {
+                      "name": "COLLSCAN BAD",
+                      "tone": "bad",
+                      "fields": [
+                        [
+                          "docsExamined",
+                          "1,000,000"
+                        ],
+                        [
+                          "sortStage",
+                          "32MB RAM Cap"
+                        ]
+                      ]
+                    }
+                  ],
+                  "raw": "{ category: 1, rating: -1, price: 1 } // ESR = IXSCAN without SORT",
+                  "note": "لو حطيت price قبل rating، المحرك هيضطر يجمع كل النتائج ويرتبها في الـ RAM."
+                }
+              },
+              {
+                "title": "جلب المستندات المطابقة فقط",
+                "say": "المحرك بيعمل <bdi>FETCH</bdi> للمستندات المطابقة بس ويرجعها للتطبيق في أجزاء من المللي ثانية.",
+                "from": "btree",
+                "to": "docs",
+                "tone": "ok",
+                "packet": "FETCH Winners",
+                "focus": "all",
+                "facts": [
+                  [
+                    "RATIO",
+                    "Examined ≈ Returned"
+                  ],
+                  [
+                    "SPEED",
+                    "Sub-ms"
+                  ]
+                ]
+              }
+            ]
+          }
         },
         {
           "tab": "Covered Queries",
@@ -453,11 +634,23 @@
             "وفيه خدعة احترافية جامدة: لو كل مستند ليه مدة انتهاء مختلفة (مثلاً Session بتنتهي بعد ساعة و Session بعد أسبوع)، خزّن حقل <bdi><code>expireAt: new Date(...)</code></bdi> واعمل الفهرس بـ <bdi><code>expireAfterSeconds: 0</code></bdi>! كده كل مستند هيتمسح عند وقته المحدد بالظبط."
           ],
           "table": {
-            "headers": ["القاعدة في TTL Index", "التفاصيل المهمة"],
+            "headers": [
+              "القاعدة في TTL Index",
+              "التفاصيل المهمة"
+            ],
             "rows": [
-              ["نوع الحقل", "لازم يكون <code>Date</code> (أو Array of Dates)؛ لو String مش هيمسح حاجة!"],
-              ["فهرس مركب؟", "ممنوع! الـ TTL Index لازم يكون <code>Single-Field</code> فقط (يمكن دمجه مع Partial)."],
-              ["دقة الحذف", "بيشتغل كل ~60 ثانية في الخلفية، فالمستند ممكن يفضل ثواني زيادة بعد انتهائه."]
+              [
+                "نوع الحقل",
+                "لازم يكون <code>Date</code> (أو Array of Dates)؛ لو String مش هيمسح حاجة!"
+              ],
+              [
+                "فهرس مركب؟",
+                "ممنوع! الـ TTL Index لازم يكون <code>Single-Field</code> فقط (يمكن دمجه مع Partial)."
+              ],
+              [
+                "دقة الحذف",
+                "بيشتغل كل ~60 ثانية في الخلفية، فالمستند ممكن يفضل ثواني زيادة بعد انتهائه."
+              ]
             ]
           },
           "filename": "ttl-index.js",
@@ -486,9 +679,18 @@
           "prompt": "صنّف كل سيناريو لنوع الفهرس الأنسب ليه: Multikey ولا Partial ولا TTL.",
           "coach": "اسحب كل حالة للعمود الصح بتاعها.",
           "buckets": [
-            { "id": "multi", "label": "Multikey Index" },
-            { "id": "part", "label": "Partial Index" },
-            { "id": "ttl", "label": "TTL Index" }
+            {
+              "id": "multi",
+              "label": "Multikey Index"
+            },
+            {
+              "id": "part",
+              "label": "Partial Index"
+            },
+            {
+              "id": "ttl",
+              "label": "TTL Index"
+            }
           ],
           "items": [
             {
@@ -663,10 +865,22 @@
           "prompt": "وصّل كل مفهوم أو مشغل بالوظيفة الصح بتاعته في الفهارس النصية والجغرافية.",
           "coach": "اختار عنصر من اليمين مع اللي يطابقه في الشمال.",
           "pairs": [
-            ["weights في Text Index", "تحديد أولوية التطابق بين الحقول (مثلاً العنوان أهم من الوصف)"],
-            ["$meta: 'textScore'", "ترتيب نتائج البحث النصي حسب درجة الصلة"],
-            ["2dsphere Index", "حساب المسافات الجغرافية بدقة على سطح الكرة الأرضية"],
-            ["[longitude, latitude]", "الترتيب الإجباري للإحداثيات داخل GeoJSON Point"]
+            [
+              "weights في Text Index",
+              "تحديد أولوية التطابق بين الحقول (مثلاً العنوان أهم من الوصف)"
+            ],
+            [
+              "$meta: 'textScore'",
+              "ترتيب نتائج البحث النصي حسب درجة الصلة"
+            ],
+            [
+              "2dsphere Index",
+              "حساب المسافات الجغرافية بدقة على سطح الكرة الأرضية"
+            ],
+            [
+              "[longitude, latitude]",
+              "الترتيب الإجباري للإحداثيات داخل GeoJSON Point"
+            ]
           ]
         },
         {
@@ -702,11 +916,27 @@
             "2) قارن التلات أرقام: <bdi><code>nReturned</code></bdi> (النتائج اللي رجعت)، <bdi><code>totalKeysExamined</code></bdi> (مفاتيح الفهرس اللي اتفحصت)، و <bdi><code>totalDocsExamined</code></bdi> (المستندات اللي اتقرأت من القرص). الفهرس المثالي بيحقق نسبة <strong>1:1</strong> بين <bdi><code>totalDocsExamined</code></bdi> و <bdi><code>nReturned</code></bdi> — أو <strong>0</strong> في حالة الـ Covered Query!"
           ],
           "table": {
-            "headers": ["المؤشر في explain()", "القيمة الصحية", "علامة الخطر 🚨"],
+            "headers": [
+              "المؤشر في explain()",
+              "القيمة الصحية",
+              "علامة الخطر 🚨"
+            ],
             "rows": [
-              ["<code>stage</code>", "<code>IXSCAN</code> أو <code>PROJECTION_COVERED</code>", "<code>COLLSCAN</code> أو <code>SORT</code> في الذاكرة"],
-              ["<code>totalDocsExamined</code>", "يساوي <code>nReturned</code> (أو 0 للـ Covered)", "أكبر بكتير من <code>nReturned</code> (مثلاً 500,000 لـ 10 نتائج)"],
-              ["<code>totalKeysExamined</code>", "قريب جداً من <code>nReturned</code>", "فحص ملايين المفاتيح لانتقائية ضعيفة"]
+              [
+                "<code>stage</code>",
+                "<code>IXSCAN</code> أو <code>PROJECTION_COVERED</code>",
+                "<code>COLLSCAN</code> أو <code>SORT</code> في الذاكرة"
+              ],
+              [
+                "<code>totalDocsExamined</code>",
+                "يساوي <code>nReturned</code> (أو 0 للـ Covered)",
+                "أكبر بكتير من <code>nReturned</code> (مثلاً 500,000 لـ 10 نتائج)"
+              ],
+              [
+                "<code>totalKeysExamined</code>",
+                "قريب جداً من <code>nReturned</code>",
+                "فحص ملايين المفاتيح لانتقائية ضعيفة"
+              ]
             ]
           },
           "filename": "explain-plan.js",
@@ -727,7 +957,177 @@
           ],
           "console": [
             "Returned: 20 | Keys: 20 | Docs Examined: 20 | Time: 1ms"
-          ]
+          ],
+          "scene": {
+            "title": "تشريح خطة التنفيذ بـ explain(\"executionStats\")",
+            "nodes": [
+              {
+                "id": "cli",
+                "icon": "client",
+                "label": "Dev Console",
+                "sub": "explain()"
+              },
+              {
+                "id": "opt",
+                "icon": "api",
+                "label": "Query Optimizer",
+                "sub": "Candidate Plans"
+              },
+              {
+                "id": "ix",
+                "icon": "cache",
+                "label": "Index Cache",
+                "sub": "totalKeysExamined"
+              },
+              {
+                "id": "col",
+                "icon": "db",
+                "label": "orders Coll",
+                "sub": "totalDocsExamined"
+              }
+            ],
+            "steps": [
+              {
+                "title": "تشغيل الاستعلام مع explain",
+                "say": "بنبعت الاستعلام مع <bdi>explain(\"executionStats\")</bdi> عشان نشوف المحرك نفّذ إيه بالضبط.",
+                "from": "cli",
+                "to": "opt",
+                "tone": "amber",
+                "packet": "explain(stats)",
+                "codeLine": [
+                  1,
+                  5
+                ],
+                "facts": [
+                  [
+                    "MODE",
+                    "executionStats"
+                  ],
+                  [
+                    "RUNS",
+                    "Real Query"
+                  ]
+                ]
+              },
+              {
+                "title": "اختبار الخطط واختيار الفائز",
+                "say": "الـ <bdi>Optimizer</bdi> بيجرّب الفهارس المرشحة ويكاش الخطة الفائزة (<bdi>winningPlan</bdi>).",
+                "from": "opt",
+                "to": "ix",
+                "tone": "violet",
+                "packet": "IXSCAN Keys",
+                "codeLine": 7,
+                "facts": [
+                  [
+                    "KEYS",
+                    "totalKeysExamined"
+                  ],
+                  [
+                    "CACHE",
+                    "Plan Cached"
+                  ]
+                ]
+              },
+              {
+                "title": "فحص نسبة المستندات المفحوصة",
+                "say": "بنقارن <bdi>nReturned</bdi> مع <bdi>totalDocsExamined</bdi> — لو متساويين أو قريبين يبقى الفهرس ممتاز.",
+                "from": "ix",
+                "to": "col",
+                "tone": "ok",
+                "packet": "FETCH 20 Docs",
+                "codeLine": [
+                  8,
+                  9
+                ],
+                "facts": [
+                  [
+                    "RETURNED",
+                    "20"
+                  ],
+                  [
+                    "EXAMINED",
+                    "20"
+                  ]
+                ],
+                "inspect": {
+                  "summary": "executionStats Golden Ratios",
+                  "segments": [
+                    {
+                      "name": "totalKeysExamined",
+                      "bytes": 20,
+                      "tone": "accent"
+                    },
+                    {
+                      "name": "totalDocsExamined",
+                      "bytes": 20,
+                      "tone": "ok"
+                    },
+                    {
+                      "name": "nReturned",
+                      "bytes": 20,
+                      "tone": "violet"
+                    }
+                  ],
+                  "layers": [
+                    {
+                      "name": "HEALTHY",
+                      "tone": "ok",
+                      "fields": [
+                        [
+                          "nReturned",
+                          "20"
+                        ],
+                        [
+                          "totalDocsExamined",
+                          "20"
+                        ],
+                        [
+                          "timeMs",
+                          "1 ms"
+                        ]
+                      ]
+                    },
+                    {
+                      "name": "COVERED",
+                      "tone": "accent",
+                      "fields": [
+                        [
+                          "totalDocsExamined",
+                          "0 (Best!)"
+                        ],
+                        [
+                          "stage",
+                          "PROJECTION_COVERED"
+                        ]
+                      ]
+                    }
+                  ],
+                  "raw": "executionStats: { nReturned: 20, totalKeysExamined: 20, totalDocsExamined: 20 }",
+                  "note": "لو nReturned=20 و totalDocsExamined=500000، عندك فهرس ناقص أو ترتيب ESR غلط فوراً."
+                }
+              },
+              {
+                "title": "تقرير الأداء النهائي",
+                "say": "المخرجات بتأكد إن <bdi>executionTimeMillis</bdi> في السليم ومفيش <bdi>COLLSCAN</bdi>.",
+                "from": "col",
+                "to": "cli",
+                "tone": "ok",
+                "packet": "1ms Report",
+                "codeLine": 10,
+                "focus": "all",
+                "facts": [
+                  [
+                    "TIME",
+                    "1 ms"
+                  ],
+                  [
+                    "STAGE",
+                    "IXSCAN"
+                  ]
+                ]
+              }
+            ]
+          }
         },
         {
           "tab": "صيانة الفهارس في الإنتاج",
@@ -937,6 +1337,65 @@
             }
           ],
           "solution": "await db.invoices.createIndex(\n  { tenant: 1, date: -1, amount: 1 },\n  { partialFilterExpression: { status: 'active' } }\n);"
+        },
+        {
+          "id": "b6-6",
+          "type": "trace",
+          "prompt": "عندك استعلام فيه Equality على status و Sort على createdAt، وعملت فهرس ESR صح. لما MongoDB تنفذ الاستعلام، إيه أول محطة بتتفحص عشان تجيب المفاتيح بالترتيب قبل جلب المستندات؟ اضغط على الـ Node الصح!",
+          "from": "planner",
+          "answer": "btree",
+          "packet": "IXSCAN",
+          "tone": "ok",
+          "history": [
+            {
+              "from": "app",
+              "to": "planner",
+              "packet": "find(status).sort(createdAt)",
+              "tone": "amber"
+            }
+          ],
+          "nodes": [
+            {
+              "id": "app",
+              "icon": "client",
+              "label": "Node.js App",
+              "why": "الاستعلام طلع من هنا خلاص ووصل للـ Planner."
+            },
+            {
+              "id": "planner",
+              "icon": "api",
+              "label": "Query Planner",
+              "why": "الـ Planner واقف هنا — اختار المحطة اللي هيمسحها الأول!"
+            },
+            {
+              "id": "btree",
+              "icon": "cache",
+              "label": "ESR B-Tree Index",
+              "why": "برافو! بيمسح شجرة الـ B-Tree الأول (IXSCAN) وياخد الـ RecordIds مترتبة قبل ما يلمس الكولكشن."
+            },
+            {
+              "id": "coll",
+              "icon": "db",
+              "label": "Full Collection",
+              "why": "ده COLLSCAN وبطيء جداً لو بدأنا بيه من غير فهرس!"
+            }
+          ],
+          "links": [
+            {
+              "from": "app",
+              "to": "planner"
+            },
+            {
+              "from": "planner",
+              "to": "btree"
+            },
+            {
+              "from": "planner",
+              "to": "coll"
+            }
+          ],
+          "hint": "مين الهيكل المرتب في الذاكرة اللي بيمنع الـ COLLSCAN؟",
+          "why": "في وجود فهرس ESR مناسب، المحرك بينفذ IXSCAN على شجرة الـ B-Tree الأول وبعدها FETCH للمستندات المطلوبة بس."
         }
       ]
     }

@@ -52,7 +52,7 @@
           ],
           "tip": "فعّل <bdi><code>dns-prefetch</code></bdi> أو <bdi><code>preconnect</code></bdi> في الـ Frontend للدومينات المهمة زي الـ API أو الـ CDN عشان تختصر وقت الـ DNS والـ Handshake قبل ما المستخدم يضغط.",
           "filename": "dns-edge.js",
-          "code": "import dns from 'node:dns/promises';\nimport { performance } from 'node:perf_hooks';\n\nconst t0 = performance.now();\n[[0|const { address, family } = await dns.lookup('api.codehub.dev');]]\nconst dnsMs = (performance.now() - t0).toFixed(1);\n\n// Edge CDN response headers for public catalog\n[[1|res.setHeader('Cache-Control', 'public, s-maxage=60, stale-while-revalidate=30');]]\n[[2|res.setHeader('CDN-Cache-Control', 'max-age=120');]]\nconsole.log(`DNS IPv${family}: ${address} in ${dnsMs}ms`);",
+          "code": "import dns from 'node:dns/promises';\nimport { performance } from 'node:perf_hooks';\n\nconst t0 = performance.now();\n[[0|const { address, family } = await dns.lookup('api.codehub.dev');]]\nconst dnsMs = (performance.now() - t0).toFixed(1);\n\n// Edge CDN response headers for public catalog\nconst cc = 'public, s-maxage=60, stale-while-revalidate=30';\n[[1|res.setHeader('Cache-Control', cc);]]\n[[2|res.setHeader('CDN-Cache-Control', 'max-age=120');]]\nconsole.log(`DNS IPv${family}: ${address} in ${dnsMs}ms`);",
           "spots": [
             {
               "title": "OS/Recursive DNS Lookup",
@@ -70,7 +70,153 @@
           "console": [
             "DNS IPv4: 104.21.48.12 in 11.4ms",
             "Edge PoP: CAI -> Cache Status: HIT (TTFB: 19ms)"
-          ]
+          ],
+          "scene": {
+            "title": "رحلة الطلب من DNS لـ Anycast CDN Edge ثم Origin Express",
+            "nodes": [
+              {
+                "id": "browser",
+                "icon": "browser",
+                "label": "Browser Client",
+                "sub": "GET /api/catalog"
+              },
+              {
+                "id": "dns",
+                "icon": "cloud",
+                "label": "Anycast DNS + CDN",
+                "sub": "s-maxage=60, SWR=30"
+              },
+              {
+                "id": "proxy",
+                "icon": "router",
+                "label": "Nginx Reverse Proxy",
+                "sub": "TLS 1.3 + L7 LB"
+              },
+              {
+                "id": "origin",
+                "icon": "server",
+                "label": "Express Origin",
+                "sub": "Generates ETag"
+              }
+            ],
+            "links": [
+              {
+                "from": "browser",
+                "to": "dns",
+                "label": "Anycast Route"
+              },
+              {
+                "from": "dns",
+                "to": "proxy",
+                "label": "Origin Fetch (Miss)"
+              },
+              {
+                "from": "proxy",
+                "to": "origin",
+                "label": "HTTPS -> HTTP/1.1"
+              }
+            ],
+            "steps": [
+              {
+                "title": "توجيه لأقرب نقطة CDN جغرافياً عبر Anycast DNS",
+                "say": "أقرب Edge PoP للعميل يستقبل الطلب في أجزاء من الثانية بدلاً من السفر عبر المحيط.",
+                "from": "browser",
+                "to": "dns",
+                "tone": "accent",
+                "packet": "GET /catalog (Anycast)",
+                "facts": [
+                  [
+                    "DNS RTT",
+                    "~4 ms"
+                  ],
+                  [
+                    "EDGE POP",
+                    "Nearest PoP"
+                  ]
+                ]
+              },
+              {
+                "title": "تحويل Cache Miss إلى Origin عبر Reverse Proxy",
+                "say": "لو الكاش منتهي في الـ CDN، ينتقل الطلب لـ <bdi>Nginx</bdi> اللي بيفك <bdi>TLS 1.3</bdi>.",
+                "from": "dns",
+                "to": "proxy",
+                "tone": "amber",
+                "packet": "CDN Cache MISS",
+                "facts": [
+                  [
+                    "CACHE",
+                    "MISS"
+                  ],
+                  [
+                    "TLS",
+                    "1.3 Offloaded"
+                  ]
+                ]
+              },
+              {
+                "title": "توليد الاستجابة وضبط Cache-Control s-maxage",
+                "say": "سيرفر <bdi>Express</bdi> يرجّع البيانات ومعاها هيدر <bdi>s-maxage=60, stale-while-revalidate=30</bdi>.",
+                "from": "origin",
+                "to": "dns",
+                "tone": "ok",
+                "packet": "200 + s-maxage=60",
+                "codeLine": 9,
+                "inspect": {
+                  "summary": "Anycast CDN Edge Caching + SWR Headers",
+                  "segments": [
+                    {
+                      "name": "Anycast Edge PoP (4ms)",
+                      "bytes": 24,
+                      "tone": "ok"
+                    },
+                    {
+                      "name": "Cache-Control Directives",
+                      "bytes": 62,
+                      "tone": "accent"
+                    }
+                  ],
+                  "layers": [
+                    {
+                      "name": "EDGE HEADERS",
+                      "tone": "ok",
+                      "fields": [
+                        [
+                          "Cache-Control",
+                          "public, s-maxage=60, stale-while-revalidate=30"
+                        ],
+                        [
+                          "X-Cache",
+                          "HIT on next 59s"
+                        ]
+                      ]
+                    }
+                  ],
+                  "raw": "HTTP/1.1 200 OK\nCache-Control: public, s-maxage=60, stale-while-revalidate=30",
+                  "note": "الزائر التاني هيستلم الصفحة من الـ CDN في 4ms من غير ما السيرفر يتحمل أي ضغط!"
+                },
+                "facts": [
+                  [
+                    "SHARED MAX-AGE",
+                    "60 sec"
+                  ]
+                ]
+              },
+              {
+                "title": "الرد المباشر للعميل وتخزين النسخة في Edge",
+                "say": "الزائر يستلم الرد وتفضل النسخة جاهزة لآلاف المستخدمين التانيين.",
+                "from": "dns",
+                "to": "browser",
+                "tone": "violet",
+                "packet": "200 Edge Cached",
+                "facts": [
+                  [
+                    "ORIGIN LOAD",
+                    "Saved 99%"
+                  ]
+                ]
+              }
+            ]
+          }
         },
         {
           "tab": "TCP & TLS 1.3",
@@ -86,12 +232,32 @@
             "text": "لو خدمة Node.js بتكلم خدمة تانية بـ <bdi><code>https</code></bdi> من غير <bdi><code>keepAlive: true</code></bdi>، هتضيع 2 RTT في كل نداء وتستنفد الـ <bdi><code>ephemeral ports</code></bdi> على السيرفر تحت الضغط العالي."
           },
           "table": {
-            "headers": ["البروتوكول", "عدد الـ RTTs", "التأثير على زمن أول بايت (TTFB)"],
+            "headers": [
+              "البروتوكول",
+              "عدد الـ RTTs",
+              "التأثير على زمن أول بايت (TTFB)"
+            ],
             "rows": [
-              ["<code>TCP Handshake</code>", "1 RTT", "إلزامي لأي اتصال TCP جديد (HTTP/1.1 و HTTP/2)"],
-              ["<code>TLS 1.2</code>", "2 RTTs", "أبطأ بسبب تبادل الـ Cipher Suite في جولتين"],
-              ["<code>TLS 1.3</code>", "1 RTT (0-RTT resume)", "أسرع وأكثر أماناً؛ بيبعت Key Share من أول رسالة"],
-              ["<code>HTTP/3 (QUIC)</code>", "1 RTT (TCP+TLS معاً)", "فوق UDP، بيلغي Head-of-Line Blocking في الشبكات الضعيفة"]
+              [
+                "<code>TCP Handshake</code>",
+                "1 RTT",
+                "إلزامي لأي اتصال TCP جديد (HTTP/1.1 و HTTP/2)"
+              ],
+              [
+                "<code>TLS 1.2</code>",
+                "2 RTTs",
+                "أبطأ بسبب تبادل الـ Cipher Suite في جولتين"
+              ],
+              [
+                "<code>TLS 1.3</code>",
+                "1 RTT (0-RTT resume)",
+                "أسرع وأكثر أماناً؛ بيبعت Key Share من أول رسالة"
+              ],
+              [
+                "<code>HTTP/3 (QUIC)</code>",
+                "1 RTT (TCP+TLS معاً)",
+                "فوق UDP، بيلغي Head-of-Line Blocking في الشبكات الضعيفة"
+              ]
             ]
           },
           "filename": "tls-handshake.js",
@@ -200,16 +366,36 @@
             "text": "الـ <bdi><code>L4</code></bdi> زي ساعي بريد بيبص على العنوان بره الظرف ويحوله فوراً بدون ما يفتحه. أما الـ <bdi><code>L7</code></bdi> زي موظف استقبال بيفتح الظرف ويقرأ الطلب جواه عشان يوديه للقسم الصح."
           },
           "table": {
-            "headers": ["المعيار", "L4 (Transport)", "L7 (Application)"],
+            "headers": [
+              "المعيار",
+              "L4 (Transport)",
+              "L7 (Application)"
+            ],
             "rows": [
-              ["المعلومات المتاحة", "IP و Port فقط", "URL، Headers، Cookies، HTTP Method"],
-              ["فك تشفير TLS", "Pass-through (بدون فك)", "TLS Termination عند الـ LB"],
-              ["السرعة والـ Overhead", "أعلى سرعة وأقل CPU", "أعلى شوية في CPU لكن مرونة ضخمة"],
-              ["التوجيه الذكي", "Round-Robin / Least Conn", "Path-based، Canary، A/B Testing، WAF"]
+              [
+                "المعلومات المتاحة",
+                "IP و Port فقط",
+                "URL، Headers، Cookies، HTTP Method"
+              ],
+              [
+                "فك تشفير TLS",
+                "Pass-through (بدون فك)",
+                "TLS Termination عند الـ LB"
+              ],
+              [
+                "السرعة والـ Overhead",
+                "أعلى سرعة وأقل CPU",
+                "أعلى شوية في CPU لكن مرونة ضخمة"
+              ],
+              [
+                "التوجيه الذكي",
+                "Round-Robin / Least Conn",
+                "Path-based، Canary، A/B Testing، WAF"
+              ]
             ]
           },
           "filename": "lb-routing.js",
-          "code": "// L7 Load Balancer routing logic (conceptual)\nconst upstreams = {\n  payments: ['10.0.1.10:4001', '10.0.1.11:4001'],\n  catalog:  ['10.0.2.10:4002', '10.0.2.11:4002']\n};\n\nfunction routeL7(req) {\n  [[0|if (req.path.startsWith('/api/payments')) return pickHealthy(upstreams.payments);]]\n  [[1|if (req.get('x-canary') === 'true') return '10.0.2.99:4002';]]\n  [[2|return pickHealthy(upstreams.catalog);]]\n}",
+          "code": "// L7 Load Balancer routing logic (conceptual)\nconst upstreams = {\n  payments: ['10.0.1.10:4001', '10.0.1.11:4001'],\n  catalog:  ['10.0.2.10:4002', '10.0.2.11:4002']\n};\n\nfunction routeL7(req) {\n  if (req.path.startsWith('/api/payments')) {\n    [[0|return pickHealthy(upstreams.payments);]]\n  }\n  [[1|if (req.get('x-canary') === 'true') return '10.0.2.99:4002';]]\n  [[2|return pickHealthy(upstreams.catalog);]]\n}",
           "spots": [
             {
               "title": "Path-Based Routing",
@@ -268,8 +454,14 @@
           "prompt": "صنّف كل خاصية: هل دي من شغل L4 Load Balancer ولا L7 Load Balancer؟",
           "coach": "اسأل نفسك: هل الميزة دي محتاجة تقرأ HTTP Path/Headers ولا يكفيها IP و Port؟",
           "buckets": [
-            { "id": "l4", "label": "L4 Load Balancer (TCP/UDP)" },
-            { "id": "l7", "label": "L7 Load Balancer (HTTP/App)" }
+            {
+              "id": "l4",
+              "label": "L4 Load Balancer (TCP/UDP)"
+            },
+            {
+              "id": "l7",
+              "label": "L7 Load Balancer (HTTP/App)"
+            }
           ],
           "items": [
             {
@@ -315,10 +507,79 @@
           "prompt": "كمّل كود Express عشان يثق في Nginx واحد بس ويرجع Health Check سليم للـ Load Balancer:",
           "coach": "اختار عدد الـ hops الصح وكود الحالة المناسب للـ health endpoint.",
           "code": "app.set('[[0]]', [[1]]);\n\napp.get('/healthz', (req, res) => {\n  res.status([[2]]).json({ ok: true });\n});",
-          "tokens": ["trust proxy", "1", "200", "true", "500"],
-          "answer": ["trust proxy", "1", "200"],
+          "tokens": [
+            "trust proxy",
+            "1",
+            "200",
+            "true",
+            "500"
+          ],
+          "answer": [
+            "trust proxy",
+            "1",
+            "200"
+          ],
           "hint": "نثق في Proxy واحد فقط (1)، والـ Health Check الناجح بيرجع 200.",
           "why": "إعداد trust proxy على 1 يحمي req.ip من التزوير، و 200 OK بيأكد للـ Load Balancer إن السيرفر جاهز يستقبل ترافيك."
+        },
+        {
+          "id": "s2-4",
+          "type": "trace",
+          "prompt": "طلب /api/payments وصل لـ CDN Cache Miss. عشان يتفك TLS 1.3 ويتوزع على السيرفرات السليمة (Healthy Upstreams) قبل ما يوصل لـ Express، أي محطة تستلمه؟",
+          "from": "dns",
+          "answer": "proxy",
+          "packet": "HTTPS Origin Fetch",
+          "tone": "amber",
+          "history": [
+            {
+              "from": "browser",
+              "to": "dns",
+              "packet": "GET /api/payments",
+              "tone": "accent"
+            }
+          ],
+          "nodes": [
+            {
+              "id": "browser",
+              "icon": "browser",
+              "label": "Browser Client",
+              "why": "الطلب خرج فعلاً وعدى بالـ CDN."
+            },
+            {
+              "id": "dns",
+              "icon": "cloud",
+              "label": "Anycast Edge",
+              "why": "من هنا هيحوّل Cache Miss للسيرفر — فين البوابة الأولى؟"
+            },
+            {
+              "id": "proxy",
+              "icon": "router",
+              "label": "Nginx LB + TLS",
+              "why": "صح 100%! الـ Reverse Proxy / L7 Load Balancer يفك TLS ويختار الـ Upstream الصحي لـ payments."
+            },
+            {
+              "id": "origin",
+              "icon": "server",
+              "label": "Express Origin",
+              "why": "في الإنتاج، الـ Reverse Proxy والـ Load Balancer بيوقفوا قدام حاويات Express مش وراها!"
+            }
+          ],
+          "links": [
+            {
+              "from": "browser",
+              "to": "dns"
+            },
+            {
+              "from": "dns",
+              "to": "proxy"
+            },
+            {
+              "from": "proxy",
+              "to": "origin"
+            }
+          ],
+          "hint": "مين اللي بيستلم الطلب من الـ CDN/الإنترنت، يفك TLS، ويختار السيرفر الصحي؟",
+          "why": "L7 Load Balancer + Nginx Reverse Proxy هم خط الاستقبال قبل خوادم Express."
         }
       ]
     },
@@ -415,10 +676,22 @@
           "prompt": "وصّل كل غلطة في Express Pipeline بالنتيجة الكارثية اللي بتحصل في الإنتاج:",
           "coach": "اربط السبب بالأثر المباشر اللي المستخدم أو السيرفر هيشوفه.",
           "pairs": [
-            ["Error Handler بـ 3 باراميترات فقط", "Express يتجاهله وميمسكش الأخطاء"],
-            ["عملية Sync CPU تقيلة جوا Route", "تجميد الـ Event Loop لكل المستخدمين"],
-            ["نسيان next(err) في async route", "الطلب يعلق لحد 504 Gateway Timeout"],
-            ["express.json بدون limit", "استنزاف رامات السيرفر بـ Payload ضخم"]
+            [
+              "Error Handler بـ 3 باراميترات فقط",
+              "Express يتجاهله وميمسكش الأخطاء"
+            ],
+            [
+              "عملية Sync CPU تقيلة جوا Route",
+              "تجميد الـ Event Loop لكل المستخدمين"
+            ],
+            [
+              "نسيان next(err) في async route",
+              "الطلب يعلق لحد 504 Gateway Timeout"
+            ],
+            [
+              "express.json بدون limit",
+              "استنزاف رامات السيرفر بـ Payload ضخم"
+            ]
           ]
         },
         {
@@ -427,11 +700,24 @@
           "prompt": "صلّح الـ Route Handler ده عشان: (1) يحط try/catch ويبعت الخطأ لـ next(err)، (2) يضيف AbortSignal.timeout(3000) للـ fetch:",
           "coach": "استخدم الـ chips الجاهزة لو حبيت تسرّع الكتابة.",
           "start": "app.get('/api/rates', async (req, res, next) => {\n  const r = await fetch('https://fx.internal/usd');\n  const data = await r.json();\n  res.json(data);\n});",
-          "chips": ["try {", "} catch (err) { next(err); }", "{ signal: AbortSignal.timeout(3000) }"],
+          "chips": [
+            "try {",
+            "} catch (err) { next(err); }",
+            "{ signal: AbortSignal.timeout(3000) }"
+          ],
           "checks": [
-            { "regex": "try\\s*\\{", "fail": "ضيف try { حوالين الكود الـ async عشان تمسك الأخطاء." },
-            { "regex": "catch\\s*\\(\\s*\\w+\\s*\\)[\\s\\S]*next\\s*\\(", "fail": "لازم تمرر الخطأ في catch لـ next(err)." },
-            { "regex": "AbortSignal\\.timeout\\s*\\(\\s*3000\\s*\\)", "fail": "ضيف AbortSignal.timeout(3000) جوا إعدادات fetch." }
+            {
+              "regex": "try\\s*\\{",
+              "fail": "ضيف try { حوالين الكود الـ async عشان تمسك الأخطاء."
+            },
+            {
+              "regex": "catch\\s*\\(\\s*\\w+\\s*\\)[\\s\\S]*next\\s*\\(",
+              "fail": "لازم تمرر الخطأ في catch لـ next(err)."
+            },
+            {
+              "regex": "AbortSignal\\.timeout\\s*\\(\\s*3000\\s*\\)",
+              "fail": "ضيف AbortSignal.timeout(3000) جوا إعدادات fetch."
+            }
           ],
           "solution": "app.get('/api/rates', async (req, res, next) => {\n  try {\n    const r = await fetch('https://fx.internal/usd', {\n      signal: AbortSignal.timeout(3000)\n    });\n    const data = await r.json();\n    res.json(data);\n  } catch (err) {\n    next(err);\n  }\n});"
         }
@@ -458,7 +744,7 @@
             "text": "بدل ما تشتري عربية جديدة وترخصها لكل أوردر (اتصال جديد)، عندك جراج فيه 15 عربية جاهزة (Connection Pool)؛ العربية توصل الأوردر وترجع الجراج فوراً للأوردر اللي بعده."
           },
           "filename": "db-pool.js",
-          "code": "import { Pool } from 'pg';\n\n[[0|const pool = new Pool({]]\n  max: 20,\n  idleTimeoutMillis: 30_000,\n  [[1|connectionTimeoutMillis: 2_000]]\n});\n\nasync function transfer(fromId, toId, amount) {\n  const client = await pool.connect();\n  try {\n    await client.query('BEGIN');\n    await client.query('UPDATE accounts SET bal=bal-$1 WHERE id=$2', [amount, fromId]);\n    await client.query('UPDATE accounts SET bal=bal+$1 WHERE id=$2', [amount, toId]);\n    await client.query('COMMIT');\n  } catch (e) {\n    await client.query('ROLLBACK');\n    throw e;\n  } finally {\n    [[2|client.release();]]\n  }\n}",
+          "code": "import { Pool } from 'pg';\n\n[[0|const pool = new Pool({]]\n  max: 20,\n  idleTimeoutMillis: 30_000,\n  [[1|connectionTimeoutMillis: 2_000]]\n});\n\nasync function transfer(fromId, toId, amount) {\n  const client = await pool.connect();\n  try {\n    await client.query('BEGIN');\n    const deb = 'UPDATE accounts SET bal=bal-$1 WHERE id=$2';\n    await client.query(deb, [amount, fromId]);\n    const cred = 'UPDATE accounts SET bal=bal+$1 WHERE id=$2';\n    await client.query(cred, [amount, toId]);\n    await client.query('COMMIT');\n  } catch (e) {\n    await client.query('ROLLBACK');\n    throw e;\n  } finally {\n    [[2|client.release();]]\n  }\n}",
           "spots": [
             {
               "title": "Pool Sizing (max: 20)",
@@ -472,7 +758,167 @@
               "title": "Mandatory finally Release",
               "say": "وجود release() جوا finally بيضمن رجوع الاتصال للـ Pool سواء الـ Transaction نجحت أو فشلت."
             }
-          ]
+          ],
+          "scene": {
+            "title": "مسار الاستعلام عبر Connection Pool وفحص الفهارس",
+            "nodes": [
+              {
+                "id": "api",
+                "icon": "api",
+                "label": "Express Route",
+                "sub": "pool.query($1)"
+              },
+              {
+                "id": "pool",
+                "icon": "router",
+                "label": "PG Connection Pool",
+                "sub": "Max 20 Ready Conns"
+              },
+              {
+                "id": "cache",
+                "icon": "cache",
+                "label": "Redis Cache",
+                "sub": "Cache-Aside Hit"
+              },
+              {
+                "id": "db",
+                "icon": "db",
+                "label": "PostgreSQL B-Tree",
+                "sub": "Index Scan 0.6ms"
+              }
+            ],
+            "links": [
+              {
+                "from": "api",
+                "to": "cache",
+                "label": "Check Cache First"
+              },
+              {
+                "from": "api",
+                "to": "pool",
+                "label": "On Miss: Lease Conn"
+              },
+              {
+                "from": "pool",
+                "to": "db",
+                "label": "Reuse TCP + TLS"
+              }
+            ],
+            "steps": [
+              {
+                "title": "فحص Redis Cache-Aside أولاً",
+                "say": "أول ما الطلب يوصل لطبقة البيانات، بنسأل <bdi>Redis</bdi> لو القيمة موجودة جاهزة.",
+                "from": "api",
+                "to": "cache",
+                "tone": "accent",
+                "packet": "GET prod:42",
+                "facts": [
+                  [
+                    "CHECK",
+                    "Redis Cache"
+                  ],
+                  [
+                    "MISS",
+                    "Fallback to Pool"
+                  ]
+                ]
+              },
+              {
+                "title": "استعارة اتصال جاهز من Connection Pool",
+                "say": "بدل ما نفتح TCP + SSL جديد كل مرة (<bdi>40ms</bdi>)، بناخد اتصال مفتوح جاهز من الـ <bdi>Pool</bdi> في <bdi>0.1ms</bdi>!",
+                "from": "api",
+                "to": "pool",
+                "tone": "amber",
+                "packet": "Acquire Ready Conn",
+                "codeLine": 8,
+                "facts": [
+                  [
+                    "HANDSHAKE SAVED",
+                    "40 ms"
+                  ],
+                  [
+                    "POOL MAX",
+                    "20"
+                  ]
+                ]
+              },
+              {
+                "title": "تنفيذ استعلام مفهرس عبر B-Tree Index",
+                "say": "قاعدة البيانات بتلاقي الصف بالفهرس في <bdi>0.6ms</bdi> وبترجع النتيجة للـ Pool.",
+                "from": "pool",
+                "to": "db",
+                "tone": "ok",
+                "packet": "B-Tree Index Scan",
+                "inspect": {
+                  "summary": "Pooled Parameterized Query + B-Tree Latency",
+                  "segments": [
+                    {
+                      "name": "Pool Borrow (0.1ms)",
+                      "bytes": 16,
+                      "tone": "ok"
+                    },
+                    {
+                      "name": "B-Tree Index Seek (0.6ms)",
+                      "bytes": 48,
+                      "tone": "accent"
+                    }
+                  ],
+                  "layers": [
+                    {
+                      "name": "POOL METRICS",
+                      "tone": "ok",
+                      "fields": [
+                        [
+                          "activeConns",
+                          "4 / 20"
+                        ],
+                        [
+                          "waitTime",
+                          "0.1 ms"
+                        ]
+                      ]
+                    },
+                    {
+                      "name": "DB PLAN",
+                      "tone": "accent",
+                      "fields": [
+                        [
+                          "scanType",
+                          "Index Scan"
+                        ],
+                        [
+                          "executionTime",
+                          "0.6 ms"
+                        ]
+                      ]
+                    }
+                  ],
+                  "raw": "SELECT * FROM products WHERE id = $1; -- Index Scan 0.6ms via Pooled Conn #4",
+                  "note": "إعادة استخدام الاتصالات مع الفهارس هو أهم سبب إن الـ API يرد في < 5ms."
+                },
+                "facts": [
+                  [
+                    "EXEC TIME",
+                    "0.6 ms"
+                  ]
+                ]
+              },
+              {
+                "title": "تحديث Redis وإعادة الاتصال للـ Pool",
+                "say": "تتخزّن النتيجة في Redis ويتحرر الاتصال لطلب تاني.",
+                "from": "db",
+                "to": "pool",
+                "tone": "violet",
+                "packet": "Release Conn + Cache",
+                "facts": [
+                  [
+                    "LEAKED CONNS",
+                    "0"
+                  ]
+                ]
+              }
+            ]
+          }
         },
         {
           "tab": "Cache-Aside & Indexes",
@@ -488,7 +934,7 @@
             "text": "لما المنتج يتعدل في الـ DB، امسح مفتاحه من Redis فوراً (<bdi><code>redis.del(key)</code></bdi>) بدل ما تستنى الـ TTL يخلص ويعرض سعر قديم للمستخدم."
           },
           "filename": "cache-aside.js",
-          "code": "async function getProduct(id) {\n  const key = `product:${id}`;\n  [[0|const cached = await redis.get(key);]]\n  if (cached) return JSON.parse(cached);\n\n  const params = [id];\n  [[1|const { rows } = await pool.query('SELECT * FROM products WHERE id=$1', params);]]\n  if (!rows[0]) return null;\n\n  [[2|const ttl = 300 + Math.floor(Math.random() * 30);]]\n  await redis.set(key, JSON.stringify(rows[0]), 'EX', ttl);\n  return rows[0];\n}",
+          "code": "async function getProduct(id) {\n  const key = `product:${id}`;\n  [[0|const cached = await redis.get(key);]]\n  if (cached) return JSON.parse(cached);\n\n  const params = [id];\n  const q = 'SELECT * FROM products WHERE id=$1';\n  [[1|const { rows } = await pool.query(q, params);]]\n  if (!rows[0]) return null;\n\n  [[2|const ttl = 300 + Math.floor(Math.random() * 30);]]\n  await redis.set(key, JSON.stringify(rows[0]), 'EX', ttl);\n  return rows[0];\n}",
           "spots": [
             {
               "title": "Fast Path: Redis Lookup",
@@ -515,7 +961,7 @@
           "type": "explore",
           "prompt": "افحص دالة Cache-Aside دي واكتشف دور كل سطر في حماية قاعدة البيانات:",
           "coach": "اضغط على التلات نقاط عشان تفهم الـ Hit والـ Miss والـ Jitter.",
-          "code": "async function getUser(id) {\n  [[0|const hit = await redis.get(`user:${id}`);]]\n  if (hit) return JSON.parse(hit);\n  const params = [id];\n  [[1|const { rows } = await pool.query('SELECT id, name FROM users WHERE id=$1', params);]]\n  [[2|const ttl = 120 + Math.floor(Math.random() * 20);]]\n  await redis.set(`user:${id}`, JSON.stringify(rows[0]), 'EX', ttl);\n  return rows[0];\n}",
+          "code": "async function getUser(id) {\n  [[0|const hit = await redis.get(`user:${id}`);]]\n  if (hit) return JSON.parse(hit);\n  const params = [id];\n  const sql = 'SELECT id, name FROM users WHERE id=$1';\n  [[1|const { rows } = await pool.query(sql, params);]]\n  [[2|const ttl = 120 + Math.floor(Math.random() * 20);]]\n  await redis.set(`user:${id}`, JSON.stringify(rows[0]), 'EX', ttl);\n  return rows[0];\n}",
           "spots": [
             {
               "title": "فحص الكاش أولاً",
@@ -536,7 +982,7 @@
           "type": "bughunt",
           "prompt": "الدالة دي بتعمل Transaction بس فيها غلطتين خطيرتين بيوقعوا الـ DB Pool وبيعملوا Memory Leak في Redis. اصطادهم!",
           "coach": "شوف إمتى الاتصال بيرجع للـ Pool، وشوف هل المفتاح في Redis ليه مدة انتهاء ولا لأ.",
-          "code": "async function updateStock(id, qty) {\n  [[ok|const client = await pool.connect();]]\n  await client.query('UPDATE items SET qty=$1 WHERE id=$2', [qty, id]);\n  [[0|client.release();]]\n  [[1|await redis.set(`item:${id}`, JSON.stringify({ id, qty }));]]\n  [[ok|return true;]]\n}",
+          "code": "async function updateStock(id, qty) {\n  [[ok|const client = await pool.connect();]]\n  const q = 'UPDATE items SET qty=$1 WHERE id=$2';\n  await client.query(q, [qty, id]);\n  [[0|client.release();]]\n  [[1|await redis.set(`item:${id}`, JSON.stringify({ id, qty }));]]\n  [[ok|return true;]]\n}",
           "bugs": [
             {
               "why": "لو حصل أي خطأ في client.query، سطر client.release() مش هيتنفذ وهيحصل Connection Leak! لازم يكون جوا try/finally."
@@ -594,7 +1040,7 @@
             "text": "يفضل تفعيل <bdi><code>Brotli / gzip</code></bdi> على مستوى <bdi><code>Nginx</code></bdi> أو الـ <bdi><code>CDN</code></bdi> بدل ما تستهلك CPU الـ Event Loop في Node.js بضغط كل رد."
           },
           "filename": "response-opt.js",
-          "code": "import crypto from 'node:crypto';\n\napp.get('/api/catalog', async (req, res) => {\n  const payload = JSON.stringify(await getCatalog());\n  [[0|const etag = `\"${crypto.createHash('sha1').update(payload).digest('hex')}\"`;]]\n\n  [[1|if (req.get('if-none-match') === etag) {]]\n    return res.status(304).end();\n  }\n  [[2|res.setHeader('ETag', etag);]]\n  res.type('application/json').send(payload);\n});",
+          "code": "import crypto from 'node:crypto';\n\napp.get('/api/catalog', async (req, res) => {\n  const payload = JSON.stringify(await getCatalog());\n  const sha = crypto.createHash('sha1').update(payload);\n  [[0|const etag = `\"${sha.digest('hex')}\"`;]]\n\n  [[1|if (req.get('if-none-match') === etag) {]]\n    return res.status(304).end();\n  }\n  [[2|res.setHeader('ETag', etag);]]\n  res.type('application/json').send(payload);\n});",
           "spots": [
             {
               "title": "حساب الـ ETag",
@@ -651,8 +1097,18 @@
           "prompt": "كمّل الـ Middleware عشان يربط كل طلب بـ Correlation ID باستخدام AsyncLocalStorage ويرجعه في الهيدر:",
           "coach": "اختار الأداة الصح من Node.js، الهيدر القياسي، ودالة تشغيل السياق.",
           "code": "const store = new [[0]]();\n\nfunction trace(req, res, next) {\n  const id = req.headers['x-request-id'] || crypto.randomUUID();\n  res.setHeader('[[1]]', id);\n  store.[[2]]({ id }, next);\n}",
-          "tokens": ["AsyncLocalStorage", "X-Request-Id", "run", "localStorage", "emit"],
-          "answer": ["AsyncLocalStorage", "X-Request-Id", "run"],
+          "tokens": [
+            "AsyncLocalStorage",
+            "X-Request-Id",
+            "run",
+            "localStorage",
+            "emit"
+          ],
+          "answer": [
+            "AsyncLocalStorage",
+            "X-Request-Id",
+            "run"
+          ],
           "hint": "في Node بنستخدم AsyncLocalStorage وميثود run لتمرير السياق.",
           "why": "AsyncLocalStorage.run بيحفظ الـ id لكل طلب بشكل مستقل عبر كل الـ Promises بدون خلط بين المستخدمين."
         },
@@ -663,9 +1119,18 @@
           "prompt": "صنّف كل تقنية تحسين أداء حسب الطبقة اللي بتشتغل فيها:",
           "coach": "فرّق بين الشبكة/الـ Edge، السيرفر/الداتا، ومتصفح المستخدم.",
           "buckets": [
-            { "id": "edge", "label": "Network / CDN Edge" },
-            { "id": "server", "label": "Backend / Database" },
-            { "id": "browser", "label": "Browser CRP" }
+            {
+              "id": "edge",
+              "label": "Network / CDN Edge"
+            },
+            {
+              "id": "server",
+              "label": "Backend / Database"
+            },
+            {
+              "id": "browser",
+              "label": "Browser CRP"
+            }
           ],
           "items": [
             {
@@ -706,10 +1171,20 @@
           "prompt": "كمّل الـ Middleware ده عشان: (1) يرجّع هيدر X-Request-Id للعميل، (2) يحسب زمن الطلب ويحطه في هيدر Server-Timing قبل الإرسال:",
           "coach": "استخدم res.setHeader عشان تضيف الهيدرين صح.",
           "start": "function timingMiddleware(req, res, next) {\n  const reqId = req.headers['x-request-id'] || crypto.randomUUID();\n  const t0 = performance.now();\n  // TODO: set X-Request-Id and Server-Timing\n  next();\n}",
-          "chips": ["res.setHeader('X-Request-Id', reqId);", "const ms = (performance.now() - t0).toFixed(1);", "res.setHeader('Server-Timing', `app;dur=${ms}`);"],
+          "chips": [
+            "res.setHeader('X-Request-Id', reqId);",
+            "const ms = (performance.now() - t0).toFixed(1);",
+            "res.setHeader('Server-Timing', `app;dur=${ms}`);"
+          ],
           "checks": [
-            { "regex": "setHeader\\s*\\(\\s*['\"]X-Request-Id['\"]\\s*,\\s*reqId\\s*\\)", "fail": "لازم تضيف res.setHeader('X-Request-Id', reqId)." },
-            { "regex": "setHeader\\s*\\(\\s*['\"]Server-Timing['\"]", "fail": "لازم تضيف هيدر Server-Timing بقيمة الزمن المحسوب." }
+            {
+              "regex": "setHeader\\s*\\(\\s*['\"]X-Request-Id['\"]\\s*,\\s*reqId\\s*\\)",
+              "fail": "لازم تضيف res.setHeader('X-Request-Id', reqId)."
+            },
+            {
+              "regex": "setHeader\\s*\\(\\s*['\"]Server-Timing['\"]",
+              "fail": "لازم تضيف هيدر Server-Timing بقيمة الزمن المحسوب."
+            }
           ],
           "solution": "function timingMiddleware(req, res, next) {\n  const reqId = req.headers['x-request-id'] || crypto.randomUUID();\n  const t0 = performance.now();\n  res.setHeader('X-Request-Id', reqId);\n  const ms = (performance.now() - t0).toFixed(1);\n  res.setHeader('Server-Timing', `app;dur=${ms}`);\n  next();\n}"
         }
@@ -785,10 +1260,22 @@
           "prompt": "بصفتك Incident Commander، وصّل كل عرض في الإنتاج بالحل المعماري الصح:",
           "coach": "كل مشكلة ليها طبقة معينة بتعالجها من الجذور.",
           "pairs": [
-            ["504 Timeout لما خدمة خارجية بتتأخر", "إضافة AbortSignal.timeout + Circuit Breaker"],
-            ["آلاف الطلبات بتضرب DB في نفس الثانية", "إضافة TTL Jitter في Redis Cache-Aside"],
-            ["الـ Rate Limiter بيحظر كل المستخدمين سوا", "ضبط app.set('trust proxy', 1) واستخدام req.ip"],
-            ["بطء فتح الاتصالات بين الـ Microservices", "تفعيل HTTP Keep-Alive و TLS 1.3"]
+            [
+              "504 Timeout لما خدمة خارجية بتتأخر",
+              "إضافة AbortSignal.timeout + Circuit Breaker"
+            ],
+            [
+              "آلاف الطلبات بتضرب DB في نفس الثانية",
+              "إضافة TTL Jitter في Redis Cache-Aside"
+            ],
+            [
+              "الـ Rate Limiter بيحظر كل المستخدمين سوا",
+              "ضبط app.set('trust proxy', 1) واستخدام req.ip"
+            ],
+            [
+              "بطء فتح الاتصالات بين الـ Microservices",
+              "تفعيل HTTP Keep-Alive و TLS 1.3"
+            ]
           ]
         },
         {
@@ -797,11 +1284,26 @@
           "prompt": "أنهي الامتحان! أصلح دالة getOrder عشان: (1) تقرأ من redis.get أولاً، (2) تستخدم try/finally لـ client.release()، (3) تخزن في Redis بـ EX و TTL:",
           "coach": "رتّب الكاش الأول، وبعدها الـ Pool جوا try/finally، وبعدها redis.set مع EX.",
           "start": "async function getOrder(id) {\n  const key = `order:${id}`;\n  const client = await pool.connect();\n  const { rows } = await client.query('SELECT * FROM orders WHERE id=$1', [id]);\n  client.release();\n  return rows[0];\n}",
-          "chips": ["const hit = await redis.get(key);", "if (hit) return JSON.parse(hit);", "try {", "} finally { client.release(); }", "await redis.set(key, JSON.stringify(rows[0]), 'EX', 60);"],
+          "chips": [
+            "const hit = await redis.get(key);",
+            "if (hit) return JSON.parse(hit);",
+            "try {",
+            "} finally { client.release(); }",
+            "await redis.set(key, JSON.stringify(rows[0]), 'EX', 60);"
+          ],
           "checks": [
-            { "regex": "redis\\.get\\s*\\(\\s*key\\s*\\)", "fail": "لازم تفحص الكاش بـ redis.get(key) قبل ما تفتح اتصال بالـ DB." },
-            { "regex": "finally\\s*\\{[\\s\\S]*client\\.release\\s*\\(\\s*\\)", "fail": "لازم تحط client.release() جوا finally عشان تمنع الـ Connection Leak." },
-            { "regex": "redis\\.set\\s*\\([\\s\\S]*['\"]EX['\"]", "fail": "لازم تخزن النتيجة في Redis مع مدة صلاحية EX." }
+            {
+              "regex": "redis\\.get\\s*\\(\\s*key\\s*\\)",
+              "fail": "لازم تفحص الكاش بـ redis.get(key) قبل ما تفتح اتصال بالـ DB."
+            },
+            {
+              "regex": "finally\\s*\\{[\\s\\S]*client\\.release\\s*\\(\\s*\\)",
+              "fail": "لازم تحط client.release() جوا finally عشان تمنع الـ Connection Leak."
+            },
+            {
+              "regex": "redis\\.set\\s*\\([\\s\\S]*['\"]EX['\"]",
+              "fail": "لازم تخزن النتيجة في Redis مع مدة صلاحية EX."
+            }
           ],
           "solution": "async function getOrder(id) {\n  const key = `order:${id}`;\n  const hit = await redis.get(key);\n  if (hit) return JSON.parse(hit);\n  const client = await pool.connect();\n  try {\n    const { rows } = await client.query('SELECT * FROM orders WHERE id=$1', [id]);\n    if (rows[0]) await redis.set(key, JSON.stringify(rows[0]), 'EX', 60);\n    return rows[0];\n  } finally {\n    client.release();\n  }\n}"
         }

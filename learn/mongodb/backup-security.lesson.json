@@ -318,7 +318,74 @@
               "title": "tlsAllowInvalidCertificates: false",
               "say": "لازم تفضل false في الإنتاج أبداً! تفعيلها بيكسر فائدة التحقق من الشهادة ويعرضك لـ MITM."
             }
-          ]
+          ],
+          "scene": {
+            "title": "رحلة الاتصال الآمن بـ TLS 1.3 والتحقق من الشهادة",
+            "nodes": [
+              { "id": "app", "icon": "client", "label": "Node.js App", "sub": "MongoClient" },
+              { "id": "net", "icon": "cloud", "label": "Private VPC", "sub": "Encrypted Wire" },
+              { "id": "guard", "icon": "shield", "label": "TLS Handshake", "sub": "CA + mTLS" },
+              { "id": "db", "icon": "db", "label": "MongoDB", "sub": "requireTLS" }
+            ],
+            "steps": [
+              {
+                "title": "تجهيز رابط الاتصال المشفّر",
+                "say": "التطبيق بيفتح الاتصال بـ <bdi><code>tls=true</code></bdi> وبيحدد <bdi><code>authSource=admin</code></bdi> عبر الشبكة الخاصة.",
+                "from": "app",
+                "to": "net",
+                "tone": "amber",
+                "packet": "tls=true",
+                "codeLine": [4, 5],
+                "facts": [["PORT", "27017"], ["AUTH", "SCRAM-SHA-256"]]
+              },
+              {
+                "title": "فحص شهادة السيرفر بالـ CA",
+                "say": "الـ <bdi>Driver</bdi> بيتأكد من هوية السيرفر باستخدام <bdi><code>tlsCAFile</code></bdi> عشان يمنع انتحال الشخصية (<bdi><code>MITM</code></bdi>).",
+                "from": "net",
+                "to": "guard",
+                "tone": "accent",
+                "packet": "Verify CA Cert",
+                "lock": true,
+                "codeLine": [7, 10],
+                "facts": [["CA FILE", "ca.pem"], ["INVALID CERT", "Blocked"]],
+                "inspect": {
+                  "summary": "TLS 1.3 + mTLS Wire Handshake",
+                  "segments": [
+                    { "name": "ClientHello", "bytes": 124, "tone": "amber" },
+                    { "name": "ServerCert + CA", "bytes": 960, "tone": "accent" },
+                    { "name": "SCRAM Proof", "bytes": 88, "tone": "ok" }
+                  ],
+                  "layers": [
+                    { "name": "TLS CONFIG", "tone": "accent", "fields": [["mode", "requireTLS"], ["tlsAllowInvalidCertificates", "false"]] },
+                    { "name": "AUTH", "tone": "ok", "fields": [["mechanism", "SCRAM-SHA-256"], ["authSource", "admin"]] }
+                  ],
+                  "raw": "TLSv1.3 ECDHE-AES256-GCM-SHA384\nVerify CA: /etc/ssl/ca.pem -> OK\nAuth: SCRAM-SHA-256 (password never sent)",
+                  "note": "لو فعّلت tlsAllowInvalidCertificates: true في الإنتاج، أي مهاجم في النص يقدر ينتحل السيرفر بشهادة مزورة."
+                }
+              },
+              {
+                "title": "إجبار requireTLS على MongoDB",
+                "say": "السيرفر نفسه مفعّل <bdi><code>requireTLS</code></bdi>، فبيرفض فوراً أي اتصال غير مشفّر أو بشهادة عميل مش موثّقة.",
+                "from": "guard",
+                "to": "db",
+                "tone": "violet",
+                "packet": "mTLS Verified",
+                "codeLine": 9,
+                "facts": [["MODE", "requireTLS"], ["PLAINTEXT", "Rejected"]]
+              },
+              {
+                "title": "قناة بيانات مشفّرة بالكامل",
+                "say": "الـ <bdi>Session</bdi> بتتفتح بسلام وكل الاستعلامات والتوكنز بتعدّي مشفّرة في السلك.",
+                "from": "app",
+                "to": "db",
+                "tone": "ok",
+                "focus": "all",
+                "packet": "AES-256-GCM",
+                "codeLine": 11,
+                "facts": [["CIPHER", "TLS 1.3"], ["SNIFFING", "Impossible"]]
+              }
+            ]
+          }
         }
       ],
       "stages": [
@@ -378,6 +445,32 @@
           ],
           "hint": "احصر bindIp على 127.0.0.1,10.0.1.5، وخلّي وضع الـ TLS هو requireTLS، و authorization هو enabled.",
           "why": "الثلاثي ده (Private bindIp + requireTLS + authorization: enabled) هو الأساس الإلزامي لأي سيرفر MongoDB في الإنتاج."
+        },
+        {
+          "id": "s2-4",
+          "type": "trace",
+          "prompt": "تطبيق Express بعت طلب اتصال عبر الـ Private VPC لسيرفر MongoDB محصّن بـ requireTLS وشهادة CA. إيه أول محطة بتفحص الشهادة وتمنع أي انتحال MITM قبل فتح الاتصال؟ اضغط على الـ Node الصح!",
+          "from": "net",
+          "answer": "guard",
+          "packet": "Verify CA + Cert",
+          "tone": "amber",
+          "history": [
+            { "from": "app", "to": "net", "packet": "connect(tls=true)", "tone": "accent" }
+          ],
+          "nodes": [
+            { "id": "app", "icon": "client", "label": "Node.js App", "why": "التطبيق بعت طلب الاتصال خلاص وعدّى للشبكة." },
+            { "id": "net", "icon": "cloud", "label": "Private VPC", "why": "الطلب واصل في الشبكة الخاصة ومستني فحص الشهادة قبل ما يدخل الداتابيز!" },
+            { "id": "guard", "icon": "shield", "label": "TLS Handshake", "why": "صح! طبقة الـ TLS Handshake بتتحقق من شهادة الـ CA والـ mTLS الأول قبل فتح الـ Session." },
+            { "id": "db", "icon": "db", "label": "MongoDB", "why": "مينفعش يفتح Session مع MongoDB قبل ما طبقة الـ TLS تتأكد من الشهادات!" }
+          ],
+          "links": [
+            { "from": "app", "to": "net" },
+            { "from": "net", "to": "guard" },
+            { "from": "guard", "to": "db" },
+            { "from": "net", "to": "db" }
+          ],
+          "hint": "افتكر الدرع اللي بيفحص الشهادات قبل ما البيانات توصل لقاعدة البيانات.",
+          "why": "طبقة الـ TLS Handshake بتتحقق من شهادة السيرفر بالـ CA (وشهادة العميل في mTLS) قبل أي مصادقة أو استعلام."
         }
       ]
     },
@@ -451,7 +544,7 @@
             ]
           },
           "filename": "csfle-app.js",
-          "code": "// تشفير حقل الرقم القومي من جهة العميل قبل وصوله لـ MongoDB\nconst client = new MongoClient(uri, {\n  [[0|autoEncryption]]: {\n    keyVaultNamespace: \"encryption.__keyVault\",\n    [[1|kmsProviders]]: { aws: { accessKeyId, secretAccessKey } },\n    schemaMap: {\n      \"bank.customers\": {\n        bsonType: \"object\",\n        properties: {\n          [[2|nationalId]]: {\n            encrypt: {\n              bsonType: \"string\",\n              algorithm: [[3|\"AEAD_AES_256_CBC_HMAC_SHA_512-Deterministic\"]]\n            }\n          }\n        }\n      }\n    }\n  }\n});",
+          "code": "// تشفير حقل الرقم القومي من جهة العميل قبل وصوله لـ MongoDB\nconst client = new MongoClient(uri, {\n  [[0|autoEncryption]]: {\n    keyVaultNamespace: \"encryption.__keyVault\",\n    [[1|kmsProviders]]: { aws: { accessKeyId, secretAccessKey } },\n    schemaMap: { \"bank.customers\": {\n      bsonType: \"object\",\n      properties: {\n        [[2|nationalId]]: {\n          encrypt: {\n            bsonType: \"string\",\n            algorithm: [[3|\"AEAD_AES_256_CBC_HMAC_SHA_512-Deterministic\"]]\n          }\n        }\n      }\n    } }\n  }\n});",
           "spots": [
             {
               "title": "autoEncryption",
@@ -611,7 +704,7 @@
             "4. <bdi><strong>Disable Server-Side JS</strong></bdi>: في <bdi><code>mongod.conf</code></bdi> حط <bdi><code>security.javascriptEnabled: false</code></bdi> عشان تعطل <bdi><code>$where</code></bdi> و <bdi><code>$function</code></bdi> تماماً على مستوى المحرك."
           ],
           "filename": "nosqli-defense.js",
-          "code": "// ✅ كود محصّن ضد NoSQL Injection بـ Zod + bcrypt + $eq\nimport { z } from \"zod\";\nimport bcrypt from \"bcrypt\";\n\nconst loginSchema = z.object({\n  email: [[0|z.string().email()]],\n  password: z.string().min(8)\n});\n\napp.post(\"/login\", async (req, res) => {\n  const parsed = [[1|loginSchema.safeParse]](req.body);\n  if (!parsed.success) return res.status(400).end();\n\n  const user = await db.collection(\"users\").findOne({\n    email: { [[2|$eq]]: parsed.data.email }\n  });\n  const ok = user && await [[3|bcrypt.compare]](parsed.data.password, user.hash);\n  if (!ok) return res.status(401).end();\n  res.json({ token: signJwt(user) });\n});",
+          "code": "// ✅ كود محصّن ضد NoSQL Injection بـ Zod + bcrypt + $eq\nimport { z } from \"zod\";\nimport bcrypt from \"bcrypt\";\n\nconst loginSchema = z.object({\n  email: [[0|z.string().email()]],\n  password: z.string().min(8)\n});\n\napp.post(\"/login\", async (req, res) => {\n  const parsed = [[1|loginSchema.safeParse]](req.body);\n  if (!parsed.success) return res.status(400).end();\n\n  const user = await db.collection(\"users\").findOne({\n    email: { [[2|$eq]]: parsed.data.email }\n  });\n  const ok = user && await [[3|bcrypt.compare]](\n    parsed.data.password, user.hash\n  );\n  if (!ok) return res.status(401).end();\n  res.json({ token: signJwt(user) });\n});",
           "spots": [
             {
               "title": "Strict Type Enforcement",
@@ -629,7 +722,73 @@
               "title": "bcrypt.compare()",
               "say": "مقارنة هاش الباسورد في التطبيق بدل تمريره لـ MongoDB بتقفل ثغرة تجاوز تسجيل الدخول تماماً."
             }
-          ]
+          ],
+          "scene": {
+            "title": "خط الدفاع الرباعي ضد حقن NoSQL Injection",
+            "nodes": [
+              { "id": "req", "icon": "browser", "label": "HTTP Client", "sub": "POST /login" },
+              { "id": "zod", "icon": "shield", "label": "Zod Validator", "sub": "String Guard" },
+              { "id": "api", "icon": "api", "label": "Express + bcrypt", "sub": "Hash Verify" },
+              { "id": "db", "icon": "db", "label": "MongoDB", "sub": "$eq Literal" }
+            ],
+            "steps": [
+              {
+                "title": "وصول جسم الطلب لـ Express",
+                "say": "الـ <bdi>Endpoint</bdi> بيستقبل <bdi><code>req.body</code></bdi> ومبيثقش في أي قيمة جاية من بره.",
+                "from": "req",
+                "to": "zod",
+                "tone": "amber",
+                "packet": "POST /login",
+                "codeLine": 10,
+                "facts": [["INPUT", "req.body"], ["THREAT", "{ $ne: '' }"]]
+              },
+              {
+                "title": "بوابة Zod ترفض أي Object محقون",
+                "say": "دالة <bdi><code>safeParse</code></bdi> بتتأكد إن <bdi><code>email</code></bdi> و <bdi><code>password</code></bdi> نصوص فعلاً، وترجع <bdi><code>400</code></bdi> لو حد بعت Operator.",
+                "from": "zod",
+                "to": "zod",
+                "tone": "bad",
+                "packet": "safeParse()",
+                "lock": true,
+                "codeLine": [5, 12],
+                "facts": [["RULE", "z.string()"], ["BLOCKED", "400 Bad Req"]],
+                "inspect": {
+                  "summary": "NoSQLi Payload Rejection at Zod Gate",
+                  "segments": [
+                    { "name": "email string", "bytes": 24, "tone": "ok" },
+                    { "name": "password {$ne:''}", "bytes": 18, "tone": "bad" }
+                  ],
+                  "layers": [
+                    { "name": "ATTACK PAYLOAD", "tone": "bad", "fields": [["password", "{\"$ne\":\"\"}"], ["zod type", "Object !== String"]] },
+                    { "name": "RESPONSE", "tone": "ok", "fields": [["status", "400 Bad Request"], ["db touched", "false"]] }
+                  ],
+                  "raw": "POST /login\n{\"email\":\"admin@x.com\",\"password\":{\"$ne\":\"\"}}\n-> ZodError: Expected string, received object -> HTTP 400",
+                  "note": "التحقق الصارم من النوع بيوقف الهجمة في الـ API قبل ما توصل قاعدة البيانات من أصله."
+                }
+              },
+              {
+                "title": "استعلام آمن بتغليف $eq الصريح",
+                "say": "الـ API بيدور بالإيميل بس وجوه <bdi><code>{ $eq }</code></bdi> ومع تعطيل <bdi><code>javascriptEnabled</code></bdi> على السيرفر.",
+                "from": "api",
+                "to": "db",
+                "tone": "violet",
+                "packet": "{ $eq: email }",
+                "codeLine": [14, 16],
+                "facts": [["OPERATOR", "$eq Literal"], ["$where", "Disabled"]]
+              },
+              {
+                "title": "مقارنة الهاش محلياً بـ bcrypt",
+                "say": "الباسورد مبيتحطش في فلتر <bdi><code>findOne</code></bdi> أبداً؛ المقارنة بتتم في التطبيق بـ <bdi><code>bcrypt.compare()</code></bdi>.",
+                "from": "db",
+                "to": "api",
+                "tone": "ok",
+                "focus": "all",
+                "packet": "bcrypt.compare()",
+                "codeLine": [17, 21],
+                "facts": [["HASH", "bcrypt"], ["LOGIN", "200 / 401"]]
+              }
+            ]
+          }
         }
       ],
       "stages": [
@@ -706,7 +865,7 @@
             "text": "لو بتجرد مخزن شغال من 9 الصبح لـ 10 الصبح من غير ما تسجل البضاعة اللي دخلت وخرجت في الساعة دي، الحسابات هتطلع بايظة! خيار <bdi><code>--oplog</code></bdi> هو الدفتر اللي بيسجل كل حركة حصلت أثناء الجرد عشان في الآخر تظبط الرصيد بدقة لحظة الساعة 10."
           },
           "filename": "backup-oplog.sh",
-          "code": "# 1. أخذ نسخة مضغوطة ومتناسقة نقطياً من Secondary Node\n[[0|mongodump]] --uri=\"mongodb://backup_usr@sec1:27017/?authSource=admin\" \\\n  [[1|--oplog]] [[2|--gzip]] --out=/backups/2026-11-28\n\n# 2. الاسترجاع الكامل مع إعادة تشغيل سجل الـ Oplog\n[[3|mongorestore]] --uri=\"mongodb://restore_usr@target:27017/?authSource=admin\" \\\n  --oplogReplay --gzip /backups/2026-11-28",
+          "code": "# 1. أخذ نسخة مضغوطة ومتناسقة نقطياً من Secondary Node\n[[0|mongodump]] --uri=\"mongodb://backup@sec1:27017/?authSource=admin\" \\\n  [[1|--oplog]] [[2|--gzip]] --out=/backups/2026-11-28\n\n# 2. الاسترجاع الكامل مع إعادة تشغيل سجل الـ Oplog\n[[3|mongorestore]] \\\n  --uri=\"mongodb://restore@target:27017/?authSource=admin\" \\\n  --oplogReplay --gzip /backups/2026-11-28",
           "spots": [
             {
               "title": "النسخ من Secondary",
@@ -788,7 +947,7 @@
             "text": "احتفظ دايماً بـ <strong>3 نسخ</strong> من بياناتك، على <strong>وسيلتين مختلفتين</strong>، ومنهم نسخة واحدة على الأقل <strong>Off-Site / Cross-Region</strong> (في Region تانية وبصلاحية <code>Object Lock / Immutable</code> عشان لو هجوم Ransomware وصل حسابك ميعرفش يمسح الباك أب!)."
           },
           "filename": "verify-restore.js",
-          "code": "// سكربت أتمتة اختبار الاسترجاع (Restore Drill) على Staging\nasync function verifyRestore(stagingDb, expectedMinOrders) {\n  const [[0|count]] = await stagingDb.collection(\"orders\").countDocuments();\n  const [[1|latest]] = await stagingDb.collection(\"orders\")\n    .find().sort({ createdAt: -1 }).limit(1).toArray();\n\n  if (count < expectedMinOrders || !latest.length) {\n    throw new Error(\"🚨 Restore Drill Failed: missing data!\");\n  }\n  console.log(`✅ Verified ${count} orders, latest: ${latest[0].createdAt}`);\n}",
+          "code": "// سكربت أتمتة اختبار الاسترجاع (Restore Drill) على Staging\nasync function verifyRestore(stagingDb, expectedMinOrders) {\n  const orders = stagingDb.collection(\"orders\");\n  const [[0|count]] = await orders.countDocuments();\n  const [[1|latest]] = await orders\n    .find().sort({ createdAt: -1 }).limit(1).toArray();\n\n  if (count < expectedMinOrders || !latest.length) {\n    throw new Error(\"🚨 Restore Drill Failed: missing data!\");\n  }\n  console.log(`✅ Verified ${count}: ${latest[0].createdAt}`);\n}",
           "spots": [
             {
               "title": "Document Count Check",
@@ -896,7 +1055,7 @@
           "type": "bughunt",
           "prompt": "مراجعة أمنية قبل الإطلاق: اصطاد الثغرتين الخطيرتين في إعدادات المستخدم والاتصال دول!",
           "coach": "بص على صلاحية مستخدم تطبيق الـ API وعلى طريقة كتابة الباسورد في الـ Shell.",
-          "code": "// إنشاء مستخدم لتطبيق المتجر الإلكتروني\ndb.getSiblingDB(\"admin\").createUser({\n  user: \"store_api\",\n  [[0|pwd: \"StorePass2026!\"]],\n  [[ok|mechanisms: [\"SCRAM-SHA-256\"]]],\n  roles: [ [[1|{ role: \"root\", db: \"admin\" }]] ]\n});",
+          "code": "// إنشاء مستخدم لتطبيق المتجر الإلكتروني\ndb.getSiblingDB(\"admin\").createUser({\n  [[ok|user: \"store_api\"]],\n  [[0|pwd: \"StorePass2026!\"]],\n  mechanisms: [\"SCRAM-SHA-256\"],\n  roles: [ [[1|{ role: \"root\", db: \"admin\" }]] ]\n});",
           "bugs": [
             {
               "why": "كتابة الباسورد كنص مكشوف في الأمر بتحفظه في سجل الـ Shell! لازم تستخدم passwordPrompt() أو Secret Manager."

@@ -82,7 +82,122 @@
           ],
           "console": [
             "SSH tunnel active -> open chrome://inspect locally"
-          ]
+          ],
+          "scene": {
+            "title": "ربط Chrome DevTools بأمان عبر نفق SSH Tunnel",
+            "nodes": [
+              {
+                "id": "dev",
+                "icon": "browser",
+                "label": "Chrome DevTools",
+                "sub": "localhost:9229"
+              },
+              {
+                "id": "ssh",
+                "icon": "shield",
+                "label": "SSH Tunnel",
+                "sub": "Encrypted -L"
+              },
+              {
+                "id": "prod",
+                "icon": "server",
+                "label": "Prod Server",
+                "sub": "127.0.0.1:9229"
+              },
+              {
+                "id": "v8",
+                "icon": "worker",
+                "label": "V8 Inspector",
+                "sub": "Heap & CPU"
+              }
+            ],
+            "steps": [
+              {
+                "title": "ربط المنفذ محلياً فقط على السيرفر",
+                "say": "بنشغّل <bdi>Node</bdi> مع <bdi>--inspect=127.0.0.1:9229</bdi> عشان ميتفتحش للإنترنت العام أبداً!",
+                "from": "prod",
+                "to": "v8",
+                "tone": "ok",
+                "packet": "127.0.0.1:9229",
+                "codeLine": 2
+              },
+              {
+                "title": "فتح نفق SSH مشفر من جهازك",
+                "say": "من جهازك بتشغّل <bdi>ssh -L 9229:localhost:9229</bdi> عشان تمرر البورت جوه نفق مشفر.",
+                "from": "dev",
+                "to": "ssh",
+                "tone": "amber",
+                "packet": "SSH -L 9229",
+                "codeLine": 5,
+                "inspect": {
+                  "summary": "Secure Remote V8 Inspector Tunnel",
+                  "segments": [
+                    {
+                      "name": "Local :9229",
+                      "bytes": 20,
+                      "tone": "accent"
+                    },
+                    {
+                      "name": "SSH Cipher",
+                      "bytes": 48,
+                      "tone": "ok"
+                    },
+                    {
+                      "name": "Remote 127.0.0.1",
+                      "bytes": 24,
+                      "tone": "violet"
+                    }
+                  ],
+                  "layers": [
+                    {
+                      "name": "SECURITY_RULE",
+                      "tone": "bad",
+                      "fields": [
+                        [
+                          "NEVER_DO",
+                          "--inspect=0.0.0.0:9229 (RCE vulnerability!)"
+                        ]
+                      ]
+                    },
+                    {
+                      "name": "SSH_TUNNEL",
+                      "tone": "ok",
+                      "fields": [
+                        [
+                          "bind",
+                          "127.0.0.1:9229"
+                        ],
+                        [
+                          "tunnel",
+                          "ssh -L 9229:localhost:9229"
+                        ]
+                      ]
+                    }
+                  ],
+                  "raw": "node --inspect=127.0.0.1:9229 server.js\nssh -L 9229:localhost:9229 dev@prod-server",
+                  "note": "فتح منفذ 9229 على 0.0.0.0 معناه أي مخترق يقدر ينفذ كود RCE على سيرفرك!"
+                }
+              },
+              {
+                "title": "توجيه الحزم للـ Inspector المحلي",
+                "say": "النفق بيوصل طلبات <bdi>DevTools</bdi> بأمان لـ <bdi>127.0.0.1:9229</bdi> على السيرفر.",
+                "from": "ssh",
+                "to": "prod",
+                "tone": "violet",
+                "packet": "Forwarded WS",
+                "codeLine": 5
+              },
+              {
+                "title": "فحص الذاكرة والـ CPU مباشرة",
+                "say": "دلوقتي تقدر تاخد <bdi>Heap Snapshot</bdi> وتقرأ الـ <bdi>Flamegraph</bdi> بأمان تام.",
+                "from": "v8",
+                "to": "dev",
+                "tone": "ok",
+                "packet": "Inspector Ready",
+                "focus": "all"
+              }
+            ]
+          }
         }
       ],
       "stages": [
@@ -426,6 +541,57 @@
             }
           ],
           "answer": 1
+        },
+        {
+          "id": "s-trace-retained",
+          "type": "trace",
+          "prompt": "أخدت 2 Heap Snapshot في Chrome DevTools ولقيت الذاكرة زادت 140MB. في Comparison View، أي عمود هيرتبلك الكائنات اللي ماسكة أكبر مساحة حقيقية في الذاكرة؟ اضغط عليه!",
+          "from": "dev",
+          "answer": "retained",
+          "packet": "Sort Heap Delta",
+          "tone": "amber",
+          "nodes": [
+            {
+              "id": "dev",
+              "icon": "browser",
+              "label": "Heap Comparison",
+              "why": "أنت هنا بتقارن Snapshot 1 و Snapshot 2."
+            },
+            {
+              "id": "shallow",
+              "icon": "cache",
+              "label": "Shallow Size",
+              "why": "ده حجم الكائن نفسه فقط (مثلاً Array بياخد بايتات قليلة) ومش بيظهر المصفوفة اللي جواه."
+            },
+            {
+              "id": "retained",
+              "icon": "server",
+              "label": "Retained Size",
+              "why": "عاش! Retained Size بيحسب كل الذاكرة اللي هتتحرر لو الكائن ده اتمسح، فبيكشف requestLog فوراً."
+            },
+            {
+              "id": "cpu",
+              "icon": "worker",
+              "label": "Self Time",
+              "why": "ده مقياس وقت الـ CPU في Flamegraph ملوش علاقة بذاكرة Heap."
+            }
+          ],
+          "links": [
+            {
+              "from": "dev",
+              "to": "shallow"
+            },
+            {
+              "from": "dev",
+              "to": "retained"
+            },
+            {
+              "from": "dev",
+              "to": "cpu"
+            }
+          ],
+          "hint": "الحجم اللي بيكشف إجمالي الذاكرة المحجوزة بسبب الكائن وأبنائه.",
+          "why": "في Heap Snapshot، الترتيب حسب Retained Size بيكشف الكائنات المسببة لتسريب الذاكرة (Memory Leaks)."
         }
       ]
     },
@@ -462,7 +628,133 @@
           ],
           "console": [
             "Max ms: 12.40"
-          ]
+          ],
+          "scene": {
+            "title": "رصد بطء الـ Event Loop بدقة النانوثانية بـ perf_hooks",
+            "nodes": [
+              {
+                "id": "loop",
+                "icon": "worker",
+                "label": "Event Loop",
+                "sub": "Main Thread"
+              },
+              {
+                "id": "eld",
+                "icon": "router",
+                "label": "monitorEventLoopDelay",
+                "sub": "res: 20ms"
+              },
+              {
+                "id": "hist",
+                "icon": "cache",
+                "label": "HDR Histogram",
+                "sub": "max / p99 (ns)"
+              },
+              {
+                "id": "alert",
+                "icon": "api",
+                "label": "Telemetry Log",
+                "sub": "ms = ns / 1e6"
+              }
+            ],
+            "steps": [
+              {
+                "title": "إنشاء وتفعيل مراقب التأخير",
+                "say": "بنسجّل <bdi>monitorEventLoopDelay({ resolution: 20 })</bdi> ونفعّله بـ <bdi>h.enable()</bdi>.",
+                "from": "loop",
+                "to": "eld",
+                "tone": "accent",
+                "packet": "h.enable()",
+                "codeLine": [
+                  3,
+                  4
+                ]
+              },
+              {
+                "title": "تجميع عينات التأخير في Histogram",
+                "say": "كل دورة للـ <bdi>Event Loop</bdi> بتسجّل فرق التوقيت بالنانوثانية في الـ <bdi>Histogram</bdi>.",
+                "from": "eld",
+                "to": "hist",
+                "tone": "violet",
+                "packet": "Sample (ns)",
+                "codeLine": 4
+              },
+              {
+                "title": "تحويل النانوثانية لملي ثانية",
+                "say": "بعد 500ms بنقسم <bdi>h.max / 1e6</bdi> عشان نحولها لملي ثانية ونعرف أسوأ تجميد حصل.",
+                "from": "hist",
+                "to": "alert",
+                "tone": "amber",
+                "packet": "h.max / 1e6 ms",
+                "codeLine": [
+                  6,
+                  8
+                ],
+                "inspect": {
+                  "summary": "Event Loop Delay Histogram Metrics",
+                  "segments": [
+                    {
+                      "name": "Resolution 20ms",
+                      "bytes": 24,
+                      "tone": "accent"
+                    },
+                    {
+                      "name": "Nanosecond Buckets",
+                      "bytes": 48,
+                      "tone": "violet"
+                    },
+                    {
+                      "name": "p99 / max ms",
+                      "bytes": 24,
+                      "tone": "amber"
+                    }
+                  ],
+                  "layers": [
+                    {
+                      "name": "UNIT",
+                      "tone": "amber",
+                      "fields": [
+                        [
+                          "raw_unit",
+                          "Nanoseconds (ns)"
+                        ],
+                        [
+                          "convert",
+                          "divide by 1e6 for ms"
+                        ]
+                      ]
+                    },
+                    {
+                      "name": "HEALTH",
+                      "tone": "ok",
+                      "fields": [
+                        [
+                          "healthy_p99",
+                          "< 50 ms"
+                        ],
+                        [
+                          "overhead",
+                          "Minimal (C++ HDR Histogram)"
+                        ]
+                      ]
+                    }
+                  ],
+                  "raw": "const h = monitorEventLoopDelay({ resolution: 20 });\nh.enable();\nconsole.log(\"Max ms:\", (h.max / 1e6).toFixed(2));",
+                  "note": "لو لقيت p99 عدى 50ms، يبقى فيه دالة Sync أو Regex تقيل بيخنق الـ Event Loop!"
+                }
+              },
+              {
+                "title": "إيقاف المراقب بعد القياس",
+                "say": "لو بنقيس فترة محددة، بنقفل المراقب بـ <bdi>h.disable()</bdi>.",
+                "from": "alert",
+                "to": "loop",
+                "tone": "ok",
+                "packet": "h.disable()",
+                "codeLine": 8,
+                "focus": "all"
+              }
+            ]
+          }
         },
         {
           "tab": "فحص صحة الخادم (Health Check)",
@@ -905,6 +1197,10 @@
     {
       "q": "إزاي تولّد تقرير تشخيصي شامل لسيرفر إنتاج بدون ما توقفه؟",
       "a": "باستخدام process.report.writeReport() اللي بيكتب ملف JSON فيه تفاصيل الـ Heap والخيوط والـ Stack Trace بدون Downtime."
+    },
+    {
+      "q": "إيه فايدة Diagnostic Reports (process.report.writeReport) في Node.js؟",
+      "a": "بتولد ملف JSON تشخيصي فوري في الإنتاج فيه حالة الـ Heap و الـ Stack Trace و الـ libuv handles من غير ما توقف السيرفر."
     }
   ]
 }

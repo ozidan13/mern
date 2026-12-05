@@ -37,7 +37,7 @@
           "spots": [
             {
               "title": "تحويل النص لرقم",
-              "say": "كل قيم process.env بترجع كـ String دايماً، فلازم تحول PORT لرقم بـ Number()."
+              "say": "كل قيم process.env بترجع كـ String دايماً، فلازم تحول PORT لرقم عبر Number()."
             },
             {
               "title": "قراءة السر من process.env",
@@ -50,7 +50,129 @@
           ],
           "console": [
             "Booting on port 4000..."
-          ]
+          ],
+          "scene": {
+            "title": "تحميل .env في Node 24 وفحص المتغيرات الحرجة",
+            "nodes": [
+              {
+                "id": "envfile",
+                "icon": "cache",
+                "label": ".env File",
+                "sub": "--env-file=.env"
+              },
+              {
+                "id": "proc",
+                "icon": "server",
+                "label": "process.env",
+                "sub": "String Map"
+              },
+              {
+                "id": "guard",
+                "icon": "shield",
+                "label": "Fail-Fast Check",
+                "sub": "if (!dbUrl)"
+              },
+              {
+                "id": "app",
+                "icon": "api",
+                "label": "HTTP Server",
+                "sub": "Boot on :3000"
+              }
+            ],
+            "steps": [
+              {
+                "title": "حقن ملف .env عند التشغيل",
+                "say": "في <bdi>Node.js 24</bdi> بنمرر <bdi>--env-file=.env</bdi> فبيحمل المتغيرات تلقائياً من غير مكتبة <bdi>dotenv</bdi>.",
+                "from": "envfile",
+                "to": "proc",
+                "tone": "accent",
+                "packet": "Load .env",
+                "codeLine": 1
+              },
+              {
+                "title": "قراءة وتحويل الأنواع من process.env",
+                "say": "كل قيم <bdi>process.env</bdi> بترجع كنص، فبنحول <bdi>PORT</bdi> لرقم عبر <bdi>Number()</bdi>.",
+                "from": "proc",
+                "to": "guard",
+                "tone": "amber",
+                "packet": "PORT & DATABASE_URL",
+                "codeLine": [
+                  2,
+                  3
+                ],
+                "inspect": {
+                  "summary": "Native .env Loading & Fail-Fast",
+                  "segments": [
+                    {
+                      "name": "--env-file",
+                      "bytes": 24,
+                      "tone": "accent"
+                    },
+                    {
+                      "name": "process.env",
+                      "bytes": 48,
+                      "tone": "amber"
+                    },
+                    {
+                      "name": "Fail-Fast",
+                      "bytes": 20,
+                      "tone": "bad"
+                    }
+                  ],
+                  "layers": [
+                    {
+                      "name": "ENV_MAP",
+                      "tone": "accent",
+                      "fields": [
+                        [
+                          "PORT",
+                          "\"3000\" -> 3000"
+                        ],
+                        [
+                          "DATABASE_URL",
+                          "postgres://..."
+                        ]
+                      ]
+                    },
+                    {
+                      "name": "FAIL_FAST",
+                      "tone": "bad",
+                      "fields": [
+                        [
+                          "missing_secret",
+                          "process.exit(1) immediately"
+                        ]
+                      ]
+                    }
+                  ],
+                  "raw": "node --env-file=.env config.mjs",
+                  "note": "مبدأ Fail-Fast: لو سر أساسي زي DATABASE_URL ناقص، أوقف السيرفر فوراً بدل ما ينهار في نص الطلبات."
+                }
+              },
+              {
+                "title": "الإيقاف الفوري لو السر ناقص",
+                "say": "لو <bdi>dbUrl</bdi> مش موجود، بنطبع رسالة خطأ ونخرج بكود <bdi>1</bdi>.",
+                "from": "guard",
+                "to": "guard",
+                "tone": "bad",
+                "packet": "exit(1) if missing",
+                "codeLine": [
+                  5,
+                  8
+                ]
+              },
+              {
+                "title": "إقلاع السيرفر بأمان",
+                "say": "لو كل المتغيرات سليمة، السيرفر بيقلع على البورت المحدد.",
+                "from": "guard",
+                "to": "app",
+                "tone": "ok",
+                "packet": "Booting :3000",
+                "codeLine": 9,
+                "focus": "all"
+              }
+            ]
+          }
         },
         {
           "tab": "أمان الأسرار و Fail-Fast",
@@ -471,6 +593,57 @@
             "لو العملية ما قفلتش قبل انتهاء المهلة، النظام يرسل SIGKILL لقتلها فوراً"
           ],
           "why": "ده بالظبط بروتوكول إنهاء الـ Pods في Kubernetes عشان التحديثات تتم بـ Zero Downtime."
+        },
+        {
+          "id": "s-trace-sigterm",
+          "type": "trace",
+          "prompt": "Kubernetes بعت إشارة SIGTERM للسيرفر. بعد ما نبدأ server.close() ونشغل مؤقت طوارئ 10 ثواني، إيه الدالة اللي لازم نناديها على المؤقت عشان ميعطلش خروج البروسيس لو الداتابيز قفلت بدري؟ اضغط على المحطة الصح!",
+          "from": "proc",
+          "answer": "unref",
+          "packet": "timer.unref()",
+          "tone": "amber",
+          "nodes": [
+            {
+              "id": "k8s",
+              "icon": "cloud",
+              "label": "Kubernetes",
+              "why": "بعتت SIGTERM ومستنية البروسيس يقفل بهدوء."
+            },
+            {
+              "id": "proc",
+              "icon": "server",
+              "label": "shutdown()",
+              "why": "دي الدالة اللي شغلت المؤقت ومحتاجة تخليه غير حاجب للخروج."
+            },
+            {
+              "id": "unref",
+              "icon": "shield",
+              "label": "timer.unref()",
+              "why": "عاش! .unref() بتخلي المؤقت شبكة أمان فقط ومبيجبرش الـ Event Loop يفضل صاحي."
+            },
+            {
+              "id": "sigkill",
+              "icon": "router",
+              "label": "process.on(\"SIGKILL\")",
+              "why": "ممنوع! SIGKILL مينفعش تعترضه في الكود أصلاً وبيرمي خطأ."
+            }
+          ],
+          "links": [
+            {
+              "from": "k8s",
+              "to": "proc"
+            },
+            {
+              "from": "proc",
+              "to": "unref"
+            },
+            {
+              "from": "proc",
+              "to": "sigkill"
+            }
+          ],
+          "hint": "دالة على كائن الـ Timer بتمنعه من إبقاء الـ Event Loop شغالاً.",
+          "why": "استدعاء .unref() على setTimeout بيخليه يشتغل فقط لو البروسيس لسه صاحي لأسباب تانية."
         }
       ]
     },
@@ -512,7 +685,130 @@
             "Received SIGTERM, shutting down...",
             "All active requests drained.",
             "DB pool closed. Exiting (0)."
-          ]
+          ],
+          "scene": {
+            "title": "الإيقاف النظيف (Graceful Shutdown) عند إشارة SIGTERM",
+            "nodes": [
+              {
+                "id": "k8s",
+                "icon": "cloud",
+                "label": "Kubernetes / OS",
+                "sub": "SIGTERM"
+              },
+              {
+                "id": "proc",
+                "icon": "server",
+                "label": "Node Process",
+                "sub": "shutdown()"
+              },
+              {
+                "id": "http",
+                "icon": "router",
+                "label": "http.Server",
+                "sub": "server.close()"
+              },
+              {
+                "id": "db",
+                "icon": "db",
+                "label": "DB Pool",
+                "sub": "pool.end()"
+              }
+            ],
+            "steps": [
+              {
+                "title": "استلام إشارة التوقف SIGTERM",
+                "say": "منصة الاستضافة بتبعت <bdi>SIGTERM</bdi> قبل ما تقتل الحاوية عشان تدي السيرفر فرصة يلمّ حاجته.",
+                "from": "k8s",
+                "to": "proc",
+                "tone": "amber",
+                "packet": "SIGTERM",
+                "codeLine": 11
+              },
+              {
+                "title": "منع الطلبات الجديدة وتصفية الحالية",
+                "say": "دالة <bdi>server.close()</bdi> بتوقف استقبال طلبات جديدة وتستنى الطلبات الشغالة تخلص.",
+                "from": "proc",
+                "to": "http",
+                "tone": "accent",
+                "packet": "Drain Requests",
+                "codeLine": [
+                  3,
+                  4
+                ],
+                "inspect": {
+                  "summary": "Graceful Shutdown 4-Step Sequence",
+                  "segments": [
+                    {
+                      "name": "SIGTERM",
+                      "bytes": 16,
+                      "tone": "amber"
+                    },
+                    {
+                      "name": "server.close",
+                      "bytes": 32,
+                      "tone": "accent"
+                    },
+                    {
+                      "name": "pool.end",
+                      "bytes": 24,
+                      "tone": "violet"
+                    },
+                    {
+                      "name": "exit(0)",
+                      "bytes": 12,
+                      "tone": "ok"
+                    }
+                  ],
+                  "layers": [
+                    {
+                      "name": "DRAIN",
+                      "tone": "accent",
+                      "fields": [
+                        [
+                          "server.close()",
+                          "Stops new connections, finishes active ones"
+                        ]
+                      ]
+                    },
+                    {
+                      "name": "SAFETY_NET",
+                      "tone": "bad",
+                      "fields": [
+                        [
+                          "timer.unref()",
+                          "10s force exit(1) without keeping loop alive"
+                        ]
+                      ]
+                    }
+                  ],
+                  "raw": "setTimeout(() => process.exit(1), 10000).unref();",
+                  "note": "استخدام .unref() على مؤقت الطوارئ مهم جداً عشان ميعطلش خروج Node لو كل حاجة قفلت بدري!"
+                }
+              },
+              {
+                "title": "إغلاق اتصالات قاعدة البيانات",
+                "say": "بعد تصفية الطلبات، بنقفل <bdi>pool.end()</bdi> عشان منسيبش اتصالات معلّقة في الداتابيز.",
+                "from": "proc",
+                "to": "db",
+                "tone": "violet",
+                "packet": "await pool.end()",
+                "codeLine": [
+                  5,
+                  6
+                ]
+              },
+              {
+                "title": "الخروج الآمن بكود 0",
+                "say": "أخيراً بننادي <bdi>process.exit(0)</bdi> بعد ما كل الموارد اتقفلت بنظافة.",
+                "from": "proc",
+                "to": "k8s",
+                "tone": "ok",
+                "packet": "exit(0) Clean",
+                "codeLine": 7,
+                "focus": "all"
+              }
+            ]
+          }
         },
         {
           "tab": "سر .unref() ومنع التكرار",
@@ -900,6 +1196,10 @@
     {
       "q": "إزاي تحمي السيرفر من هجمات ReDoS؟",
       "a": "تجنب التكرارات المتداخلة زي (a+)+، فحص التعبيرات بـ safe-regex، واستخدام مكتبة re2 الخطية O(n) أو Worker Threads."
+    },
+    {
+      "q": "ليه من الخطأ كتابة process.on(\"SIGKILL\", ...)?",
+      "a": "لأن إشارة SIGKILL بتُنفذ مباشرة من نواة نظام التشغيل (OS Kernel) لقتل العملية فوراً ولا يمكن اعتراضها أو الاستماع ليها، ومحاولة تسجيل مستمع ليها بترمي خطأ."
     }
   ]
 }

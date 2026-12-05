@@ -39,7 +39,175 @@
             "لو الكود بيتعامل مع عالم خارج <bdi>React</bdi> (اشتراك <bdi>Chat Socket</bdi>، مؤقت <bdi>setInterval</bdi>، حدث <bdi>window.addEventListener</bdi>، أو رسم <bdi>HTML5 Canvas</bdi>) يبقى <bdi>useEffect</bdi> هو مكانه الصح.",
             "أما لو بتحسب قائمة مفلترة من <bdi>State</bdi> موجودة، أو بتستجيب لضغطة زر مستخدم، فاستخدام <bdi>useEffect</bdi> تصميم خاطئ وبيبطئ التطبيق."
           ],
-          "code": "useEffect(() => {\n  const conn = createChatConnection(roomId);\n  conn.connect();\n  return () => conn.disconnect(); // Cleanup\n}, [roomId]);"
+          "code": "useEffect(() => {\n  const conn = createChatConnection(roomId);\n  conn.connect();\n  return () => conn.disconnect(); // Cleanup\n}, [roomId]);",
+          "scene": {
+            "title": "توقيت useEffect: Render -> Commit -> Paint -> Effect -> Cleanup",
+            "nodes": [
+              {
+                "id": "render",
+                "icon": "worker",
+                "label": "1. Render",
+                "sub": "Pure JSX"
+              },
+              {
+                "id": "commit",
+                "icon": "dom",
+                "label": "2. Commit & Paint",
+                "sub": "Browser Screen"
+              },
+              {
+                "id": "effect",
+                "icon": "api",
+                "label": "3. useEffect()",
+                "sub": "External Sync"
+              },
+              {
+                "id": "cleanup",
+                "icon": "shield",
+                "label": "4. Cleanup () =>",
+                "sub": "Before Next/Unmount"
+              }
+            ],
+            "links": [
+              {
+                "from": "render",
+                "to": "commit",
+                "label": "DOM patch"
+              },
+              {
+                "from": "commit",
+                "to": "effect",
+                "label": "after paint"
+              },
+              {
+                "from": "effect",
+                "to": "cleanup",
+                "label": "on deps change"
+              }
+            ],
+            "steps": [
+              {
+                "title": "حساب واجهة المستخدم في Render",
+                "say": "أول خطوة هي <bdi>Render</bdi>: ريآكت بتحسب الـ <bdi>JSX</bdi> بس بدون ما تشغل <bdi>useEffect</bdi> خالص.",
+                "from": "render",
+                "to": "commit",
+                "tone": "accent",
+                "packet": "JSX Element Tree",
+                "codeLine": 1,
+                "facts": [
+                  [
+                    "PHASE",
+                    "1. Render"
+                  ],
+                  [
+                    "EFFECT_RAN",
+                    "Not yet"
+                  ]
+                ]
+              },
+              {
+                "title": "رسم الشاشة للمستخدم (Commit & Paint)",
+                "say": "ريآكت بتحدث الـ <bdi>DOM</bdi> والمتصفح بيرسم البكسلات على الشاشة عشان المستخدم ميتأخرش.",
+                "from": "commit",
+                "to": "effect",
+                "tone": "ok",
+                "packet": "Screen Painted",
+                "codeLine": 2,
+                "facts": [
+                  [
+                    "PHASE",
+                    "2. Paint"
+                  ],
+                  [
+                    "BLOCKING",
+                    "No (Async)"
+                  ]
+                ]
+              },
+              {
+                "title": "تشغيل useEffect لمزامنة النظام الخارجي",
+                "say": "بعد ما الشاشة تترسم، ريآكت بتشغل <bdi>useEffect</bdi> عشان تتصل بسيرفر أو تفتح <bdi>WebSocket</bdi>.",
+                "from": "effect",
+                "to": "effect",
+                "tone": "violet",
+                "packet": "room.connect()",
+                "codeLine": 3,
+                "facts": [
+                  [
+                    "PHASE",
+                    "3. Effect"
+                  ],
+                  [
+                    "SYNC_WITH",
+                    "External System"
+                  ]
+                ],
+                "inspect": {
+                  "summary": "useEffect Execution Timeline",
+                  "segments": [
+                    {
+                      "name": "Render (Pure)",
+                      "bytes": 20,
+                      "tone": "accent"
+                    },
+                    {
+                      "name": "Paint (Screen)",
+                      "bytes": 24,
+                      "tone": "ok"
+                    },
+                    {
+                      "name": "Effect + Cleanup",
+                      "bytes": 32,
+                      "tone": "violet"
+                    }
+                  ],
+                  "layers": [
+                    {
+                      "name": "ON MOUNT",
+                      "tone": "ok",
+                      "fields": [
+                        [
+                          "Order",
+                          "Render -> DOM -> Paint -> Effect"
+                        ]
+                      ]
+                    },
+                    {
+                      "name": "ON RE-RUN / UNMOUNT",
+                      "tone": "amber",
+                      "fields": [
+                        [
+                          "Order",
+                          "Prev Cleanup() -> New Effect()"
+                        ]
+                      ]
+                    }
+                  ],
+                  "raw": "useEffect(() => {\n  const conn = connect(roomId);\n  return () => conn.disconnect();\n}, [roomId]);",
+                  "note": "دالة الـ Cleanup بتشتغل قبل ما الـ Effect الجديد يشتغل، وكمان لما المكون يتشال من الشاشة (Unmount)."
+                }
+              },
+              {
+                "title": "تنظيف الاتصال القديم قبل التحديث التالي",
+                "say": "لو <bdi>roomId</bdi> اتغير، ريآكت بتشغل دالة الـ <bdi>Cleanup</bdi> بتاعة المرة اللي فاتت الأول قبل ما تفتح الاتصال الجديد.",
+                "from": "effect",
+                "to": "cleanup",
+                "tone": "amber",
+                "packet": "return () => disconnect()",
+                "codeLine": 4,
+                "facts": [
+                  [
+                    "PHASE",
+                    "4. Cleanup"
+                  ],
+                  [
+                    "LEAKS",
+                    "Prevented"
+                  ]
+                ]
+              }
+            ]
+          }
         }
       ],
       "stages": [
@@ -362,7 +530,174 @@
           "body": [
             "لاحظ إننا مش بنخلي دالة <bdi>useEffect</bdi> نفسها <bdi>async</bdi> (عشان ما ترجعش <bdi>Promise</bdi> بدل دالة التنظيف)، بل بنعرف دالة <bdi>async function fetchData()</bdi> جواها ونناديها."
           ],
-          "code": "useEffect(() => {\n  let ignore = false;\n  async function fetchData() {\n    const res = await fetch(`/api/user/${userId}`);\n    const json = await res.json();\n    if (!ignore) setUserData(json);\n  }\n  fetchData();\n  return () => { ignore = true; };\n}, [userId]);"
+          "code": "useEffect(() => {\n  let ignore = false;\n  async function fetchData() {\n    const res = await fetch(`/api/user/${userId}`);\n    const json = await res.json();\n    if (!ignore) setUserData(json);\n  }\n  fetchData();\n  return () => { ignore = true; };\n}, [userId]);",
+          "scene": {
+            "title": "منع Race Conditions في useEffect باستخدام AbortController",
+            "nodes": [
+              {
+                "id": "effect",
+                "icon": "worker",
+                "label": "useEffect(id)",
+                "sub": "req #1 -> req #2"
+              },
+              {
+                "id": "ctrl",
+                "icon": "shield",
+                "label": "AbortController",
+                "sub": "signal"
+              },
+              {
+                "id": "net",
+                "icon": "api",
+                "label": "Fetch API",
+                "sub": "In-flight Req"
+              },
+              {
+                "id": "state",
+                "icon": "cache",
+                "label": "setState(data)",
+                "sub": "UI State"
+              }
+            ],
+            "links": [
+              {
+                "from": "effect",
+                "to": "ctrl",
+                "label": "new controller"
+              },
+              {
+                "from": "ctrl",
+                "to": "net",
+                "label": "pass signal"
+              },
+              {
+                "from": "net",
+                "to": "state",
+                "label": "latest only!"
+              }
+            ],
+            "steps": [
+              {
+                "title": "بدء الطلب الأول (id = 1) مع signal",
+                "say": "المستخدم فتح بروفايل رقم 1، فبدأنا <bdi>fetch</bdi> ومعاه <bdi>controller.signal</bdi>.",
+                "from": "effect",
+                "to": "ctrl",
+                "tone": "accent",
+                "packet": "Req #1 (id=1)",
+                "codeLine": 2,
+                "facts": [
+                  [
+                    "REQ",
+                    "#1"
+                  ],
+                  [
+                    "SIGNAL",
+                    "Active"
+                  ]
+                ]
+              },
+              {
+                "title": "تغيير سريع إلى id = 2 وإلغاء الطلب الأول",
+                "say": "قبل ما طلب 1 يرد، المستخدم داس على رقم 2! الـ <bdi>Cleanup</bdi> بينادي <bdi>controller.abort()</bdi> فوراً.",
+                "from": "ctrl",
+                "to": "net",
+                "tone": "bad",
+                "packet": "controller.abort() Req #1",
+                "codeLine": 8,
+                "facts": [
+                  [
+                    "REQ_1",
+                    "Aborted!"
+                  ],
+                  [
+                    "RACE",
+                    "Prevented"
+                  ]
+                ],
+                "inspect": {
+                  "summary": "AbortController Race Condition Shield",
+                  "segments": [
+                    {
+                      "name": "Req #1 (Slow, Aborted)",
+                      "bytes": 28,
+                      "tone": "bad"
+                    },
+                    {
+                      "name": "Req #2 (Latest, Committed)",
+                      "bytes": 32,
+                      "tone": "ok"
+                    }
+                  ],
+                  "layers": [
+                    {
+                      "name": "WITHOUT ABORTCONTROLLER",
+                      "tone": "bad",
+                      "fields": [
+                        [
+                          "Req #1 arrives late",
+                          "Overwrites Req #2 data! (Bug)"
+                        ]
+                      ]
+                    },
+                    {
+                      "name": "WITH ABORTCONTROLLER",
+                      "tone": "ok",
+                      "fields": [
+                        [
+                          "cleanup()",
+                          "controller.abort()"
+                        ],
+                        [
+                          "catch (err)",
+                          "if (err.name === \"AbortError\") return;"
+                        ]
+                      ]
+                    }
+                  ],
+                  "raw": "const ctrl = new AbortController();\nfetch(url, { signal: ctrl.signal });\nreturn () => ctrl.abort();",
+                  "note": "خد بالك تتجاهل AbortError جوا الـ catch عشان متعتبرش الإلغاء المقصود كخطأ شبكة وتعرض رسالة Error للمستخدم!"
+                }
+              },
+              {
+                "title": "وصول رد الطلب الثاني الأحدث",
+                "say": "الطلب التاني (<bdi>id=2</bdi>) وصل بسلام والـ <bdi>signal</bdi> بتاعه لسه شغال.",
+                "from": "net",
+                "to": "state",
+                "tone": "ok",
+                "packet": "200 OK (id=2)",
+                "codeLine": 5,
+                "facts": [
+                  [
+                    "REQ",
+                    "#2"
+                  ],
+                  [
+                    "DATA",
+                    "Accurate"
+                  ]
+                ]
+              },
+              {
+                "title": "تحديث الشاشة بأحدث بيانات فقط",
+                "say": "الشاشة بتتعرض فيها بيانات رقم 2 ومستحيل بيانات رقم 1 المتأخرة تبوظها.",
+                "from": "state",
+                "to": "effect",
+                "tone": "violet",
+                "packet": "setUser(user2)",
+                "codeLine": 6,
+                "facts": [
+                  [
+                    "STALE_DATA",
+                    "0"
+                  ],
+                  [
+                    "STATUS",
+                    "Synced"
+                  ]
+                ]
+              }
+            ]
+          }
         }
       ],
       "stages": [
@@ -555,6 +890,65 @@
             }
           ],
           "answer": 0
+        },
+        {
+          "id": "ue-trace",
+          "type": "trace",
+          "prompt": "المكون اترندر والـ DOM اتعدل والشاشة اترسمت للمستخدم (Paint). إيه الخطوة اللي بتشتغل بعدها مباشرة عشان تتزامن مع السيرفر؟ اضغط على الـ Node الصح!",
+          "from": "paint",
+          "answer": "effect",
+          "packet": "Commit Complete -> Run Effects",
+          "tone": "violet",
+          "history": [
+            {
+              "from": "render",
+              "to": "paint",
+              "packet": "DOM Updated",
+              "tone": "ok"
+            }
+          ],
+          "nodes": [
+            {
+              "id": "render",
+              "icon": "worker",
+              "label": "Render Phase",
+              "why": "دي خلصت قبل تعديل الـ DOM."
+            },
+            {
+              "id": "paint",
+              "icon": "dom",
+              "label": "Browser Paint",
+              "why": "الشاشة اترسمت خلاص — إيه اللي بيشتغل بعدها؟"
+            },
+            {
+              "id": "effect",
+              "icon": "api",
+              "label": "useEffect()",
+              "why": "صح! useEffect بيشتغل بشكل غير متزامن بعد الـ Paint عشان ميعطلش رسم الشاشة."
+            },
+            {
+              "id": "cleanup",
+              "icon": "shield",
+              "label": "Cleanup Only",
+              "why": "لأ، الـ Cleanup بتشتغل قبل إعادة تشغيل الـ Effect أو عند الـ Unmount."
+            }
+          ],
+          "links": [
+            {
+              "from": "render",
+              "to": "paint"
+            },
+            {
+              "from": "paint",
+              "to": "effect"
+            },
+            {
+              "from": "paint",
+              "to": "cleanup"
+            }
+          ],
+          "hint": "ريآكت بتأخر الخطوة دي لبعد الـ Paint عشان الـ UI يظهر بسرعة.",
+          "why": "دورة حياة useEffect: Render -> Commit -> Browser Paint -> useEffect()."
         }
       ]
     },

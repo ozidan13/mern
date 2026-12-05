@@ -79,11 +79,27 @@
             "جه <bdi>Ryan Dahl</bdi> سنة 2009 وابتكر <bdi>Node.js</bdi> بمعمارية <bdi>Event-Driven Non-Blocking</bdi>: خيط رئيسي واحد خفيف يخدم آلاف المستخدمين بالتوازي عبر تفويض الانتظار لـ <bdi>libuv</bdi> ونظام التشغيل، فوفّر حوالي 90% من استهلاك السيرفرات."
           ],
           "table": {
-            "headers": ["المقارنة", "السيرفرات التقليدية (Thread/Req)", "معمارية Node.js"],
+            "headers": [
+              "المقارنة",
+              "السيرفرات التقليدية (Thread/Req)",
+              "معمارية Node.js"
+            ],
             "rows": [
-              ["عدد الخيوط لـ 10K اتصال", "10,000 <bdi>OS Threads</bdi>", "خيط واحد + <bdi>Event Loop</bdi>"],
-              ["الرام المحجوزة للخيوط", "حوالي <bdi>20GB RAM</bdi>", "استهلاك ثابت <bdi>O(1)</bdi> خفيف جداً"],
-              ["أثناء انتظار I/O", "الخيط متجمد ومستني", "الخيط فاضي يخدم عملاء تانيين"]
+              [
+                "عدد الخيوط لـ 10K اتصال",
+                "10,000 <bdi>OS Threads</bdi>",
+                "خيط واحد + <bdi>Event Loop</bdi>"
+              ],
+              [
+                "الرام المحجوزة للخيوط",
+                "حوالي <bdi>20GB RAM</bdi>",
+                "استهلاك ثابت <bdi>O(1)</bdi> خفيف جداً"
+              ],
+              [
+                "أثناء انتظار I/O",
+                "الخيط متجمد ومستني",
+                "الخيط فاضي يخدم عملاء تانيين"
+              ]
             ]
           },
           "tip": "فكّر في <bdi>Non-Blocking I/O</bdi> إنه بيبدأ العملية الطويلة ويكمل شغله فوراً بدل ما يقف متسمر يستناها تخلص.",
@@ -147,10 +163,22 @@
           "coach": "افتكر تشبيه المدير وعمال المخزن عشان توصلهم في ثانية.",
           "hint": "V8 بيترجم الجافاسكربت، و libuv هي اللي بتدير الـ Async I/O.",
           "pairs": [
-            ["V8 Engine", "ترجمة كود JS إلى Machine Code وتنفيذ العمليات المتزامنة"],
-            ["libuv", "مكتبة C++ لإدارة الـ Event Loop والـ Thread Pool"],
-            ["Non-Blocking I/O", "بدء عملية طويلة والمتابعة فوراً بدون تجميد الخيط"],
-            ["C10K Problem", "انهيار السيرفرات التقليدية عند 10 آلاف اتصال متزامن"]
+            [
+              "V8 Engine",
+              "ترجمة كود JS إلى Machine Code وتنفيذ العمليات المتزامنة"
+            ],
+            [
+              "libuv",
+              "مكتبة C++ لإدارة الـ Event Loop والـ Thread Pool"
+            ],
+            [
+              "Non-Blocking I/O",
+              "بدء عملية طويلة والمتابعة فوراً بدون تجميد الخيط"
+            ],
+            [
+              "C10K Problem",
+              "انهيار السيرفرات التقليدية عند 10 آلاف اتصال متزامن"
+            ]
           ]
         }
       ]
@@ -194,7 +222,157 @@
             "1. V8 starts request",
             "2. Main Thread is free for other users!",
             "3. Callback runs on Main Thread"
-          ]
+          ],
+          "scene": {
+            "title": "رحلة طلب غير متزامن بين V8 و libuv",
+            "nodes": [
+              {
+                "id": "client",
+                "icon": "client",
+                "label": "Client Request",
+                "sub": "HTTP :3000"
+              },
+              {
+                "id": "v8",
+                "icon": "worker",
+                "label": "V8 Main Thread",
+                "sub": "Call Stack"
+              },
+              {
+                "id": "libuv",
+                "icon": "router",
+                "label": "libuv Loop",
+                "sub": "C++ Bindings"
+              },
+              {
+                "id": "pool",
+                "icon": "cache",
+                "label": "Thread Pool",
+                "sub": "4 Workers"
+              }
+            ],
+            "steps": [
+              {
+                "title": "استقبال الطلب على Main Thread",
+                "say": "الطلب بيوصل لـ <bdi>V8 Main Thread</bdi> ويبدأ تنفيذ الكود سطر بسطر.",
+                "from": "client",
+                "to": "v8",
+                "tone": "amber",
+                "packet": "GET /users",
+                "codeLine": 3,
+                "badge": {
+                  "node": "v8",
+                  "text": "1. V8 starts"
+                },
+                "facts": [
+                  [
+                    "ENGINE",
+                    "V8"
+                  ],
+                  [
+                    "MODE",
+                    "Single Thread"
+                  ]
+                ]
+              },
+              {
+                "title": "تفويض قراءة الملف لـ libuv",
+                "say": "أول ما <bdi>V8</bdi> يشوف <bdi>fs.readFile()</bdi>، بيبعت المهمة عبر <bdi>C++ Bindings</bdi> لـ <bdi>libuv</bdi>.",
+                "from": "v8",
+                "to": "libuv",
+                "tone": "violet",
+                "packet": "fs.readFile()",
+                "codeLine": 5,
+                "badge": {
+                  "node": "libuv",
+                  "text": "C++ Offload"
+                }
+              },
+              {
+                "title": "تنفيذ القراءة في Thread Pool",
+                "say": "مكتبة <bdi>libuv</bdi> بتشغّل عامل من الـ <bdi>Thread Pool</bdi> يقرأ الملف من القرص في الخلفية.",
+                "from": "libuv",
+                "to": "pool",
+                "tone": "accent",
+                "packet": "uv_fs_open()",
+                "codeLine": 5,
+                "inspect": {
+                  "summary": "libuv Thread Pool Offload",
+                  "segments": [
+                    {
+                      "name": "V8 Call Stack",
+                      "bytes": 32,
+                      "tone": "amber"
+                    },
+                    {
+                      "name": "C++ Binding",
+                      "bytes": 48,
+                      "tone": "violet"
+                    },
+                    {
+                      "name": "uv_work_t",
+                      "bytes": 96,
+                      "tone": "accent"
+                    }
+                  ],
+                  "layers": [
+                    {
+                      "name": "V8_STACK",
+                      "tone": "amber",
+                      "fields": [
+                        [
+                          "call",
+                          "fs.readFile(\"./users.json\")"
+                        ],
+                        [
+                          "blocking",
+                          "false"
+                        ]
+                      ]
+                    },
+                    {
+                      "name": "LIBUV_POOL",
+                      "tone": "accent",
+                      "fields": [
+                        [
+                          "UV_THREADPOOL_SIZE",
+                          "4 (default)"
+                        ],
+                        [
+                          "syscall",
+                          "open + read"
+                        ]
+                      ]
+                    }
+                  ],
+                  "raw": "uv_fs_open(loop, &req, \"./users.json\", O_RDONLY, 0, on_read_cb);",
+                  "note": "الـ Main Thread مبيستناش القرص — بيسلّم المهمة لـ libuv ويرجع يخدم مستخدمين تانيين!"
+                }
+              },
+              {
+                "title": "الـ Main Thread فاضي لغيره",
+                "say": "عشان كده سطر <bdi>console.log</bdi> رقم 2 بيطبع فوراً قبل ما القراءة تخلص!",
+                "from": "v8",
+                "to": "v8",
+                "tone": "ok",
+                "packet": "Non-blocking!",
+                "codeLine": 10
+              },
+              {
+                "title": "رجوع النتيجة للـ Callback",
+                "say": "لما الملف يخلص، <bdi>libuv</bdi> يرجّع البيانات لـ <bdi>V8</bdi> عشان ينفّذ الـ <bdi>.then()</bdi>.",
+                "from": "pool",
+                "to": "v8",
+                "tone": "ok",
+                "packet": "users.json data",
+                "codeLine": [
+                  6,
+                  8
+                ],
+                "focus": "all"
+              }
+            ]
+          }
         },
         {
           "tab": "OS Kernel ولا Thread Pool؟",
@@ -204,11 +382,27 @@
             "أما العمليات اللي أنظمة التشغيل مبتوفرش ليها واجهة غير متزامنة موحدة وسريعة، زي قراءة الملفات (<bdi>fs</bdi>)، التشفير (<bdi>crypto</bdi>)، الضغط (<bdi>zlib</bdi>)، و <bdi>dns.lookup</bdi>، فدي <bdi>libuv</bdi> بتديها لعمال الـ <bdi>Thread Pool</bdi>."
           ],
           "table": {
-            "headers": ["نوع العملية", "الجهة المنفذة", "أمثلة"],
+            "headers": [
+              "نوع العملية",
+              "الجهة المنفذة",
+              "أمثلة"
+            ],
             "rows": [
-              ["عمليات الشبكة", "نظام التشغيل (<bdi>epoll / kqueue / IOCP</bdi>)", "<bdi>HTTP</bdi>، <bdi>TCP/UDP Sockets</bdi>"],
-              ["عمليات القرص والتشفير", "<bdi>libuv Thread Pool</bdi> (4 عمال افتراضياً)", "<bdi>fs.readFile</bdi>، <bdi>crypto.pbkdf2</bdi>، <bdi>zlib</bdi>"],
-              ["الحسابات المباشرة", "محرك <bdi>V8</bdi> على الـ <bdi>Main Thread</bdi>", "<bdi>JSON.parse</bdi>، جمع وحلقات <bdi>JS</bdi>"]
+              [
+                "عمليات الشبكة",
+                "نظام التشغيل (<bdi>epoll / kqueue / IOCP</bdi>)",
+                "<bdi>HTTP</bdi>، <bdi>TCP/UDP Sockets</bdi>"
+              ],
+              [
+                "عمليات القرص والتشفير",
+                "<bdi>libuv Thread Pool</bdi> (4 عمال افتراضياً)",
+                "<bdi>fs.readFile</bdi>، <bdi>crypto.pbkdf2</bdi>، <bdi>zlib</bdi>"
+              ],
+              [
+                "الحسابات المباشرة",
+                "محرك <bdi>V8</bdi> على الـ <bdi>Main Thread</bdi>",
+                "<bdi>JSON.parse</bdi>، جمع وحلقات <bdi>JS</bdi>"
+              ]
             ]
           },
           "filename": "offload-map.mjs",
@@ -243,8 +437,14 @@
           "coach": "افتكر: الشبكة بتروح لنظام التشغيل مباشرة، والملفات والتشفير للعمال!",
           "hint": "HTTP و TCP بيتعملوا في OS Kernel (epoll/kqueue)، والباقي في Thread Pool.",
           "buckets": [
-            { "id": "os", "label": "نظام التشغيل (epoll / kqueue)" },
-            { "id": "pool", "label": "عمال libuv Thread Pool" }
+            {
+              "id": "os",
+              "label": "نظام التشغيل (epoll / kqueue)"
+            },
+            {
+              "id": "pool",
+              "label": "عمال libuv Thread Pool"
+            }
           ],
           "items": [
             {
@@ -281,8 +481,18 @@
           "coach": "اسحب أو اضغط على الكلمات الصح عشان تبني دالة loadConfig بدون حظر للخيط الرئيسي.",
           "hint": "بنستورد node:fs/promises ونستخدم await مع fs.readFile.",
           "code": "import fs from [[0]];\n\n[[1]] function loadConfig() {\n  const data = [[2]] fs.readFile('./config.json', 'utf-8');\n  return JSON.parse(data);\n}",
-          "tokens": ["'node:fs/promises'", "async", "await", "'node:fs'", "sync"],
-          "answer": ["'node:fs/promises'", "async", "await"],
+          "tokens": [
+            "'node:fs/promises'",
+            "async",
+            "await",
+            "'node:fs'",
+            "sync"
+          ],
+          "answer": [
+            "'node:fs/promises'",
+            "async",
+            "await"
+          ],
           "why": "حزمة node:fs/promises مع async/await بتفوض القراءة لـ libuv وتخلي الكود نضيف وغير حاجز."
         }
       ]
@@ -400,9 +610,78 @@
           "coach": "اختار اسم متغير حجم الـ Thread Pool والدالة الصح للتشفير غير المتزامن.",
           "hint": "المتغير اسمه UV_THREADPOOL_SIZE وبنستخدم crypto.pbkdf2 مش pbkdf2Sync.",
           "code": "process.env.[[0]] = '8';\nconst start = [[1]]();\ncrypto.[[2]]('pw', 'salt', 100000, 64, 'sha512', () => {\n  console.log(Date.now() - start);\n});",
-          "tokens": ["UV_THREADPOOL_SIZE", "Date.now", "pbkdf2", "pbkdf2Sync", "V8_POOL_SIZE"],
-          "answer": ["UV_THREADPOOL_SIZE", "Date.now", "pbkdf2"],
+          "tokens": [
+            "UV_THREADPOOL_SIZE",
+            "Date.now",
+            "pbkdf2",
+            "pbkdf2Sync",
+            "V8_POOL_SIZE"
+          ],
+          "answer": [
+            "UV_THREADPOOL_SIZE",
+            "Date.now",
+            "pbkdf2"
+          ],
           "why": "متغير UV_THREADPOOL_SIZE بيتحكم في عدد عمال libuv، ودالة crypto.pbkdf2 غير متزامنة وبتتفوض للعمال."
+        },
+        {
+          "id": "s-trace-libuv",
+          "type": "trace",
+          "prompt": "العميل بعت طلب تشفير كلمة مرور بـ crypto.pbkdf2() — الـ V8 Main Thread هيبعت المهمة دي تتنفذ فين؟ اضغط على الـ Node الصح!",
+          "from": "v8",
+          "answer": "pool",
+          "packet": "crypto.pbkdf2()",
+          "tone": "violet",
+          "history": [
+            {
+              "from": "client",
+              "to": "v8",
+              "packet": "POST /hash",
+              "tone": "amber"
+            }
+          ],
+          "nodes": [
+            {
+              "id": "client",
+              "icon": "client",
+              "label": "Client",
+              "why": "الطلب وصل خلاص للـ V8 Main Thread."
+            },
+            {
+              "id": "v8",
+              "icon": "worker",
+              "label": "V8 Main Thread",
+              "why": "مينفعش تشغّل تشفير تقيل هنا وإلا السيرفر هيتجمد."
+            },
+            {
+              "id": "kernel",
+              "icon": "cloud",
+              "label": "OS Kernel (epoll)",
+              "why": "الـ OS Kernel مخصص للشبكة (Sockets)، مش لعمليات التشفير والملفات."
+            },
+            {
+              "id": "pool",
+              "icon": "cache",
+              "label": "libuv Thread Pool",
+              "why": "عاش! عمليات crypto.pbkdf2 و fs بتروح لـ libuv Thread Pool المكون من 4 خيوط افتراضياً."
+            }
+          ],
+          "links": [
+            {
+              "from": "client",
+              "to": "v8"
+            },
+            {
+              "from": "v8",
+              "to": "kernel"
+            },
+            {
+              "from": "v8",
+              "to": "pool"
+            }
+          ],
+          "hint": "عمليات التشفير والقرص مش Network — بتروح لعمال الخلفية في libuv.",
+          "why": "مكتبة libuv بتحوّل عمليات crypto و fs لـ Thread Pool عشان تحافظ على V8 فاضي."
         }
       ]
     },
@@ -448,11 +727,137 @@
             }
           ],
           "filename": "worker-offload.mjs",
-          "code": "import { Worker } from 'node:worker_threads';\n\nexport function runHeavyMath(payload) {\n  return new Promise((resolve, reject) => {\n    const w = new Worker('./math-worker.mjs', { workerData: payload });\n    w.on('message', resolve);\n    w.on('error', reject);\n  });\n}",
+          "code": "import { Worker } from 'node:worker_threads';\n\nexport function runHeavyMath(payload) {\n  return new Promise((resolve, reject) => {\n    const w = new Worker('./math-worker.mjs', {\n      workerData: payload\n    });\n    w.on('message', resolve);\n    w.on('error', reject);\n  });\n}",
           "console": [
             "Main Thread delegates heavy math to Worker Thread",
             "HTTP requests stay responsive at 2ms latency"
-          ]
+          ],
+          "scene": {
+            "title": "عزل العمليات الثقيلة في Worker Threads",
+            "nodes": [
+              {
+                "id": "client",
+                "icon": "client",
+                "label": "HTTP Client",
+                "sub": "Heavy Calc"
+              },
+              {
+                "id": "v8",
+                "icon": "worker",
+                "label": "Main Thread",
+                "sub": "Event Loop"
+              },
+              {
+                "id": "wt",
+                "icon": "server",
+                "label": "Worker Thread",
+                "sub": "math-worker.mjs"
+              },
+              {
+                "id": "cpu",
+                "icon": "cache",
+                "label": "CPU Core #2",
+                "sub": "Parallel"
+              }
+            ],
+            "steps": [
+              {
+                "title": "وصول طلب حسابي تقيل",
+                "say": "لو نفذنا <bdi>runHeavyMath()</bdi> على الـ <bdi>Main Thread</bdi>، السيرفر كله هيتجمد!",
+                "from": "client",
+                "to": "v8",
+                "tone": "amber",
+                "packet": "runHeavyMath()",
+                "codeLine": 3
+              },
+              {
+                "title": "إنشاء Worker Thread مستقل",
+                "say": "بنفتح <bdi>new Worker()</bdi> بـ <bdi>V8 Isolate</bdi> و <bdi>Event Loop</bdi> خاصين بيه.",
+                "from": "v8",
+                "to": "wt",
+                "tone": "violet",
+                "packet": "workerData",
+                "codeLine": [
+                  5,
+                  7
+                ],
+                "inspect": {
+                  "summary": "Worker Thread Spawn & Data Clone",
+                  "segments": [
+                    {
+                      "name": "Structured Clone",
+                      "bytes": 64,
+                      "tone": "violet"
+                    },
+                    {
+                      "name": "V8 Isolate",
+                      "bytes": 128,
+                      "tone": "accent"
+                    },
+                    {
+                      "name": "MessagePort",
+                      "bytes": 32,
+                      "tone": "ok"
+                    }
+                  ],
+                  "layers": [
+                    {
+                      "name": "ISOLATE",
+                      "tone": "accent",
+                      "fields": [
+                        [
+                          "file",
+                          "./math-worker.mjs"
+                        ],
+                        [
+                          "sharedLoop",
+                          "false"
+                        ]
+                      ]
+                    },
+                    {
+                      "name": "IPC_PORT",
+                      "tone": "ok",
+                      "fields": [
+                        [
+                          "event",
+                          "message / error"
+                        ],
+                        [
+                          "promise",
+                          "resolve / reject"
+                        ]
+                      ]
+                    }
+                  ],
+                  "raw": "const w = new Worker('./math-worker.mjs', { workerData: payload });",
+                  "note": "كل Worker Thread ليه ذاكرة و Event Loop مستقلين عشان ميعطلش باقي الطلبات."
+                }
+              },
+              {
+                "title": "الحساب المتوازي على نواة تانية",
+                "say": "نظام التشغيل بيشغّل الـ <bdi>Worker</bdi> على نواة معالج تانية بالتوازي.",
+                "from": "wt",
+                "to": "cpu",
+                "tone": "accent",
+                "packet": "CPU Compute",
+                "codeLine": 8
+              },
+              {
+                "title": "إرسال النتيجة عبر message",
+                "say": "أول ما الحساب يخلص، الـ <bdi>Worker</bdi> يبعت النتيجة على حدث <bdi>message</bdi> وتتحل الـ <bdi>Promise</bdi>.",
+                "from": "wt",
+                "to": "v8",
+                "tone": "ok",
+                "packet": "resolve(result)",
+                "codeLine": [
+                  8,
+                  9
+                ],
+                "focus": "all"
+              }
+            ]
+          }
         }
       ],
       "stages": [
@@ -480,8 +885,14 @@
           "coach": "اسأل نفسك: العملية دي انتظار شبكة/ملف (I/O) ولا طحن معالج (CPU)؟",
           "hint": "تعديل الفيديوهات والذكاء الاصطناعي والفرز الضخم كلها CPU-Bound.",
           "buckets": [
-            { "id": "io", "label": "مثالية للـ Event Loop (I/O)" },
-            { "id": "cpu", "label": "تجمد السيرفر (تحتاج Worker)" }
+            {
+              "id": "io",
+              "label": "مثالية للـ Event Loop (I/O)"
+            },
+            {
+              "id": "cpu",
+              "label": "تجمد السيرفر (تحتاج Worker)"
+            }
           ],
           "items": [
             {
@@ -514,7 +925,10 @@
           "coach": "استخدم الشيبس السريعة أو عدّل الكود بنفسك عشان تشيل Sync وتضيف async/await.",
           "hint": "خلّي الـ callback يبقى async (req, res) واستبدل readFileSync بـ await fs.readFile.",
           "start": "app.get('/data', (req, res) => {\n  const file = fs.readFileSync('big.json', 'utf-8');\n  res.send(file);\n});",
-          "chips": ["async (req, res)", "await fs.readFile('big.json', 'utf-8')"],
+          "chips": [
+            "async (req, res)",
+            "await fs.readFile('big.json', 'utf-8')"
+          ],
           "checks": [
             {
               "label": "إزالة readFileSync المتزامنة",
@@ -581,11 +995,27 @@
             "وفي البنية السحابية الحديثة، بنحط تطبيق <bdi>Node.js</bdi> في حاويات <bdi>Docker</bdi> وندير نسخ متعددة عبر <bdi>Kubernetes</bdi> ورا <bdi>Load Balancer</bdi> زي <bdi>Nginx</bdi> أو <bdi>AWS ALB</bdi>."
           ],
           "table": {
-            "headers": ["الأداة", "وظيفتها في الإنتاج", "متى نستخدمها؟"],
+            "headers": [
+              "الأداة",
+              "وظيفتها في الإنتاج",
+              "متى نستخدمها؟"
+            ],
             "rows": [
-              ["<bdi>node:cluster</bdi>", "توزيع الطلبات على أنوية نفس السيرفر", "لما عايز حل مدمج بدون أدوات خارجية"],
-              ["<bdi>PM2 (-i max)</bdi>", "إدارة <bdi>Cluster</bdi> + إعادة تشغيل تلقائية", "سيرفرات <bdi>VPS / Linux</bdi> التقليدية"],
-              ["<bdi>Docker + K8s + Nginx</bdi>", "حاويات متعددة عبر عدة سيرفرات", "الأنظمة الكبيرة والـ <bdi>Cloud</bdi>"]
+              [
+                "<bdi>node:cluster</bdi>",
+                "توزيع الطلبات على أنوية نفس السيرفر",
+                "لما عايز حل مدمج بدون أدوات خارجية"
+              ],
+              [
+                "<bdi>PM2 (-i max)</bdi>",
+                "إدارة <bdi>Cluster</bdi> + إعادة تشغيل تلقائية",
+                "سيرفرات <bdi>VPS / Linux</bdi> التقليدية"
+              ],
+              [
+                "<bdi>Docker + K8s + Nginx</bdi>",
+                "حاويات متعددة عبر عدة سيرفرات",
+                "الأنظمة الكبيرة والـ <bdi>Cloud</bdi>"
+              ]
             ]
           },
           "filename": "deploy-cmds.sh",
@@ -604,10 +1034,22 @@
           "coach": "فرّق كويس بين تعدد العمليات (Processes) وتعدد الخيوط (Worker Threads) والـ Load Balancer.",
           "hint": "Worker Threads للحسابات التقيلة جوا نفس العملية، و PM2 و Cluster لتشغيل نسخ على كل الأنوية.",
           "pairs": [
-            ["PM2 (-i max)", "تشغيل نسخة Node.js لكل نواة مع إعادة تشغيل تلقائية"],
-            ["node:cluster", "وحدة مدمجة لتفريع Worker Processes على نفس المنفذ"],
-            ["Worker Threads", "نقل مهمة CPU تقيلة لخيط منفصل جوا نفس العملية"],
-            ["Nginx / AWS ALB", "Load Balancer يوزع الترافيك على عدة حاويات Docker"]
+            [
+              "PM2 (-i max)",
+              "تشغيل نسخة Node.js لكل نواة مع إعادة تشغيل تلقائية"
+            ],
+            [
+              "node:cluster",
+              "وحدة مدمجة لتفريع Worker Processes على نفس المنفذ"
+            ],
+            [
+              "Worker Threads",
+              "نقل مهمة CPU تقيلة لخيط منفصل جوا نفس العملية"
+            ],
+            [
+              "Nginx / AWS ALB",
+              "Load Balancer يوزع الترافيك على عدة حاويات Docker"
+            ]
           ]
         },
         {
@@ -640,7 +1082,10 @@
           "coach": "اتأكد إنك بتفحص cluster.isPrimary وتنادي cluster.fork() جوا اللوب.",
           "hint": "اكتب if (cluster.isPrimary) وجوا اللوب cluster.fork();",
           "start": "import cluster from 'node:cluster';\nimport os from 'node:os';\n\nif (/* check primary */) {\n  const cores = os.availableParallelism();\n  for (let i = 0; i < cores; i++) {\n    // spawn worker here\n  }\n}",
-          "chips": ["cluster.isPrimary", "cluster.fork();"],
+          "chips": [
+            "cluster.isPrimary",
+            "cluster.fork();"
+          ],
           "checks": [
             {
               "label": "فحص cluster.isPrimary",
@@ -775,6 +1220,10 @@
     {
       "q": "إزاي نستغل كل أنوية المعالج (Multi-Core CPU) في سيرفر Node.js؟",
       "a": "باستخدام node:cluster المدمج، أو PM2 في وضع Cluster (pm2 start app.js -i max)، أو تشغيل حاويات Docker/Kubernetes قدام Load Balancer زي Nginx."
+    },
+    {
+      "q": "إيه الحجم الافتراضي لـ libuv Thread Pool وإزاي بنزوّده؟",
+      "a": "الحجم الافتراضي 4 خيوط (threads)، وبنزوّده لحد 1024 عن طريق متغير البيئة UV_THREADPOOL_SIZE قبل ما أي عملية I/O تبدأ."
     }
   ]
 }

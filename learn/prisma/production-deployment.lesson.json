@@ -34,7 +34,7 @@
           },
           "warning": "إوعى ترفع <bdi><code>connection_limit</code></bdi> لرقم ضخم زي 200 على سيرفر DB صغير! فتح اتصالات زيادة في PostgreSQL بيستهلك ~10MB RAM لكل اتصال وبيعمل <bdi><code>Context Switching</code></bdi> يبطّأ الأداء كله.",
           "filename": ".env",
-          "code": "# 10 Pods على DB حدها 100 اتصال (8 لكل Pod + هامش 20)\nDATABASE_URL=\"postgresql://app:secret@db.prod:5432/shop?[[0|connection_limit=8]]&[[1|pool_timeout=15]]\"",
+          "code": "# 10 Pods على DB حدها 100 اتصال (8 لكل Pod + هامش 20)\nDATABASE_URL=\"postgresql://u:p@db:5432/shop?\" +\n  \"[[0|connection_limit=8]]&[[1|pool_timeout=15]]\"",
           "spots": [
             {
               "title": "connection_limit=8",
@@ -107,7 +107,7 @@
           "type": "explore",
           "prompt": "افحص رابط الاتصال الإنتاجي ده واضغط على المعاملات المظللة عشان تعرف دور كل واحد في حماية PostgreSQL.",
           "coach": "دوس على الأجزاء المتخططة في رابط الـ DATABASE_URL.",
-          "code": "DATABASE_URL=\"postgresql://app:pw@db:5432/prod?[[0|connection_limit=10]]&[[1|pool_timeout=20]]&[[2|connect_timeout=5]]\"",
+          "code": "DATABASE_URL=\"postgresql://u:p@db:5432/prod?\" +\n  \"[[0|connection_limit=10]]&[[1|pool_timeout=20]]\" +\n  \"&[[2|connect_timeout=5]]\"",
           "spots": [
             {
               "title": "connection_limit=10",
@@ -186,7 +186,7 @@
             "text": "الشركة فيها 500 موظف (<bdi><code>App Instances</code></bdi>) بس عندها 30 خط أرضي خارجي (<bdi><code>PostgreSQL Connections</code></bdi>). السنترال (<bdi><code>PgBouncer</code></bdi>) بيدي الخط لأي موظف يعمل مكالمته وأول ما يقفل يديه لغيره فوراً."
           },
           "filename": ".env",
-          "code": "# رابط التطبيق بيمر عبر PgBouncer على بورت 6432\nDATABASE_URL=\"postgresql://app:pw@pgbouncer:6432/prod?[[0|pgbouncer=true]]&connection_limit=10\"\n\n# رابط مباشر لـ PostgreSQL على بورت 5432 للـ Migrations بس\nDIRECT_URL=\"postgresql://app:pw@[[1|pg-primary:5432]]/prod\"",
+          "code": "# رابط التطبيق بيمر عبر PgBouncer على بورت 6432\nDATABASE_URL=\"postgresql://u:p@pgbouncer:6432/db?\" +\n  \"[[0|pgbouncer=true]]&connection_limit=10\"\n\n# رابط مباشر لـ PostgreSQL على بورت 5432 للـ Migrations بس\nDIRECT_URL=\"postgresql://app:pw@[[1|pg-primary:5432]]/prod\"",
           "spots": [
             {
               "title": "pgbouncer=true",
@@ -196,7 +196,167 @@
               "title": "Direct Port 5432",
               "say": "اتصال مباشر بـ PostgreSQL بدون PgBouncer عشان Prisma Migrate يقدر ياخد Advisory Locks."
             }
-          ]
+          ],
+          "scene": {
+            "title": "مسار PgBouncer (DATABASE_URL) ضد الاتصال المباشر (directUrl)",
+            "nodes": [
+              {
+                "id": "app",
+                "icon": "server",
+                "label": "Serverless App",
+                "sub": "DATABASE_URL?pgbouncer=true"
+              },
+              {
+                "id": "bouncer",
+                "icon": "router",
+                "label": "PgBouncer Pool",
+                "sub": "Transaction Mode :6432"
+              },
+              {
+                "id": "cli",
+                "icon": "worker",
+                "label": "prisma migrate deploy",
+                "sub": "Uses directUrl"
+              },
+              {
+                "id": "db",
+                "icon": "db",
+                "label": "PostgreSQL",
+                "sub": ":5432 Primary"
+              }
+            ],
+            "links": [
+              {
+                "from": "app",
+                "to": "bouncer",
+                "label": "App Queries"
+              },
+              {
+                "from": "bouncer",
+                "to": "db",
+                "label": "Multiplexed"
+              },
+              {
+                "from": "cli",
+                "to": "db",
+                "label": "directUrl :5432"
+              }
+            ],
+            "steps": [
+              {
+                "title": "استعلامات التطبيق تمر عبر PgBouncer",
+                "say": "في الإنتاج أو Serverless، التطبيق يتصل على <bdi>PgBouncer (:6432)</bdi> بعلم <bdi>?pgbouncer=true</bdi> لتعطيل Prepared Statements المتعارضة مع وضع Transaction.",
+                "from": "app",
+                "to": "bouncer",
+                "tone": "accent",
+                "packet": "SQL via ?pgbouncer=true",
+                "codeLine": 2,
+                "facts": [
+                  [
+                    "MODE",
+                    "Transaction"
+                  ],
+                  [
+                    "FLAG",
+                    "?pgbouncer=true"
+                  ]
+                ]
+              },
+              {
+                "title": "ضغط مئات طلبات Serverless في عدد قليل من اتصالات DB",
+                "say": "<bdi>PgBouncer</bdi> يجمع 500 طلب في 20 اتصالاً حقيقياً فقط نحو PostgreSQL.",
+                "from": "bouncer",
+                "to": "db",
+                "tone": "ok",
+                "packet": "20 Active DB Conns",
+                "facts": [
+                  [
+                    "CONN SAVED",
+                    "95%"
+                  ],
+                  [
+                    "EXHAUSTION",
+                    "Prevented"
+                  ]
+                ]
+              },
+              {
+                "title": "تخطي PgBouncer عند تشغيل Migrate via directUrl",
+                "say": "أداة <bdi>prisma migrate deploy</bdi> بتحتاج <bdi>Advisory Locks</bdi> في الجلسة، اللي مابتشتغلش مع PgBouncer Transaction Mode! فـ Prisma بتروح على <bdi>directUrl</bdi> مباشرة.",
+                "from": "cli",
+                "to": "db",
+                "tone": "amber",
+                "packet": "directUrl -> :5432",
+                "inspect": {
+                  "summary": "Dual-URL Architecture: PgBouncer + directUrl",
+                  "segments": [
+                    {
+                      "name": "Runtime App -> PgBouncer (:6432)",
+                      "bytes": 56,
+                      "tone": "accent"
+                    },
+                    {
+                      "name": "Migrations -> directUrl (:5432)",
+                      "bytes": 48,
+                      "tone": "amber"
+                    }
+                  ],
+                  "layers": [
+                    {
+                      "name": "DATABASE_URL",
+                      "tone": "accent",
+                      "fields": [
+                        [
+                          "port",
+                          "6432 (PgBouncer)"
+                        ],
+                        [
+                          "param",
+                          "?pgbouncer=true"
+                        ]
+                      ]
+                    },
+                    {
+                      "name": "DIRECT_URL",
+                      "tone": "amber",
+                      "fields": [
+                        [
+                          "port",
+                          "5432 (Postgres)"
+                        ],
+                        [
+                          "reason",
+                          "Migration Advisory Locks"
+                        ]
+                      ]
+                    }
+                  ],
+                  "raw": "datasource db {\n  provider  = \"postgresql\"\n  url       = env(\"DATABASE_URL\")\n  directUrl = env(\"DIRECT_URL\")\n}",
+                  "note": "بدون directUrl، أمر prisma migrate deploy خلف PgBouncer هيعلّق أو يرمي خطأ prepared statement!"
+                },
+                "facts": [
+                  [
+                    "LOCK TYPE",
+                    "Advisory Session Lock"
+                  ]
+                ]
+              },
+              {
+                "title": "نجاح الهجرة وتوسع التطبيق بأمان",
+                "say": "الاتنين شغالين مع بعض بتناغم: هجرات مباشرة وآمنة، واستعلامات سريعة عبر الـ Pool.",
+                "from": "db",
+                "to": "app",
+                "tone": "violet",
+                "packet": "Healthy Prod DB",
+                "facts": [
+                  [
+                    "PROD READY",
+                    "Yes"
+                  ]
+                ]
+              }
+            ]
+          }
         },
         {
           "tab": "ليه directUrl إجباري؟",
@@ -228,7 +388,7 @@
             "ولو احتجت في حالة نادرة تقرأ بيانات لسه مكتوبة حالا بدون انتظار <bdi><code>Replication Lag</code></bdi> (زي بعد الدفع مباشرة)، تقدر تجبر الاستعلام يروح للـ Primary باستخدام <bdi><code>prisma.$primary().order.findUnique(...)</code></bdi>."
           ],
           "filename": "replicas.js",
-          "code": "import { PrismaClient } from '@prisma/client';\nimport { [[0|readReplicas]] } from '@prisma/extension-read-replicas';\n\nexport const prisma = new PrismaClient().$extends(\n  readReplicas({\n    url: [process.env.REPLICA_1_URL, process.env.REPLICA_2_URL]\n  })\n);\n\n// قراءة حرجة بدون Replication Lag\nconst fresh = await prisma.[[1|$primary()]].order.findUnique({ where: { id } });",
+          "code": "import { PrismaClient } from '@prisma/client';\nimport { [[0|readReplicas]] } from '@prisma/extension-read-replicas';\n\nexport const prisma = new PrismaClient().$extends(\n  readReplicas({\n    url: [process.env.REPLICA_1_URL, process.env.REPLICA_2_URL]\n  })\n);\n\n// قراءة حرجة بدون Replication Lag\nconst fresh = await prisma.[[1|$primary()]].order\n  .findUnique({ where: { id } });",
           "spots": [
             {
               "title": "readReplicas Extension",
@@ -270,9 +430,18 @@
           "prompt": "صنّف كل عملية حسب الرابط أو الوجهة الصح ليها في معمارية إنتاجية فيها PgBouncer و Read Replicas.",
           "coach": "اسحب كل عملية للوجهة الأنسب ليها.",
           "buckets": [
-            { "id": "pgb", "label": "PgBouncer (url)" },
-            { "id": "direct", "label": "Direct (directUrl)" },
-            { "id": "replica", "label": "Read Replica" }
+            {
+              "id": "pgb",
+              "label": "PgBouncer (url)"
+            },
+            {
+              "id": "direct",
+              "label": "Direct (directUrl)"
+            },
+            {
+              "id": "replica",
+              "label": "Read Replica"
+            }
           ],
           "items": [
             {
@@ -313,6 +482,69 @@
             }
           ],
           "solution": "datasource db {\n  provider  = \"postgresql\"\n  url       = env(\"DATABASE_URL\")\n  directUrl = env(\"DIRECT_URL\")\n}"
+        },
+        {
+          "id": "s2-4",
+          "type": "trace",
+          "prompt": "خط الـ CI/CD بيشغّل prisma migrate deploy في الإنتاج وأنت مستخدم PgBouncer. عشان الهجرة تنجح بـ Advisory Lock من غير ما تعلّق، يجب توجيه الأمر إلى مين؟",
+          "from": "cli",
+          "answer": "db",
+          "packet": "directUrl (:5432)",
+          "tone": "amber",
+          "history": [
+            {
+              "from": "app",
+              "to": "bouncer",
+              "packet": "App Queries :6432",
+              "tone": "accent"
+            }
+          ],
+          "nodes": [
+            {
+              "id": "app",
+              "icon": "server",
+              "label": "Serverless App",
+              "why": "التطبيق بس اللي بيمر على PgBouncer (:6432)؛ لكن migrate deploy ليه طريق مباشر!"
+            },
+            {
+              "id": "bouncer",
+              "icon": "router",
+              "label": "PgBouncer (:6432)",
+              "why": "فخ مشهور! Transaction Mode في PgBouncer بيكسر Advisory Locks بتاعة Migrate."
+            },
+            {
+              "id": "cli",
+              "icon": "worker",
+              "label": "prisma migrate deploy",
+              "why": "أمر الهجرة هنا — ابعته للعنوان المباشر!"
+            },
+            {
+              "id": "db",
+              "icon": "db",
+              "label": "PostgreSQL Direct (:5432)",
+              "why": "صح 100%! ضبط directUrl يخلّي Prisma CLI يكلم Postgres مباشرة للـ Migrations."
+            }
+          ],
+          "links": [
+            {
+              "from": "app",
+              "to": "bouncer"
+            },
+            {
+              "from": "bouncer",
+              "to": "db"
+            },
+            {
+              "from": "cli",
+              "to": "db"
+            },
+            {
+              "from": "cli",
+              "to": "bouncer"
+            }
+          ],
+          "hint": "في schema.prisma بنضبط directUrl عشان prisma migrate يتصل بـ PostgreSQL مباشرة.",
+          "why": "الهجرات تحتاج اتصالاً مباشراً (directUrl) لفتح Advisory Session Locks بدون تدخل PgBouncer."
         }
       ]
     },
@@ -337,7 +569,7 @@
             "text": "بيئات الـ Edge ما فيهاش Node.js TCP Sockets تقليدية ولا بتسمح بتشغيل Native Rust Binaries — فلو حاولت تستخدم <bdi><code>new PrismaClient()</code></bdi> العادي عليها هيضرب فوراً! لازم Driver Adapter مبني على HTTP/WebSockets أو Prisma Accelerate."
           },
           "filename": "serverless-limit.js",
-          "code": "// ✅ في Serverless التقليدي بدون Pooler: اتصال واحد للنسخة\n// DATABASE_URL=\"postgres://...?connection_limit=1&pgbouncer=true\"\n\n// إنشاء PrismaClient خارج الـ handler لإعادة استخدامه في Warm Starts\nconst prisma = [[0|new PrismaClient()]];\n\nexport async function handler(event) {\n  // ما تناديش $disconnect() هنا عشان الـ Warm Start يستفيد بالاتصال!\n  return [[1|prisma.user.findMany({ take: 10 })]];\n}",
+          "code": "// ✅ في Serverless التقليدي بدون Pooler: اتصال واحد للنسخة\n// DATABASE_URL=\"postgres://...?connection_limit=1&pgbouncer=true\"\n\n// إنشاء PrismaClient خارج الـ handler للـ Warm Starts\nconst prisma = [[0|new PrismaClient()]];\n\nexport async function handler(event) {\n  // لا تنادِ $disconnect() ليبقى الاتصال جاهز للـ Warm Start!\n  return [[1|prisma.user.findMany({ take: 10 })]];\n}",
           "spots": [
             {
               "title": "خارج الـ Handler",
@@ -410,10 +642,22 @@
           "prompt": "اربط كل بيئة تشغيل أو احتياج بالحل المعماري الأنسب في Prisma.",
           "coach": "وصل كل سيناريو بالحل المطابق ليه.",
           "pairs": [
-            ["Cloudflare Workers / Vercel Edge", "@prisma/adapter-neon عبر HTTP/WebSockets"],
-            ["تحكم متقدم في SSL و node-postgres", "@prisma/adapter-pg مع pg.Pool"],
-            ["AWS Lambda بدون Pooler خارجي", "connection_limit=1 مع تعريف Client خارج الـ handler"],
-            ["آلاف الحاويات المتزامنة على PostgreSQL", "PgBouncer في وضع Transaction Pooling"]
+            [
+              "Cloudflare Workers / Vercel Edge",
+              "@prisma/adapter-neon عبر HTTP/WebSockets"
+            ],
+            [
+              "تحكم متقدم في SSL و node-postgres",
+              "@prisma/adapter-pg مع pg.Pool"
+            ],
+            [
+              "AWS Lambda بدون Pooler خارجي",
+              "connection_limit=1 مع تعريف Client خارج الـ handler"
+            ],
+            [
+              "آلاف الحاويات المتزامنة على PostgreSQL",
+              "PgBouncer في وضع Transaction Pooling"
+            ]
           ]
         },
         {
@@ -477,7 +721,167 @@
           ],
           "console": [
             "Cache HIT (Edge Frankfurt): 4.2ms | DB Queries: 0"
-          ]
+          ],
+          "scene": {
+            "title": "شبكة Prisma Accelerate العالمية للكاش وتجميع الاتصالات",
+            "nodes": [
+              {
+                "id": "edge",
+                "icon": "cloud",
+                "label": "Edge Functions",
+                "sub": "HTTP / Fetch Only"
+              },
+              {
+                "id": "accel",
+                "icon": "cache",
+                "label": "Prisma Accelerate",
+                "sub": "Edge Cache + Pool"
+              },
+              {
+                "id": "db",
+                "icon": "db",
+                "label": "PostgreSQL",
+                "sub": "Origin Database"
+              },
+              {
+                "id": "pulse",
+                "icon": "queue",
+                "label": "Prisma Pulse CDC",
+                "sub": "WAL Real-Time Events"
+              }
+            ],
+            "links": [
+              {
+                "from": "edge",
+                "to": "accel",
+                "label": "HTTPS Query"
+              },
+              {
+                "from": "accel",
+                "to": "db",
+                "label": "Cache Miss SQL"
+              },
+              {
+                "from": "db",
+                "to": "pulse",
+                "label": "WAL Stream"
+              }
+            ],
+            "steps": [
+              {
+                "title": "طلب من Edge Function لا تدعم TCP مباشر",
+                "say": "دالة شغّالة على <bdi>Cloudflare Workers / Edge</bdi> بتطلب البيانات عبر HTTPS من <bdi>Prisma Accelerate</bdi>.",
+                "from": "edge",
+                "to": "accel",
+                "tone": "accent",
+                "packet": "cacheStrategy: ttl 60s",
+                "codeLine": 4,
+                "facts": [
+                  [
+                    "PROTOCOL",
+                    "HTTPS"
+                  ],
+                  [
+                    "COLD START",
+                    "~5 ms"
+                  ]
+                ]
+              },
+              {
+                "title": "كاش قريب من المستخدم (Cache Hit = 0 DB Load)",
+                "say": "لو <bdi>ttl</bdi> أو <bdi>swr</bdi> ساري، Accelerate بيرد فوراً من أقرب سيرفر للمستخدم من غير ما يفتح اتصال داتابيز أصلاً!",
+                "from": "accel",
+                "to": "edge",
+                "tone": "ok",
+                "packet": "Edge Cache HIT",
+                "facts": [
+                  [
+                    "DB QUERIES",
+                    "0"
+                  ],
+                  [
+                    "LATENCY",
+                    "~12 ms"
+                  ]
+                ]
+              },
+              {
+                "title": "تمرير Cache Miss عبر Global Connection Pool",
+                "say": "عند انتهاء الكاش، Accelerate بيفتح استعلام عبر الـ Pool العالمي بتاعه ويجدد الكاش بالخلفية (<bdi>SWR</bdi>).",
+                "from": "accel",
+                "to": "db",
+                "tone": "amber",
+                "packet": "Pooled SQL Fetch",
+                "inspect": {
+                  "summary": "Prisma Accelerate Edge Cache + Global Pool",
+                  "segments": [
+                    {
+                      "name": "Edge SWR Cache Hit",
+                      "bytes": 32,
+                      "tone": "ok"
+                    },
+                    {
+                      "name": "Pooled Origin Fallback",
+                      "bytes": 64,
+                      "tone": "amber"
+                    }
+                  ],
+                  "layers": [
+                    {
+                      "name": "CACHE STRATEGY",
+                      "tone": "ok",
+                      "fields": [
+                        [
+                          "ttl",
+                          "60s"
+                        ],
+                        [
+                          "swr",
+                          "30s (Stale-While-Revalidate)"
+                        ]
+                      ]
+                    },
+                    {
+                      "name": "TRANSPORT",
+                      "tone": "accent",
+                      "fields": [
+                        [
+                          "edgeCompatible",
+                          "Yes (HTTP/TLS)"
+                        ],
+                        [
+                          "poolExhaustion",
+                          "Eliminated"
+                        ]
+                      ]
+                    }
+                  ],
+                  "raw": "await prisma.post.findMany({ cacheStrategy: { ttl: 60, swr: 30 } });",
+                  "note": "استراتيجية SWR ترجّع النسخة القديمة بسرعة البرق وتحدّث الكاش في الخلفية من غير ما المستخدم يستنى!"
+                },
+                "facts": [
+                  [
+                    "SWR",
+                    "Active"
+                  ]
+                ]
+              },
+              {
+                "title": "بث التغييرات الحية عبر Prisma Pulse (CDC)",
+                "say": "أو تراقب تعديلات <bdi>PostgreSQL WAL</bdi> لحظياً عبر <bdi>Prisma Pulse</bdi> من غير أي Polling.",
+                "from": "db",
+                "to": "pulse",
+                "tone": "violet",
+                "packet": "Live CDC Event",
+                "facts": [
+                  [
+                    "CDC STREAM",
+                    "Real-Time"
+                  ]
+                ]
+              }
+            ]
+          }
         },
         {
           "tab": "Prisma Pulse (CDC)",
@@ -488,7 +892,7 @@
             "الرائع إن Pulse بيضمن استمرارية الأحداث (<bdi><code>Delivery Guarantees</code></bdi>) لو السيرفر اتعمله Restart، فتقدر تستخدمه بأمان لمزامنة الـ Search Index (زي Elasticsearch/Algolia) أو مسح كاش Redis أو بعت Webhooks فورية."
           ],
           "filename": "pulse-stream.js",
-          "code": "import { PrismaClient } from '@prisma/client';\nimport { [[0|withPulse]] } from '@prisma/extension-pulse';\n\nconst prisma = new PrismaClient().$extends(\n  withPulse({ apiKey: process.env.PULSE_API_KEY })\n);\n\nconst stream = await prisma.order.[[1|stream]]({\n  create: {},\n  update: { after: { status: 'PAID' } }\n});\n\nfor await (const event of stream) {\n  console.log('Real-time CDC event:', event.action, event.created || event.after);\n}",
+          "code": "import { PrismaClient } from '@prisma/client';\nimport { [[0|withPulse]] } from '@prisma/extension-pulse';\n\nconst prisma = new PrismaClient().$extends(\n  withPulse({ apiKey: process.env.PULSE_API_KEY })\n);\n\nconst stream = await prisma.order.[[1|stream]]({\n  create: {},\n  update: { after: { status: 'PAID' } }\n});\n\nfor await (const event of stream) {\n  console.log('CDC:', event.action, event.created || event.after);\n}",
           "spots": [
             {
               "title": "withPulse Extension",
@@ -582,11 +986,27 @@
             "في الـ CI/CD والـ Production، الأمر الوحيد المسموح بيه هو <bdi><code>npx prisma migrate deploy</code></bdi>: بيطبق ملفات الـ SQL المراجعة في Git بترتيبها، ما بيعملش Reset أبداً، وبيستخدم <bdi><code>directUrl</code></bdi> تلقائياً عشان يخلص بأمان قبل ما الـ Containers الجديدة تستقبل ترافيك."
           ],
           "table": {
-            "headers": ["الأمر", "البيئة المناسبة", "السلوك"],
+            "headers": [
+              "الأمر",
+              "البيئة المناسبة",
+              "السلوك"
+            ],
             "rows": [
-              ["<code>prisma migrate dev</code>", "التطوير المحلي فقط", "يولّد SQL migrations وقد يعمل Reset للـ DB"],
-              ["<code>prisma db push</code>", "Prototyping / Tests", "يزامن الـ Schema بدون تاريخ Migrations"],
-              ["<code>prisma migrate deploy</code>", "Staging & Production CI/CD", "يطبق الهجرات المعلقة فقط بأمان تام بدون Reset"]
+              [
+                "<code>prisma migrate dev</code>",
+                "التطوير المحلي فقط",
+                "يولّد SQL migrations وقد يعمل Reset للـ DB"
+              ],
+              [
+                "<code>prisma db push</code>",
+                "Prototyping / Tests",
+                "يزامن الـ Schema بدون تاريخ Migrations"
+              ],
+              [
+                "<code>prisma migrate deploy</code>",
+                "Staging & Production CI/CD",
+                "يطبق الهجرات المعلقة فقط بأمان تام بدون Reset"
+              ]
             ]
           },
           "filename": "deploy.yml",
@@ -654,8 +1074,14 @@
           "prompt": "صنّف أوامر Prisma CLI وخطوات البناء بين التطوير المحلي فقط وبين الإنتاج (CI/CD).",
           "coach": "اسحب كل أمر للعمود الآمن ليه.",
           "buckets": [
-            { "id": "dev", "label": "تطوير محلي فقط (خطر في الإنتاج)" },
-            { "id": "prod", "label": "آمن للإنتاج و CI/CD" }
+            {
+              "id": "dev",
+              "label": "تطوير محلي فقط (خطر في الإنتاج)"
+            },
+            {
+              "id": "prod",
+              "label": "آمن للإنتاج و CI/CD"
+            }
           ],
           "items": [
             {

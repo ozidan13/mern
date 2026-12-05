@@ -46,8 +46,13 @@ function checkFile(filePath, relPath) {
   // Studio Mode A branch (<script id="lesson-data" type="application/json">)
   const lgMatch = html.match(/<script\s+id=["']lesson-data["']\s+type=["']application\/json["']\s*>([\s\S]*?)<\/script>/i);
   if (lgMatch) {
-    if (!/<html[^>]*lang=["']ar["'][^>]*dir=["']rtl["']/i.test(html) && !/<html[^>]*dir=["']rtl["'][^>]*lang=["']ar["']/i.test(html)) {
-      errors.push('Studio <html> must include lang="ar" and dir="rtl"');
+    const htmlTag = html.match(/<html\b[^>]*>/i)?.[0] || '';
+    const isV4 = /data-layout=["']wide["']/i.test(htmlTag) && /data-theme=["']dark["']/i.test(htmlTag);
+    if (!/lang=["']ar["']/i.test(htmlTag) || (!isV4 && !/dir=["']rtl["']/i.test(htmlTag))) {
+      errors.push('Studio <html> must include lang="ar" (with dir="ltr" data-theme="dark" for v4.0 or dir="rtl" for legacy)');
+    }
+    if (Buffer.byteLength(html, 'utf8') > 260 * 1024) {
+      errors.push(`Studio HTML exceeds 260 KB budget (${(Buffer.byteLength(html, 'utf8') / 1024).toFixed(1)} KB)`);
     }
     const fsaMetas = (html.match(/<meta\s+name=["']fsa-[^"']+["']\s+content=["'][^"']*["']/gi) || []).length;
     if (fsaMetas < 8) {
@@ -59,7 +64,7 @@ function checkFile(filePath, relPath) {
     const externalTags = html.match(/<(?:script|link)[^>]+(?:src|href)=["'](https?:\/\/[^"']+)["']/gi) || [];
     for (const tag of externalTags) {
       const m = tag.match(/(?:src|href)=["'](https?:\/\/[^"']+)["']/i);
-      if (m && !m[1].includes('fonts.googleapis.com') && !m[1].includes('fonts.gstatic.com') && !m[1].includes('w3.org/2000/svg')) {
+      if (m && !m[1].includes('fonts.googleapis.com') && !m[1].includes('fonts.gstatic.com') && !m[1].includes('cdn.jsdelivr.net') && !m[1].includes('w3.org/2000/svg')) {
         errors.push(`External unauthorized URL in studio page: ${m[1]}`);
       }
     }
@@ -72,6 +77,10 @@ function checkFile(filePath, relPath) {
       if (bossLevels.length < 1) errors.push('Missing boss exam level');
       if (teachLevels.some(l => !Array.isArray(l.docs) || l.docs.length === 0)) {
         errors.push('Every non-boss section must include docs[] tabs');
+      }
+      if (isV4) {
+        const sceneCount = teachLevels.reduce((acc, l) => acc + (l.docs || []).filter(d => d.scene).length, 0);
+        if (sceneCount < 2) errors.push(`v4.0 Blueprint 3D studio requires >= 2 docs[].scene, found ${sceneCount}`);
       }
       if (!Array.isArray(data.recall) || data.recall.length < 5) {
         warnings.push(`Low recall flashcard count: ${(data.recall || []).length}`);

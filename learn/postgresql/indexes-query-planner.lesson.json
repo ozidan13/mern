@@ -204,7 +204,160 @@
             "  Index Cond: (customer_id = 105)",
             "  Heap Fetches: 0",
             "Execution Time: 0.084 ms"
-          ]
+          ],
+          "scene": {
+            "title": "سحر Index-Only Scan مع INCLUDE و Visibility Map",
+            "nodes": [
+              {
+                "id": "client",
+                "icon": "client",
+                "label": "Client SQL",
+                "sub": "SELECT email, name"
+              },
+              {
+                "id": "worker",
+                "icon": "worker",
+                "label": "Planner",
+                "sub": "Check Covering"
+              },
+              {
+                "id": "cache",
+                "icon": "cache",
+                "label": "Covering Index",
+                "sub": "email + INCLUDE(name)"
+              },
+              {
+                "id": "db",
+                "icon": "db",
+                "label": "Heap Table",
+                "sub": "SKIPPED!"
+              }
+            ],
+            "links": [
+              {
+                "from": "client",
+                "to": "worker",
+                "label": "Query"
+              },
+              {
+                "from": "worker",
+                "to": "cache",
+                "label": "Index-Only"
+              },
+              {
+                "from": "cache",
+                "to": "db",
+                "label": "Visibility Check"
+              }
+            ],
+            "steps": [
+              {
+                "title": "طلب أعمدة مغطاة بالكامل",
+                "say": "الاستعلام طالب <bdi>email</bdi> و <bdi>name</bdi> بس، والاثنين متخزنين جوا الفهرس نفسه بفضل <bdi>INCLUDE (name)</bdi>.",
+                "from": "client",
+                "to": "worker",
+                "tone": "accent",
+                "packet": "SELECT email, name",
+                "badge": {
+                  "node": "worker",
+                  "text": "Covering Match"
+                },
+                "codeLine": 2
+              },
+              {
+                "title": "تخطي قراءة الـ Heap بفضل Visibility Map",
+                "say": "لما الـ <bdi>Visibility Map</bdi> تأكد إن الصفحة كلها مرئية لكل المعاملات، بوستجريس مبيفتحش جدول الـ <bdi>Heap</bdi> أصلاً!",
+                "from": "worker",
+                "to": "cache",
+                "tone": "ok",
+                "packet": "Index-Only Scan",
+                "badge": {
+                  "node": "cache",
+                  "text": "Heap Fetches: 0"
+                },
+                "codeLine": 5,
+                "inspect": {
+                  "summary": "Index-Only Scan & Heap Fetches",
+                  "segments": [
+                    {
+                      "name": "Index Key (email)",
+                      "bytes": 32,
+                      "tone": "accent"
+                    },
+                    {
+                      "name": "INCLUDE (name)",
+                      "bytes": 28,
+                      "tone": "ok"
+                    },
+                    {
+                      "name": "Heap Access",
+                      "bytes": 0,
+                      "tone": "ok"
+                    }
+                  ],
+                  "layers": [
+                    {
+                      "name": "VISIBILITY MAP",
+                      "tone": "ok",
+                      "fields": [
+                        [
+                          "all_visible",
+                          "true"
+                        ],
+                        [
+                          "Heap Fetches",
+                          "0"
+                        ]
+                      ]
+                    },
+                    {
+                      "name": "ADVANTAGE",
+                      "tone": "accent",
+                      "fields": [
+                        [
+                          "random_io",
+                          "Eliminated"
+                        ],
+                        [
+                          "vacuum_role",
+                          "Keeps VM updated"
+                        ]
+                      ]
+                    }
+                  ],
+                  "raw": "Index Only Scan using idx_users_email_inc on users\n  Heap Fetches: 0",
+                  "note": "لو <bdi>Heap Fetches</bdi> رقم كبير، ده معناه إن الجدول محتاج <bdi>VACUUM</bdi> عشان يحدّث الـ <bdi>Visibility Map</bdi>."
+                }
+              },
+              {
+                "title": "الـ Heap يفضل مرتاح تماماً",
+                "say": "ملفات الجدول الكبيرة بتفضل بعيدة عن الـ I/O، وده بيضاعف سرعة الاستعلامات المتكررة.",
+                "from": "cache",
+                "to": "db",
+                "tone": "violet",
+                "packet": "Heap Skipped (0 I/O)",
+                "badge": {
+                  "node": "db",
+                  "text": "0 Reads"
+                },
+                "codeLine": 7
+              },
+              {
+                "title": "إرجاع النتيجة مباشرة من الفهرس",
+                "say": "البيانات بترجع من الفهرس للعميل مباشرة في أسرع مسار قراءة ممكن في PostgreSQL.",
+                "from": "cache",
+                "to": "client",
+                "tone": "ok",
+                "packet": "Return from Index",
+                "badge": {
+                  "node": "client",
+                  "text": "Ultra Fast"
+                },
+                "codeLine": 9,
+                "focus": "all"
+              }
+            ]
+          }
         },
         {
           "tab": "Partial Indexes بـ WHERE",
@@ -287,7 +440,7 @@
           "type": "bughunt",
           "prompt": "الفهرس الجزئي معمول صح، بس الاستعلام ده مش هيقدر يستخدمه! اصطاد السبب في الكود.",
           "coach": "قارن شرط WHERE في الفهرس بشرط WHERE في الاستعلام.",
-          "code": "[[ok|CREATE INDEX idx_active_users ON users (email) WHERE is_active = true;]]\n\nSELECT id, email\nFROM users\nWHERE [[0|email = 'sara@shop.eg']];",
+          "code": "[[ok|CREATE INDEX idx_active_users ON users (email)\nWHERE is_active = true;]]\n\nSELECT id, email\nFROM users\nWHERE [[0|email = 'sara@shop.eg']];",
           "bugs": [
             {
               "why": "الاستعلام نسي يحط AND is_active = true! من غير الشرط ده، بوستجريس مش ضامن إن الصف المطلوب موجود في الـ Partial Index فهيتجاهله."
@@ -537,7 +690,171 @@
             "  Index Cond: ((customer_id = 42) AND (status = 'paid'))",
             "  Buffers: shared hit=5",
             "Planning Time: 0.140 ms | Execution Time: 0.095 ms"
-          ]
+          ],
+          "scene": {
+            "title": "رحلة الاستعلام: Parser ← Planner ← B-Tree Scan",
+            "nodes": [
+              {
+                "id": "client",
+                "icon": "client",
+                "label": "Client SQL",
+                "sub": "EXPLAIN ANALYZE"
+              },
+              {
+                "id": "api",
+                "icon": "api",
+                "label": "Parser",
+                "sub": "AST + Rewrite"
+              },
+              {
+                "id": "worker",
+                "icon": "worker",
+                "label": "Planner",
+                "sub": "Cost Estimator"
+              },
+              {
+                "id": "cache",
+                "icon": "cache",
+                "label": "B-Tree Index",
+                "sub": "Shared Buffers"
+              },
+              {
+                "id": "db",
+                "icon": "db",
+                "label": "Heap Table",
+                "sub": "Data Pages"
+              }
+            ],
+            "links": [
+              {
+                "from": "client",
+                "to": "api",
+                "label": "SQL"
+              },
+              {
+                "from": "api",
+                "to": "worker",
+                "label": "Query Tree"
+              },
+              {
+                "from": "worker",
+                "to": "cache",
+                "label": "Index Scan"
+              },
+              {
+                "from": "cache",
+                "to": "db",
+                "label": "Fetch Row"
+              }
+            ],
+            "steps": [
+              {
+                "title": "تحليل النص في الـ Parser",
+                "say": "أول ما تبعت <bdi>SELECT</bdi>، الـ <bdi>Parser</bdi> بيحول النص لشجرة قواعد (<bdi>AST</bdi>) ويتأكد إن الجداول والأعمدة موجودة.",
+                "from": "client",
+                "to": "api",
+                "tone": "accent",
+                "packet": "SQL Text",
+                "badge": {
+                  "node": "api",
+                  "text": "Parse Tree"
+                },
+                "codeLine": 1
+              },
+              {
+                "title": "تقدير التكلفة في الـ Query Planner",
+                "say": "الـ <bdi>Planner</bdi> بيقارن تكلفة الـ <bdi>Seq Scan</bdi> ضد الـ <bdi>Index Scan</bdi> باستخدام إحصائيات الجدول.",
+                "from": "api",
+                "to": "worker",
+                "tone": "amber",
+                "packet": "Query Tree",
+                "badge": {
+                  "node": "worker",
+                  "text": "Cost = 8.44"
+                },
+                "codeLine": 3,
+                "inspect": {
+                  "summary": "EXPLAIN (ANALYZE, BUFFERS) Breakdown",
+                  "segments": [
+                    {
+                      "name": "Planning Time",
+                      "bytes": 12,
+                      "tone": "accent"
+                    },
+                    {
+                      "name": "B-Tree Descent (3 levels)",
+                      "bytes": 24,
+                      "tone": "amber"
+                    },
+                    {
+                      "name": "Shared Hit Buffers",
+                      "bytes": 32,
+                      "tone": "ok"
+                    }
+                  ],
+                  "layers": [
+                    {
+                      "name": "PLANNER DECISION",
+                      "tone": "amber",
+                      "fields": [
+                        [
+                          "plan",
+                          "Index Scan"
+                        ],
+                        [
+                          "buffers",
+                          "shared hit=4 (0 disk read)"
+                        ]
+                      ]
+                    },
+                    {
+                      "name": "EXECUTION",
+                      "tone": "ok",
+                      "fields": [
+                        [
+                          "actual_time",
+                          "0.042 ms"
+                        ],
+                        [
+                          "rows",
+                          "1"
+                        ]
+                      ]
+                    }
+                  ],
+                  "raw": "Index Scan using idx_users_email on users  (actual time=0.031..0.033 rows=1)\n  Index Cond: (email = 'ali@eg.com')\n  Buffers: shared hit=4",
+                  "note": "كلمة <bdi>shared hit=4</bdi> معناها إن كل الصفحات اتقرأت من الرام بسرعة البرق من غير أي قراءة بطيئة من القرص."
+                }
+              },
+              {
+                "title": "النزول في شجرة الـ B-Tree",
+                "say": "الـ <bdi>Executor</bdi> بينزل من الـ <bdi>Root</bdi> للـ <bdi>Leaf</bdi> في 3 خطوات بس ويجيب عنوان الصف (<bdi>ctid</bdi>).",
+                "from": "worker",
+                "to": "cache",
+                "tone": "ok",
+                "packet": "B-Tree Seek",
+                "badge": {
+                  "node": "cache",
+                  "text": "ctid=(4,12)"
+                },
+                "codeLine": 5
+              },
+              {
+                "title": "قراءة الصف من الـ Heap",
+                "say": "بيروح لعنوان الصفحة <bdi>(4,12)</bdi> مباشرة في الـ <bdi>Heap</bdi> ويرجع الصف للعميل في أجزاء من المللي ثانية.",
+                "from": "cache",
+                "to": "db",
+                "tone": "ok",
+                "packet": "Fetch Page 4",
+                "badge": {
+                  "node": "db",
+                  "text": "1 Row Found"
+                },
+                "codeLine": 6,
+                "focus": "all"
+              }
+            ]
+          }
         },
         {
           "tab": "أنواع الـ Scan الأربعة",
@@ -618,6 +935,65 @@
               "say": "المحرك قرا ورمى 999,985 صف عشان يلاقي 15 صف بس! دي أكبر علامة إنك محتاج فهرس فوراً."
             }
           ]
+        },
+        {
+          "id": "s-trace-planner",
+          "type": "trace",
+          "prompt": "الاستعلام اتفكك في الـ Parser واتحول لشجرة Query Tree. أنهي محطة هتستخدم إحصائيات الجدول عشان تقرر بين Seq Scan و Index Scan؟",
+          "from": "api",
+          "answer": "worker",
+          "packet": "Query Tree (AST)",
+          "tone": "amber",
+          "history": [
+            {
+              "from": "client",
+              "to": "api",
+              "packet": "SELECT * FROM users WHERE email=...",
+              "tone": "accent"
+            }
+          ],
+          "nodes": [
+            {
+              "id": "client",
+              "icon": "client",
+              "label": "Client SQL",
+              "why": "العميل مستني النتيجة، لسه الخطة متعملتش."
+            },
+            {
+              "id": "api",
+              "icon": "api",
+              "label": "Parser",
+              "why": "الـ Parser خلص شغله وبعت الشجرة من هنا."
+            },
+            {
+              "id": "worker",
+              "icon": "worker",
+              "label": "Cost-Based Planner",
+              "why": "صح! الـ Planner بيفحص pg_statistic ويحسب أقل تكلفة I/O و CPU عشان يختار نوع الـ Scan."
+            },
+            {
+              "id": "db",
+              "icon": "db",
+              "label": "Heap Table",
+              "why": "مينفعش نروح للجدول قبل ما الـ Planner يحدد خطة المسح الأول."
+            }
+          ],
+          "links": [
+            {
+              "from": "client",
+              "to": "api"
+            },
+            {
+              "from": "api",
+              "to": "worker"
+            },
+            {
+              "from": "api",
+              "to": "db"
+            }
+          ],
+          "hint": "مين اللي بيحسب التكلفة ويختار خطة التنفيذ قبل ما نلمس البيانات؟",
+          "why": "الـ Query Planner هو العقل المدبر اللي بيقارن تكلفة الخطط المتاحة باستخدام إحصائيات الأعمدة."
         },
         {
           "id": "s4-2",

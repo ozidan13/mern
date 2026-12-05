@@ -53,7 +53,192 @@
           ],
           "console": [
             "Grade: B"
-          ]
+          ],
+          "scene": {
+            "title": "آلية عمل switch(true) وخطر السقوط Fall-through",
+            "nodes": [
+              {
+                "id": "input",
+                "icon": "client",
+                "label": "score = 88",
+                "sub": "switch (true)"
+              },
+              {
+                "id": "c90",
+                "icon": "shield",
+                "label": "case >= 90",
+                "sub": "false -> Skip"
+              },
+              {
+                "id": "c80",
+                "icon": "api",
+                "label": "case >= 80",
+                "sub": "true -> Match!"
+              },
+              {
+                "id": "out",
+                "icon": "browser",
+                "label": "break -> Grade B",
+                "sub": "Exit switch"
+              }
+            ],
+            "links": [
+              {
+                "from": "input",
+                "to": "c90",
+                "label": "88 >= 90?"
+              },
+              {
+                "from": "c90",
+                "to": "c80",
+                "label": "Next Case"
+              },
+              {
+                "from": "c80",
+                "to": "out",
+                "label": "break;"
+              }
+            ],
+            "steps": [
+              {
+                "title": "دخول switch(true) بالقيمة score = 88",
+                "say": "بنمرر <bdi>true</bdi> كقيمة للـ <bdi>switch</bdi> عشان كل <bdi>case</bdi> تقدر تكتب شرط منطقي كامل بدل قيمة ثابتة.",
+                "from": "input",
+                "to": "c90",
+                "tone": "accent",
+                "packet": "score = 88",
+                "codeLine": [
+                  1,
+                  4
+                ],
+                "facts": [
+                  [
+                    "SCORE",
+                    "88"
+                  ],
+                  [
+                    "TARGET",
+                    "true"
+                  ]
+                ]
+              },
+              {
+                "title": "فحص أول حالة: score >= 90 (false)",
+                "say": "أول شرط <bdi>88 >= 90</bdi> نتيجته <bdi>false</bdi> ومبيطابقش <bdi>true</bdi>، فالمحرك بيتجاوزه ويروح للحالة اللي بعدها.",
+                "from": "c90",
+                "to": "c80",
+                "tone": "amber",
+                "packet": "false -> next",
+                "codeLine": [
+                  5,
+                  8
+                ],
+                "facts": [
+                  [
+                    "CASE 1",
+                    "false"
+                  ],
+                  [
+                    "NEXT",
+                    "score >= 80"
+                  ]
+                ]
+              },
+              {
+                "title": "تطابق score >= 80 وتنفيذ grade = \"B\"",
+                "say": "الشرط <bdi>88 >= 80</bdi> بيدي <bdi>true</bdi>! كده حصل تطابق، وبتتنفذ <bdi>grade = \"B\"</bdi>.",
+                "from": "c80",
+                "to": "c80",
+                "tone": "ok",
+                "packet": "grade = \"B\"",
+                "codeLine": [
+                  8,
+                  9
+                ],
+                "facts": [
+                  [
+                    "MATCH",
+                    "case >= 80"
+                  ],
+                  [
+                    "GRADE",
+                    "\"B\""
+                  ]
+                ],
+                "inspect": {
+                  "summary": "Switch Strict (===) Evaluation",
+                  "segments": [
+                    {
+                      "name": "switch (true)",
+                      "bytes": 20,
+                      "tone": "accent"
+                    },
+                    {
+                      "name": "case 88 >= 80 (true)",
+                      "bytes": 40,
+                      "tone": "ok"
+                    },
+                    {
+                      "name": "break; Exit",
+                      "bytes": 20,
+                      "tone": "amber"
+                    }
+                  ],
+                  "layers": [
+                    {
+                      "name": "EVALUATION",
+                      "tone": "ok",
+                      "fields": [
+                        [
+                          "Comparison",
+                          "true === (88 >= 80)"
+                        ],
+                        [
+                          "Result",
+                          "true (Matched!)"
+                        ]
+                      ]
+                    },
+                    {
+                      "name": "CONTROL",
+                      "tone": "amber",
+                      "fields": [
+                        [
+                          "break;",
+                          "Stops fall-through to default"
+                        ],
+                        [
+                          "Without break",
+                          "Would overwrite grade = \"C\"!"
+                        ]
+                      ]
+                    }
+                  ],
+                  "raw": "switch (true) {\n  case score >= 80: grade = \"B\"; break;\n}",
+                  "note": "نسيان break جوا switch بيسبب Fall-through: الكود يكمل تنفيذ الحالات اللي تحتها حتى لو شروطها مش متحققة!"
+                }
+              },
+              {
+                "title": "الخروج الآمن بـ break وطباعة Grade: B",
+                "say": "سطر <bdi>break;</bdi> بيخرج بره الـ <bdi>switch</bdi> فوراً قبل <bdi>default</bdi> ويطبع <bdi>Grade: B</bdi>.",
+                "from": "c80",
+                "to": "out",
+                "tone": "ok",
+                "packet": "Grade: B",
+                "codeLine": [
+                  10,
+                  14
+                ],
+                "focus": "all",
+                "facts": [
+                  [
+                    "OUTPUT",
+                    "Grade: B"
+                  ]
+                ]
+              }
+            ]
+          }
         },
         {
           "tab": "break ضد continue",
@@ -162,6 +347,81 @@
               "why": "بالظبط! مفيش break بعد case \"paid\"، فالكود هيسرح ويطبع \"Wait for payment\" كمان (Fall-through bug)."
             }
           ]
+        },
+        {
+          "id": "l0-trace-switch",
+          "type": "trace",
+          "prompt": "في كود switch(true) بقيمة score = 88: بعد ما يتحقق case score >= 80 ويجي سطر break;، مسار التنفيذ هينط فين؟ اضغط على الـ Node الصح!",
+          "from": "c80",
+          "answer": "out",
+          "packet": "break;",
+          "tone": "ok",
+          "history": [
+            {
+              "from": "input",
+              "to": "c90",
+              "packet": "88>=90 false",
+              "tone": "amber"
+            },
+            {
+              "from": "c90",
+              "to": "c80",
+              "packet": "88>=80 true",
+              "tone": "accent"
+            }
+          ],
+          "nodes": [
+            {
+              "id": "input",
+              "icon": "client",
+              "label": "switch(true)",
+              "why": "خلاص دخلنا الـ switch ومش هنرجع نختبرها تاني."
+            },
+            {
+              "id": "c90",
+              "icon": "shield",
+              "label": "case >= 90",
+              "why": "اتخطيناها خلاص لأنها طلعت false."
+            },
+            {
+              "id": "c80",
+              "icon": "api",
+              "label": "case >= 80",
+              "why": "إحنا واقفين هنا دلوقتي ونفذنا grade = \"B\"."
+            },
+            {
+              "id": "def",
+              "icon": "worker",
+              "label": "default:",
+              "why": "لأ! وجود break; بيمنع السقوط (Fall-through) لـ default."
+            },
+            {
+              "id": "out",
+              "icon": "browser",
+              "label": "After switch",
+              "why": "عاش! break; بتخرج فوراً بره بلوك الـ switch كله عشان نطبع Grade: B."
+            }
+          ],
+          "links": [
+            {
+              "from": "input",
+              "to": "c90"
+            },
+            {
+              "from": "c90",
+              "to": "c80"
+            },
+            {
+              "from": "c80",
+              "to": "def"
+            },
+            {
+              "from": "c80",
+              "to": "out"
+            }
+          ],
+          "hint": "كلمة break معناها كسر البلوك والخروج منه فوراً.",
+          "why": "سطر break; بيمنع الـ Fall-through وبيخرج من جملة switch مباشرة بعد تنفيذ الحالة المتطابقة."
         }
       ]
     },
@@ -529,7 +789,186 @@
             "Cell [0,2]",
             "Cell [1,0]",
             "Found at [1,1]!"
-          ]
+          ],
+          "scene": {
+            "title": "الخروج من حلقتين متداخلتين بـ Labeled Break",
+            "nodes": [
+              {
+                "id": "outer",
+                "icon": "router",
+                "label": "outerMatrix (r)",
+                "sub": "r = 0..2"
+              },
+              {
+                "id": "inner",
+                "icon": "worker",
+                "label": "Inner Loop (c)",
+                "sub": "c = 0..2"
+              },
+              {
+                "id": "match",
+                "icon": "shield",
+                "label": "r===1 && c===1",
+                "sub": "Target Found!"
+              },
+              {
+                "id": "exit",
+                "icon": "browser",
+                "label": "After Matrix",
+                "sub": "Both Loops Stopped"
+              }
+            ],
+            "links": [
+              {
+                "from": "outer",
+                "to": "inner",
+                "label": "Enter row"
+              },
+              {
+                "from": "inner",
+                "to": "match",
+                "label": "Check cell"
+              },
+              {
+                "from": "match",
+                "to": "exit",
+                "label": "break outerMatrix"
+              }
+            ],
+            "steps": [
+              {
+                "title": "تشغيل الحلقة الخارجية outerMatrix (r=0)",
+                "say": "علمنا الحلقة الخارجية بـ <bdi>outerMatrix:</bdi> عشان نقدر نتحكم فيها من جوا الحلقة الداخلية.",
+                "from": "outer",
+                "to": "inner",
+                "tone": "accent",
+                "packet": "r=0, c=0..2",
+                "codeLine": [
+                  1,
+                  2
+                ],
+                "facts": [
+                  [
+                    "ROW",
+                    "0"
+                  ],
+                  [
+                    "LABEL",
+                    "outerMatrix"
+                  ]
+                ]
+              },
+              {
+                "title": "الدوران في الصف الثاني (r=1, c=0..1)",
+                "say": "لما نوصل لـ <bdi>r = 1</bdi> و <bdi>c = 1</bdi>، الشرط <bdi>if (r === 1 && c === 1)</bdi> بيتحقق جوا الحلقة الداخلية.",
+                "from": "inner",
+                "to": "match",
+                "tone": "amber",
+                "packet": "Cell [1,1]",
+                "codeLine": [
+                  3,
+                  4
+                ],
+                "facts": [
+                  [
+                    "CELL",
+                    "[1,1]"
+                  ],
+                  [
+                    "STATUS",
+                    "Found!"
+                  ]
+                ]
+              },
+              {
+                "title": "تنفيذ break outerMatrix لكسر الحلقتين",
+                "say": "لو كتبنا <bdi>break;</bdi> عادية كانت هتخرج من حلقة <bdi>c</bdi> بس وتكمل لـ <bdi>r=2</bdi>؛ لكن <bdi>break outerMatrix;</bdi> بتكسر الحلقتين مع بعض!",
+                "from": "match",
+                "to": "exit",
+                "tone": "ok",
+                "packet": "break outerMatrix",
+                "codeLine": 5,
+                "facts": [
+                  [
+                    "STOPPED",
+                    "r & c loops"
+                  ],
+                  [
+                    "SAVED",
+                    "Remaining cells"
+                  ]
+                ],
+                "inspect": {
+                  "summary": "Labeled Break Control Transfer",
+                  "segments": [
+                    {
+                      "name": "r=0 (3 cells)",
+                      "bytes": 30,
+                      "tone": "accent"
+                    },
+                    {
+                      "name": "r=1, c=0..1",
+                      "bytes": 20,
+                      "tone": "amber"
+                    },
+                    {
+                      "name": "Jump Past outerMatrix",
+                      "bytes": 40,
+                      "tone": "ok"
+                    }
+                  ],
+                  "layers": [
+                    {
+                      "name": "PLAIN BREAK",
+                      "tone": "bad",
+                      "fields": [
+                        [
+                          "Scope",
+                          "Exits inner loop (c) only"
+                        ],
+                        [
+                          "Result",
+                          "Continues to r=2"
+                        ]
+                      ]
+                    },
+                    {
+                      "name": "LABELED BREAK",
+                      "tone": "ok",
+                      "fields": [
+                        [
+                          "break outerMatrix;",
+                          "Exits outer loop immediately"
+                        ],
+                        [
+                          "Cells Visited",
+                          "5 instead of 9"
+                        ]
+                      ]
+                    }
+                  ],
+                  "raw": "Found at [1,1]!\n// Jumped straight out of outerMatrix",
+                  "note": "استخدم Labeled Break بحرص في المصفوفات ثنائية الأبعاد أو استخرجها في دالة واستخدم return لإيقاف أنظف."
+                }
+              },
+              {
+                "title": "الوصول لما بعد الحلقة مباشرة",
+                "say": "التنفيذ بيكمل بعد نهاية <bdi>outerMatrix</bdi> فوراً من غير ما يطبع خلايا <bdi>r=2</bdi>.",
+                "from": "match",
+                "to": "exit",
+                "tone": "ok",
+                "packet": "Loop Done",
+                "codeLine": 9,
+                "focus": "all",
+                "facts": [
+                  [
+                    "CELLS",
+                    "5 visited"
+                  ]
+                ]
+              }
+            ]
+          }
         },
         {
           "tab": "continue مع الـ Label",
@@ -916,6 +1355,10 @@
     {
       "q": "إيه ميزة الـ Generator Functions (function* + yield)؟",
       "a": "بتنفّذ Lazy Evaluation فتنتج عنصر واحد بس عند كل next()، وده بيحافظ على الـ RAM ثابتة مع البيانات الضخمة."
+    },
+    {
+      "q": "إيه الفرق بين break العادية و break outerLabel في الحلقات المتداخلة؟",
+      "a": "break العادية بتخرج من الحلقة الداخلية اللي هي جواها بس، بينما break outerLabel بتخرج من الحلقة الخارجية المسماة بالـ Label فوراً."
     }
   ]
 }

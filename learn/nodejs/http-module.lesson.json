@@ -67,7 +67,130 @@
           "console": [
             "Server running on http://localhost:3000",
             "GET /health -> 200 OK {\"ok\":true,\"url\":\"/health\"}"
-          ]
+          ],
+          "scene": {
+            "title": "رحلة الطلب والرد داخل node:http",
+            "nodes": [
+              {
+                "id": "client",
+                "icon": "browser",
+                "label": "Browser / Client",
+                "sub": "HTTP/1.1"
+              },
+              {
+                "id": "tcp",
+                "icon": "router",
+                "label": "TCP Socket",
+                "sub": "Port :3000"
+              },
+              {
+                "id": "srv",
+                "icon": "server",
+                "label": "http.Server",
+                "sub": "createServer()"
+              },
+              {
+                "id": "res",
+                "icon": "api",
+                "label": "Response Stream",
+                "sub": "writeHead + end"
+              }
+            ],
+            "steps": [
+              {
+                "title": "استقبال الاتصال على Port 3000",
+                "say": "المتصفح بيفتح اتصال <bdi>TCP</bdi> على منفذ <bdi>3000</bdi> ويبعت طلب <bdi>HTTP</bdi>.",
+                "from": "client",
+                "to": "tcp",
+                "tone": "amber",
+                "packet": "GET /hello",
+                "codeLine": [
+                  8,
+                  10
+                ]
+              },
+              {
+                "title": "تحويل البيانات الخام لكائنات req و res",
+                "say": "وحدة <bdi>node:http</bdi> بتحلل النص الخام وتنادي دالة الـ callback مع <bdi>(req, res)</bdi>.",
+                "from": "tcp",
+                "to": "srv",
+                "tone": "accent",
+                "packet": "Parse (req, res)",
+                "codeLine": 3
+              },
+              {
+                "title": "كتابة الرؤوس وكود الحالة",
+                "say": "بنحدد كود الحالة <bdi>200</bdi> ونوع المحتوى <bdi>application/json</bdi> بـ <bdi>res.writeHead()</bdi>.",
+                "from": "srv",
+                "to": "res",
+                "tone": "violet",
+                "packet": "200 OK + Headers",
+                "codeLine": 4,
+                "inspect": {
+                  "summary": "HTTP/1.1 Response Wire Format",
+                  "segments": [
+                    {
+                      "name": "Status Line",
+                      "bytes": 17,
+                      "tone": "ok"
+                    },
+                    {
+                      "name": "Headers",
+                      "bytes": 42,
+                      "tone": "accent"
+                    },
+                    {
+                      "name": "JSON Body",
+                      "bytes": 28,
+                      "tone": "violet"
+                    }
+                  ],
+                  "layers": [
+                    {
+                      "name": "STATUS_LINE",
+                      "tone": "ok",
+                      "fields": [
+                        [
+                          "version",
+                          "HTTP/1.1"
+                        ],
+                        [
+                          "status",
+                          "200 OK"
+                        ]
+                      ]
+                    },
+                    {
+                      "name": "HEADERS",
+                      "tone": "accent",
+                      "fields": [
+                        [
+                          "Content-Type",
+                          "application/json"
+                        ],
+                        [
+                          "Connection",
+                          "keep-alive"
+                        ]
+                      ]
+                    }
+                  ],
+                  "raw": "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n{\"ok\":true,\"url\":\"/hello\"}",
+                  "note": "لازم تنادي res.end() دايماً في الآخر، وإلا المتصفح هيفضل يلف ويموت من الـ Timeout!"
+                }
+              },
+              {
+                "title": "إغلاق الرد وإرساله للعميل",
+                "say": "دالة <bdi>res.end()</bdi> بتبعت جسم الـ <bdi>JSON</bdi> وتنهي الرد بنجاح.",
+                "from": "res",
+                "to": "client",
+                "tone": "ok",
+                "packet": "{\"ok\":true}",
+                "codeLine": 5,
+                "focus": "all"
+              }
+            ]
+          }
         },
         {
           "tab": "الراوتنج اليدوي بدون Framework",
@@ -483,6 +606,57 @@
             }
           ],
           "answer": 0
+        },
+        {
+          "id": "s-trace-keepalive",
+          "type": "trace",
+          "prompt": "عندنا سيرفر Node.js ورا Load Balancer (زي Nginx). لو Nginx بعت طلب جديد على اتصال Keep-Alive في نفس اللحظة اللي Node قفل فيها السوكيت، مين اللي بيمنع خطأ 502؟ اضغط على الإعداد الصح!",
+          "from": "lb",
+          "answer": "node",
+          "packet": "keepAliveTimeout: 65s",
+          "tone": "ok",
+          "nodes": [
+            {
+              "id": "lb",
+              "icon": "router",
+              "label": "Nginx / ALB (60s)",
+              "why": "ده اللود بالانسر اللي بيحاول يعيد استخدام الاتصال لمدة 60 ثانية."
+            },
+            {
+              "id": "node",
+              "icon": "server",
+              "label": "Node (keepAliveTimeout > 60s)",
+              "why": "ممتاز! لما نخلي keepAliveTimeout في Node أكبر من Nginx (مثلاً 65000ms)، Nginx هو اللي يقفل الأول ونمنع 502 Bad Gateway!"
+            },
+            {
+              "id": "dns",
+              "icon": "cloud",
+              "label": "DNS Resolver",
+              "why": "الـ DNS ملوش علاقة بمهلة اتصالات TCP المفتوحة."
+            },
+            {
+              "id": "tls",
+              "icon": "shield",
+              "label": "TLS Cert",
+              "why": "الشهادة للتشفير فقط مش لمهلة Keep-Alive."
+            }
+          ],
+          "links": [
+            {
+              "from": "lb",
+              "to": "node"
+            },
+            {
+              "from": "lb",
+              "to": "dns"
+            },
+            {
+              "from": "lb",
+              "to": "tls"
+            }
+          ],
+          "hint": "مين لازم تكون مهلة Keep-Alive بتاعته أطول من الـ Load Balancer؟",
+          "why": "لازم keepAliveTimeout في Node.js يكون أطول من مهلة الـ Load Balancer (65s مقابل 60s) لتجنب أخطاء 502."
         }
       ]
     },
@@ -618,7 +792,7 @@
           "prompt": "اصطاد الغلطتين في كود إعداد سيرفر HTTPS ده!",
           "coach": "دقّق في اسم الوحدة المستوردة وترتيب معاملات createServer.",
           "hint": "هل بنستخدم node:http لتشغيل TLS؟ وهل المعاملات بالترتيب الصح؟",
-          "code": "[[0|import https from \"node:http\";]]\n[[ok|import fs from \"node:fs\";]]\nconst opts = { key: fs.readFileSync(\"k.pem\"), cert: fs.readFileSync(\"c.pem\") };\nconst srv = [[1|https.createServer((req, res) => res.end(\"Hi\"), opts)]];\n[[ok|srv.listen(8443);]]",
+          "code": "[[0|import https from \"node:http\";]]\n[[ok|import fs from \"node:fs\";]]\nconst opts = {\n  key: fs.readFileSync(\"k.pem\"),\n  cert: fs.readFileSync(\"c.pem\")\n};\nconst srv = [[1|https.createServer((req, res) => res.end(\"Hi\"), opts)]];\n[[ok|srv.listen(8443);]]",
           "bugs": [
             {
               "why": "استوردت node:http بدل node:https! وحدة http العادية ما بتشغلش TLS/SSL."
@@ -668,7 +842,136 @@
           "console": [
             "GET /chat (Upgrade: websocket) -> 101 Switching Protocols",
             "Bidirectional raw TCP socket active!"
-          ]
+          ],
+          "scene": {
+            "title": "ترقية الاتصال من HTTP إلى WebSocket عبر upgrade",
+            "nodes": [
+              {
+                "id": "client",
+                "icon": "browser",
+                "label": "Browser",
+                "sub": "ws://localhost"
+              },
+              {
+                "id": "http",
+                "icon": "server",
+                "label": "http.Server",
+                "sub": "on('upgrade')"
+              },
+              {
+                "id": "guard",
+                "icon": "shield",
+                "label": "Header Check",
+                "sub": "upgrade === websocket"
+              },
+              {
+                "id": "ws",
+                "icon": "router",
+                "label": "Raw TCP Socket",
+                "sub": "101 Switching"
+              }
+            ],
+            "steps": [
+              {
+                "title": "طلب ترقية الاتصال (Upgrade Request)",
+                "say": "المتصفح بيبعت طلب <bdi>HTTP</bdi> عادي ومعاه ترويسة <bdi>Upgrade: websocket</bdi>.",
+                "from": "client",
+                "to": "http",
+                "tone": "amber",
+                "packet": "Upgrade: websocket",
+                "codeLine": 7
+              },
+              {
+                "title": "التحقق من صحة الترويسة",
+                "say": "السيرفر بيفحص <bdi>req.headers[\"upgrade\"]</bdi> ولو مش <bdi>websocket</bdi> بيدمّر الاتصال فوراً.",
+                "from": "http",
+                "to": "guard",
+                "tone": "violet",
+                "packet": "Check Header",
+                "codeLine": [
+                  8,
+                  10
+                ]
+              },
+              {
+                "title": "إرسال رد 101 Switching Protocols",
+                "say": "بدل <bdi>res.end()</bdi>، بنكتب مباشرة على الـ <bdi>socket</bdi> كود <bdi>101 Switching Protocols</bdi>.",
+                "from": "guard",
+                "to": "ws",
+                "tone": "ok",
+                "packet": "101 Switching",
+                "codeLine": [
+                  11,
+                  14
+                ],
+                "inspect": {
+                  "summary": "HTTP-to-WebSocket 101 Handshake",
+                  "segments": [
+                    {
+                      "name": "HTTP 101 Line",
+                      "bytes": 34,
+                      "tone": "ok"
+                    },
+                    {
+                      "name": "Upgrade Headers",
+                      "bytes": 48,
+                      "tone": "accent"
+                    },
+                    {
+                      "name": "Duplex Socket",
+                      "bytes": 32,
+                      "tone": "violet"
+                    }
+                  ],
+                  "layers": [
+                    {
+                      "name": "HANDSHAKE",
+                      "tone": "ok",
+                      "fields": [
+                        [
+                          "status",
+                          "101 Switching Protocols"
+                        ],
+                        [
+                          "Upgrade",
+                          "websocket"
+                        ],
+                        [
+                          "Connection",
+                          "Upgrade"
+                        ]
+                      ]
+                    },
+                    {
+                      "name": "POST_UPGRADE",
+                      "tone": "violet",
+                      "fields": [
+                        [
+                          "protocol",
+                          "Full-Duplex WebSocket Frames"
+                        ],
+                        [
+                          "http_parser",
+                          "Detached"
+                        ]
+                      ]
+                    }
+                  ],
+                  "raw": "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n",
+                  "note": "بعد الرد ده، السوكيت مبقاش HTTP — بقى قناة ثنائية الاتجاه مفتوحة طول الوقت!"
+                }
+              },
+              {
+                "title": "فتح قناة ثنائية الاتجاه مع المتصفح",
+                "say": "دلوقتي السيرفر والمتصفح يقدروا يبعتوا رسائل فورية في أي وقت.",
+                "from": "ws",
+                "to": "client",
+                "tone": "ok",
+                "packet": "Full-Duplex WS",
+                "focus": "all"
+              }
+            ]
+          }
         },
         {
           "tab": "HTTP مقابل WebSockets",
@@ -926,6 +1229,10 @@
     {
       "q": "إيه الفرق بين HTTP/2 و HTTP/3 في حل Head-of-Line Blocking؟",
       "a": "HTTP/2 بيستخدم Multiplexing فوق TCP، أما HTTP/3 فبيستخدم QUIC فوق UDP عشان يمنع التعطيل حتى عند فقدان حزم الشبكة."
+    },
+    {
+      "q": "ليه بنحط return قبل res.end() جوا شروط if في سيرفر node:http؟",
+      "a": "عشان نوقف تنفيذ باقي الدالة، وإلا الكود هيكمل وينادي res.writeHead() أو res.end() تاني ويرمي خطأ ERR_HTTP_HEADERS_SENT."
     }
   ]
 }

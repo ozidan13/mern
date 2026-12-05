@@ -71,7 +71,157 @@
             " idle                |   142 | 00:18:44.210",
             " active              |    14 | 00:00:00.032",
             " idle in transaction |     6 | 00:04:12.880"
-          ]
+          ],
+          "scene": {
+            "title": "???? ??????? ?????? ??? PostgreSQL",
+            "nodes": [
+              {
+                "id": "app",
+                "icon": "browser",
+                "label": "Node App",
+                "sub": "pg client"
+              },
+              {
+                "id": "pm",
+                "icon": "server",
+                "label": "Postmaster",
+                "sub": ":5432"
+              },
+              {
+                "id": "be",
+                "icon": "worker",
+                "label": "Backend Process",
+                "sub": "fork() per conn"
+              },
+              {
+                "id": "cat",
+                "icon": "db",
+                "label": "pg_stat_activity",
+                "sub": "live sessions"
+              }
+            ],
+            "steps": [
+              {
+                "title": "??????? ????? ????? ????",
+                "say": "??? <bdi>App</bdi> ????? <bdi>TCP connect</bdi> ?????? <bdi>TLS</bdi> ?<bdi>auth</bdi> ??? ?? ???? ??? ???????? ??? ????? ????? ???.",
+                "from": "app",
+                "to": "pm",
+                "tone": "amber",
+                "packet": "connect + auth",
+                "badge": {
+                  "node": "app",
+                  "text": "new Client()"
+                }
+              },
+              {
+                "title": "??????????? ????? process ????",
+                "say": "??? <bdi>Postmaster</bdi> ????? <bdi>fork()</bdi> ?????? ????? ??? ?????? ???? ?????? ?????? ?? ?????? ???? ?? ?????.",
+                "from": "pm",
+                "to": "be",
+                "tone": "violet",
+                "packet": "fork()",
+                "badge": {
+                  "node": "be",
+                  "text": "~10MB RAM"
+                }
+              },
+              {
+                "title": "??????? ?????? ?? ????????",
+                "say": "?? ???? ????? ?? <bdi>pg_stat_activity</bdi> ???????: <bdi>active</bdi> ?? <bdi>idle</bdi> ?? <bdi>idle in transaction</bdi>.",
+                "from": "be",
+                "to": "cat",
+                "tone": "accent",
+                "packet": "state = idle",
+                "codeLine": [
+                  1,
+                  3
+                ],
+                "facts": [
+                  [
+                    "VIEW",
+                    "pg_stat_activity"
+                  ],
+                  [
+                    "KEY",
+                    "state"
+                  ]
+                ],
+                "inspect": {
+                  "summary": "?? ???? ?? pg_stat_activity",
+                  "segments": [
+                    {
+                      "name": "pid + usename",
+                      "bytes": 16,
+                      "tone": "accent"
+                    },
+                    {
+                      "name": "state",
+                      "bytes": 12,
+                      "tone": "amber"
+                    },
+                    {
+                      "name": "query",
+                      "bytes": 96,
+                      "tone": "ok"
+                    }
+                  ],
+                  "layers": [
+                    {
+                      "name": "SESSION",
+                      "tone": "accent",
+                      "fields": [
+                        [
+                          "pid",
+                          "4821"
+                        ],
+                        [
+                          "state",
+                          "idle"
+                        ],
+                        [
+                          "datname",
+                          "app_db"
+                        ]
+                      ]
+                    },
+                    {
+                      "name": "TIMING",
+                      "tone": "amber",
+                      "fields": [
+                        [
+                          "state_change",
+                          "now() - 00:00:42"
+                        ],
+                        [
+                          "backend_start",
+                          "09:14:02"
+                        ]
+                      ]
+                    }
+                  ],
+                  "raw": "state  | total | max_age\nactive |   12  | 00:00:01\nidle   |  138  | 00:42:10",
+                  "note": "?? ??? ??? idle ????? ???? ???? ??????? ????? ?????? ??? ??????."
+                }
+              },
+              {
+                "title": "????? ????? ??????",
+                "say": "<bdi>GROUP BY state</bdi> ?????? ?????? ???????: ?? <bdi>total</bdi> ???? ?? <bdi>max_connections</bdi> ???? ??????? ??? ?? ?????.",
+                "from": "cat",
+                "to": "app",
+                "tone": "bad",
+                "packet": "too many clients",
+                "codeLine": [
+                  5,
+                  6
+                ],
+                "focus": "all",
+                "badge": {
+                  "node": "cat",
+                  "text": "near limit!"
+                }
+              }
+            ]
+          }
         },
         {
           "tab": "فخ max_connections وحجم الـ Pool",
@@ -87,11 +237,27 @@
             "text": "أداء PostgreSQL بيوصل للذروة عند عدد صغير من الاتصالات النشطة، وبعدها أي زيادة في الاتصالات بتقلل الـ Throughput فعلياً بسبب الـ Context Switching وتنافس الـ LWLocks."
           },
           "table": {
-            "headers": ["عدد vCPU", "أقصى اتصالات فعالة (Pool)", "لو فتحت 1000 اتصال مباشر"],
+            "headers": [
+              "عدد vCPU",
+              "أقصى اتصالات فعالة (Pool)",
+              "لو فتحت 1000 اتصال مباشر"
+            ],
             "rows": [
-              ["4 vCPU", "<code>10 - 16</code> اتصال", "انهيار Latency وارتفاع CPU 100%"],
-              ["8 vCPU", "<code>20 - 32</code> اتصال", "تنافس شديد على LWLock و OOM"],
-              ["16 vCPU", "<code>32 - 64</code> اتصال", "استهلاك ~10GB رام للاتصالات فقط"]
+              [
+                "4 vCPU",
+                "<code>10 - 16</code> اتصال",
+                "انهيار Latency وارتفاع CPU 100%"
+              ],
+              [
+                "8 vCPU",
+                "<code>20 - 32</code> اتصال",
+                "تنافس شديد على LWLock و OOM"
+              ],
+              [
+                "16 vCPU",
+                "<code>32 - 64</code> اتصال",
+                "استهلاك ~10GB رام للاتصالات فقط"
+              ]
             ]
           },
           "filename": "postgresql.conf",
@@ -222,12 +388,32 @@
             "لما 5000 عميل يبعتوا طلبات، PgBouncer بيوزعهم بذكاء على الـ 25 اتصال الحقيقيين (Multiplexing)، ولو حصل ذروة مفاجئة بيستخدم <bdi><code>reserve_pool_size</code></bdi> كاحتياطي طوارئ بعد <bdi><code>reserve_pool_timeout</code></bdi>."
           ],
           "table": {
-            "headers": ["المقارنة", "App-Level (pg.Pool)", "External (PgBouncer)"],
+            "headers": [
+              "المقارنة",
+              "App-Level (pg.Pool)",
+              "External (PgBouncer)"
+            ],
             "rows": [
-              ["المكان", "جوا كل Pod / Process", "طبقة وسيطة مركزية قدام PG"],
-              ["تكلفة الاتصال", "بيفتح Backend على PG", "<code>~2KB</code> بس للعميل الواحد"],
-              ["التوسع (50 Pods)", "50 × 20 = 1000 اتصال PG", "1000 عميل ← <code>25</code> اتصال PG"],
-              ["تشارك الاتصالات", "معزول لكل Pod لوحده", "مشترك بين كل الخدمات والـ Pods"]
+              [
+                "المكان",
+                "جوا كل Pod / Process",
+                "طبقة وسيطة مركزية قدام PG"
+              ],
+              [
+                "تكلفة الاتصال",
+                "بيفتح Backend على PG",
+                "<code>~2KB</code> بس للعميل الواحد"
+              ],
+              [
+                "التوسع (50 Pods)",
+                "50 × 20 = 1000 اتصال PG",
+                "1000 عميل ← <code>25</code> اتصال PG"
+              ],
+              [
+                "تشارك الاتصالات",
+                "معزول لكل Pod لوحده",
+                "مشترك بين كل الخدمات والـ Pods"
+              ]
             ]
           },
           "filename": "pgbouncer.ini",
@@ -247,7 +433,133 @@
               "say": "أقصى عدد اتصالات حقيقية على PostgreSQL لكل زوج (database + user)."
             }
           ],
-          "warning": "خلي بالك: <bdi><code>default_pool_size</code></bdi> بيتحسب لكل زوج <bdi><code>(user, database)</code></bdi> على حدة! يعني لو عندك 3 Users على نفس الداتابيز بـ 25، الإجمالي الممكن هو 75 اتصال."
+          "warning": "خلي بالك: <bdi><code>default_pool_size</code></bdi> بيتحسب لكل زوج <bdi><code>(user, database)</code></bdi> على حدة! يعني لو عندك 3 Users على نفس الداتابيز بـ 25، الإجمالي الممكن هو 75 اتصال.",
+          "scene": {
+            "title": "PgBouncer ??? ??????? ?????? ????????",
+            "nodes": [
+              {
+                "id": "app",
+                "icon": "browser",
+                "label": "2000 Clients",
+                "sub": "max_client_conn"
+              },
+              {
+                "id": "pgb",
+                "icon": "router",
+                "label": "PgBouncer",
+                "sub": ":6432"
+              },
+              {
+                "id": "pool",
+                "icon": "cache",
+                "label": "Server Pool",
+                "sub": "default_pool_size=25"
+              },
+              {
+                "id": "pg",
+                "icon": "db",
+                "label": "PostgreSQL",
+                "sub": ":5432"
+              }
+            ],
+            "steps": [
+              {
+                "title": "???? ??????? ??? ??? PgBouncer",
+                "say": "????????? ????? ??????? <bdi>6432</bdi> ??? <bdi>5432</bdi>? ???? <bdi>PgBouncer</bdi> ????? ??? <bdi>max_client_conn</bdi> ????? ????.",
+                "from": "app",
+                "to": "pgb",
+                "tone": "amber",
+                "packet": "2000 sessions",
+                "codeLine": 7,
+                "badge": {
+                  "node": "app",
+                  "text": "cheap conns"
+                }
+              },
+              {
+                "title": "??????? ????? ?? ??? Pool",
+                "say": "?? <bdi>transaction mode</bdi> ??? Bouncer ?????? ????? ????? ?? ??? <bdi>Pool</bdi> ??? ?? ??? <bdi>COMMIT</bdi> ??.",
+                "from": "pgb",
+                "to": "pool",
+                "tone": "violet",
+                "packet": "borrow conn",
+                "codeLine": 6,
+                "badge": {
+                  "node": "pool",
+                  "text": "mode: transaction"
+                }
+              },
+              {
+                "title": "??? ???? ?? ????????? ????????",
+                "say": "??? <bdi>Pool</bdi> ????? <bdi>25</bdi> ????? ?? ?? PostgreSQL? ?????????? ?????? ??? ?? ??????? ????.",
+                "from": "pool",
+                "to": "pg",
+                "tone": "ok",
+                "packet": "25 real conns",
+                "codeLine": 8,
+                "facts": [
+                  [
+                    "POOL",
+                    "25"
+                  ],
+                  [
+                    "RESERVE",
+                    "5"
+                  ]
+                ],
+                "inspect": {
+                  "summary": "????? PgBouncer",
+                  "segments": [
+                    {
+                      "name": "Client side",
+                      "bytes": 2000,
+                      "tone": "amber"
+                    },
+                    {
+                      "name": "Server side",
+                      "bytes": 25,
+                      "tone": "ok"
+                    }
+                  ],
+                  "layers": [
+                    {
+                      "name": "LIMITS",
+                      "tone": "accent",
+                      "fields": [
+                        [
+                          "max_client_conn",
+                          "2000"
+                        ],
+                        [
+                          "default_pool_size",
+                          "25"
+                        ],
+                        [
+                          "reserve_pool_size",
+                          "5"
+                        ]
+                      ]
+                    }
+                  ],
+                  "raw": "[pgbouncer]\npool_mode = transaction\nmax_client_conn = 2000\ndefault_pool_size = 25",
+                  "note": "????? ??? 2000 ?25 ?? ?? ???????."
+                }
+              },
+              {
+                "title": "??????? ????? ??? Pool",
+                "say": "??? ?? ??? <bdi>transaction</bdi> ????? ??????? ????? ??? <bdi>Pool</bdi> ????? ???? ????? ?????.",
+                "from": "pg",
+                "to": "pgb",
+                "tone": "ok",
+                "packet": "conn released",
+                "focus": "all",
+                "badge": {
+                  "node": "pgb",
+                  "text": "reuse"
+                }
+              }
+            ]
+          }
         }
       ],
       "stages": [
@@ -258,8 +570,14 @@
           "coach": "افتكر مين عايش جوا عملية Node.js ومين شغال كبروكسي مركزي بلغة C قدام قاعدة البيانات.",
           "layout": "columns",
           "buckets": [
-            { "id": "app", "label": "App-Level (pg.Pool)" },
-            { "id": "pgb", "label": "External (PgBouncer)" }
+            {
+              "id": "app",
+              "label": "App-Level (pg.Pool)"
+            },
+            {
+              "id": "pgb",
+              "label": "External (PgBouncer)"
+            }
           ],
           "items": [
             {
@@ -317,7 +635,7 @@
           "prompt": "في كود Node.js ده غلطتين قاتلتين في إدارة الاتصالات هيدمروا السيرفر تحت الضغط — اصطادهم الاتنين!",
           "coach": "دور على مكان إنشاء الـ Pool وعدد الاتصالات المبالغ فيه.",
           "lang": "js",
-          "code": "app.get('/orders', async (req, res) => {\n  const pool = [[0|new Pool({ max: 200 })]];\n  const { rows } = await [[ok|pool.query('SELECT id FROM orders LIMIT 20')]];\n  [[1|res.json(rows);]] // بدون pool.end() والـ Pool اتعمل جوا الـ Route!\n});",
+          "code": "app.get('/orders', async (req, res) => {\n  const pool = [[0|new Pool({ max: 200 })]];\n  const { rows } =\n    await [[ok|pool.query('SELECT id FROM orders LIMIT 20')]];\n  [[1|res.json(rows);]] // بدون pool.end() والـ Pool اتعمل جوا الـ Route!\n});",
           "bugs": [
             {
               "why": "إنشاء new Pool() جوا الـ Route Handler مع max: 200 بيفتح Pool جديدة لكل Request وبيسبب Connection Leak فوري! لازم Pool واحدة Singleton بره الـ Route."
@@ -350,11 +668,31 @@
             "text": "Session Mode زي إنك تأجر عربية باليوم وتسيبها مركونة تحت البيت. Transaction Mode زي أوبر: بتاخد العربية مشوارك (المعاملة) وتنزل فالسواق ياخد راكب تاني فوراً!"
           },
           "table": {
-            "headers": ["الوضع (pool_mode)", "إمتى يرجع الاتصال؟", "نسبة التوفير", "دعم Transactions؟"],
+            "headers": [
+              "الوضع (pool_mode)",
+              "إمتى يرجع الاتصال؟",
+              "نسبة التوفير",
+              "دعم Transactions؟"
+            ],
             "rows": [
-              ["<code>session</code>", "عند Disconnect العميل", "منخفضة", "نعم + كل ميزات الجلسة"],
-              ["<code>transaction</code>", "بعد COMMIT / ROLLBACK", "عالية جداً (10x-50x)", "نعم (المعيار الذهبي)"],
-              ["<code>statement</code>", "بعد كل جملة SQL", "قصوى", "لأ! يكسر BEGIN/COMMIT"]
+              [
+                "<code>session</code>",
+                "عند Disconnect العميل",
+                "منخفضة",
+                "نعم + كل ميزات الجلسة"
+              ],
+              [
+                "<code>transaction</code>",
+                "بعد COMMIT / ROLLBACK",
+                "عالية جداً (10x-50x)",
+                "نعم (المعيار الذهبي)"
+              ],
+              [
+                "<code>statement</code>",
+                "بعد كل جملة SQL",
+                "قصوى",
+                "لأ! يكسر BEGIN/COMMIT"
+              ]
             ]
           },
           "filename": "pooling_modes.sql",
@@ -409,10 +747,22 @@
           "prompt": "وصّل كل وضع أو مؤشر في PgBouncer بالوصف الدقيق بتاعه:",
           "coach": "ركز في اللحظة اللي الـ Backend بيرجع فيها للـ Pool، وفي معنى أعمدة SHOW POOLS.",
           "pairs": [
-            ["session pooling", "يرجّع الاتصال للـ Pool بس لما العميل يعمل Disconnect"],
-            ["transaction pooling", "يرجّع الاتصال فوراً بعد COMMIT أو ROLLBACK"],
-            ["statement pooling", "يرجّع الاتصال بعد كل أمر SQL ويمنع المعاملات المتعددة"],
-            ["cl_waiting > 0", "في عملاء واقفين في الطابور مستنيين Backend فاضي"]
+            [
+              "session pooling",
+              "يرجّع الاتصال للـ Pool بس لما العميل يعمل Disconnect"
+            ],
+            [
+              "transaction pooling",
+              "يرجّع الاتصال فوراً بعد COMMIT أو ROLLBACK"
+            ],
+            [
+              "statement pooling",
+              "يرجّع الاتصال بعد كل أمر SQL ويمنع المعاملات المتعددة"
+            ],
+            [
+              "cl_waiting > 0",
+              "في عملاء واقفين في الطابور مستنيين Backend فاضي"
+            ]
           ]
         },
         {
@@ -460,6 +810,65 @@
             }
           ],
           "answer": 0
+        },
+        {
+          "id": "s-trace-pgb-return",
+          "type": "trace",
+          "prompt": "???? ???? ??? COMMIT ????? ?? Transaction Mode ??? PgBouncer. ??????? ??????? ?? PostgreSQL ????? ??? ???? ???? ???? ???????? ???? ??? ??? Node ????!",
+          "from": "pgb",
+          "answer": "pool",
+          "packet": "conn released",
+          "tone": "violet",
+          "history": [
+            {
+              "from": "app",
+              "to": "pgb",
+              "packet": "COMMIT",
+              "tone": "amber"
+            }
+          ],
+          "nodes": [
+            {
+              "id": "app",
+              "icon": "browser",
+              "label": "App Client",
+              "why": "?????? ??? ????? ??? ??????? ??????? ?? ????? ?????."
+            },
+            {
+              "id": "pgb",
+              "icon": "router",
+              "label": "PgBouncer",
+              "why": "?? ?????? ???? ?????? ?? ?? ???? ????? ????????? ???????."
+            },
+            {
+              "id": "pool",
+              "icon": "cache",
+              "label": "Server Pool",
+              "why": "???! ??????? ????? ??? Pool ???? ??? ???? ???? ?? ??? ?? ?????."
+            },
+            {
+              "id": "pg",
+              "icon": "db",
+              "label": "PostgreSQL",
+              "why": "?? ??????? ????? ??? ????? ????? ??? fork ?? ????? ??? ??? ?????."
+            }
+          ],
+          "links": [
+            {
+              "from": "app",
+              "to": "pgb"
+            },
+            {
+              "from": "pgb",
+              "to": "pool"
+            },
+            {
+              "from": "pool",
+              "to": "pg"
+            }
+          ],
+          "hint": "???? ?? ?????? ???? ?????? ???????? ?????? ?????? ??????.",
+          "why": "?? Transaction Mode ??????? ????? ??? Server Pool ??? ?? ??? transaction ????? ??? ???? ????? 25 ????? ?????? ???? ???????."
         }
       ]
     },
@@ -484,12 +893,32 @@
             "text": "لو استخدمت <bdi><code>SET app.tenant_id = 't1'</code></bdi> (بدون <bdi><code>LOCAL</code></bdi>) في Transaction Mode، الـ Backend هيرجع للـ Pool وهو لسه شايل قيمة <bdi><code>t1</code></bdi> وممكن عميل تاني يقرأ بيانات غيره!"
           },
           "table": {
-            "headers": ["الميزة في PostgreSQL", "بتشتغل في Transaction Mode؟", "البديل الصح في الإنتاج"],
+            "headers": [
+              "الميزة في PostgreSQL",
+              "بتشتغل في Transaction Mode؟",
+              "البديل الصح في الإنتاج"
+            ],
             "rows": [
-              ["<code>SET var = 'x'</code>", "خطر! تتسرب لعميل تاني", "استخدم <code>SET LOCAL</code> جوا معاملة"],
-              ["<code>pg_advisory_lock()</code>", "لأ! القفل بيفضل معلق", "<code>pg_advisory_xact_lock()</code>"],
-              ["<code>LISTEN / NOTIFY</code>", "لأ! محتاج اتصال ثابت", "Pool منفصل بوضع <code>session</code>"],
-              ["<code>Prepared Statements</code>", "من PgBouncer 1.21+ فقط", "اضبط <code>max_prepared_statements</code>"]
+              [
+                "<code>SET var = 'x'</code>",
+                "خطر! تتسرب لعميل تاني",
+                "استخدم <code>SET LOCAL</code> جوا معاملة"
+              ],
+              [
+                "<code>pg_advisory_lock()</code>",
+                "لأ! القفل بيفضل معلق",
+                "<code>pg_advisory_xact_lock()</code>"
+              ],
+              [
+                "<code>LISTEN / NOTIFY</code>",
+                "لأ! محتاج اتصال ثابت",
+                "Pool منفصل بوضع <code>session</code>"
+              ],
+              [
+                "<code>Prepared Statements</code>",
+                "من PgBouncer 1.21+ فقط",
+                "اضبط <code>max_prepared_statements</code>"
+              ]
             ]
           },
           "filename": "safe_transaction_mode.sql",
@@ -545,8 +974,14 @@
           "coach": "اسأل نفسك: هل الأمر ده بيعتمد على بقاء نفس الـ Backend بعد COMMIT؟",
           "layout": "columns",
           "buckets": [
-            { "id": "safe", "label": "آمن في Transaction Mode" },
-            { "id": "breaks", "label": "يكسر / خطر في Transaction Mode" }
+            {
+              "id": "safe",
+              "label": "آمن في Transaction Mode"
+            },
+            {
+              "id": "breaks",
+              "label": "يكسر / خطر في Transaction Mode"
+            }
           ],
           "items": [
             {

@@ -96,11 +96,27 @@
             "2) <strong>طبقة الداتابيز (<bdi><code>$jsonSchema</code></bdi>)</strong>: مسؤولة عن القواعد الثابتة للهيكل والأنواع والحدود (<bdi><code>bsonType</code></bdi>, <bdi><code>required</code></bdi>, <bdi><code>enum</code></bdi>, <bdi><code>minimum</code></bdi>) بحيث يستحيل تخزين بيانات مكسورة من أي مصدر."
           ],
           "table": {
-            "headers": ["الطبقة", "الأداة", "الدور الأساسي"],
+            "headers": [
+              "الطبقة",
+              "الأداة",
+              "الدور الأساسي"
+            ],
             "rows": [
-              ["API / App Layer", "Zod / Joi / Mongoose", "رسايل UX واضحة، Sanitization، وقواعد بيزنس مترابطة"],
-              ["Database Engine", "MongoDB <code>$jsonSchema</code>", "ضمان سلامة الأنواع والهيكل ضد كل المصادر والسكربتات"],
-              ["Indexes", "<code>unique: true</code>", "منع التكرار ذرياً على مستوى محرك WiredTiger"]
+              [
+                "API / App Layer",
+                "Zod / Joi / Mongoose",
+                "رسايل UX واضحة، Sanitization، وقواعد بيزنس مترابطة"
+              ],
+              [
+                "Database Engine",
+                "MongoDB <code>$jsonSchema</code>",
+                "ضمان سلامة الأنواع والهيكل ضد كل المصادر والسكربتات"
+              ],
+              [
+                "Indexes",
+                "<code>unique: true</code>",
+                "منع التكرار ذرياً على مستوى محرك WiredTiger"
+              ]
             ]
           },
           "filename": "defense-depth.js",
@@ -118,7 +134,166 @@
               "title": "err.code === 121",
               "say": "من أول MongoDB 5.0، كائن err.errInfo.details بيديك اسم الحقل المخالف بالظبط وسبب الرفض."
             }
-          ]
+          ],
+          "scene": {
+            "title": "بوابة التحقق المزدوجة: Zod API + MongoDB $jsonSchema",
+            "nodes": [
+              {
+                "id": "client",
+                "icon": "browser",
+                "label": "Client / Script",
+                "sub": "POST /orders"
+              },
+              {
+                "id": "api",
+                "icon": "api",
+                "label": "Express + Zod",
+                "sub": "Layer 1 Parse"
+              },
+              {
+                "id": "gate",
+                "icon": "shield",
+                "label": "$jsonSchema Gate",
+                "sub": "Code 121 Check"
+              },
+              {
+                "id": "db",
+                "icon": "db",
+                "label": "orders Coll",
+                "sub": "Clean Data Only"
+              }
+            ],
+            "steps": [
+              {
+                "title": "استقبال الطلب وفحص Zod",
+                "say": "طبقة <bdi>Express</bdi> بتفحص البيانات بـ <bdi>Zod</bdi> عشان تدي رسالة واضحة للمستخدم.",
+                "from": "client",
+                "to": "api",
+                "tone": "amber",
+                "packet": "orderZod.parse()",
+                "codeLine": 2,
+                "facts": [
+                  [
+                    "LAYER 1",
+                    "App Validation"
+                  ],
+                  [
+                    "UX",
+                    "Friendly Error"
+                  ]
+                ]
+              },
+              {
+                "title": "إرسال المستند لبوابة $jsonSchema",
+                "say": "حتى لو سكريبت تاني حاول يكتب مباشرة في الداتابيز، هيقف عند بوابة <bdi>$jsonSchema</bdi>.",
+                "from": "api",
+                "to": "gate",
+                "tone": "violet",
+                "packet": "insertOne(body)",
+                "codeLine": 6,
+                "facts": [
+                  [
+                    "LAYER 2",
+                    "DB Engine Guard"
+                  ],
+                  [
+                    "BYPASS",
+                    "Impossible"
+                  ]
+                ]
+              },
+              {
+                "title": "رفض البيانات المخالفة بكود 121",
+                "say": "لو فيه نوع غلط أو حقل ناقص، المحرك يرفضه بكود <bdi>121</bdi> ويرجع تفاصيل الخلل في <bdi>errInfo</bdi>.",
+                "from": "gate",
+                "to": "gate",
+                "tone": "bad",
+                "packet": "Err 121 Details",
+                "codeLine": 8,
+                "facts": [
+                  [
+                    "CODE",
+                    "121"
+                  ],
+                  [
+                    "DETAIL",
+                    "errInfo.details"
+                  ]
+                ],
+                "inspect": {
+                  "summary": "Defense-in-Depth Validation Gate",
+                  "segments": [
+                    {
+                      "name": "Zod App Check",
+                      "bytes": 45,
+                      "tone": "amber"
+                    },
+                    {
+                      "name": "$jsonSchema Gate",
+                      "bytes": 60,
+                      "tone": "shield"
+                    },
+                    {
+                      "name": "errInfo Payload",
+                      "bytes": 85,
+                      "tone": "bad"
+                    }
+                  ],
+                  "layers": [
+                    {
+                      "name": "LAYER 1 (APP)",
+                      "tone": "amber",
+                      "fields": [
+                        [
+                          "tool",
+                          "Zod / Joi"
+                        ],
+                        [
+                          "goal",
+                          "Fast UX feedback"
+                        ]
+                      ]
+                    },
+                    {
+                      "name": "LAYER 2 (DB)",
+                      "tone": "ok",
+                      "fields": [
+                        [
+                          "errorCode",
+                          "121"
+                        ],
+                        [
+                          "details",
+                          "schemaRulesNotSatisfied"
+                        ]
+                      ]
+                    }
+                  ],
+                  "raw": "MongoServerError (121): Document failed validation -> errInfo.details",
+                  "note": "تحقق التطبيق لوحده مش كفاية؛ $jsonSchema في الداتابيز بيحمي الداتا من أي سكريبت أو Migration غلط."
+                }
+              },
+              {
+                "title": "حفظ المستند المطابق فقط",
+                "say": "المستند اللي ينجح في الطبقتين بيتخزن بأمان جوه <bdi>orders</bdi>.",
+                "from": "gate",
+                "to": "db",
+                "tone": "ok",
+                "packet": "Valid Doc Saved",
+                "focus": "all",
+                "facts": [
+                  [
+                    "INTEGRITY",
+                    "100%"
+                  ],
+                  [
+                    "STATUS",
+                    "Committed"
+                  ]
+                ]
+              }
+            ]
+          }
         }
       ],
       "stages": [
@@ -175,8 +350,14 @@
           "prompt": "صنّف كل مسؤولية للمكان الصح بتاعها في معمارية Defense-in-Depth: طبقة التطبيق ولا طبقة الداتابيز ($jsonSchema).",
           "coach": "اسحب كل مهمة للطبقة المسؤولة عنها.",
           "buckets": [
-            { "id": "app", "label": "طبقة التطبيق (Zod / Mongoose)" },
-            { "id": "db", "label": "طبقة الداتابيز ($jsonSchema)" }
+            {
+              "id": "app",
+              "label": "طبقة التطبيق (Zod / Mongoose)"
+            },
+            {
+              "id": "db",
+              "label": "طبقة الداتابيز ($jsonSchema)"
+            }
           ],
           "items": [
             {
@@ -244,13 +425,37 @@
             "وكمان تقدر تدي <bdi><code>bsonType</code></bdi> مصفوفة أنواع لو الحقل يقبل أكتر من نوع، زي <bdi><code>bsonType: ['string', 'null']</code></bdi> لحقل <bdi><code>phone</code></bdi> ممكن يبقى نص أو <bdi><code>null</code></bdi>، أو <bdi><code>['int', 'double', 'decimal']</code></bdi> لأي رقم."
           ],
           "table": {
-            "headers": ["قيمة bsonType", "النوع المقابل في MongoDB / JS", "مثال استخدام"],
+            "headers": [
+              "قيمة bsonType",
+              "النوع المقابل في MongoDB / JS",
+              "مثال استخدام"
+            ],
             "rows": [
-              ["<code>'objectId'</code>", "<code>new ObjectId()</code>", "المعرفات <code>_id</code> و <code>userId</code>"],
-              ["<code>'date'</code>", "<code>new Date()</code> (ISODate)", "تواريخ الإنشاء وانتهاء الصلاحية"],
-              ["<code>'decimal'</code>", "<code>Decimal128</code>", "الأرصدة المالية والأسعار الدقيقة"],
-              ["<code>'int'</code> / <code>'double'</code>", "أرقام صحيحة / عشرية", "الكمية <code>qty</code> أو التقييم <code>rating</code>"],
-              ["<code>['string', 'null']</code>", "نص أو قيمة فارغة null", "حقول اختيارية قابلة للتصفير"]
+              [
+                "<code>'objectId'</code>",
+                "<code>new ObjectId()</code>",
+                "المعرفات <code>_id</code> و <code>userId</code>"
+              ],
+              [
+                "<code>'date'</code>",
+                "<code>new Date()</code> (ISODate)",
+                "تواريخ الإنشاء وانتهاء الصلاحية"
+              ],
+              [
+                "<code>'decimal'</code>",
+                "<code>Decimal128</code>",
+                "الأرصدة المالية والأسعار الدقيقة"
+              ],
+              [
+                "<code>'int'</code> / <code>'double'</code>",
+                "أرقام صحيحة / عشرية",
+                "الكمية <code>qty</code> أو التقييم <code>rating</code>"
+              ],
+              [
+                "<code>['string', 'null']</code>",
+                "نص أو قيمة فارغة null",
+                "حقول اختيارية قابلة للتصفير"
+              ]
             ]
           },
           "filename": "bson-types.js",
@@ -284,7 +489,7 @@
             "text": "أول ما تكتب <code>additionalProperties: false</code> في جذر الـ <code>$jsonSchema</code>، لازم فوراً تعرّف <code>_id: { bsonType: 'objectId' }</code> جوا <code>properties</code> (وكمان <code>__v</code> لو بتستخدم Mongoose!)."
           },
           "filename": "additional-props-trap.js",
-          "code": "{\n  $jsonSchema: {\n    bsonType: 'object',\n    required: ['email'],\n    [[0|additionalProperties: false]],\n    properties: {\n      [[1|_id: { bsonType: 'objectId' }]], // إجباري عشان الإدخال ما يفشلش!\n      [[2|email: { bsonType: 'string' }]]\n    }\n  }\n}",
+          "code": "{\n  $jsonSchema: {\n    bsonType: 'object',\n    required: ['email'],\n    [[0|additionalProperties: false]],\n    properties: {\n      // إجباري عشان الإدخال ما يفشلش!\n      [[1|_id: { bsonType: 'objectId' }]],\n      [[2|email: { bsonType: 'string' }]]\n    }\n  }\n}",
           "spots": [
             {
               "title": "additionalProperties: false",
@@ -477,10 +682,22 @@
           "prompt": "وصّل كل كلمة مفتاحية في $jsonSchema بالوظيفة بتاعتها.",
           "coach": "اختار المفتاح مع الوصف اللي بيطابقه.",
           "pairs": [
-            ["enum", "حصر قيمة الحقل في قائمة اختيارات ثابتة محددة"],
-            ["pattern", "التحقق من مطابقة النص لتعبير نمطي (Regex)"],
-            ["uniqueItems: true", "منع تكرار العناصر داخل نفس المصفوفة"],
-            ["maxItems", "تحديد سقف لعدد عناصر المصفوفة لمنع تضخم المستند"]
+            [
+              "enum",
+              "حصر قيمة الحقل في قائمة اختيارات ثابتة محددة"
+            ],
+            [
+              "pattern",
+              "التحقق من مطابقة النص لتعبير نمطي (Regex)"
+            ],
+            [
+              "uniqueItems: true",
+              "منع تكرار العناصر داخل نفس المصفوفة"
+            ],
+            [
+              "maxItems",
+              "تحديد سقف لعدد عناصر المصفوفة لمنع تضخم المستند"
+            ]
           ]
         },
         {
@@ -528,11 +745,27 @@
             "- <bdi><code>'moderate'</code></bdi>: بيفحص كل الـ <bdi><code>inserts</code></bdi>، وبيفحص الـ <bdi><code>updates</code></bdi> للمستندات اللي <strong>سليمة أصلاً</strong> (عشان محدش يبوّظها)، لكنه <strong>بيعدّي التحديثات على المستندات القديمة المخالفة</strong> من غير ما يعطّل المستخدمين لحد ما تخلص الـ Backfill Migration!"
           ],
           "table": {
-            "headers": ["العملية", "validationLevel: 'strict'", "validationLevel: 'moderate'"],
+            "headers": [
+              "العملية",
+              "validationLevel: 'strict'",
+              "validationLevel: 'moderate'"
+            ],
             "rows": [
-              ["Insert مستند جديد", "يُفحص بالكامل ✅", "يُفحص بالكامل ✅"],
-              ["Update لمستند سليم أصلاً", "يُفحص بالكامل ✅", "يُفحص بالكامل ✅"],
-              ["Update لمستند قديم مخالف", "يُفحص (ويرفض لو لسه مخالف) 🚫", "يُسمح بالتحديث (لا يعطّل الإنتاج) 🟡"]
+              [
+                "Insert مستند جديد",
+                "يُفحص بالكامل ✅",
+                "يُفحص بالكامل ✅"
+              ],
+              [
+                "Update لمستند سليم أصلاً",
+                "يُفحص بالكامل ✅",
+                "يُفحص بالكامل ✅"
+              ],
+              [
+                "Update لمستند قديم مخالف",
+                "يُفحص (ويرفض لو لسه مخالف) 🚫",
+                "يُسمح بالتحديث (لا يعطّل الإنتاج) 🟡"
+              ]
             ]
           },
           "filename": "validation-level.js",
@@ -546,7 +779,164 @@
               "title": "validationAction: 'error'",
               "say": "بيرفض العمليات المخالفة اللي ينطبق عليها مستوى الفحص."
             }
-          ]
+          ],
+          "scene": {
+            "title": "الهجرة الآمنة: validationLevel strict مقابل moderate",
+            "nodes": [
+              {
+                "id": "admin",
+                "icon": "client",
+                "label": "collMod Cmd",
+                "sub": "New Schema"
+              },
+              {
+                "id": "gate",
+                "icon": "shield",
+                "label": "Validator Mode",
+                "sub": "moderate"
+              },
+              {
+                "id": "newdoc",
+                "icon": "api",
+                "label": "Valid Legacy Doc",
+                "sub": "Checked"
+              },
+              {
+                "id": "olddoc",
+                "icon": "db",
+                "label": "Old Invalid Doc",
+                "sub": "Allowed Update"
+              }
+            ],
+            "steps": [
+              {
+                "title": "تحديث القواعد بأمر collMod",
+                "say": "ضفنا قاعدة جديدة بـ <bdi>collMod</bdi>، وعندنا داتا قديمة لسه متحدثتش.",
+                "from": "admin",
+                "to": "gate",
+                "tone": "amber",
+                "packet": "collMod(moderate)",
+                "codeLine": [
+                  1,
+                  4
+                ],
+                "facts": [
+                  [
+                    "LEVEL",
+                    "moderate"
+                  ],
+                  [
+                    "ACTION",
+                    "error"
+                  ]
+                ]
+              },
+              {
+                "title": "فحص مستند سليم أو جديد",
+                "say": "أي مستند جديد أو سليم مسبقاً لازم يلتزم بالقواعد الجديدة بالكامل أو يترفض.",
+                "from": "gate",
+                "to": "newdoc",
+                "tone": "ok",
+                "packet": "Strict Check",
+                "codeLine": 5,
+                "facts": [
+                  [
+                    "NEW DOCS",
+                    "Must Pass"
+                  ],
+                  [
+                    "VALID OLD",
+                    "Must Stay Valid"
+                  ]
+                ]
+              },
+              {
+                "title": "السماح بتحديث مستند قديم مخالف",
+                "say": "مع <bdi>moderate</bdi>، المستند القديم المخالف مسموح يتحدث من غير ما يوقف الإنتاج أثناء الـ <bdi>Migration</bdi>.",
+                "from": "gate",
+                "to": "olddoc",
+                "tone": "violet",
+                "packet": "Graceful Pass",
+                "codeLine": 4,
+                "facts": [
+                  [
+                    "LEGACY",
+                    "Unblocked"
+                  ],
+                  [
+                    "ZERO",
+                    "Downtime"
+                  ]
+                ],
+                "inspect": {
+                  "summary": "strict vs moderate Behavior",
+                  "segments": [
+                    {
+                      "name": "Insert / Valid Update",
+                      "bytes": 50,
+                      "tone": "ok"
+                    },
+                    {
+                      "name": "Legacy Invalid Update",
+                      "bytes": 50,
+                      "tone": "violet"
+                    }
+                  ],
+                  "layers": [
+                    {
+                      "name": "STRICT",
+                      "tone": "bad",
+                      "fields": [
+                        [
+                          "oldInvalidDoc",
+                          "Rejected on any update!"
+                        ],
+                        [
+                          "risk",
+                          "Breaks legacy writes"
+                        ]
+                      ]
+                    },
+                    {
+                      "name": "MODERATE",
+                      "tone": "ok",
+                      "fields": [
+                        [
+                          "oldInvalidDoc",
+                          "Allowed until migrated"
+                        ],
+                        [
+                          "newDocs",
+                          "Strictly Validated"
+                        ]
+                      ]
+                    }
+                  ],
+                  "raw": "collMod: \"users\", validationLevel: \"moderate\", validationAction: \"error\"",
+                  "note": "ابدأ دايماً بـ moderate أو warn وقت تغيير الـ Schema في الإنتاج، وبعدين انقل لـ strict بعد تنضيف الداتا."
+                }
+              },
+              {
+                "title": "تغطية شاملة بدون تعطل",
+                "say": "كده بنحمي الداتا الجديدة ونمنع كسر تحديثات الداتا القديمة في نفس الوقت.",
+                "from": "olddoc",
+                "to": "admin",
+                "tone": "ok",
+                "packet": "Safe Rollout",
+                "focus": "all",
+                "facts": [
+                  [
+                    "MIGRATION",
+                    "Zero Downtime"
+                  ],
+                  [
+                    "DATA",
+                    "Protected"
+                  ]
+                ]
+              }
+            ]
+          }
         },
         {
           "tab": "error مقابل warn",
@@ -584,10 +974,22 @@
           "prompt": "صنّف كل وصف للخيار الصحيح: strict ولا moderate ولا warn ولا error.",
           "coach": "اسحب كل سلوك للإعداد اللي بيعمله.",
           "buckets": [
-            { "id": "strict", "label": "level: strict" },
-            { "id": "mod", "label": "level: moderate" },
-            { "id": "warn", "label": "action: warn" },
-            { "id": "err", "label": "action: error" }
+            {
+              "id": "strict",
+              "label": "level: strict"
+            },
+            {
+              "id": "mod",
+              "label": "level: moderate"
+            },
+            {
+              "id": "warn",
+              "label": "action: warn"
+            },
+            {
+              "id": "err",
+              "label": "action: error"
+            }
           ],
           "items": [
             {
@@ -890,6 +1292,58 @@
             }
           ],
           "solution": "{\n  $jsonSchema: {\n    bsonType: 'object',\n    required: ['code', 'percent'],\n    additionalProperties: false,\n    properties: {\n      _id: { bsonType: 'objectId' },\n      code: { bsonType: 'string' },\n      percent: { bsonType: 'int', minimum: 1, maximum: 100 }\n    }\n  }\n}"
+        },
+        {
+          "id": "b6-6",
+          "type": "trace",
+          "prompt": "سكريبت داخلي تخطّى Express وZod وحاول يكتب مستند ناقص في كولكشن محمي بـ $jsonSchema و validationAction: \"error\". مين اللي هيوقّف العملية بكود 121؟ اضغط على الـ Node الصح!",
+          "from": "script",
+          "answer": "gate",
+          "packet": "insertOne(badDoc)",
+          "tone": "bad",
+          "history": [],
+          "nodes": [
+            {
+              "id": "script",
+              "icon": "client",
+              "label": "Rogue Script",
+              "why": "السكريبت بيبعت الداتا الغلط مباشرة للداتابيز."
+            },
+            {
+              "id": "api",
+              "icon": "api",
+              "label": "Express + Zod",
+              "why": "السكريبت تخطّى الـ API أصلاً ومعدّاش عليها!"
+            },
+            {
+              "id": "gate",
+              "icon": "shield",
+              "label": "$jsonSchema Gate",
+              "why": "بالضبط! بوابة الـ Validator جوه MongoDB هترفض المستند فوراً بكود 121 قبل ما يوصل للتخزين."
+            },
+            {
+              "id": "wt",
+              "icon": "db",
+              "label": "WiredTiger Disk",
+              "why": "الداتا الغلط ممنوع توصل للقرص طالما الـ Action هو error."
+            }
+          ],
+          "links": [
+            {
+              "from": "script",
+              "to": "api"
+            },
+            {
+              "from": "script",
+              "to": "gate"
+            },
+            {
+              "from": "gate",
+              "to": "wt"
+            }
+          ],
+          "hint": "مين الحارس اللي جوه محرك MongoDB نفسه؟",
+          "why": "MongoDB $jsonSchema Validator بيشتغل جوه المحرك نفسه، فبيمنع أي بيانات مخالفة بكود 121 حتى لو جاية من بره التطبيق."
         }
       ]
     }

@@ -122,8 +122,14 @@
           "coach": "قارن بين الصلابة وكثرة الـ props مقابل التركيب الحر ومشاركة الحالة.",
           "hint": "الخصائص الكتيرة زي footerPrimaryText تبع التضخم؛ والتركيب بـ Modal.Header تبع المركب.",
           "buckets": [
-            { "id": "bloat", "label": "Props Explosion ❌" },
-            { "id": "compound", "label": "Compound Pattern ✅" }
+            {
+              "id": "bloat",
+              "label": "Props Explosion ❌"
+            },
+            {
+              "id": "compound",
+              "label": "Compound Pattern ✅"
+            }
           ],
           "items": [
             {
@@ -178,7 +184,183 @@
               "title": "توزيع الحالة على الأبناء",
               "say": "أي Accordion.Trigger أو Accordion.Panel جوا {children} هيقدر يقرأ ويعدل openId."
             }
-          ]
+          ],
+          "scene": {
+            "title": "عزل الحالة في Compound Component عبر Context",
+            "nodes": [
+              {
+                "id": "parent",
+                "icon": "dom",
+                "label": "Tabs (Parent)",
+                "sub": "useState"
+              },
+              {
+                "id": "ctx",
+                "icon": "cache",
+                "label": "TabsContext",
+                "sub": "Provider"
+              },
+              {
+                "id": "list",
+                "icon": "browser",
+                "label": "Tabs.List",
+                "sub": "useTabs()"
+              },
+              {
+                "id": "panel",
+                "icon": "worker",
+                "label": "Tabs.Panel",
+                "sub": "useTabs()"
+              }
+            ],
+            "links": [
+              {
+                "from": "parent",
+                "to": "ctx",
+                "label": "value"
+              },
+              {
+                "from": "ctx",
+                "to": "list",
+                "label": "setActive"
+              },
+              {
+                "from": "ctx",
+                "to": "panel",
+                "label": "activeId"
+              }
+            ],
+            "steps": [
+              {
+                "title": "إنشاء السياق المعزول",
+                "say": "المكون الأم <bdi>Tabs</bdi> بينشئ <bdi>TabsContext</bdi> خاص بيه عشان يشارك الحالة مع أولاده من غير <bdi>Prop Drilling</bdi>.",
+                "from": "parent",
+                "to": "ctx",
+                "tone": "accent",
+                "packet": "createContext(null)",
+                "codeLine": 1,
+                "facts": [
+                  [
+                    "SCOPE",
+                    "Local Subtree"
+                  ],
+                  [
+                    "DEFAULT",
+                    "null"
+                  ]
+                ]
+              },
+              {
+                "title": "تغليف الأبناء بالـ Provider",
+                "say": "الأب بيحط <bdi>activeTab</bdi> و <bdi>setActiveTab</bdi> جوا الـ <bdi>Provider</bdi> عشان أي ابن في أي عمق يوصلهم.",
+                "from": "parent",
+                "to": "ctx",
+                "tone": "amber",
+                "packet": "{ activeTab, setActiveTab }",
+                "codeLine": 6,
+                "facts": [
+                  [
+                    "VALUE",
+                    "state + setter"
+                  ],
+                  [
+                    "CHILDREN",
+                    "implicit"
+                  ]
+                ]
+              },
+              {
+                "title": "تحديث التبويب من Tabs.List",
+                "say": "لما المستخدم يضغط على زرار جوا <bdi>Tabs.List</bdi>، الزرار بينادي <bdi>setActiveTab</bdi> مباشرة من السياق.",
+                "from": "list",
+                "to": "ctx",
+                "tone": "violet",
+                "packet": "setActiveTab(\"tab-2\")",
+                "codeLine": 9,
+                "facts": [
+                  [
+                    "TRIGGER",
+                    "onClick"
+                  ],
+                  [
+                    "TARGET",
+                    "Provider State"
+                  ]
+                ],
+                "inspect": {
+                  "summary": "Compound Component Context Payload",
+                  "segments": [
+                    {
+                      "name": "Context Identity",
+                      "bytes": 24,
+                      "tone": "accent"
+                    },
+                    {
+                      "name": "Active State",
+                      "bytes": 16,
+                      "tone": "amber"
+                    },
+                    {
+                      "name": "Dispatch Setter",
+                      "bytes": 32,
+                      "tone": "ok"
+                    }
+                  ],
+                  "layers": [
+                    {
+                      "name": "PROVIDER VALUE",
+                      "tone": "accent",
+                      "fields": [
+                        [
+                          "activeTab",
+                          "\"tab-2\""
+                        ],
+                        [
+                          "setActiveTab",
+                          "fn(id)"
+                        ]
+                      ]
+                    },
+                    {
+                      "name": "SUBSCRIBERS",
+                      "tone": "ok",
+                      "fields": [
+                        [
+                          "Tabs.List",
+                          "reads + writes"
+                        ],
+                        [
+                          "Tabs.Panel",
+                          "reads activeTab"
+                        ]
+                      ]
+                    }
+                  ],
+                  "raw": "<TabsContext.Provider value={{ activeTab, setActiveTab }}>\n  {children}\n</TabsContext.Provider>",
+                  "note": "خد بالك: أي مكون تاني جوا الشجرة ملوش دعوة بالتبويبات مش هيتأثر لأن السياق معزول جوا Tabs فقط."
+                }
+              },
+              {
+                "title": "عرض المحتوى المطابق في Panel",
+                "say": "<bdi>Tabs.Panel</bdi> بيقرأ <bdi>activeTab</bdi> من نفس السياق ويعرض المحتوى المطابق بس.",
+                "from": "ctx",
+                "to": "panel",
+                "tone": "ok",
+                "packet": "activeTab === id",
+                "codeLine": 11,
+                "facts": [
+                  [
+                    "MATCH",
+                    "tab-2"
+                  ],
+                  [
+                    "RENDER",
+                    "Active Panel"
+                  ]
+                ]
+              }
+            ]
+          }
         },
         {
           "tab": "حارس السياق (Context Guard)",
@@ -214,8 +396,18 @@
           "coach": "استخدم useContext، وافحص !ctx، وبعدها throw new Error.",
           "hint": "نقرأ TabsContext بـ useContext، ولو !ctx نرمي Error.",
           "code": "function useTabs() {\n  const ctx = [[0]](TabsContext);\n  if ([[1]]) {\n    [[2]] new Error('Use Tabs.* inside <Tabs>');\n  }\n  return ctx;\n}",
-          "tokens": ["useContext", "!ctx", "throw", "useState", "return"],
-          "answer": ["useContext", "!ctx", "throw"],
+          "tokens": [
+            "useContext",
+            "!ctx",
+            "throw",
+            "useState",
+            "return"
+          ],
+          "answer": [
+            "useContext",
+            "!ctx",
+            "throw"
+          ],
           "why": "حارس السياق بيفحص !ctx بعد useContext ويرمي Error صريح يحمي المطورين من الاستخدام الغلط."
         },
         {
@@ -376,10 +568,22 @@
           "coach": "اربط كل جزء بمسؤوليته الواحدة (Single Responsibility).",
           "hint": "Root بيمسك الـ State؛ Guard بيحمي من الاستخدام بره الأب؛ Namespace بيجمع التصدير.",
           "pairs": [
-            ["Root Component (Tabs)", "يمتلك الـ State ويوفر الـ Context"],
-            ["Context Guard (useTabs)", "يرمي Error لو استُخدم الفرعي بره الأب"],
-            ["Static Namespace (Tabs.Tab)", "يجمع الـ API تحت import واحد واضح"],
-            ["Sub-component (Tabs.Panel)", "يرسم جزء محدد ويقرأ الحالة ضمنياً"]
+            [
+              "Root Component (Tabs)",
+              "يمتلك الـ State ويوفر الـ Context"
+            ],
+            [
+              "Context Guard (useTabs)",
+              "يرمي Error لو استُخدم الفرعي بره الأب"
+            ],
+            [
+              "Static Namespace (Tabs.Tab)",
+              "يجمع الـ API تحت import واحد واضح"
+            ],
+            [
+              "Sub-component (Tabs.Panel)",
+              "يرسم جزء محدد ويقرأ الحالة ضمنياً"
+            ]
           ]
         }
       ]
@@ -403,7 +607,7 @@
             "text": "التصميم (<bdi>className</bdi>) هو البدلة الشيك، إنما خاصية <bdi>as</bdi> بتحدد مين اللي لابسها النهاردة: <bdi>button</bdi> ولا <bdi>a</bdi> ولا <bdi>Link</bdi>!"
           },
           "filename": "PolymorphicButton.jsx",
-          "code": "function Button({ [[0|as: Component = 'button']], className = '', ...rest }) {\n  return (\n    [[1|<Component className={`btn ${className}`} {...rest} />]]\n  );\n}\n\n// الاستخدام المرن:\n<Button onClick={save}>حفظ</Button>\n[[2|<Button as=\"a\" href=\"/docs\">اقرأ التوثيق</Button>]]",
+          "code": "function Button({\n  [[0|as: Component]] = 'button',\n  children, ...rest\n}) {\n  return (\n    [[1|<Component className={`btn ${className}`} {...rest} />]]\n  );\n}\n\n// الاستخدام المرن:\n<Button onClick={save}>حفظ</Button>\n[[2|<Button as=\"a\" href=\"/docs\">اقرأ التوثيق</Button>]]",
           "spots": [
             {
               "title": "إعادة تسمية بحرف كبير + افتراضي",
@@ -437,7 +641,183 @@
               "title": "دمج الـ Props بدون Wrapper DOM",
               "say": "asChild بيدمج onClick و aria-* في الـ <a> مباشرة من غير ما يلفه جوا <button>."
             }
-          ]
+          ],
+          "scene": {
+            "title": "دمج الخصائص في نمط asChild بدون غلاف زائد",
+            "nodes": [
+              {
+                "id": "comp",
+                "icon": "worker",
+                "label": "Button (Slot)",
+                "sub": "asChild"
+              },
+              {
+                "id": "merge",
+                "icon": "api",
+                "label": "cloneElement",
+                "sub": "Merge Props"
+              },
+              {
+                "id": "child",
+                "icon": "browser",
+                "label": "Child <a>",
+                "sub": "href=\"/home\""
+              },
+              {
+                "id": "dom",
+                "icon": "dom",
+                "label": "Final DOM",
+                "sub": "Single Node"
+              }
+            ],
+            "links": [
+              {
+                "from": "comp",
+                "to": "merge",
+                "label": "className + onClick"
+              },
+              {
+                "from": "child",
+                "to": "merge",
+                "label": "href + children"
+              },
+              {
+                "from": "merge",
+                "to": "dom",
+                "label": "1 DOM Node"
+              }
+            ],
+            "steps": [
+              {
+                "title": "استلام asChild والابن",
+                "say": "المكون <bdi>Button</bdi> بيستقبل <bdi>asChild: true</bdi> وجواه عنصر <bdi>a</bdi> جاهز بـ <bdi>href</bdi>.",
+                "from": "comp",
+                "to": "merge",
+                "tone": "accent",
+                "packet": "asChild=true",
+                "codeLine": 1,
+                "facts": [
+                  [
+                    "MODE",
+                    "Slot Merge"
+                  ],
+                  [
+                    "PARENT_PROPS",
+                    "className, onClick"
+                  ]
+                ]
+              },
+              {
+                "title": "فحص صحة الابن الواحد",
+                "say": "لازم نتأكد إن <bdi>children</bdi> عنصر React صالح عبر <bdi>isValidElement</bdi> عشان نقدر نستنسخه.",
+                "from": "child",
+                "to": "merge",
+                "tone": "amber",
+                "packet": "isValidElement(children)",
+                "codeLine": 3,
+                "facts": [
+                  [
+                    "CHECK",
+                    "Single Element"
+                  ],
+                  [
+                    "CHILD_PROPS",
+                    "href=\"/home\""
+                  ]
+                ]
+              },
+              {
+                "title": "دمج الـ Props عبر cloneElement",
+                "say": "بنعمل <bdi>cloneElement</bdi> للابن ونمرر له <bdi>className</bdi> و <bdi>ref</bdi> والـ <bdi>Handlers</bdi> بتاعة <bdi>Button</bdi>.",
+                "from": "merge",
+                "to": "dom",
+                "tone": "violet",
+                "packet": "cloneElement(child, merged)",
+                "codeLine": 5,
+                "facts": [
+                  [
+                    "OUTPUT",
+                    "<a class=\"btn\" href=\"/home\">"
+                  ],
+                  [
+                    "WRAPPER",
+                    "None!"
+                  ]
+                ],
+                "inspect": {
+                  "summary": "Slot Prop Merging Result",
+                  "segments": [
+                    {
+                      "name": "Button Props",
+                      "bytes": 42,
+                      "tone": "accent"
+                    },
+                    {
+                      "name": "Child Props",
+                      "bytes": 38,
+                      "tone": "amber"
+                    },
+                    {
+                      "name": "Merged DOM Node",
+                      "bytes": 64,
+                      "tone": "ok"
+                    }
+                  ],
+                  "layers": [
+                    {
+                      "name": "MERGED ATTRIBUTES",
+                      "tone": "ok",
+                      "fields": [
+                        [
+                          "tag",
+                          "<a>"
+                        ],
+                        [
+                          "className",
+                          "\"btn btn-primary\""
+                        ],
+                        [
+                          "href",
+                          "\"/home\""
+                        ]
+                      ]
+                    },
+                    {
+                      "name": "EVENT HANDLERS",
+                      "tone": "violet",
+                      "fields": [
+                        [
+                          "onClick",
+                          "composed(parent, child)"
+                        ]
+                      ]
+                    }
+                  ],
+                  "raw": "<a class=\"btn btn-primary\" href=\"/home\">الرئيسية</a>",
+                  "note": "بدل ما يطلع <button> جواه <a> (مخالفة HTML)، طلع عنصر <a> واحد بس واخد شكل الزرار!"
+                }
+              },
+              {
+                "title": "تثبيت عنصر واحد في الـ DOM",
+                "say": "النتيجة النهائية في المتصفح هي عنصر واحد بس نظيف ومتوافق مع الـ <bdi>Accessibility</bdi>.",
+                "from": "merge",
+                "to": "dom",
+                "tone": "ok",
+                "packet": "1 DOM Element",
+                "codeLine": 8,
+                "facts": [
+                  [
+                    "A11Y",
+                    "Valid HTML"
+                  ],
+                  [
+                    "NODES",
+                    "1"
+                  ]
+                ]
+              }
+            ]
+          }
         }
       ],
       "stages": [
@@ -448,8 +828,18 @@
           "coach": "سمّي المتغير بحرف كبير Component واستخدم Spread للـ rest.",
           "hint": "نكتب as: Component = 'div' وبعدين <Component ... {...rest} />.",
           "code": "function Box({ [[0]]: Component = 'div', className = '', ...[[1]] }) {\n  return <[[2]] className={`box ${className}`} {...rest} />;\n}",
-          "tokens": ["as", "rest", "Component", "tag", "component"],
-          "answer": ["as", "rest", "Component"],
+          "tokens": [
+            "as",
+            "rest",
+            "Component",
+            "tag",
+            "component"
+          ],
+          "answer": [
+            "as",
+            "rest",
+            "Component"
+          ],
           "why": "إعادة التسمية لـ Component بحرف كبير ضرورية لـ JSX، و ...rest بتمرر كل خصائص الوسم المختار."
         },
         {
@@ -461,10 +851,10 @@
           "options": [
             {
               "t": "بتدمج الـ props والأحداث والـ refs مباشرة في العنصر الابن الوحيد بدون إضافة حاوية DOM وسيطة",
-              "why": "صح جداً! كده تتجنب مثلاً <button> جوا <a> وتاخد تحكم 100% في الـ DOM."
+              "why": "صح جداً! كده تتجنب مثلاً زرار button جوا رابط a وتاخد تحكم 100% في الـ DOM."
             },
             {
-              "t": "بتخفي العنصر الابن وتستبدله بـ <div> فاضي",
+              "t": "بتخفي العنصر الابن وتستبدله بعنصر div فاضي",
               "why": "العكس تماماً؛ هي بتحافظ على العنصر الابن وتزودله سلوك المكون الأب."
             },
             {
@@ -510,12 +900,32 @@
             "لما تجمع بين فصل المسؤوليات + <bdi>Compound Components</bdi> + <bdi>Polymorphic as</bdi>، بتبني مكتبة واجهات (<bdi>Design System</bdi>) قابلة للتوسع لسنين!"
           ],
           "table": {
-            "headers": ["النمط المعماري", "المشكلة اللي بيحلها", "مثال عملي"],
+            "headers": [
+              "النمط المعماري",
+              "المشكلة اللي بيحلها",
+              "مثال عملي"
+            ],
             "rows": [
-              ["<bdi>Compound Components</bdi>", "تضخم الـ Props وصلابة الـ Layout", "<bdi>Modal / Select / Tabs / Accordion</bdi>"],
-              ["<bdi>Context Guard</bdi>", "أخطاء صامتة عند استخدام فرعي بره الأب", "<bdi>if (!ctx) throw new Error(...)</bdi>"],
-              ["<bdi>Polymorphic as</bdi>", "تكرار نفس التصميم لتاجات HTML مختلفة", "<bdi>&lt;Button as=\"a\" href=\"/\" /&gt;</bdi>"],
-              ["<bdi>asChild (Slot)</bdi>", "تجنب حاويات DOM زائدة ودمج الـ Refs", "<bdi>&lt;Trigger asChild&gt;&lt;a /&gt;&lt;/Trigger&gt;</bdi>"]
+              [
+                "<bdi>Compound Components</bdi>",
+                "تضخم الـ Props وصلابة الـ Layout",
+                "<bdi>Modal / Select / Tabs / Accordion</bdi>"
+              ],
+              [
+                "<bdi>Context Guard</bdi>",
+                "أخطاء صامتة عند استخدام فرعي بره الأب",
+                "<bdi>if (!ctx) throw new Error(...)</bdi>"
+              ],
+              [
+                "<bdi>Polymorphic as</bdi>",
+                "تكرار نفس التصميم لتاجات HTML مختلفة",
+                "<bdi>&lt;Button as=\"a\" href=\"/\" /&gt;</bdi>"
+              ],
+              [
+                "<bdi>asChild (Slot)</bdi>",
+                "تجنب حاويات DOM زائدة ودمج الـ Refs",
+                "<bdi>&lt;Trigger asChild&gt;&lt;a /&gt;&lt;/Trigger&gt;</bdi>"
+              ]
             ]
           },
           "filename": "srp-example.jsx",
@@ -551,9 +961,18 @@
           "coach": "فرّق بين الحاجة لتغيير التاج الجذري مقابل تفكيك مكون معقد لقطع متعاونة.",
           "hint": "Modal/Accordion -> Compound؛ زرار/رابط -> Polymorphic؛ استخدام بره الأب -> Context Guard.",
           "buckets": [
-            { "id": "compound", "label": "Compound Components" },
-            { "id": "poly", "label": "Polymorphic (as)" },
-            { "id": "guard", "label": "Context Guard" }
+            {
+              "id": "compound",
+              "label": "Compound Components"
+            },
+            {
+              "id": "poly",
+              "label": "Polymorphic (as)"
+            },
+            {
+              "id": "guard",
+              "label": "Context Guard"
+            }
           ],
           "items": [
             {
@@ -617,11 +1036,82 @@
           "coach": "راجع الفروق بين as و asChild و Generics و SRP.",
           "hint": "asChild بيدمج في الابن؛ Generics بتحقق Type Safety؛ SRP بيفصل العرض عن المنطق.",
           "pairs": [
-            ["Polymorphic as Prop", "تبديل الوسم الجذري (a / button / Link)"],
-            ["asChild (Slot Pattern)", "دمج Props و Refs في الابن بدون Wrapper"],
-            ["ComponentPropsWithoutRef<E>", "ضمان Type Safety لخصائص الوسم في TypeScript"],
-            ["Single Responsibility (SRP)", "فصل مكونات العرض عن منطق البيانات"]
+            [
+              "Polymorphic as Prop",
+              "تبديل الوسم الجذري (a / button / Link)"
+            ],
+            [
+              "asChild (Slot Pattern)",
+              "دمج Props و Refs في الابن بدون Wrapper"
+            ],
+            [
+              "ComponentPropsWithoutRef<E>",
+              "ضمان Type Safety لخصائص الوسم في TypeScript"
+            ],
+            [
+              "Single Responsibility (SRP)",
+              "فصل مكونات العرض عن منطق البيانات"
+            ]
           ]
+        },
+        {
+          "id": "cp-trace",
+          "type": "trace",
+          "prompt": "المستخدم ضغط على عنصر Tabs.Trigger جوا Compound Component — مين المحطة اللي بتستقبل التحديث عشان باقي الأبناء (زي Tabs.Panel) يعرفوا بالتغيير؟ اضغط على الـ Node الصح!",
+          "from": "trigger",
+          "answer": "ctx",
+          "packet": "setActiveTab(\"settings\")",
+          "tone": "amber",
+          "history": [
+            {
+              "from": "user",
+              "to": "trigger",
+              "packet": "onClick()",
+              "tone": "accent"
+            }
+          ],
+          "nodes": [
+            {
+              "id": "user",
+              "icon": "client",
+              "label": "المستخدم",
+              "why": "الضغطة بدأت من هنا ووصلت لـ Tabs.Trigger."
+            },
+            {
+              "id": "trigger",
+              "icon": "browser",
+              "label": "Tabs.Trigger",
+              "why": "الضغطة واقفة هنا دلوقتي — فين هيتبعت التحديث؟"
+            },
+            {
+              "id": "ctx",
+              "icon": "cache",
+              "label": "TabsContext",
+              "why": "عاش! Tabs.Trigger بينادي setter من TabsContext فالحالة تتحدث في الأب وتوصل لكل الأبناء."
+            },
+            {
+              "id": "panel",
+              "icon": "dom",
+              "label": "Tabs.Panel",
+              "why": "لأ، الأبناء مش بيكلموا بعض مباشرة؛ التواصل بيتم عبر السياق المشترك."
+            }
+          ],
+          "links": [
+            {
+              "from": "user",
+              "to": "trigger"
+            },
+            {
+              "from": "trigger",
+              "to": "ctx"
+            },
+            {
+              "from": "ctx",
+              "to": "panel"
+            }
+          ],
+          "hint": "الأبناء في Compound Components بيتواصلوا عبر «غرفة العمليات» المشتركة.",
+          "why": "كل مكون ابن بيقرأ ويكتب في TabsContext المعزول جوا المكون الأم، وده بيمنع Prop Drilling."
         }
       ]
     },
@@ -793,6 +1283,10 @@
     {
       "q": "إيه معنى مبدأ المسؤولية الواحدة (SRP) في مكونات ريآكت؟",
       "a": "فصل مكونات العرض (Presentational) المسؤولة عن الشكل عن المنطق وجلب البيانات (Container / Custom Hooks)."
+    },
+    {
+      "q": "إيه الفرق بين نمط Polymorphic as ونمط asChild (Slot)؟",
+      "a": "خاصية as بتستبدل العنصر الجذري بنوع تاني (مثل button أو a)، أما asChild فبتدمج الـ Props والـ Event Handlers على العنصر الابن اللي كتبته مباشرة بدون عنصر غلاف إضافي."
     }
   ]
 }

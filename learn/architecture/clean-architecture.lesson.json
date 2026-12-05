@@ -34,16 +34,36 @@
             "text": "اللب اللي في النص (<bdi><code>Domain Core</code></bdi>) هو أغلى حاجة عندك؛ القشر اللي بره (<bdi><code>Express</code></bdi>، <bdi><code>Postgres</code></bdi>، <bdi><code>Stripe</code></bdi>) بيتغير كل سنتين تلاتة، لكن اللب يفضل سليم وشغال بدون ما يتجرح!"
           },
           "table": {
-            "headers": ["الدائرة (من الداخل للخارج)", "المسؤولية", "مثال في Node.js"],
+            "headers": [
+              "الدائرة (من الداخل للخارج)",
+              "المسؤولية",
+              "مثال في Node.js"
+            ],
             "rows": [
-              ["1. <code>Entities &amp; Value Objects</code>", "قواعد البيزنس الجوهرية الثابتة", "<code>Money</code>، <code>Order</code>، <code>UserEntity</code>"],
-              ["2. <code>Use Cases</code>", "حالات استخدام التطبيق وتنسيق النطاق", "<code>RegisterUserUseCase</code>، <code>CheckoutUseCase</code>"],
-              ["3. <code>Interface Adapters</code>", "الترجمة بين النطاق والعالم الخارجي", "<code>ExpressController</code>، <code>PrismaUserAdapter</code>"],
-              ["4. <code>Frameworks &amp; Drivers</code>", "الأدوات والمكتبات الخارجية", "<code>Express</code>، <code>PostgreSQL</code>، <code>Stripe SDK</code>"]
+              [
+                "1. <code>Entities &amp; Value Objects</code>",
+                "قواعد البيزنس الجوهرية الثابتة",
+                "<code>Money</code>، <code>Order</code>، <code>UserEntity</code>"
+              ],
+              [
+                "2. <code>Use Cases</code>",
+                "حالات استخدام التطبيق وتنسيق النطاق",
+                "<code>RegisterUserUseCase</code>، <code>CheckoutUseCase</code>"
+              ],
+              [
+                "3. <code>Interface Adapters</code>",
+                "الترجمة بين النطاق والعالم الخارجي",
+                "<code>ExpressController</code>، <code>PrismaUserAdapter</code>"
+              ],
+              [
+                "4. <code>Frameworks &amp; Drivers</code>",
+                "الأدوات والمكتبات الخارجية",
+                "<code>Express</code>، <code>PostgreSQL</code>، <code>Stripe SDK</code>"
+              ]
             ]
           },
           "filename": "dependency-rule.js",
-          "code": "// CLEAN: Outer Adapter imports Inner Core (points INWARD)\n[[0|import { RegisterUserUseCase } from '../../application/register-user.usecase.js';]]\n\n// FORBIDDEN inside domain/ or application/:\n// import { PrismaClient } from '@prisma/client';  <-- Breaks Dependency Rule!\n// import express from 'express';                  <-- Breaks Dependency Rule!\n\nexport class ExpressUserAdapter {\n  [[1|constructor(registerUseCase) { this.registerUseCase = registerUseCase; }]]\n  async handle(req, res) {\n    [[2|const result = await this.registerUseCase.execute({ email: req.body.email });]]\n    res.status(201).json(result);\n  }\n}",
+          "code": "// CLEAN: Outer Adapter imports Inner Core (points INWARD)\n[[0|import { RegisterUserUseCase }]]\n  from '../../application/register-user.usecase.js';\n\n// FORBIDDEN inside domain/ or application/:\n// No PrismaClient import here — breaks rule!\n// No Express import here — breaks rule!\n\nexport class ExpressUserAdapter {\n  [[1|constructor(registerUseCase) {]]\n    this.registerUseCase = registerUseCase;\n  }\n  async handle(req, res) {\n    const cmd = { email: req.body.email };\n    [[2|const result = await this.registerUseCase.execute(cmd);]]\n    res.status(201).json(result);\n  }\n}",
           "spots": [
             {
               "title": "سهم الاعتماد للداخل فقط",
@@ -57,7 +77,154 @@
               "title": "بيانات نقية عبر الحدود",
               "say": "الـ Adapter بيستخرج الإيميل من req.body ويبعت Command نقي للـ Use Case."
             }
-          ]
+          ],
+          "scene": {
+            "title": "قاعدة الاعتماد (Dependency Rule): كل الأسهم تشير للداخل!",
+            "nodes": [
+              {
+                "id": "inb",
+                "icon": "router",
+                "label": "Express Adapter (Outer)",
+                "sub": "Depends -> UseCase"
+              },
+              {
+                "id": "uc",
+                "icon": "api",
+                "label": "Use Case + Ports (App)",
+                "sub": "Depends -> Domain"
+              },
+              {
+                "id": "dom",
+                "icon": "shield",
+                "label": "Domain Entity/VO (Core)",
+                "sub": "0 External Imports!"
+              },
+              {
+                "id": "out",
+                "icon": "db",
+                "label": "Prisma/PG Adapter (Outer)",
+                "sub": "Implements Port"
+              }
+            ],
+            "links": [
+              {
+                "from": "inb",
+                "to": "uc",
+                "label": "Calls Input"
+              },
+              {
+                "from": "uc",
+                "to": "dom",
+                "label": "Uses Pure VO"
+              },
+              {
+                "from": "out",
+                "to": "uc",
+                "label": "Implements Port"
+              }
+            ],
+            "steps": [
+              {
+                "title": "الطبقة الخارجية (Express) تعتمد على الـ Use Case",
+                "say": "محوّل <bdi>Express</bdi> يستقبل الطلب ويستورد <bdi>RegisterUserUseCase</bdi> — الطبقة الخارجية تعرف الداخلية فقط.",
+                "from": "inb",
+                "to": "uc",
+                "tone": "accent",
+                "packet": "execute(cmd)",
+                "codeLine": 2,
+                "facts": [
+                  [
+                    "DIRECTION",
+                    "Outer -> Inner"
+                  ],
+                  [
+                    "EXPRESS IN CORE?",
+                    "NEVER"
+                  ]
+                ]
+              },
+              {
+                "title": "الـ Use Case يتعامل مع Domain Pure Objects",
+                "say": "حالة الاستخدام تستخدم <bdi>Value Objects</bdi> وكيانات الدومين الغنية المحمية من أي إطار عمل.",
+                "from": "uc",
+                "to": "dom",
+                "tone": "ok",
+                "packet": "Pure Domain Rules",
+                "facts": [
+                  [
+                    "IMPORTS IN DOMAIN",
+                    "Zero Frameworks"
+                  ]
+                ]
+              },
+              {
+                "title": "عكس الاعتمادية عبر Ports & Adapters",
+                "say": "بدل ما الـ Use Case يستورد <bdi>Prisma</bdi>، المحوّل الخارجي (<bdi>PgUserAdapter</bdi>) هو اللي ينفّذ الواجهة (<bdi>Port</bdi>) اللي حددتها طبقة التطبيق!",
+                "from": "out",
+                "to": "uc",
+                "tone": "amber",
+                "packet": "Implements UserRepoPort",
+                "inspect": {
+                  "summary": "Clean Architecture Dependency Inversion (DIP)",
+                  "segments": [
+                    {
+                      "name": "Inbound Adapter -> UseCase",
+                      "bytes": 42,
+                      "tone": "accent"
+                    },
+                    {
+                      "name": "UseCase -> Pure Domain Core",
+                      "bytes": 48,
+                      "tone": "ok"
+                    },
+                    {
+                      "name": "Outbound Adapter -> App Port",
+                      "bytes": 52,
+                      "tone": "amber"
+                    }
+                  ],
+                  "layers": [
+                    {
+                      "name": "STRICT RULE CHECK",
+                      "tone": "ok",
+                      "fields": [
+                        [
+                          "domainImports",
+                          "0 external packages"
+                        ],
+                        [
+                          "direction",
+                          "Always Inward Toward Domain"
+                        ]
+                      ]
+                    }
+                  ],
+                  "raw": "Adapters (Express, Prisma) ===[depend on]===> Application Ports ===> Domain Core",
+                  "note": "نقاء الدومين بيخليه يعيش 10 سنين حتى لو غيّرت Express بـ Fastify أو Prisma بـ Drizzle."
+                },
+                "facts": [
+                  [
+                    "DIP RULE",
+                    "Protected"
+                  ]
+                ]
+              },
+              {
+                "title": "التركيب في نقطة واحدة Composition Root",
+                "say": "توصيل كل المحولات بالـ Use Case يحصل فقط في ملف الإقلاع <bdi>main.js</bdi>.",
+                "from": "inb",
+                "to": "out",
+                "tone": "violet",
+                "packet": "Wired at Boot",
+                "facts": [
+                  [
+                    "WIRING",
+                    "Composition Root"
+                  ]
+                ]
+              }
+            ]
+          }
         },
         {
           "tab": "اختبار نقاء النطاق",
@@ -73,7 +240,7 @@
             "text": "المعمارية اللي معتمدة على الذاكرة بس بتتكسر مع أول Deadline مضغوط! حط قاعدة <bdi><code>dependency-cruiser</code></bdi> تمنع مجلد <bdi><code>domain/</code></bdi> يعمل import من <bdi><code>adapters/</code></bdi> أو <bdi><code>node_modules</code></bdi>."
           },
           "filename": "clean-audit.js",
-          "code": "// dependency-cruiser rule (conceptual guard in CI)\nexport const cleanArchRule = {\n  name: 'domain-must-stay-pure',\n  severity: 'error',\n  [[0|from: { path: '^src/(domain|application)/' },]]\n  [[1|to: { path: '^(src/adapters/|node_modules/(express|@prisma|mongoose))' }]]\n};\n\n[[2|// Zero framework imports => domain runs anywhere in < 1ms!]]",
+          "code": "// dependency-cruiser rule (conceptual guard in CI)\nexport const cleanArchRule = {\n  name: 'domain-must-stay-pure',\n  severity: 'error',\n  [[0|from: { path: '^src/(domain|application)/' },]]\n  to: {\n    [[1|path: '^(src/adapters/|node_modules/(express|@prisma))']]\n  }\n};\n\n[[2|// Zero framework imports => domain runs anywhere in < 1ms!]]",
           "spots": [
             {
               "title": "المنطقة المحمية (Inner Core)",
@@ -111,8 +278,12 @@
           "coach": "دور على أي import لمكتبة خارجية (ORM أو HTTP Framework) جوا طبقة الـ Application.",
           "code": "[[0|import { PrismaClient } from '@prisma/client';]]\n[[ok|import { Order } from '../domain/order.entity.js';]]\n[[1|import { Response } from 'express';]]\n\nexport class CancelOrderUseCase {\n  [[ok|constructor(orderPort) { this.orderPort = orderPort; }]]\n}",
           "bugs": [
-            { "why": "استيراد PrismaClient جوا طبقة الـ Application بيكسر The Dependency Rule ويربط الـ Use Case بـ ORM معين." },
-            { "why": "استيراد Response من Express جوا الـ Use Case بيكسر العزل عن إطار الويب؛ الـ Use Case تتكلم Domain Objects بس." }
+            {
+              "why": "استيراد PrismaClient جوا طبقة الـ Application بيكسر The Dependency Rule ويربط الـ Use Case بـ ORM معين."
+            },
+            {
+              "why": "استيراد Response من Express جوا الـ Use Case بيكسر العزل عن إطار الويب؛ الـ Use Case تتكلم Domain Objects بس."
+            }
           ]
         },
         {
@@ -139,6 +310,58 @@
             }
           ],
           "answer": 0
+        },
+        {
+          "id": "s1-4",
+          "type": "trace",
+          "prompt": "طبقاً لقاعدة الاعتمادية (Dependency Rule)، المحول الخارجي (Express Controller) لازم يعتمد ويتجه للطبقة الوسطى فين، بينما الدومين يفضل مستقل؟",
+          "from": "inb",
+          "answer": "uc",
+          "packet": "Calls UseCase",
+          "tone": "ok",
+          "history": [],
+          "nodes": [
+            {
+              "id": "inb",
+              "icon": "router",
+              "label": "Express Adapter",
+              "why": "احنا في الطبقة الخارجية — وجّه الاعتمادية للداخل نحو التطبيق!"
+            },
+            {
+              "id": "uc",
+              "icon": "api",
+              "label": "Application UseCase",
+              "why": "صح 100%! Express Adapter يعتمد على UseCase في التطبيق، والاتجاه دايماً للداخل نحو الدومين."
+            },
+            {
+              "id": "dom",
+              "icon": "shield",
+              "label": "Domain Entity",
+              "why": "الكونترولر يفضّل يكلم UseCase في طبقة التطبيق الأول عشان يدير التدفق حول الـ Domain."
+            },
+            {
+              "id": "out",
+              "icon": "db",
+              "label": "Prisma Adapter",
+              "why": "أبداً! لو الكونترولر استورد Prisma مباشرة كسر فصل الطبقات."
+            }
+          ],
+          "links": [
+            {
+              "from": "inb",
+              "to": "uc"
+            },
+            {
+              "from": "uc",
+              "to": "dom"
+            },
+            {
+              "from": "out",
+              "to": "uc"
+            }
+          ],
+          "hint": "مين الطبقة اللي بتستقبل الأمر من الـ Express Adapter مباشرة؟",
+          "why": "كل الأسهم في Clean Architecture تتجه للداخل: Adapter -> Application UseCase -> Domain Core."
         }
       ]
     },
@@ -163,7 +386,7 @@
             "text": "أولاً: ميتعدلش بعد إنشائه (<bdi><code>Object.freeze(this)</code></bdi>)؛ أي عملية زي <bdi><code>add()</code></bdi> ترجع نسخة <bdi><code>Money</code></bdi> جديدة. ثانياً: أي قيمة غير صالحة ترمي Error فوراً في الـ Constructor."
           },
           "filename": "money.vo.js",
-          "code": "export class Money {\n  constructor(amount, currency) {\n    [[0|if (amount < 0) throw new Error('Money cannot be negative');]]\n    if (!currency) throw new Error('Currency required');\n    this.amount = amount;\n    this.currency = currency;\n    [[1|Object.freeze(this);]]\n  }\n\n  add(other) {\n    [[2|if (this.currency !== other.currency) throw new Error('Currency mismatch');]]\n    return new Money(this.amount + other.amount, this.currency);\n  }\n}",
+          "code": "export class Money {\n  constructor(amount, currency) {\n    [[0|if (amount < 0) throw new Error('Money cannot be negative');]]\n    if (!currency) throw new Error('Currency required');\n    this.amount = amount;\n    this.currency = currency;\n    [[1|Object.freeze(this);]]\n  }\n\n  add(other) {\n    if (this.currency !== other.currency) {\n      [[2|throw new Error('Currency mismatch');]]\n    }\n    return new Money(this.amount + other.amount, this.currency);\n  }\n}",
           "spots": [
             {
               "title": "Self-Validating Invariant",
@@ -192,7 +415,7 @@
             "أما في <bdi><code>Rich Domain Entity</code></bdi> جوا Clean Architecture، الكيان بيحمل سلوكه وقواعده (<bdi><code>Invariants</code></bdi>) جواه: دالة <bdi><code>order.cancel()</code></bdi> بترفض الإلغاء لو الحالة <bdi><code>SHIPPED</code></bdi>؛ فالقواعد تفضل محمية في مكان واحد مهما كبر الفريق."
           ],
           "filename": "order.entity.js",
-          "code": "export class Order {\n  constructor({ id, total, status = 'PENDING' }) {\n    this.id = id;\n    this.total = total; // Money Value Object\n    this.status = status;\n  }\n\n  [[0|markPaid() {]]\n    if (this.status !== 'PENDING') throw new Error('Only pending orders can be paid');\n    this.status = 'PAID';\n  }\n\n  [[1|cancel() {]]\n    [[2|if (this.status === 'SHIPPED') throw new Error('Cannot cancel shipped order');]]\n    this.status = 'CANCELLED';\n  }\n}",
+          "code": "export class Order {\n  constructor({ id, total, status = 'PENDING' }) {\n    this.id = id;\n    this.total = total; // Money Value Object\n    this.status = status;\n  }\n\n  [[0|markPaid() {]]\n    if (this.status !== 'PENDING') {\n      throw new Error('Only pending orders can be paid');\n    }\n    this.status = 'PAID';\n  }\n\n  [[1|cancel() {]]\n    if (this.status === 'SHIPPED') {\n      [[2|throw new Error('Cannot cancel shipped');]]\n    }\n    this.status = 'CANCELLED';\n  }\n}",
           "spots": [
             {
               "title": "سلوك انتقال الحالة",
@@ -217,9 +440,18 @@
           "coach": "اضغط على التلات نقاط عشان تفرّق بين ثبات الـ Value Object وسلوك الـ Entity.",
           "code": "class Email {\n  constructor(val) {\n    [[0|if (!val.includes('@')) throw new Error('Invalid email');]]\n    this.value = val.toLowerCase();\n    [[1|Object.freeze(this);]]\n  }\n}\nclass Order {\n  cancel() {\n    [[2|if (this.status === 'SHIPPED') throw new Error('Too late');]]\n    this.status = 'CANCELLED';\n  }\n}",
           "spots": [
-            { "title": "التحقق عند الإنشاء", "say": "بيمنع وجود إيميل غير صالح في أي مكان جوا النطاق." },
-            { "title": "عدم قابلية التعديل", "say": "الـ Value Object دايماً Immutable عشان مفيش كود يغيّره بالصدفة." },
-            { "title": "قاعدة دورة حياة الـ Entity", "say": "الـ Entity ليها ID وحالة بتتغير عبر دوال محكومة بقواعد البيزنس." }
+            {
+              "title": "التحقق عند الإنشاء",
+              "say": "بيمنع وجود إيميل غير صالح في أي مكان جوا النطاق."
+            },
+            {
+              "title": "عدم قابلية التعديل",
+              "say": "الـ Value Object دايماً Immutable عشان مفيش كود يغيّره بالصدفة."
+            },
+            {
+              "title": "قاعدة دورة حياة الـ Entity",
+              "say": "الـ Entity ليها ID وحالة بتتغير عبر دوال محكومة بقواعد البيزنس."
+            }
           ]
         },
         {
@@ -229,17 +461,50 @@
           "prompt": "صنّف كل مثال: هل ده Entity ولا Value Object ولا Infrastructure Detail؟",
           "coach": "اسأل نفسك: هل ليه ID متغير الحالة (Entity)، ولا قيمة ثابتة بلا ID (VO)، ولا أداة خارجية (Infra)؟",
           "buckets": [
-            { "id": "ent", "label": "Domain Entity" },
-            { "id": "vo", "label": "Value Object" },
-            { "id": "infra", "label": "Infrastructure Detail" }
+            {
+              "id": "ent",
+              "label": "Domain Entity"
+            },
+            {
+              "id": "vo",
+              "label": "Value Object"
+            },
+            {
+              "id": "infra",
+              "label": "Infrastructure Detail"
+            }
           ],
           "items": [
-            { "t": "Money(250, 'EGP') غير قابل للتعديل ويتقارن بالقيمة", "b": "vo", "why": "الفلوس ملهاش ID وبتتقارن بالمبلغ والعملة فقط." },
-            { "t": "Order #901 بيتنقل من PENDING إلى PAID و SHIPPED", "b": "ent", "why": "الأوردر ليه هوية ثابتة (ID) وحالة بتتغير عبر الزمن." },
-            { "t": "PostgreSQL Connection Pool و PrismaClient", "b": "infra", "why": "دي تفصيلة تخزين خارجية مش جزء من قلب النطاق." },
-            { "t": "DateRange(startDate, endDate) يتحقق إن start < end", "b": "vo", "why": "فترة زمنية قيمة ثابتة ذاتية التحقق بدون ID." },
-            { "t": "Express Router و JWT Middleware", "b": "infra", "why": "تفاصيل نقل HTTP خارجية تعيش في القشرة الخارجية." },
-            { "t": "User #12 له تاريخ اشتراك وحالة حساب نشط/موقوف", "b": "ent", "why": "المستخدم ليه ID فريد ودورة حياة واضحة." }
+            {
+              "t": "Money(250, 'EGP') غير قابل للتعديل ويتقارن بالقيمة",
+              "b": "vo",
+              "why": "الفلوس ملهاش ID وبتتقارن بالمبلغ والعملة فقط."
+            },
+            {
+              "t": "Order #901 بيتنقل من PENDING إلى PAID و SHIPPED",
+              "b": "ent",
+              "why": "الأوردر ليه هوية ثابتة (ID) وحالة بتتغير عبر الزمن."
+            },
+            {
+              "t": "PostgreSQL Connection Pool و PrismaClient",
+              "b": "infra",
+              "why": "دي تفصيلة تخزين خارجية مش جزء من قلب النطاق."
+            },
+            {
+              "t": "DateRange(startDate, endDate) يتحقق إن start < end",
+              "b": "vo",
+              "why": "فترة زمنية قيمة ثابتة ذاتية التحقق بدون ID."
+            },
+            {
+              "t": "Express Router و JWT Middleware",
+              "b": "infra",
+              "why": "تفاصيل نقل HTTP خارجية تعيش في القشرة الخارجية."
+            },
+            {
+              "t": "User #12 له تاريخ اشتراك وحالة حساب نشط/موقوف",
+              "b": "ent",
+              "why": "المستخدم ليه ID فريد ودورة حياة واضحة."
+            }
           ]
         },
         {
@@ -248,10 +513,19 @@
           "prompt": "كمّل دالة add(other) في Value Object اسمه Money عشان: (1) ترفض اختلاف العملة بـ throw Error، (2) ترجع new Money جديدة (Immutable):",
           "coach": "قارن this.currency بـ other.currency، ورجّع كائن Money جديد بمجموع المبلغين.",
           "start": "export class Money {\n  constructor(amount, currency) {\n    this.amount = amount;\n    this.currency = currency;\n    Object.freeze(this);\n  }\n  add(other) {\n    // TODO: check currency & return new Money\n  }\n}",
-          "chips": ["if (this.currency !== other.currency) throw new Error('Currency mismatch');", "return new Money(this.amount + other.amount, this.currency);"],
+          "chips": [
+            "if (this.currency !== other.currency) throw new Error('Currency mismatch');",
+            "return new Money(this.amount + other.amount, this.currency);"
+          ],
           "checks": [
-            { "regex": "this\\.currency\\s*!==\\s*other\\.currency[\\s\\S]*throw", "fail": "لازم تتحقق من اختلاف العملة وترمي Error." },
-            { "regex": "return\\s+new\\s+Money\\s*\\(\\s*this\\.amount\\s*\\+\\s*other\\.amount\\s*,\\s*this\\.currency\\s*\\)", "fail": "لازم ترجع نسخة new Money جديدة بدون تعديل this.amount." }
+            {
+              "regex": "this\\.currency\\s*!==\\s*other\\.currency[\\s\\S]*throw",
+              "fail": "لازم تتحقق من اختلاف العملة وترمي Error."
+            },
+            {
+              "regex": "return\\s+new\\s+Money\\s*\\(\\s*this\\.amount\\s*\\+\\s*other\\.amount\\s*,\\s*this\\.currency\\s*\\)",
+              "fail": "لازم ترجع نسخة new Money جديدة بدون تعديل this.amount."
+            }
           ],
           "solution": "export class Money {\n  constructor(amount, currency) {\n    this.amount = amount;\n    this.currency = currency;\n    Object.freeze(this);\n  }\n  add(other) {\n    if (this.currency !== other.currency) throw new Error('Currency mismatch');\n    return new Money(this.amount + other.amount, this.currency);\n  }\n}"
         }
@@ -273,7 +547,7 @@
             "لاحظ الفرق المهم: الـ Entity فيها قواعد البيزنس الثابتة في كل مكان (زي: مينفعش تلغي أوردر اتشحن)، بينما الـ Use Case فيه خطوات تطبيق معين (زي: احفظ الأوردر الملغي وابعت إشعار استرداد)."
           ],
           "filename": "register-user.usecase.js",
-          "code": "import { Email } from '../domain/email.vo.js';\n\nexport class RegisterUserUseCase {\n  [[0|constructor(userRepoPort, passwordHasherPort) {]]\n    this.userRepo = userRepoPort;\n    this.hasher = passwordHasherPort;\n  }\n\n  async execute({ email, password }) {\n    [[1|const validEmail = new Email(email);]]\n    const exists = await this.userRepo.findByEmail(validEmail.value);\n    if (exists) throw new Error('Email already in use');\n\n    const hash = await this.hasher.hash(password);\n    [[2|return this.userRepo.save({ email: validEmail.value, passwordHash: hash });]]\n  }\n}",
+          "code": "import { Email } from '../domain/email.vo.js';\n\nexport class RegisterUserUseCase {\n  [[0|constructor(userRepoPort, passwordHasherPort) {]]\n    this.userRepo = userRepoPort;\n    this.hasher = passwordHasherPort;\n  }\n\n  async execute({ email, password }) {\n    [[1|const validEmail = new Email(email);]]\n    const exists = await this.userRepo\n      .findByEmail(validEmail.value);\n    if (exists) throw new Error('Email already in use');\n\n    const hash = await this.hasher.hash(password);\n    [[2|return this.userRepo.save({]]\n      email: validEmail.value, passwordHash: hash\n    });\n  }\n}",
           "spots": [
             {
               "title": "حقن Outbound Ports",
@@ -303,14 +577,26 @@
             "text": "الـ <bdi><code>Port</code></bdi> هو فتحة الـ USB-C اللي اللابتوب (النطاق) حدد مقاسها. والـ <bdi><code>Adapter</code></bdi> هو الكابل اللي بيوصل شاشة HDMI أو فلاشة أو شاحن؛ اللابتوب مش فارق معاه الماركة طالما الكابل بيحقق مواصفات الـ Port!"
           },
           "table": {
-            "headers": ["النوع", "مين بيبدأ النداء؟", "أمثلة Adapters"],
+            "headers": [
+              "النوع",
+              "مين بيبدأ النداء؟",
+              "أمثلة Adapters"
+            ],
             "rows": [
-              ["<code>Inbound (Driving)</code>", "العالم الخارجي ينادي النطاق", "Express REST، GraphQL، CLI، Cron، Queue Worker"],
-              ["<code>Outbound (Driven)</code>", "النطاق ينادي العالم الخارجي عبر Port", "Postgres Repo، Redis Cache، Stripe، AWS S3، SMTP"]
+              [
+                "<code>Inbound (Driving)</code>",
+                "العالم الخارجي ينادي النطاق",
+                "Express REST، GraphQL، CLI، Cron، Queue Worker"
+              ],
+              [
+                "<code>Outbound (Driven)</code>",
+                "النطاق ينادي العالم الخارجي عبر Port",
+                "Postgres Repo، Redis Cache، Stripe، AWS S3، SMTP"
+              ]
             ]
           },
           "filename": "ports-adapters.js",
-          "code": "// Outbound Port (owned by Domain Core)\n[[0|export class PaymentPort {]]\n  async charge(amount, currency) { throw new Error('Not implemented'); }\n}\n\n// Outbound Adapter (Stripe implementation in outer ring)\n[[1|export class StripePaymentAdapter extends PaymentPort {]]\n  async charge(amount, currency) {\n    return { ok: true, ref: `ch_stripe_${amount}_${currency}` };\n  }\n}\n\n// Use Case talks ONLY to PaymentPort\nexport class ProcessSubscriptionUseCase {\n  constructor(paymentPort) { this.paymentPort = paymentPort; }\n  async execute(planId, price) {\n    [[2|const res = await this.paymentPort.charge(price, 'USD');]]\n    return { planId, status: 'ACTIVE', ref: res.ref };\n  }\n}",
+          "code": "// Outbound Port (owned by Domain Core)\n[[0|export class PaymentPort {]]\n  async charge(amount, currency) {\n    throw new Error('Not implemented');\n  }\n}\n\n// Outbound Adapter (Stripe implementation in outer ring)\n[[1|export class StripePaymentAdapter extends PaymentPort {]]\n  async charge(amount, currency) {\n    return { ok: true, ref: `ch_stripe_${amount}_${currency}` };\n  }\n}\n\n// Use Case talks ONLY to PaymentPort\nexport class ProcessSubscriptionUseCase {\n  constructor(paymentPort) { this.paymentPort = paymentPort; }\n  async execute(planId, price) {\n    [[2|const res = await this.paymentPort.charge(price, 'USD');]]\n    return { planId, status: 'ACTIVE', ref: res.ref };\n  }\n}",
           "spots": [
             {
               "title": "Outbound Port Contract",
@@ -327,7 +613,145 @@
           ],
           "console": [
             "StripePaymentAdapter -> { planId: 'PRO', status: 'ACTIVE', ref: 'ch_stripe_99_USD' }"
-          ]
+          ],
+          "scene": {
+            "title": "الهيكلة السداسية (Hexagonal Ports & Adapters) في التشغيل",
+            "nodes": [
+              {
+                "id": "boot",
+                "icon": "worker",
+                "label": "Composition Root",
+                "sub": "Wires Real Adapters"
+              },
+              {
+                "id": "uc",
+                "icon": "api",
+                "label": "Application UseCase",
+                "sub": "Calls Abstract Port"
+              },
+              {
+                "id": "port",
+                "icon": "shield",
+                "label": "PaymentPort Interface",
+                "sub": "Pure Contract"
+              },
+              {
+                "id": "stripe",
+                "icon": "cloud",
+                "label": "StripeAdapter",
+                "sub": "Pluggable Impl"
+              }
+            ],
+            "links": [
+              {
+                "from": "boot",
+                "to": "uc",
+                "label": "Injects StripeAdapter"
+              },
+              {
+                "from": "uc",
+                "to": "port",
+                "label": "charge()"
+              },
+              {
+                "from": "stripe",
+                "to": "port",
+                "label": "Implements"
+              }
+            ],
+            "steps": [
+              {
+                "title": "تجميع القطع عند الإقلاع (Composition Root)",
+                "say": "ملف البداية ينشئ <bdi>StripeAdapter</bdi> و <bdi>PostgresAdapter</bdi> ويحقنهم في الـ UseCase.",
+                "from": "boot",
+                "to": "uc",
+                "tone": "accent",
+                "packet": "DI Boot Wiring",
+                "codeLine": 6,
+                "facts": [
+                  [
+                    "SINGLE PLACE",
+                    "main.js"
+                  ]
+                ]
+              },
+              {
+                "title": "الـ Use Case يكلم الـ Port بدون معرفة Stripe",
+                "say": "منطق الدفع بينادي <bdi>this.paymentPort.charge()</bdi> فقط بدون ما يعرف إذا كان تحته Stripe أو Paymob أو Fake للتيست!",
+                "from": "uc",
+                "to": "port",
+                "tone": "ok",
+                "packet": "port.charge(money)",
+                "facts": [
+                  [
+                    "COUPLING",
+                    "Decoupled"
+                  ]
+                ]
+              },
+              {
+                "title": "StripeAdapter ينفّذ العقد على الشبكة",
+                "say": "المحوّل الخارجي بيترجم العملة والنداء لـ HTTP API بتاع Stripe.",
+                "from": "stripe",
+                "to": "port",
+                "tone": "amber",
+                "packet": "HTTPS Stripe API",
+                "inspect": {
+                  "summary": "Hexagonal Adapter Swap: Prod Stripe vs Test Fake",
+                  "segments": [
+                    {
+                      "name": "Pure App Port Call",
+                      "bytes": 38,
+                      "tone": "ok"
+                    },
+                    {
+                      "name": "Stripe / Fake Implementation",
+                      "bytes": 56,
+                      "tone": "amber"
+                    }
+                  ],
+                  "layers": [
+                    {
+                      "name": "PLUGGABILITY",
+                      "tone": "ok",
+                      "fields": [
+                        [
+                          "production",
+                          "StripeGatewayAdapter"
+                        ],
+                        [
+                          "unitTest",
+                          "FakeSuccessAdapter"
+                        ]
+                      ]
+                    }
+                  ],
+                  "raw": "new CheckoutUseCase(new StripeGatewayAdapter()) // Zero UseCase edits when changing gateway!",
+                  "note": "عشان تغير بوابة الدفع كلها لـ Paymob مثلاً، بتكتب Adapter جديد ومبتلمسش الـ UseCase!"
+                },
+                "facts": [
+                  [
+                    "SWAPPABLE",
+                    "Stripe <-> Paymob"
+                  ]
+                ]
+              },
+              {
+                "title": "اختبار كامل بدون إنترنت ولا فواتير حقيقية",
+                "say": "في الاختبار بتبدّل المحول بـ <bdi>InMemoryFake</bdi> في جزء من الثانية.",
+                "from": "boot",
+                "to": "stripe",
+                "tone": "violet",
+                "packet": "Fast CI Suite",
+                "facts": [
+                  [
+                    "TEST SPEED",
+                    "< 5ms"
+                  ]
+                ]
+              }
+            ]
+          }
         }
       ],
       "stages": [
@@ -338,17 +762,50 @@
           "prompt": "صنّف كل مكوّن في المعمارية السداسية (Hexagonal): هل هو Driving Adapter، ولا Driven Adapter، ولا Core Port/UseCase؟",
           "coach": "اسأل نفسك: هل بيسوق النطاق من بره (Driving)، ولا النطاق بيناديه (Driven)، ولا جوا القلب (Core)؟",
           "buckets": [
-            { "id": "driving", "label": "Inbound (Driving) Adapter" },
-            { "id": "driven", "label": "Outbound (Driven) Adapter" },
-            { "id": "core", "label": "Domain Core (Port / UseCase)" }
+            {
+              "id": "driving",
+              "label": "Inbound (Driving) Adapter"
+            },
+            {
+              "id": "driven",
+              "label": "Outbound (Driven) Adapter"
+            },
+            {
+              "id": "core",
+              "label": "Domain Core (Port / UseCase)"
+            }
           ],
           "items": [
-            { "t": "Express REST Controller يستقبل POST /subscribe", "b": "driving", "why": "بيستقبل الطلب من العالم الخارجي ويشغّل الـ Use Case." },
-            { "t": "StripePaymentAdapter يتواصل مع Stripe API", "b": "driven", "why": "النطاق بيناديه عبر PaymentPort عشان ينفذ الدفع." },
-            { "t": "ProcessSubscriptionUseCase ينسق تفعيل الاشتراك", "b": "core", "why": "الـ Use Case جزء أساسي من قلب التطبيق النقي." },
-            { "t": "CLI Script يشغّل تفعيل الاشتراكات من التيرمينال", "b": "driving", "why": "قناة إدخال خارجية بتسوق نفس الـ Use Case." },
-            { "t": "PostgresSubscriptionRepository ينفذ SQL INSERT", "b": "driven", "why": "محوّل تخزين بينفذ Outbound Repository Port." },
-            { "t": "PaymentPort (Interface يملكها النطاق)", "b": "core", "why": "الـ Port عقد بيحدده النطاق نفسه عشان الـ Adapters تلتزم بيه." }
+            {
+              "t": "Express REST Controller يستقبل POST /subscribe",
+              "b": "driving",
+              "why": "بيستقبل الطلب من العالم الخارجي ويشغّل الـ Use Case."
+            },
+            {
+              "t": "StripePaymentAdapter يتواصل مع Stripe API",
+              "b": "driven",
+              "why": "النطاق بيناديه عبر PaymentPort عشان ينفذ الدفع."
+            },
+            {
+              "t": "ProcessSubscriptionUseCase ينسق تفعيل الاشتراك",
+              "b": "core",
+              "why": "الـ Use Case جزء أساسي من قلب التطبيق النقي."
+            },
+            {
+              "t": "CLI Script يشغّل تفعيل الاشتراكات من التيرمينال",
+              "b": "driving",
+              "why": "قناة إدخال خارجية بتسوق نفس الـ Use Case."
+            },
+            {
+              "t": "PostgresSubscriptionRepository ينفذ SQL INSERT",
+              "b": "driven",
+              "why": "محوّل تخزين بينفذ Outbound Repository Port."
+            },
+            {
+              "t": "PaymentPort (Interface يملكها النطاق)",
+              "b": "core",
+              "why": "الـ Port عقد بيحدده النطاق نفسه عشان الـ Adapters تلتزم بيه."
+            }
           ]
         },
         {
@@ -357,8 +814,18 @@
           "prompt": "كمّل ProcessSubscriptionUseCase عشان تعتمد على paymentPort المحقون بدل Stripe المباشر:",
           "coach": "احقن المنفذ في الـ constructor ونادي دالة charge عليه.",
           "code": "export class ProcessSubscriptionUseCase {\n  constructor([[0]]) { this.paymentPort = paymentPort; }\n  async execute(planId, amount) {\n    const receipt = await this.[[1]].[[2]](amount, 'USD');\n    return { planId, ref: receipt.ref };\n  }\n}",
-          "tokens": ["paymentPort", "paymentPort", "charge", "stripeSdk", "res.json"],
-          "answer": ["paymentPort", "paymentPort", "charge"],
+          "tokens": [
+            "paymentPort",
+            "paymentPort",
+            "charge",
+            "stripeSdk",
+            "res.json"
+          ],
+          "answer": [
+            "paymentPort",
+            "paymentPort",
+            "charge"
+          ],
           "hint": "نحقن paymentPort وننادي this.paymentPort.charge.",
           "why": "الاعتماد على paymentPort بيفصل الـ Use Case عن مزود الدفع وبيخلي تبديل Stripe بـ Paymob أو Fake في الاختبار تافه."
         },
@@ -368,10 +835,22 @@
           "prompt": "وصّل كل مصطلح في Hexagonal Architecture بالمثال العملي المطابق ليه في Node.js:",
           "coach": "افتكر الفرق بين المنفذ (العقد) والمحوّل (التنفيذ التقني).",
           "pairs": [
-            ["Driving (Inbound) Adapter", "Express Controller أو RabbitMQ Consumer"],
-            ["Driven (Outbound) Adapter", "PrismaUserRepository أو SendGridEmailAdapter"],
-            ["Outbound Port", "عقد IEmailSenderPort المعرّف داخل النطاق"],
-            ["Application Use Case", "CheckoutCartUseCase.execute(command)"]
+            [
+              "Driving (Inbound) Adapter",
+              "Express Controller أو RabbitMQ Consumer"
+            ],
+            [
+              "Driven (Outbound) Adapter",
+              "PrismaUserRepository أو SendGridEmailAdapter"
+            ],
+            [
+              "Outbound Port",
+              "عقد IEmailSenderPort المعرّف داخل النطاق"
+            ],
+            [
+              "Application Use Case",
+              "CheckoutCartUseCase.execute(command)"
+            ]
           ]
         }
       ]
@@ -397,7 +876,7 @@
             "text": "الـ <bdi><code>Runtime Call</code></bdi> بيخرج من النطاق للـ Adapter، لكن الـ <bdi><code>import</code></bdi> داخل الكود بيدخل من الـ Adapter للنطاق. عكس السهم ده هو اللي بيحمي النطاق من أي تغيير في الداتابيز!"
           },
           "filename": "composition-root.js",
-          "code": "// composition-root.js — the ONLY file that knows concrete Adapters\nimport { PostgresUserAdapter } from './adapters/outbound/pg-user.adapter.js';\nimport { BcryptHasherAdapter } from './adapters/outbound/bcrypt.adapter.js';\nimport { RegisterUserUseCase } from './application/register-user.usecase.js';\nimport { ExpressUserController } from './adapters/inbound/user.controller.js';\n\nexport function bootstrap(pgPool) {\n  [[0|const userRepo = new PostgresUserAdapter(pgPool);]]\n  const hasher = new BcryptHasherAdapter();\n  [[1|const registerUseCase = new RegisterUserUseCase(userRepo, hasher);]]\n  [[2|return new ExpressUserController(registerUseCase);]]\n}",
+          "code": "// composition-root.js — the ONLY file that knows concrete Adapters\nimport { PostgresUserAdapter }\n  from './adapters/outbound/pg-user.adapter.js';\nimport { BcryptHasherAdapter }\n  from './adapters/outbound/bcrypt.adapter.js';\nimport { RegisterUserUseCase }\n  from './application/register-user.usecase.js';\nimport { ExpressUserController }\n  from './adapters/inbound/user.controller.js';\n\nexport function bootstrap(pgPool) {\n  [[0|const userRepo = new PostgresUserAdapter(pgPool);]]\n  const hasher = new BcryptHasherAdapter();\n  [[1|const registerUseCase = new RegisterUserUseCase(userRepo, hasher);]]\n  [[2|return new ExpressUserController(registerUseCase);]]\n}",
           "spots": [
             {
               "title": "تجهيز Driven Adapters",
@@ -422,7 +901,7 @@
             "وبالنسبة للـ Adapters الحقيقية (زي <bdi><code>PostgresUserAdapter</code></bdi>)، بنعملها عدد قليل ومركز من <bdi><code>Integration Tests</code></bdi> تتأكد إن الـ SQL مظبوط — وده بيديك هرم اختبارات مثالي!"
           ],
           "filename": "usecase.test.js",
-          "code": "import assert from 'node:assert/strict';\nimport { RegisterUserUseCase } from './register-user.usecase.js';\n\n[[0|class InMemoryUserRepo {]]\n  constructor() { this.items = new Map(); }\n  async findByEmail(e) { return this.items.get(e) || null; }\n  async save(u) { this.items.set(u.email, u); return u; }\n}\n\n[[1|const repo = new InMemoryUserRepo();]]\nconst hasher = { hash: async (p) => `fake:${p}` };\nconst uc = new RegisterUserUseCase(repo, hasher);\n\nawait uc.execute({ email: 'dev@codehub.io', password: 'secret' });\n[[2|await assert.rejects(() => uc.execute({ email: 'dev@codehub.io', password: '123' }), /in use/);]]",
+          "code": "import assert from 'node:assert/strict';\nimport { RegisterUserUseCase } from './register-user.usecase.js';\n\n[[0|class InMemoryUserRepo {]]\n  constructor() { this.items = new Map(); }\n  async findByEmail(e) { return this.items.get(e) || null; }\n  async save(u) { this.items.set(u.email, u); return u; }\n}\n\n[[1|const repo = new InMemoryUserRepo();]]\nconst hasher = { hash: async (p) => `fake:${p}` };\nconst uc = new RegisterUserUseCase(repo, hasher);\n\nawait uc.execute({ email: 'dev@codehub.io', password: 'secret' });\nconst dup = { email: 'dev@codehub.io', password: '123' };\n[[2|await assert.rejects(() => uc.execute(dup), /in use/);]]",
           "spots": [
             {
               "title": "In-Memory Fake Adapter",
@@ -450,9 +929,18 @@
           "coach": "اضغط على العلامات عشان تفهم مين بيشوف مين وقت الكود ومين بينادي مين وقت التشغيل.",
           "code": "function createCheckoutHandler(pool, stripeKey) {\n  [[0|const orderRepo = new PgOrderAdapter(pool);]]\n  [[1|const payGateway = new StripeAdapter(stripeKey);]]\n  [[2|const useCase = new CheckoutUseCase(orderRepo, payGateway);]]\n  return new ExpressCheckoutController(useCase);\n}",
           "spots": [
-            { "title": "Driven DB Adapter", "say": "بيطبق OrderRepoPort اللي النطاق حدده." },
-            { "title": "Driven Payment Adapter", "say": "بيطبق PaymentPort ويعزل Stripe SDK تماماً." },
-            { "title": "حقن عبر الـ DIP", "say": "CheckoutUseCase بتشتغل مع أي Adapter يحقق العقد، سواء حقيقي أو Fake." }
+            {
+              "title": "Driven DB Adapter",
+              "say": "بيطبق OrderRepoPort اللي النطاق حدده."
+            },
+            {
+              "title": "Driven Payment Adapter",
+              "say": "بيطبق PaymentPort ويعزل Stripe SDK تماماً."
+            },
+            {
+              "title": "حقن عبر الـ DIP",
+              "say": "CheckoutUseCase بتشتغل مع أي Adapter يحقق العقد، سواء حقيقي أو Fake."
+            }
           ]
         },
         {
@@ -486,11 +974,24 @@
           "prompt": "كمّل InMemoryOrderRepo Fake Adapter عشان: (1) دالة save(order) تحفظه في this.map بـ order.id وترجعه، (2) دالة findById(id) ترجعه أو null:",
           "coach": "استخدم this.map.set و this.map.get عشان الـ Use Case تستفيد منه في الاختبارات.",
           "start": "export class InMemoryOrderRepo {\n  constructor() { this.map = new Map(); }\n  async save(order) {\n    // TODO: save and return order\n  }\n  async findById(id) {\n    // TODO: get or null\n  }\n}",
-          "chips": ["this.map.set(order.id, order);", "return order;", "return this.map.get(id) || null;"],
+          "chips": [
+            "this.map.set(order.id, order);",
+            "return order;",
+            "return this.map.get(id) || null;"
+          ],
           "checks": [
-            { "regex": "this\\.map\\.set\\s*\\(\\s*order\\.id\\s*,\\s*order\\s*\\)", "fail": "خزّن الأوردر في الـ Map باستخدام this.map.set(order.id, order)." },
-            { "regex": "return\\s+order\\s*;", "fail": "رجّع order بعد حفظه في دالة save." },
-            { "regex": "return\\s+this\\.map\\.get\\s*\\(\\s*id\\s*\\)\\s*\\|\\|\\s*null", "fail": "في findById رجّع this.map.get(id) || null." }
+            {
+              "regex": "this\\.map\\.set\\s*\\(\\s*order\\.id\\s*,\\s*order\\s*\\)",
+              "fail": "خزّن الأوردر في الـ Map باستخدام this.map.set(order.id, order)."
+            },
+            {
+              "regex": "return\\s+order\\s*;",
+              "fail": "رجّع order بعد حفظه في دالة save."
+            },
+            {
+              "regex": "return\\s+this\\.map\\.get\\s*\\(\\s*id\\s*\\)\\s*\\|\\|\\s*null",
+              "fail": "في findById رجّع this.map.get(id) || null."
+            }
           ],
           "solution": "export class InMemoryOrderRepo {\n  constructor() { this.map = new Map(); }\n  async save(order) {\n    this.map.set(order.id, order);\n    return order;\n  }\n  async findById(id) {\n    return this.map.get(id) || null;\n  }\n}"
         }
@@ -529,7 +1030,7 @@
             }
           ],
           "filename": "pragmatic-split.js",
-          "code": "// Hybrid Modular Monolith: use the right depth per module!\nconst architectureMap = {\n  [[0|billing:  'Clean / Hexagonal (Rich Money VO, Ledger Rules, Multi-Gateway)',]]\n  [[1|bookings: 'Clean / Hexagonal (Complex availability & cancellation rules)',]]\n  [[2|settings: 'Simple N-Tier CRUD (Thin controller -> service -> prisma)']] \n};",
+          "code": "// Hybrid Modular Monolith: use the right depth per module!\nconst architectureMap = {\n  [[0|billing:  'Clean / Hexagonal (Rich Ledger VO)',]]\n  [[1|bookings: 'Clean / Hexagonal (Booking Rules)',]]\n  [[2|settings: 'Simple N-Tier CRUD (controller->service)']]\n};",
           "spots": [
             {
               "title": "نطاق مالي حرج -> Clean",
@@ -559,15 +1060,31 @@
             "text": "لو الـ Use Case بتاعك عبارة عن سطر واحد <bdi><code>return this.repo.findById(id)</code></bdi> لكل ميزات النظام، إنت غالباً بتبني CRUD بسيط ومش محتاج طبقات تجريد زيادة."
           },
           "table": {
-            "headers": ["السيناريو", "المعمارية الأنسب", "السبب"],
+            "headers": [
+              "السيناريو",
+              "المعمارية الأنسب",
+              "السبب"
+            ],
             "rows": [
-              ["MVP / Hackathon / Admin CRUD", "Simple N-Tier أو Direct CRUD", "سرعة التسليم وأقل Boilerplate"],
-              ["متجر متوسط بقواعد متنامية", "N-Tier + Feature-Sliced + DI", "توازن ممتاز بين البساطة والاختبار"],
-              ["نظام مالي / حجوزات / SaaS ضخم", "Clean / Hexagonal (Ports & Adapters)", "حماية قواعد معقدة وعزل التكاملات"]
+              [
+                "MVP / Hackathon / Admin CRUD",
+                "Simple N-Tier أو Direct CRUD",
+                "سرعة التسليم وأقل Boilerplate"
+              ],
+              [
+                "متجر متوسط بقواعد متنامية",
+                "N-Tier + Feature-Sliced + DI",
+                "توازن ممتاز بين البساطة والاختبار"
+              ],
+              [
+                "نظام مالي / حجوزات / SaaS ضخم",
+                "Clean / Hexagonal (Ports & Adapters)",
+                "حماية قواعد معقدة وعزل التكاملات"
+              ]
             ]
           },
           "filename": "hybrid-approach.js",
-          "code": "// Pragmatic rule: don't wrap trivial read-only queries in 5 layers\n[[0|// Read-only catalog list (CQRS-lite / direct query)]]\nexport async function listPublicTags(prisma) {\n  return prisma.tag.findMany({ select: { id: true, name: true } });\n}\n\n// Complex write command -> full Clean Use Case + Domain Entity!\n[[1|export class RefundPaymentUseCase {]]\n  [[2|async execute(cmd) { /* Money VO + Ledger Entity + PaymentPort */ }]]\n}",
+          "code": "// Pragmatic rule: don't wrap trivial read-only queries in 5 layers\n[[0|// Read-only catalog list (CQRS-lite / direct query)]]\nexport async function listPublicTags(prisma) {\n  return prisma.tag.findMany({ select: { id: true, name: true } });\n}\n\n// Complex write command -> full Clean Use Case + Domain Entity!\n[[1|export class RefundPaymentUseCase {]]\n  [[2|async execute(cmd) { /* VO + Entity + Port */ }]]\n}",
           "spots": [
             {
               "title": "القراءة البسيطة بدون تعقيد",
@@ -592,14 +1109,36 @@
           "prompt": "صنّف كل مشروع: هل يستاهل Clean/Hexagonal Architecture كاملة ولا الأفضل نكتفي بـ N-Tier / CRUD بسيط؟",
           "coach": "احسبها بالواقعية: هل فيه قواعد بيزنس معقدة وتكاملات قابلة للتغيير ولا مجرد CRUD بسيط؟",
           "buckets": [
-            { "id": "clean", "label": "Clean / Hexagonal Shines" },
-            { "id": "simple", "label": "Keep Simple (N-Tier / CRUD)" }
+            {
+              "id": "clean",
+              "label": "Clean / Hexagonal Shines"
+            },
+            {
+              "id": "simple",
+              "label": "Keep Simple (N-Tier / CRUD)"
+            }
           ],
           "items": [
-            { "t": "محرك محافظ إلكترونية وتحويلات مالية بعملات متعددة و3 بوابات دفع", "b": "clean", "why": "قواعد مالية حرجة وتكاملات دفع متعددة: ده الملعب الذهبي لـ Ports & Adapters." },
-            { "t": "لوحة تحكم داخلية لإضافة وتعديل مقالات المدونة (CRUD فقط)", "b": "simple", "why": "مفيش قواعد نطاق معقدة؛ Clean Architecture هنا هتكون Over-Engineering." },
-            { "t": "نظام حجز طيران بقواعد تسعير وإلغاء وتعديل متعددة القنوات (Web/Mobile/B2B)", "b": "clean", "why": "تعدد القنوات وتعقيد الـ Invariants بيستفيد جداً من Domain Core معزول." },
-            { "t": "نموذج MVP تجريبي مدته أسبوعين لاختبار فكرة في السوق", "b": "simple", "why": "سرعة التعلم والتسليم أهم بكتير من التجريد المعماري المبكر." }
+            {
+              "t": "محرك محافظ إلكترونية وتحويلات مالية بعملات متعددة و3 بوابات دفع",
+              "b": "clean",
+              "why": "قواعد مالية حرجة وتكاملات دفع متعددة: ده الملعب الذهبي لـ Ports & Adapters."
+            },
+            {
+              "t": "لوحة تحكم داخلية لإضافة وتعديل مقالات المدونة (CRUD فقط)",
+              "b": "simple",
+              "why": "مفيش قواعد نطاق معقدة؛ Clean Architecture هنا هتكون Over-Engineering."
+            },
+            {
+              "t": "نظام حجز طيران بقواعد تسعير وإلغاء وتعديل متعددة القنوات (Web/Mobile/B2B)",
+              "b": "clean",
+              "why": "تعدد القنوات وتعقيد الـ Invariants بيستفيد جداً من Domain Core معزول."
+            },
+            {
+              "t": "نموذج MVP تجريبي مدته أسبوعين لاختبار فكرة في السوق",
+              "b": "simple",
+              "why": "سرعة التعلم والتسليم أهم بكتير من التجريد المعماري المبكر."
+            }
           ]
         },
         {
@@ -633,10 +1172,22 @@
           "prompt": "وصّل كل موقف هندسي بالقرار المعماري الأنسب والأكثر واقعية:",
           "coach": "وازن بين حماية البيزنس وتقليل الـ Boilerplate غير المفيد.",
           "pairs": [
-            ["مشروع جديد صغير لسه بتختبر فكرته", "N-Tier Layered نظيف وسريع"],
-            ["موديول دفع وعمولات هيعيش 5 سنين", "Clean / Hexagonal مع Money VO و Ports"],
-            ["استعلام تقارير قراءة فقط (Read-Only)", "استعلام مباشر خفيف بدون Entity Overhead"],
-            ["فريق كبير بيكسر قواعد الطبقات في الـ PRs", "تفعيل dependency-cruiser في الـ CI"]
+            [
+              "مشروع جديد صغير لسه بتختبر فكرته",
+              "N-Tier Layered نظيف وسريع"
+            ],
+            [
+              "موديول دفع وعمولات هيعيش 5 سنين",
+              "Clean / Hexagonal مع Money VO و Ports"
+            ],
+            [
+              "استعلام تقارير قراءة فقط (Read-Only)",
+              "استعلام مباشر خفيف بدون Entity Overhead"
+            ],
+            [
+              "فريق كبير بيكسر قواعد الطبقات في الـ PRs",
+              "تفعيل dependency-cruiser في الـ CI"
+            ]
           ]
         }
       ]
@@ -655,9 +1206,15 @@
           "coach": "بص على الـ imports في الأول، وعلى استخدام res، وعلى غياب حماية السعر السالب.",
           "code": "[[0|import Stripe from 'stripe';]]\nexport class CheckoutUseCase {\n  [[ok|constructor(orderRepo) { this.orderRepo = orderRepo; }]]\n  async execute(cmd, res) {\n    [[1|if (cmd.total < 0) return res.status(400).send('Bad');]]\n    [[2|const stripe = new Stripe(process.env.STRIPE_KEY);]]\n    await stripe.charges.create({ amount: cmd.total });\n    [[ok|return this.orderRepo.save(cmd);]]\n  }\n}",
           "bugs": [
-            { "why": "استيراد Stripe SDK مباشرة جوا الـ Use Case بيكسر The Dependency Rule؛ لازم نعتمد على PaymentPort محقون." },
-            { "why": "استخدام res.status(400) جوا الـ Use Case بيربط النطاق بـ Express؛ الصح نستخدم Money VO أو نرمي Domain Error." },
-            { "why": "إنشاء new Stripe() جوا الـ Use Case بيمنع تبديل بوابة الدفع ويمنع الـ Unit Testing؛ ده مكان الـ Adapter والـ Composition Root." }
+            {
+              "why": "استيراد Stripe SDK مباشرة جوا الـ Use Case بيكسر The Dependency Rule؛ لازم نعتمد على PaymentPort محقون."
+            },
+            {
+              "why": "استخدام res.status(400) جوا الـ Use Case بيربط النطاق بـ Express؛ الصح نستخدم Money VO أو نرمي Domain Error."
+            },
+            {
+              "why": "إنشاء new Stripe() جوا الـ Use Case بيمنع تبديل بوابة الدفع ويمنع الـ Unit Testing؛ ده مكان الـ Adapter والـ Composition Root."
+            }
           ]
         },
         {
@@ -705,8 +1262,18 @@
           "prompt": "كمّل ملف الـ Composition Root لربط Driven Adapters بـ RegisterUserUseCase عبر مبدأ DIP:",
           "coach": "احقن الـ pgUserAdapter والـ bcryptAdapter جوا الـ Use Case.",
           "code": "const userPort = new [[0]](pgPool);\nconst hashPort = new BcryptHasherAdapter();\nconst registerUC = new [[1]]([[2]], hashPort);",
-          "tokens": ["PostgresUserAdapter", "RegisterUserUseCase", "userPort", "ExpressController", "Money"],
-          "answer": ["PostgresUserAdapter", "RegisterUserUseCase", "userPort"],
+          "tokens": [
+            "PostgresUserAdapter",
+            "RegisterUserUseCase",
+            "userPort",
+            "ExpressController",
+            "Money"
+          ],
+          "answer": [
+            "PostgresUserAdapter",
+            "RegisterUserUseCase",
+            "userPort"
+          ],
           "hint": "ننشئ PostgresUserAdapter ونمرر userPort لـ RegisterUserUseCase.",
           "why": "الـ Composition Root هو المكان الوحيد اللي بيوصل الـ Adapters الحقيقية بـ Ports الـ Use Case."
         },
@@ -716,12 +1283,28 @@
           "prompt": "أنهي الامتحان! أصلح TransferUseCase عشان: (1) يشيل pgPool المباشر ويحقن accountPort في constructor، (2) يرفض amount <= 0 بـ throw Error، (3) ينادي this.accountPort.transfer(from, to, amount):",
           "coach": "احذف أي اعتماد على pgPool وخلي الـ Use Case نقية 100%.",
           "start": "export class TransferUseCase {\n  async execute({ from, to, amount }) {\n    return pgPool.query('UPDATE accounts ...');\n  }\n}",
-          "chips": ["constructor(accountPort) { this.accountPort = accountPort; }", "if (amount <= 0) throw new Error('Invalid amount');", "return this.accountPort.transfer(from, to, amount);"],
+          "chips": [
+            "constructor(accountPort) { this.accountPort = accountPort; }",
+            "if (amount <= 0) throw new Error('Invalid amount');",
+            "return this.accountPort.transfer(from, to, amount);"
+          ],
           "checks": [
-            { "regex": "constructor\\s*\\(\\s*accountPort\\s*\\)", "fail": "احقن accountPort عبر constructor(accountPort)." },
-            { "regex": "amount\\s*<=\\s*0[\\s\\S]*throw", "fail": "لازم ترفض أي مبلغ <= 0 برمي Error." },
-            { "regex": "this\\.accountPort\\.transfer\\s*\\(\\s*from\\s*,\\s*to\\s*,\\s*amount\\s*\\)", "fail": "نادي this.accountPort.transfer(from, to, amount)." },
-            { "notRegex": "pgPool", "fail": "امسح pgPool تماماً من داخل الـ Use Case!" }
+            {
+              "regex": "constructor\\s*\\(\\s*accountPort\\s*\\)",
+              "fail": "احقن accountPort عبر constructor(accountPort)."
+            },
+            {
+              "regex": "amount\\s*<=\\s*0[\\s\\S]*throw",
+              "fail": "لازم ترفض أي مبلغ <= 0 برمي Error."
+            },
+            {
+              "regex": "this\\.accountPort\\.transfer\\s*\\(\\s*from\\s*,\\s*to\\s*,\\s*amount\\s*\\)",
+              "fail": "نادي this.accountPort.transfer(from, to, amount)."
+            },
+            {
+              "notRegex": "pgPool",
+              "fail": "امسح pgPool تماماً من داخل الـ Use Case!"
+            }
           ],
           "solution": "export class TransferUseCase {\n  constructor(accountPort) {\n    this.accountPort = accountPort;\n  }\n  async execute({ from, to, amount }) {\n    if (amount <= 0) throw new Error('Invalid amount');\n    return this.accountPort.transfer(from, to, amount);\n  }\n}"
         }

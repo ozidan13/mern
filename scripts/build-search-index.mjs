@@ -75,6 +75,24 @@ function processHtmlFile(filePath, relUrl) {
           if (d.tip) proseParts.push(stripTags(d.tip));
           if (d.warning) proseParts.push(stripTags(d.warning));
           if (d.code) codeChunks.push(d.code);
+          if (Array.isArray(d.cards)) {
+            for (const c of d.cards) {
+              if (c.title) proseParts.push(stripTags(c.title));
+              if (c.desc) proseParts.push(stripTags(c.desc));
+            }
+          }
+          if (d.table?.rows) {
+            for (const row of d.table.rows) {
+              if (Array.isArray(row)) proseParts.push(...row.map(stripTags));
+            }
+          }
+          if (d.scene) {
+            if (d.scene.title) headings.push(d.scene.title);
+            for (const stp of (d.scene.steps || [])) {
+              if (stp.title) proseParts.push(stripTags(stp.title));
+              if (stp.say) proseParts.push(stripTags(stp.say));
+            }
+          }
         }
         for (const st of (lv.stages || [])) {
           if (st.prompt) proseParts.push(st.prompt);

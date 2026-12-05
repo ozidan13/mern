@@ -92,6 +92,11 @@
                 "أقصى سرعة توصيل للقيمة للعميل"
               ]
             ]
+          },
+          "callout": {
+            "kind": "analogy",
+            "title": "تشبيه خط تفتيش المصنع قبل الشحن 🏭",
+            "text": "<bdi><strong>CI</strong></bdi> هو خط الجودة اللي بيفحص كل قطعة كود فوراً بالاختبارات، و<bdi><strong>Continuous Delivery</strong></bdi> بيجهزها للشحن في أي لحظة، أما <bdi><strong>Canary</strong></bdi> فبينزّلها لـ 5% من العملاء الأول يتأكد إن مفيش أعطال قبل تعميمها للكل."
           }
         },
         {
@@ -243,7 +248,157 @@
               "title": "npm ci بدل npm install",
               "say": "تثبيت حتمي (Deterministic) ونظيف يلتزم بـ package-lock.json ولا يعدّله أبداً."
             }
-          ]
+          ],
+          "scene": {
+            "title": "خط CI/CD: GitHub Actions + OIDC بدون مفاتيح ثابتة إلى الإنتاج",
+            "nodes": [
+              {
+                "id": "git",
+                "icon": "client",
+                "label": "Git Push / PR",
+                "sub": "GitHub Actions"
+              },
+              {
+                "id": "ci",
+                "icon": "worker",
+                "label": "CI Quality Gates",
+                "sub": "Lint -> Test -> Docker"
+              },
+              {
+                "id": "oidc",
+                "icon": "shield",
+                "label": "OIDC Short-Lived Auth",
+                "sub": "Zero Stored Secrets!"
+              },
+              {
+                "id": "prod",
+                "icon": "cloud",
+                "label": "Production Canary",
+                "sub": "5% -> 100% + Rollback"
+              }
+            ],
+            "links": [
+              {
+                "from": "git",
+                "to": "ci",
+                "label": "Trigger Pipeline"
+              },
+              {
+                "from": "ci",
+                "to": "oidc",
+                "label": "Exchange JWT (15m)"
+              },
+              {
+                "from": "oidc",
+                "to": "prod",
+                "label": "Deploy Artifact"
+              }
+            ],
+            "steps": [
+              {
+                "title": "تشغيل فحوصات الجودة وكاش npm ci في CI",
+                "say": "أول ما ينزل <bdi>Push</bdi>، الخط بيشغّل Linter والاختبارات ضد <bdi>Service Container Postgres</bdi> حقيقي باستخدام <bdi>npm ci</bdi>.",
+                "from": "git",
+                "to": "ci",
+                "tone": "accent",
+                "packet": "Lint + Tests + Build",
+                "codeLine": 4,
+                "facts": [
+                  [
+                    "INSTALL CMD",
+                    "npm ci (lockfile)"
+                  ],
+                  [
+                    "ARTIFACT",
+                    "Build Once"
+                  ]
+                ]
+              },
+              {
+                "title": "بناء صورة Docker خفيفة بـ Multi-Stage Build",
+                "say": "نبني الصورة النهائية بـ <bdi>USER node</bdi> (بدون root!) وننسخ ملفات الإنتاج فقط بدون أدوات البناء ولا <bdi>.env</bdi>.",
+                "from": "ci",
+                "to": "ci",
+                "tone": "ok",
+                "packet": "Docker Multi-Stage",
+                "facts": [
+                  [
+                    "USER",
+                    "node (non-root)"
+                  ],
+                  [
+                    "ENV IN IMAGE",
+                    "Forbidden"
+                  ]
+                ]
+              },
+              {
+                "title": "مصادقة السحابة بـ OIDC المؤقت بدل مفاتيح AWS الدائمة",
+                "say": "<bdi>GitHub Actions</bdi> يبدّل توكن <bdi>OIDC</bdi> مع السحابة لتصريح يعيش 15 دقيقة بس — صفر مفاتيح دائمة تتسرّق!",
+                "from": "ci",
+                "to": "oidc",
+                "tone": "amber",
+                "packet": "OIDC Token (15m TTL)",
+                "inspect": {
+                  "summary": "OIDC Keyless Cloud Auth + Multi-Stage Non-Root Docker",
+                  "segments": [
+                    {
+                      "name": "CI Lint + Integration Tests",
+                      "bytes": 48,
+                      "tone": "ok"
+                    },
+                    {
+                      "name": "OIDC Short-Lived Role",
+                      "bytes": 44,
+                      "tone": "amber"
+                    }
+                  ],
+                  "layers": [
+                    {
+                      "name": "SECURITY HYGIENE",
+                      "tone": "ok",
+                      "fields": [
+                        [
+                          "secretsStoredInGitHub",
+                          "0 long-lived keys"
+                        ],
+                        [
+                          "dockerUser",
+                          "node (non-root)"
+                        ],
+                        [
+                          "secretsPolicy",
+                          "Never COPY .env into image!"
+                        ]
+                      ]
+                    }
+                  ],
+                  "raw": "permissions: { id-token: write } -> aws-actions/configure-aws-credentials (OIDC 15m)",
+                  "note": "إدخال .env جوا صورة Docker كارثة لأن أي شخص يحمّل الـ Image من الـ Registry هيقرأ أسرارك بـ docker history!"
+                },
+                "facts": [
+                  [
+                    "LONG KEYS",
+                    "0"
+                  ]
+                ]
+              },
+              {
+                "title": "إطلاق Canary تدريجي مع تراجع تلقائي",
+                "say": "نحوّل 5% من الترافيك للنسخة الجديدة؛ لو زاد معدل الـ <bdi>5xx</bdi>، النظام يعمل <bdi>Auto-Rollback</bdi> تلقائياً.",
+                "from": "oidc",
+                "to": "prod",
+                "tone": "violet",
+                "packet": "Canary 5% -> 100%",
+                "facts": [
+                  [
+                    "STRATEGY",
+                    "Canary + Auto-Rollback"
+                  ]
+                ]
+              }
+            ]
+          }
         },
         {
           "tab": "Service Containers",
@@ -343,7 +498,7 @@
             "الحل هو <strong>Docker Multi-Stage Builds</strong>: المرحلة الأولى (<bdi><code>AS builder</code></bdi>) فيها كل أدوات البناء عشان تترجم TypeScript إلى <bdi><code>dist/</code></bdi>. المرحلة الثانية (<bdi><code>AS runner</code></bdi>) بتبدأ من صورة نظيفة وخفيفة جداً (<bdi><code>node:22-alpine</code></bdi> أو <bdi><code>gcr.io/distroless/nodejs22-debian12</code></bdi>) وتنسخ منها <strong>فقط</strong> ملفات <bdi><code>dist/</code></bdi> و <bdi><code>node_modules</code></bdi> الإنتاجية!"
           ],
           "filename": "Dockerfile",
-          "code": "# Stage 1: Builder\nFROM node:22-alpine [[0|AS builder]]\nWORKDIR /app\n[[1|COPY package*.json ./]]\nRUN npm ci\nCOPY . .\nRUN npm run build && npm prune --omit=dev\n\n# Stage 2: Minimal Hardened Runtime\nFROM node:22-alpine AS runner\nWORKDIR /app\nENV NODE_ENV=production\n[[2|COPY --from=builder --chown=node:node /app/dist ./dist]]\nCOPY --from=builder --chown=node:node /app/node_modules ./node_modules\n[[3|USER node]]\nEXPOSE 3000\nCMD [\"node\", \"dist/server.js\"]",
+          "code": "# Stage 1: Builder\nFROM node:22-alpine [[0|AS builder]]\nWORKDIR /app\n[[1|COPY package*.json ./]]\nRUN npm ci\nCOPY . .\nRUN npm run build && npm prune --omit=dev\n\n# Stage 2: Minimal Hardened Runtime\nFROM node:22-alpine AS runner\nWORKDIR /app\nENV NODE_ENV=production\n[[2|COPY --from=builder --chown=node:node /app/dist ./dist]]\nCOPY --from=builder --chown=node:node \\\n  /app/node_modules ./node_modules\n[[3|USER node]]\nEXPOSE 3000\nCMD [\"node\", \"dist/server.js\"]",
           "spots": [
             {
               "title": "تسمية مرحلة البناء",
@@ -561,6 +716,65 @@
               "تمرير سر مؤقت لـ npm أثناء البناء بدون تركه في أي طبقة"
             ]
           ]
+        },
+        {
+          "id": "s4-4",
+          "type": "trace",
+          "prompt": "خط GitHub Actions نجح في الاختبارات وبناء الصورة، ومحتاج صلاحية نشر على AWS من غير تخزين مفاتيح ACCESS_KEY دائمة. يطلب التصريح المؤقت من فين؟",
+          "from": "ci",
+          "answer": "oidc",
+          "packet": "Exchange OIDC JWT",
+          "tone": "amber",
+          "history": [
+            {
+              "from": "git",
+              "to": "ci",
+              "packet": "Build + Test Pass",
+              "tone": "ok"
+            }
+          ],
+          "nodes": [
+            {
+              "id": "git",
+              "icon": "client",
+              "label": "Git Push",
+              "why": "الكود اتدفع وبنى الصورة خلاص."
+            },
+            {
+              "id": "ci",
+              "icon": "worker",
+              "label": "GitHub Actions Runner",
+              "why": "المشغّل معاه JWT مؤقت — بدّله بتصريح OIDC بدل المفاتيح الدائمة!"
+            },
+            {
+              "id": "oidc",
+              "icon": "shield",
+              "label": "AWS/Cloud OIDC Federation",
+              "why": "صح 100%! مصادقة OIDC بتدي صلاحية قصيرة العمر (15 دقيقة) بدون تخزين أي AWS Secrets دائمة!"
+            },
+            {
+              "id": "prod",
+              "icon": "cloud",
+              "label": "Static Secret Key (Risky)",
+              "why": "المفاتيح الدائمة لو اتسرقت بتفضل شغالة للأبد! OIDC هو المعيار الآمن الحديث."
+            }
+          ],
+          "links": [
+            {
+              "from": "git",
+              "to": "ci"
+            },
+            {
+              "from": "ci",
+              "to": "oidc"
+            },
+            {
+              "from": "oidc",
+              "to": "prod"
+            }
+          ],
+          "hint": "نظام الثقة اللي بيدّي توكن مؤقت للـ CI/CD من غير مفاتيح ثابتة اسمه إيه؟",
+          "why": "OIDC Federation بتلغي الحاجة لتخزين مفاتيح سحابية طويلة العمر في إعدادات GitHub."
         }
       ]
     },
@@ -630,7 +844,158 @@
               "title": "شرط النجاح (Error Rate < 1%)",
               "say": "طول ما نسبة أخطاء 5xx أقل من 1%، النشر بيكمل تلقائياً لـ 50% ثم 100%."
             }
-          ]
+          ],
+          "scene": {
+            "title": "استراتيجيات النشر: Canary 5% والمراقبة الآلية لـ Rollback",
+            "nodes": [
+              {
+                "id": "lb",
+                "icon": "router",
+                "label": "Ingress / LB Router",
+                "sub": "Splits Traffic 95% / 5%"
+              },
+              {
+                "id": "v1",
+                "icon": "server",
+                "label": "Stable v1 (95%)",
+                "sub": "Proven Healthy"
+              },
+              {
+                "id": "v2",
+                "icon": "api",
+                "label": "Canary v2 (5%)",
+                "sub": "Watch P99 + 5xx"
+              },
+              {
+                "id": "gitops",
+                "icon": "shield",
+                "label": "Argo / Prometheus Gate",
+                "sub": "Auto Rollback if Error > 1%"
+              }
+            ],
+            "links": [
+              {
+                "from": "lb",
+                "to": "v1",
+                "label": "95% Users"
+              },
+              {
+                "from": "lb",
+                "to": "v2",
+                "label": "5% Canary"
+              },
+              {
+                "from": "v2",
+                "to": "gitops",
+                "label": "Telemetry Feed"
+              }
+            ],
+            "steps": [
+              {
+                "title": "نشر v2 مع إبقاء 95% من المستخدمين على v1",
+                "say": "بدل تعريض 100% من العملاء لخطأ محتمل في لحظة واحدة، نوجّه 5% فقط للنسخة الجديدة <bdi>v2</bdi>.",
+                "from": "lb",
+                "to": "v2",
+                "tone": "amber",
+                "packet": "5% Canary Traffic",
+                "facts": [
+                  [
+                    "BLAST RADIUS",
+                    "5% Max"
+                  ],
+                  [
+                    "V1 STABLE",
+                    "95% Safe"
+                  ]
+                ]
+              },
+              {
+                "title": "رصد الأخطاء وزمن الاستجابة لنسخة v2 لحظياً",
+                "say": "بوابة المراقبة بتقارن نسبة 5xx وزمن P99 بتاع <bdi>v2</bdi> مع <bdi>v1</bdi> كل 30 ثانية.",
+                "from": "v2",
+                "to": "gitops",
+                "tone": "bad",
+                "packet": "Monitor Error Rate",
+                "codeLine": 3,
+                "facts": [
+                  [
+                    "THRESHOLD",
+                    "< 1% 5xx"
+                  ]
+                ]
+              },
+              {
+                "title": "الرجوع التلقائي Auto-Rollback عند ارتفاع الأخطاء",
+                "say": "أول ما <bdi>v2</bdi> تطلع أخطاء أو P99 يعلى، الـ <bdi>GitOps / Rollout</bdi> يرجّع 100% من الترافيك لـ <bdi>v1</bdi> في ثواني!",
+                "from": "gitops",
+                "to": "lb",
+                "tone": "ok",
+                "packet": "Rollback -> 100% v1",
+                "inspect": {
+                  "summary": "Automated Canary Analysis & Instant Rollback",
+                  "segments": [
+                    {
+                      "name": "Canary 5% Probe",
+                      "bytes": 40,
+                      "tone": "amber"
+                    },
+                    {
+                      "name": "5xx Threshold Triggered",
+                      "bytes": 36,
+                      "tone": "bad"
+                    },
+                    {
+                      "name": "Instant Weight -> 100% v1",
+                      "bytes": 52,
+                      "tone": "ok"
+                    }
+                  ],
+                  "layers": [
+                    {
+                      "name": "ROLLOUT COMPARISON",
+                      "tone": "accent",
+                      "fields": [
+                        [
+                          "Rolling",
+                          "Old pods replaced in batches"
+                        ],
+                        [
+                          "BlueGreen",
+                          "2x servers, instant cutover"
+                        ],
+                        [
+                          "Canary",
+                          "Progressive % + automated rollback"
+                        ]
+                      ]
+                    }
+                  ],
+                  "raw": "if (v2_5xx_rate > 0.01) argoRollout.abortAndRollback();",
+                  "note": "عشان Rollback القديم لـ v1 ينجح حتى مع تعديل الداتابيز، لازم دايماً تطبق Expand-Contract Migrations!"
+                },
+                "facts": [
+                  [
+                    "ROLLBACK TIME",
+                    "< 5 sec"
+                  ]
+                ]
+              },
+              {
+                "title": "حماية 95% من العملاء تماماً",
+                "say": "لو التحليل نجح، نرفع النسبة تدريجياً 5% -> 25% -> 100% بثقة.",
+                "from": "lb",
+                "to": "v1",
+                "tone": "ok",
+                "packet": "Protected Traffic",
+                "facts": [
+                  [
+                    "RELIABILITY",
+                    "High"
+                  ]
+                ]
+              }
+            ]
+          }
         },
         {
           "tab": "Expand-Contract Migrations",

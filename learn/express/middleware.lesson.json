@@ -51,7 +51,149 @@
             "1. express.json() -> parsed body",
             "2. Auth -> injected req.user (Farah)",
             "3. GET /me -> 200 OK"
-          ]
+          ],
+          "scene": {
+            "title": "خط تجميع الميدلوير ورحلة next()",
+            "nodes": [
+              {
+                "id": "client",
+                "icon": "browser",
+                "label": "Client",
+                "sub": "POST /me + JSON"
+              },
+              {
+                "id": "json",
+                "icon": "api",
+                "label": "express.json()",
+                "sub": "Parse Body"
+              },
+              {
+                "id": "auth",
+                "icon": "shield",
+                "label": "User Loader",
+                "sub": "req.user = ..."
+              },
+              {
+                "id": "route",
+                "icon": "server",
+                "label": "GET /me",
+                "sub": "res.json(req.user)"
+              }
+            ],
+            "links": [
+              {
+                "from": "client",
+                "to": "json",
+                "label": "Raw Stream"
+              },
+              {
+                "from": "json",
+                "to": "auth",
+                "label": "next()"
+              },
+              {
+                "from": "auth",
+                "to": "route",
+                "label": "next()"
+              },
+              {
+                "from": "route",
+                "to": "client",
+                "label": "200 JSON"
+              }
+            ],
+            "steps": [
+              {
+                "title": "وصول الطلب الخام لأول بوابة",
+                "say": "الطلب بيدخل على أول ميدلوير مسجل <bdi>express.json()</bdi> بالترتيب (<bdi>FIFO</bdi>).",
+                "from": "client",
+                "to": "json",
+                "tone": "amber",
+                "packet": "HTTP Request",
+                "codeLine": 1,
+                "lock": true
+              },
+              {
+                "title": "تجهيز req.user وتمرير الدور",
+                "say": "الميدلوير التاني بيضيف <bdi>req.user</bdi> على كائن الطلب وبعدين ينادي <bdi>next()</bdi> عشان يكمل.",
+                "from": "json",
+                "to": "auth",
+                "tone": "violet",
+                "packet": "next() -> req.user",
+                "codeLine": [
+                  4,
+                  5
+                ],
+                "inspect": {
+                  "summary": "Mutated Request Object in Pipeline",
+                  "segments": [
+                    {
+                      "name": "req.headers",
+                      "bytes": 140,
+                      "tone": "accent"
+                    },
+                    {
+                      "name": "req.body (parsed)",
+                      "bytes": 48,
+                      "tone": "amber"
+                    },
+                    {
+                      "name": "req.user (injected)",
+                      "bytes": 38,
+                      "tone": "ok"
+                    }
+                  ],
+                  "layers": [
+                    {
+                      "name": "PIPELINE",
+                      "tone": "violet",
+                      "fields": [
+                        [
+                          "Step 1",
+                          "express.json()"
+                        ],
+                        [
+                          "Step 2",
+                          "req.user = { id: 101 }"
+                        ]
+                      ]
+                    },
+                    {
+                      "name": "NEXT()",
+                      "tone": "ok",
+                      "fields": [
+                        [
+                          "Action",
+                          "Pass control to GET /me"
+                        ]
+                      ]
+                    }
+                  ],
+                  "raw": "req.user = { id: 101, name: \"Farah\" };\nnext();",
+                  "note": "كل ميدلوير يقدر يقرأ أو يضيف بيانات على req قبل ما يمررها للي بعده."
+                }
+              },
+              {
+                "title": "الوصول إلى مسار /me النهائي",
+                "say": "بفضل <bdi>next()</bdi>، الطلب وصل لمسار <bdi>/me</bdi> وهو جاهز ومعاه <bdi>req.user</bdi>.",
+                "from": "auth",
+                "to": "route",
+                "tone": "accent",
+                "packet": "next() -> /me",
+                "codeLine": 8
+              },
+              {
+                "title": "إرسال الرد وإنهاء الدائرة",
+                "say": "الهاندلر بيبعت <bdi>res.json(req.user)</bdi> وتنتهي رحلة الطلب بنجاح.",
+                "from": "route",
+                "to": "client",
+                "tone": "ok",
+                "packet": "200 { id: 101 }",
+                "codeLine": 8,
+                "focus": "all"
+              }
+            ]
+          }
         },
         {
           "tab": "ترتيب FIFO وفخ التعليق",
@@ -149,11 +291,23 @@
             "استدعاء <bdi><code>next()</code></bdi> فاضية بيكمل للوسيط التالي؛ <bdi><code>next('route')</code></bdi> بيتخطى باقي وسائط نفس المسار ويروح للمسار المطابق التالي؛ وأي معامل تاني زي <bdi><code>next(err)</code></bdi> بيقفز فوراً لحارس الأخطاء المركزي."
           ],
           "table": {
-            "headers": ["الاستدعاء", "السلوك في خط السير"],
+            "headers": [
+              "الاستدعاء",
+              "السلوك في خط السير"
+            ],
             "rows": [
-              ["<code>next()</code>", "تمرير الطلب للوسيط أو المسار التالي مباشرة"],
-              ["<code>next('route')</code>", "تخطي باقي دوال نفس المسار والانتقال للمسار التالي"],
-              ["<code>next(err)</code>", "تخطي كل المسارات العادية والقفز لحارس الأخطاء (4 معاملات)"]
+              [
+                "<code>next()</code>",
+                "تمرير الطلب للوسيط أو المسار التالي مباشرة"
+              ],
+              [
+                "<code>next('route')</code>",
+                "تخطي باقي دوال نفس المسار والانتقال للمسار التالي"
+              ],
+              [
+                "<code>next(err)</code>",
+                "تخطي كل المسارات العادية والقفز لحارس الأخطاء (4 معاملات)"
+              ]
             ]
           },
           "filename": "next-modes.js",
@@ -205,10 +359,22 @@
           "coach": "فرّق كويس بين أشكال next() المختلفة والـ return.",
           "hint": "next(err) للأخطاء، و next('route') لتخطي دوال نفس المسار.",
           "pairs": [
-            ["next()", "يمرر الطلب للوسيط التالي في الطابور"],
-            ["next('route')", "يتخطى باقي وسائط نفس المسار ويروح للمسار اللي بعده"],
-            ["next(err)", "يقفز مباشرة لأول حارس أخطاء ذو 4 معاملات"],
-            ["return res.status(401).send()", "ينهي الرد ويوقف الدالة عشان ما توصلش لـ next()"]
+            [
+              "next()",
+              "يمرر الطلب للوسيط التالي في الطابور"
+            ],
+            [
+              "next('route')",
+              "يتخطى باقي وسائط نفس المسار ويروح للمسار اللي بعده"
+            ],
+            [
+              "next(err)",
+              "يقفز مباشرة لأول حارس أخطاء ذو 4 معاملات"
+            ],
+            [
+              "return res.status(401).send()",
+              "ينهي الرد ويوقف الدالة عشان ما توصلش لـ next()"
+            ]
           ]
         },
         {
@@ -232,7 +398,10 @@
           "coach": "اتأكد إن فيه return قبل 401 وفيه next() في الآخر.",
           "hint": "ضيف return قبل res.status(401) واكتب next(); في آخر الدالة.",
           "start": "function authGuard(req, res, next) {\n  if (!req.headers.authorization) {\n    res.status(401).json({ error: 'Unauthorized' });\n  }\n  // مرر الطلب هنا\n}",
-          "chips": ["return res.status(401)", "next();"],
+          "chips": [
+            "return res.status(401)",
+            "next();"
+          ],
           "checks": [
             {
               "label": "يستخدم return قبل رد 401",
@@ -305,7 +474,140 @@
           ],
           "console": [
             "Promise rejected -> Express 5 auto-calls next(err)"
-          ]
+          ],
+          "scene": {
+            "title": "معالجة أخطاء Async تلقائياً في Express 5",
+            "nodes": [
+              {
+                "id": "client",
+                "icon": "browser",
+                "label": "Client",
+                "sub": "Request"
+              },
+              {
+                "id": "mw",
+                "icon": "api",
+                "label": "Async Middleware",
+                "sub": "await loadUser()"
+              },
+              {
+                "id": "db",
+                "icon": "db",
+                "label": "Database",
+                "sub": "Throws Reject!"
+              },
+              {
+                "id": "err",
+                "icon": "shield",
+                "label": "Error Handler",
+                "sub": "(err, req, res, next)"
+              }
+            ],
+            "links": [
+              {
+                "from": "client",
+                "to": "mw",
+                "label": "Req"
+              },
+              {
+                "from": "mw",
+                "to": "db",
+                "label": "await"
+              },
+              {
+                "from": "mw",
+                "to": "err",
+                "label": "Auto next(err)"
+              },
+              {
+                "from": "err",
+                "to": "client",
+                "label": "500 JSON"
+              }
+            ],
+            "steps": [
+              {
+                "title": "دخول الطلب لميدلوير Async",
+                "say": "في <bdi>Express 5</bdi>، نقدر نكتب <bdi>async</bdi> ميدلوير مباشرة من غير <bdi>try/catch</bdi> متكررة.",
+                "from": "client",
+                "to": "mw",
+                "tone": "accent",
+                "packet": "GET /profile",
+                "codeLine": 1
+              },
+              {
+                "title": "فشل الاستعلام في قاعدة البيانات",
+                "say": "دالة <bdi>loadUserFromDb</bdi> عملت <bdi>Reject</bdi> ورجّعت <bdi>Promise</bdi> مرفوض.",
+                "from": "mw",
+                "to": "db",
+                "tone": "bad",
+                "packet": "Promise Rejected!",
+                "codeLine": 2,
+                "lock": true
+              },
+              {
+                "title": "التحويل التلقائي لوسيط الأخطاء",
+                "say": "<bdi>Express 5</bdi> بيلقط الـ <bdi>Rejected Promise</bdi> لوحده ويبعته فوراً لأقرب <bdi>Error Middleware</bdi>.",
+                "from": "mw",
+                "to": "err",
+                "tone": "amber",
+                "packet": "auto next(err)",
+                "codeLine": 2,
+                "inspect": {
+                  "summary": "Express 5 Automatic Promise Rejection Catch",
+                  "segments": [
+                    {
+                      "name": "Rejected Promise",
+                      "bytes": 64,
+                      "tone": "bad"
+                    },
+                    {
+                      "name": "Error Forwarder",
+                      "bytes": 32,
+                      "tone": "amber"
+                    }
+                  ],
+                  "layers": [
+                    {
+                      "name": "EXPRESS 5",
+                      "tone": "amber",
+                      "fields": [
+                        [
+                          "Behavior",
+                          "Catches async rejections"
+                        ],
+                        [
+                          "Calls",
+                          "next(err) automatically"
+                        ]
+                      ]
+                    },
+                    {
+                      "name": "TARGET",
+                      "tone": "bad",
+                      "fields": [
+                        [
+                          "Signature",
+                          "(err, req, res, next)"
+                        ]
+                      ]
+                    }
+                  ],
+                  "raw": "UnhandledPromiseRejection prevented -> next(err) -> 500 JSON",
+                  "note": "في Express 4 كان السيرفر بينهار لو نسيت try/catch؛ Express 5 بيحميك تلقائياً."
+                }
+              },
+              {
+                "title": "رد آمن ومنظم للعميل",
+                "say": "وسيط الأخطاء بيرد برسالة نظيفة من غير ما يفضح تفاصيل السيرفر.",
+                "from": "err",
+                "to": "client",
+                "tone": "ok",
+                "packet": "500 Safe Error",
+                "focus": "all"
+              }
+            ]
+          }
         }
       ],
       "stages": [
@@ -316,8 +618,18 @@
           "coach": "المصنع يستقبل allowedRole ويرجع دالة (req, res, next).",
           "hint": "الرد عند نقص الصلاحية 403، والنجاح ينادي next().",
           "code": "const requireRole = (allowedRole) => {\n  return ([[0]], res, next) => {\n    if (req.user?.role !== allowedRole) {\n      return res.status([[1]]).json({ error: 'Forbidden' });\n    }\n    [[2]]();\n  };\n};",
-          "tokens": ["req", "403", "next", "200", "err"],
-          "answer": ["req", "403", "next"],
+          "tokens": [
+            "req",
+            "403",
+            "next",
+            "200",
+            "err"
+          ],
+          "answer": [
+            "req",
+            "403",
+            "next"
+          ],
           "why": "المصنع يرجع (req, res, next) يرفض غير المصرح له بـ 403 Forbidden ويمرر المصرح له بـ next()."
         },
         {
@@ -350,16 +662,45 @@
           "coach": "راقب عدد المعاملات وهل الدالة بتاخد خيارات وتُرجع دالة تانية.",
           "hint": "حارس الأخطاء 4 معاملات، والمصنع بيستقبل options ويرجع middleware.",
           "buckets": [
-            { "id": "normal", "label": "ميدلوير عادي (3 معاملات)" },
-            { "id": "factory", "label": "مصنع ميدلوير (Factory)" },
-            { "id": "error", "label": "حارس أخطاء (4 معاملات)" }
+            {
+              "id": "normal",
+              "label": "ميدلوير عادي (3 معاملات)"
+            },
+            {
+              "id": "factory",
+              "label": "مصنع ميدلوير (Factory)"
+            },
+            {
+              "id": "error",
+              "label": "حارس أخطاء (4 معاملات)"
+            }
           ],
           "items": [
-            { "t": "(req, res, next) => next()", "b": "normal", "why": "دالة وسيطة قياسية بتاخد 3 معاملات." },
-            { "t": "requireRole('admin')", "b": "factory", "why": "مصنع بيستقبل الدور ويرجع دالة ميدلوير مخصصة." },
-            { "t": "rateLimit({ max: 100 })", "b": "factory", "why": "مصنع بيستقبل إعدادات ويرجع دالة ميدلوير." },
-            { "t": "(err, req, res, next) => res.status(500).end()", "b": "error", "why": "4 معاملات بتبدأ بـ err يعني حارس أخطاء." },
-            { "t": "(req, res, next) => { req.t = Date.now(); next(); }", "b": "normal", "why": "ميدلوير عادي لحقن التوقيت في كائن الطلب." }
+            {
+              "t": "(req, res, next) => next()",
+              "b": "normal",
+              "why": "دالة وسيطة قياسية بتاخد 3 معاملات."
+            },
+            {
+              "t": "requireRole('admin')",
+              "b": "factory",
+              "why": "مصنع بيستقبل الدور ويرجع دالة ميدلوير مخصصة."
+            },
+            {
+              "t": "rateLimit({ max: 100 })",
+              "b": "factory",
+              "why": "مصنع بيستقبل إعدادات ويرجع دالة ميدلوير."
+            },
+            {
+              "t": "(err, req, res, next) => res.status(500).end()",
+              "b": "error",
+              "why": "4 معاملات بتبدأ بـ err يعني حارس أخطاء."
+            },
+            {
+              "t": "(req, res, next) => { req.t = Date.now(); next(); }",
+              "b": "normal",
+              "why": "ميدلوير عادي لحقن التوقيت في كائن الطلب."
+            }
           ]
         }
       ]
@@ -425,7 +766,7 @@
           "prompt": "افحص حارس الأخطاء المركزي ده واكتشف التلات قواعد الإنتاجية اللي جواه.",
           "coach": "دوس على التلات علامات المضيئة.",
           "hint": "ركز على عدد المعاملات، كود الحالة، وإخفاء الرسالة في الإنتاج.",
-          "code": "app.use(([[0|err, req, res, next]]) => {\n  const code = [[1|err.statusCode || 500]];\n  const msg = [[2|process.env.NODE_ENV === 'production' ? 'Server Error' : err.message]];\n  res.status(code).json({ error: true, message: msg });\n});",
+          "code": "app.use(([[0|err, req, res, next]]) => {\n  const code = [[1|err.statusCode || 500]];\n  const isProd = process.env.NODE_ENV === 'production';\n  const msg = [[2|isProd ? 'Server Error' : err.message]];\n  res.status(code).json({ error: true, message: msg });\n});",
           "spots": [
             {
               "title": "4 معاملات إجبارية",
@@ -465,7 +806,11 @@
           "coach": "ضيف المعامل الرابع next، واضبط رسالة الإنتاج.",
           "hint": "اكتب (err, req, res, next) واستخدم NODE_ENV === 'production'.",
           "start": "app.use((err, req, res) => {\n  const status = err.statusCode || 500;\n  res.status(status).json({ message: err.message });\n});",
-          "chips": ["(err, req, res, next)", "process.env.NODE_ENV === 'production'", "'Internal Server Error'"],
+          "chips": [
+            "(err, req, res, next)",
+            "process.env.NODE_ENV === 'production'",
+            "'Internal Server Error'"
+          ],
           "checks": [
             {
               "label": "يحتوي على 4 معاملات إجبارية",
@@ -550,8 +895,18 @@
           "coach": "اختار الدوال والخيارات الصح للأمان في الإنتاج.",
           "hint": "نستخدم helmet() ثم cors مع origin و credentials.",
           "code": "app.use([[0]]());\napp.use(cors({\n  [[1]]: 'https://myapp.com',\n  [[2]]: true\n}));",
-          "tokens": ["helmet", "origin", "credentials", "wildcard", "stack"],
-          "answer": ["helmet", "origin", "credentials"],
+          "tokens": [
+            "helmet",
+            "origin",
+            "credentials",
+            "wildcard",
+            "stack"
+          ],
+          "answer": [
+            "helmet",
+            "origin",
+            "credentials"
+          ],
           "why": "helmet() يضيف ترويسات الحماية، وتحديد origin مع credentials: true يؤمن طلبات CORS في الإنتاج."
         },
         {
@@ -583,11 +938,82 @@
           "coach": "راجع helmet و cors و Correlation ID و express.json.",
           "hint": "كل أداة ليها دور محدد في بداية الـ Pipeline.",
           "pairs": [
-            ["helmet()", "يضبط 15 ترويسة أمان ضد XSS و Clickjacking"],
-            ["cors({ origin: whitelist })", "يحصر الوصول للـ API على الدومينات الموثوقة فقط"],
-            ["x-correlation-id", "يتتبع رحلة الطلب الواحد عبر المايكروسيرفس والـ Logs"],
-            ["express.json()", "يفك جسم الطلب JSON ويخزنه في req.body"]
+            [
+              "helmet()",
+              "يضبط 15 ترويسة أمان ضد XSS و Clickjacking"
+            ],
+            [
+              "cors({ origin: whitelist })",
+              "يحصر الوصول للـ API على الدومينات الموثوقة فقط"
+            ],
+            [
+              "x-correlation-id",
+              "يتتبع رحلة الطلب الواحد عبر المايكروسيرفس والـ Logs"
+            ],
+            [
+              "express.json()",
+              "يفك جسم الطلب JSON ويخزنه في req.body"
+            ]
           ]
+        },
+        {
+          "id": "s-trace-mw",
+          "type": "trace",
+          "prompt": "دالة async جوه Middleware عملت throw new Error(\"DB Down\") من غير try/catch في Express 5 — التحكم هيروح فين أوتوماتيك؟ اضغط على الـ Node الصح!",
+          "from": "mw",
+          "answer": "err",
+          "packet": "auto next(err)",
+          "tone": "bad",
+          "history": [
+            {
+              "from": "client",
+              "to": "mw",
+              "packet": "GET /orders",
+              "tone": "accent"
+            }
+          ],
+          "nodes": [
+            {
+              "id": "client",
+              "icon": "browser",
+              "label": "Client",
+              "why": "العميل لسه مستني الرد؛ الخطأ لازم يتعالج الأول."
+            },
+            {
+              "id": "mw",
+              "icon": "api",
+              "label": "Async Middleware",
+              "why": "الخطأ حصل هنا — Express 5 هيمرر التحكم لمين؟"
+            },
+            {
+              "id": "nextRoute",
+              "icon": "router",
+              "label": "Next Route",
+              "why": "لما يحصل خطأ، Express بيتخطى باقي المسارات العادية تماماً!"
+            },
+            {
+              "id": "err",
+              "icon": "shield",
+              "label": "Error Handler (4 params)",
+              "why": "بالظبط! Express 5 بيلقط الـ Rejection ويبعته فوراً لأول دالة بـ 4 معاملات (err, req, res, next)."
+            }
+          ],
+          "links": [
+            {
+              "from": "client",
+              "to": "mw"
+            },
+            {
+              "from": "mw",
+              "to": "nextRoute"
+            },
+            {
+              "from": "mw",
+              "to": "err"
+            }
+          ],
+          "hint": "الدالة اللي بتستقبل 4 معاملات أولهم err هي المسؤولة عن معالجة الأخطاء.",
+          "why": "Express 5 بيلقط أي Promise مرفوض في async middleware ويمرره أوتوماتيك لدالة (err, req, res, next)."
         }
       ]
     },
@@ -662,8 +1088,18 @@
           "coach": "استخدم randomUUID و setHeader و next.",
           "hint": "crypto.randomUUID() للتوليد، res.setHeader للرد، و next() للتمرير.",
           "code": "app.use((req, res, next) => {\n  const id = req.get('x-correlation-id') || crypto.[[0]]();\n  res.[[1]]('x-correlation-id', id);\n  [[2]]();\n});",
-          "tokens": ["randomUUID", "setHeader", "next", "listen", "json"],
-          "answer": ["randomUUID", "setHeader", "next"],
+          "tokens": [
+            "randomUUID",
+            "setHeader",
+            "next",
+            "listen",
+            "json"
+          ],
+          "answer": [
+            "randomUUID",
+            "setHeader",
+            "next"
+          ],
           "why": "توليد UUID وإرساله في x-correlation-id ثم next() بيديك تتبع كامل للطلب."
         },
         {

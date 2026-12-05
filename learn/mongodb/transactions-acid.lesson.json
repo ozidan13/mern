@@ -51,7 +51,7 @@
             }
           ],
           "filename": "acid-overview.mjs",
-          "code": "// 4 عمليات في 3 collections لازم ينجحوا سوا أو يتلغوا سوا\nawait wallets.updateOne({ _id: buyer }, { $inc: { bal: -1000 } }, [[0|{ session }]]);\nawait wallets.updateOne({ _id: seller }, { $inc: { bal: 1000 } }, { session });\nawait products.updateOne({ _id: sku, stock: { $gte: 1 } }, { $inc: { stock: -1 } }, { session });\nawait invoices.insertOne({ buyer, seller, total: 1000 }, [[1|{ session }]]);",
+          "code": "// 4 عمليات في 3 collections لازم ينجحوا سوا أو يتلغوا سوا\nawait wallets.updateOne(\n  { _id: buyer }, { $inc: { bal: -1000 } }, [[0|{ session }]]\n);\nawait wallets.updateOne(\n  { _id: seller }, { $inc: { bal: 1000 } }, { session }\n);\nawait products.updateOne(\n  { _id: sku, stock: { $gte: 1 } },\n  { $inc: { stock: -1 } }, { session }\n);\nawait invoices.insertOne(\n  { buyer, seller, total: 1000 }, [[1|{ session }]]\n);",
           "spots": [
             {
               "title": "ربط كل عملية بـ { session }",
@@ -125,7 +125,7 @@
           "type": "explore",
           "prompt": "اضغط على النقاط المظللة عشان تقارن بين التحديث الذري لمستند واحد والمعاملة متعددة المستندات.",
           "coach": "ركّز على إمتى MongoDB بتديك Atomicity ببلاش وإمتى بتحتاج Session.",
-          "code": "// 1) مستند واحد -> ذري بطبيعته\nawait orders.updateOne(\n  { _id: id, [[0|status: 'pending']] },\n  { $set: { status: 'paid' }, [[1|$inc]]: { version: 1 } }\n);\n\n// 2) مستندين مختلفين -> يحتاج Transaction\nawait wallets.updateOne({ _id: a }, { $inc: { bal: -50 } }, [[2|{ session }]]);\nawait wallets.updateOne({ _id: b }, { $inc: { bal: 50 } }, { session });",
+          "code": "// 1) مستند واحد -> ذري بطبيعته\nawait orders.updateOne(\n  { _id: id, [[0|status: 'pending']] },\n  { $set: { status: 'paid' }, [[1|$inc]]: { version: 1 } }\n);\n\n// 2) مستندين مختلفين -> يحتاج Transaction\nawait wallets.updateOne(\n  { _id: a }, { $inc: { bal: -50 } }, [[2|{ session }]]\n);\nawait wallets.updateOne(\n  { _id: b }, { $inc: { bal: 50 } }, { session }\n);",
           "spots": [
             {
               "title": "Conditional Atomic Filter",
@@ -245,7 +245,173 @@
           "console": [
             "Modified sender=1, receiver=1 -> Committed cleanly",
             "Finally -> session ended (0 leaked locks)"
-          ]
+          ],
+          "scene": {
+            "title": "معاملة ACID متعددة المستندات: Snapshot → Commit → Oplog",
+            "nodes": [
+              {
+                "id": "app",
+                "icon": "client",
+                "label": "Node.js App",
+                "sub": "withTransaction()"
+              },
+              {
+                "id": "snap",
+                "icon": "cache",
+                "label": "WT Snapshot",
+                "sub": "Isolated View"
+              },
+              {
+                "id": "prim",
+                "icon": "db",
+                "label": "Primary Oplog",
+                "sub": "Atomic ApplyOps"
+              },
+              {
+                "id": "sec",
+                "icon": "server",
+                "label": "Secondaries",
+                "sub": "Replicate All"
+              }
+            ],
+            "steps": [
+              {
+                "title": "فتح Session وبدء المعاملة",
+                "say": "بنبدأ <bdi>startSession()</bdi> ونمرّر الـ <bdi>session</bdi> لكل عملية عشان تشتغل جوه لقطة معزولة.",
+                "from": "app",
+                "to": "snap",
+                "tone": "amber",
+                "packet": "startTransaction",
+                "codeLine": [
+                  2,
+                  4
+                ],
+                "facts": [
+                  [
+                    "ISOLATION",
+                    "Snapshot"
+                  ],
+                  [
+                    "RETRY",
+                    "Auto on Transient"
+                  ]
+                ]
+              },
+              {
+                "title": "خصم من الراسل وإضافة للمستقبل",
+                "say": "العمليتين بيتنفذوا جوه نفس الـ <bdi>Snapshot</bdi> — محدش بره شايف التعديل لحد لحظة الـ <bdi>Commit</bdi>.",
+                "from": "snap",
+                "to": "snap",
+                "tone": "violet",
+                "packet": "Debit + Credit",
+                "codeLine": [
+                  6,
+                  16
+                ],
+                "facts": [
+                  [
+                    "ALL OR NONE",
+                    "Atomic"
+                  ],
+                  [
+                    "LOCK",
+                    "Intent + Doc"
+                  ]
+                ],
+                "inspect": {
+                  "summary": "Multi-Doc Transaction Snapshot",
+                  "segments": [
+                    {
+                      "name": "Op 1: Debit fromId",
+                      "bytes": 48,
+                      "tone": "amber"
+                    },
+                    {
+                      "name": "Op 2: Credit toId",
+                      "bytes": 48,
+                      "tone": "ok"
+                    },
+                    {
+                      "name": "Single Oplog Entry",
+                      "bytes": 64,
+                      "tone": "violet"
+                    }
+                  ],
+                  "layers": [
+                    {
+                      "name": "ISOLATION",
+                      "tone": "violet",
+                      "fields": [
+                        [
+                          "readConcern",
+                          "snapshot"
+                        ],
+                        [
+                          "dirtyReads",
+                          "Prevented"
+                        ]
+                      ]
+                    },
+                    {
+                      "name": "ATOMICITY",
+                      "tone": "ok",
+                      "fields": [
+                        [
+                          "oplog",
+                          "Single applyOps entry"
+                        ],
+                        [
+                          "rollback",
+                          "Auto on throw"
+                        ]
+                      ]
+                    }
+                  ],
+                  "raw": "applyOps: [ { op:\"u\", ns:\"bank.wallets\", ... }, { op:\"u\", ns:\"bank.wallets\", ... } ]",
+                  "note": "كل تعديلات المعاملة بتتكتب في سجل الـ Oplog كوحدة واحدة، فإما تتنفذ كلها أو تتلغي كلها."
+                }
+              },
+              {
+                "title": "اعتماد المعاملة في الـ Oplog",
+                "say": "عند نجاح البلوك، <bdi>withTransaction</bdi> يعتمد المعاملة ويسجلها في <bdi>Oplog</bdi> الـ Primary.",
+                "from": "snap",
+                "to": "prim",
+                "tone": "ok",
+                "packet": "commitTransaction",
+                "codeLine": 17,
+                "facts": [
+                  [
+                    "COMMIT",
+                    "Atomic Oplog"
+                  ],
+                  [
+                    "TIME LIMIT",
+                    "< 60s"
+                  ]
+                ]
+              },
+              {
+                "title": "نسخ الذرية للـ Secondaries وإغلاق الجلسة",
+                "say": "النسخ الاحتياطية تستلم المعاملة كاملة دفعة واحدة، والتطبيق يقفل الجلسة في <bdi>finally</bdi>.",
+                "from": "prim",
+                "to": "sec",
+                "tone": "ok",
+                "packet": "Replicate Ops",
+                "codeLine": 19,
+                "focus": "all",
+                "facts": [
+                  [
+                    "REPLICA",
+                    "Synced"
+                  ],
+                  [
+                    "SESSION",
+                    "Ended Cleanly"
+                  ]
+                ]
+              }
+            ]
+          }
         },
         {
           "tab": "إعادة المحاولة التلقائية",
@@ -261,7 +427,7 @@
             "text": "تخيّل إنك عملت <bdi><code>logs.push('done')</code></bdi> أو <bdi><code>sendEmail()</code></bdi> جوه <bdi><code>withTransaction</code></bdi> وحصل <bdi><code>TransientTransactionError</code></bdi> وعادت المحاولة 3 مرات — الإيميل هيتبعت 3 مرات! سيب كل الآثار الجانبية (Side Effects) <strong>بعد</strong> ما <bdi><code>withTransaction()</code></bdi> تخلص وتنجح."
           },
           "filename": "retry-aware.mjs",
-          "code": "await session.withTransaction(async () => {\n  // ✅ عمليات داتابيز فقط بـ { session } (آمنة مع الـ Retries)\n  await wallets.updateOne({ _id: from }, { $inc: { bal: -amt } }, { session });\n  await wallets.updateOne({ _id: to }, { $inc: { bal: amt } }, { session });\n});\n\n// ✅ بعد نجاح الـ Commit فقط: ابعت الإشعار\nawait [[0|notifyUser(from, 'تم التحويل بنجاح')]];",
+          "code": "await session.withTransaction(async () => {\n  // ✅ عمليات داتابيز فقط بـ { session } (آمنة مع الـ Retries)\n  await wallets.updateOne(\n    { _id: from }, { $inc: { bal: -amt } }, { session }\n  );\n  await wallets.updateOne(\n    { _id: to }, { $inc: { bal: amt } }, { session }\n  );\n});\n\n// ✅ بعد نجاح الـ Commit فقط: ابعت الإشعار\nawait [[0|notifyUser(from, 'تم التحويل بنجاح')]];",
           "spots": [
             {
               "title": "Side Effects بعد الـ Commit",
@@ -283,7 +449,7 @@
           ],
           "warning": "في Mongoose: <code>Order.create(doc, { session })</code> غلط! الصح دايماً <code>Order.create([doc], { session })</code> أو <code>new Order(doc).save({ session })</code>.",
           "filename": "session-pitfall.mjs",
-          "code": "// ❌ فخ: نسيان { session } يخرج العملية بره المعاملة!\nawait wallets.updateOne({ _id: from }, { $inc: { bal: -100 } });\n\n// ✅ الصح في Native Driver:\nawait wallets.updateOne({ _id: from }, { $inc: { bal: -100 } }, [[0|{ session }]]);\n\n// ✅ الصح في Mongoose create():\nawait Invoice.create([[1|[invoiceData]]], { session });",
+          "code": "// ❌ فخ: نسيان { session } يخرج العملية بره المعاملة!\nawait wallets.updateOne({ _id: from }, { $inc: { bal: -100 } });\n\n// ✅ الصح في Native Driver:\nawait wallets.updateOne(\n  { _id: from }, { $inc: { bal: -100 } }, [[0|{ session }]]\n);\n\n// ✅ الصح في Mongoose create():\nawait Invoice.create([ [[1|invoiceData]] ], { session });",
           "spots": [
             {
               "title": "{ session } في كل عملية",
@@ -318,7 +484,7 @@
           "type": "bughunt",
           "prompt": "في كود التحويل البنكي ده غلطتين خطيرتين جداً — اصطادهم قبل ما يضيعوا فلوس العملاء!",
           "coach": "دور على العملية اللي هربت بره المعاملة، وعلى المورد اللي ما اتقفلش في finally.",
-          "code": "const session = client.startSession();\ntry {\n  await session.withTransaction(async () => {\n    [[ok|await wallets.updateOne({ _id: a }, { $inc: { bal: -50 } }, { session });]]\n    [[0|await wallets.updateOne({ _id: b }, { $inc: { bal: 50 } });]]\n  });\n} [[1|catch (e) { console.error(e); }]]",
+          "code": "const session = client.startSession();\ntry {\n  await session.withTransaction(async () => {\n    await wallets.updateOne(\n      { _id: a }, { $inc: { bal: -50 } }, [[ok|{ session }]]\n    );\n    [[0|await wallets.updateOne({ _id: b }, { $inc: { bal: 50 } });]]\n  });\n} [[1|catch (e) { console.error(e); }]]",
           "bugs": [
             {
               "why": "نسيت تمرر { session } في عملية الإيداع لحساب b! كده هتتنفذ فوراً بره المعاملة ومش هيحصلها Rollback لو المعاملة فشلت."
@@ -378,15 +544,35 @@
             "أما مع <strong><bdi><code>w: 'majority'</code></bdi></strong> (وده الافتراضي الحديث في MongoDB 5.0+ و 8.0)، الـ Primary ما بيردش بالنجاح غير لما <strong>أغلبية العقد المصوّتة</strong> في الـ Replica Set (مثلاً 2 من 3 عقد) تستلم الكتابة وتأكدها. كده حتى لو الـ Primary انفجر، بياناتك في أمان ومستحيل تضيع!"
           ],
           "table": {
-            "headers": ["Write Concern", "معناه", "الخطر / الفائدة", "أنسب استخدام"],
+            "headers": [
+              "Write Concern",
+              "معناه",
+              "الخطر / الفائدة",
+              "أنسب استخدام"
+            ],
             "rows": [
-              ["<code>w: 0</code>", "Fire & Forget (بدون تأكيد)", "أسرع حاجة بس مفيش ضمان وصول", "سجلات Telemetry / Logs غير حرجة"],
-              ["<code>w: 1</code>", "تأكيد من الـ Primary فقط", "سريع بس معرض لفقدان بيانات لو Primary وقع", "بيانات متوسطة الأهمية"],
-              ["<code>w: 'majority'</code>", "تأكيد من أغلبية العقد", "يمنع الـ Rollback عند Failover", "المعاملات والطلبات وبيانات المستخدمين"]
+              [
+                "<code>w: 0</code>",
+                "Fire & Forget (بدون تأكيد)",
+                "أسرع حاجة بس مفيش ضمان وصول",
+                "سجلات Telemetry / Logs غير حرجة"
+              ],
+              [
+                "<code>w: 1</code>",
+                "تأكيد من الـ Primary فقط",
+                "سريع بس معرض لفقدان بيانات لو Primary وقع",
+                "بيانات متوسطة الأهمية"
+              ],
+              [
+                "<code>w: 'majority'</code>",
+                "تأكيد من أغلبية العقد",
+                "يمنع الـ Rollback عند Failover",
+                "المعاملات والطلبات وبيانات المستخدمين"
+              ]
             ]
           },
           "filename": "write-concern.mjs",
-          "code": "await session.withTransaction(async () => {\n  await orders.insertOne(orderDoc, { session });\n  await wallets.updateOne({ _id: uid }, { $inc: { bal: -500 } }, { session });\n}, {\n  [[0|writeConcern]]: { [[1|w: 'majority']], [[2|j: true]] }\n});",
+          "code": "await session.withTransaction(async () => {\n  await orders.insertOne(orderDoc, { session });\n  await wallets.updateOne(\n    { _id: uid }, { $inc: { bal: -500 } }, { session }\n  );\n}, {\n  [[0|writeConcern]]: { [[1|w: 'majority']], [[2|j: true]] }\n});",
           "spots": [
             {
               "title": "Transaction Write Concern",
@@ -404,7 +590,169 @@
           "console": [
             "Replica Set (3 nodes) -> Primary + Secondary-1 confirmed + journaled",
             "Commit acknowledged with zero data-loss guarantee!"
-          ]
+          ],
+          "scene": {
+            "title": "ضمان الكتابة w: \"majority\" و j: true في Replica Set",
+            "nodes": [
+              {
+                "id": "app",
+                "icon": "client",
+                "label": "App Transaction",
+                "sub": "w: majority"
+              },
+              {
+                "id": "prim",
+                "icon": "server",
+                "label": "Primary RAM",
+                "sub": "Write + Oplog"
+              },
+              {
+                "id": "jour",
+                "icon": "db",
+                "label": "Primary Journal",
+                "sub": "j: true (Disk)"
+              },
+              {
+                "id": "sec",
+                "icon": "cache",
+                "label": "Secondary Nodes",
+                "sub": "Majority ACK"
+              }
+            ],
+            "steps": [
+              {
+                "title": "بدء معاملة بـ w: \"majority\" و j: true",
+                "say": "المعاملة بتطلب ضمان كتابة أعلى: أغلبية العقد + تأكيد القرص (<bdi>j: true</bdi>).",
+                "from": "app",
+                "to": "prim",
+                "tone": "amber",
+                "packet": "orders + wallets",
+                "codeLine": [
+                  1,
+                  6
+                ],
+                "facts": [
+                  [
+                    "W",
+                    "majority"
+                  ],
+                  [
+                    "J",
+                    "true"
+                  ]
+                ]
+              },
+              {
+                "title": "الكتابة في Journal القرص",
+                "say": "الـ <bdi>Primary</bdi> يكتب العملية في الـ <bdi>Journal</bdi> على القرص عشان متضيعش لو الكهربا فصلت.",
+                "from": "prim",
+                "to": "jour",
+                "tone": "violet",
+                "packet": "fsync Journal",
+                "codeLine": 5,
+                "facts": [
+                  [
+                    "WAL",
+                    "Crash Safe"
+                  ],
+                  [
+                    "ROLLBACK",
+                    "Prevented"
+                  ]
+                ]
+              },
+              {
+                "title": "تأكيد الأغلبية (Majority ACK)",
+                "say": "أغلبية العقد (<bdi>Secondaries</bdi>) بتنسخ الـ <bdi>Oplog</bdi> وتأكد الاستلام قبل ما يطلع الرد.",
+                "from": "prim",
+                "to": "sec",
+                "tone": "ok",
+                "packet": "Oplog Majority",
+                "codeLine": 5,
+                "facts": [
+                  [
+                    "QUORUM",
+                    "2 of 3 Nodes"
+                  ],
+                  [
+                    "FAILOVER",
+                    "Zero Data Loss"
+                  ]
+                ],
+                "inspect": {
+                  "summary": "Write Concern Durability Matrix",
+                  "segments": [
+                    {
+                      "name": "Primary RAM",
+                      "bytes": 30,
+                      "tone": "amber"
+                    },
+                    {
+                      "name": "Journal fsync",
+                      "bytes": 40,
+                      "tone": "violet"
+                    },
+                    {
+                      "name": "Secondary Majority",
+                      "bytes": 60,
+                      "tone": "ok"
+                    }
+                  ],
+                  "layers": [
+                    {
+                      "name": "w: 1 (RISKY)",
+                      "tone": "bad",
+                      "fields": [
+                        [
+                          "durability",
+                          "Primary RAM only"
+                        ],
+                        [
+                          "failoverRisk",
+                          "Data rollback possible"
+                        ]
+                      ]
+                    },
+                    {
+                      "name": "w: majority + j: true",
+                      "tone": "ok",
+                      "fields": [
+                        [
+                          "durability",
+                          "Disk + Majority"
+                        ],
+                        [
+                          "financial",
+                          "Production Standard"
+                        ]
+                      ]
+                    }
+                  ],
+                  "raw": "{ writeConcern: { w: 'majority', j: true } }",
+                  "note": "في التحويلات المالية والطلبات، w: \"majority\" مع j: true بيضمن إن الفلوس متتبخرش حتى لو Primary وقع فوراً."
+                }
+              },
+              {
+                "title": "عودة تأكيد الأمان للتطبيق",
+                "say": "التطبيق يستلم التأكيد النهائي وهو مطمئن إن الداتا محمية على الأغلبية.",
+                "from": "sec",
+                "to": "app",
+                "tone": "ok",
+                "packet": "Committed ACK",
+                "focus": "all",
+                "facts": [
+                  [
+                    "DURABLE",
+                    "100%"
+                  ],
+                  [
+                    "SAFE",
+                    "Financial Grade"
+                  ]
+                ]
+              }
+            ]
+          }
         },
         {
           "tab": "سجل الـ Journal (j: true)",
@@ -522,16 +870,36 @@
             "أما جوه المعاملات متعددة المستندات، فبنستخدم <strong><bdi><code>snapshot</code></bdi></strong>: بيجمّد لقطة زمنية متناسقة (<bdi><code>Snapshot Isolation</code></bdi>) لكل العمليات جوه المعاملة بحيث لو قريت رصيد في أول المعاملة وقريته تاني بعدها، تشوف نفس العالم المتسق من غير تداخل معاملات تانية. ولو عايز أحدث قراءة لحظية مؤكدة لمستند واحد (خارج المعاملات) في مستوى <strong><bdi><code>linearizable</code></bdi></strong>."
           ],
           "table": {
-            "headers": ["Read Concern", "الضمان", "الاستخدام المثالي"],
+            "headers": [
+              "Read Concern",
+              "الضمان",
+              "الاستخدام المثالي"
+            ],
             "rows": [
-              ["<code>local</code>", "أحدث بيانات على العقدة (ممكن يحصلها Rollback)", "القراءات السريعة العادية"],
-              ["<code>majority</code>", "بيانات مؤكدة من الأغلبية فقط (لا Rollback)", "عرض الأرصدة والطلبات الموثوقة"],
-              ["<code>snapshot</code>", "لقطة زمنية متسقة عبر عدة مستندات/Shards", "المعاملات متعددة المستندات (Transactions)"],
-              ["<code>linearizable</code>", "أحدث كتابة مؤكدة حتى لحظة القراءة (بطيء)", "قراءة حاسمة لمستند واحد فقط"]
+              [
+                "<code>local</code>",
+                "أحدث بيانات على العقدة (ممكن يحصلها Rollback)",
+                "القراءات السريعة العادية"
+              ],
+              [
+                "<code>majority</code>",
+                "بيانات مؤكدة من الأغلبية فقط (لا Rollback)",
+                "عرض الأرصدة والطلبات الموثوقة"
+              ],
+              [
+                "<code>snapshot</code>",
+                "لقطة زمنية متسقة عبر عدة مستندات/Shards",
+                "المعاملات متعددة المستندات (Transactions)"
+              ],
+              [
+                "<code>linearizable</code>",
+                "أحدث كتابة مؤكدة حتى لحظة القراءة (بطيء)",
+                "قراءة حاسمة لمستند واحد فقط"
+              ]
             ]
           },
           "filename": "read-concern.mjs",
-          "code": "await session.withTransaction(async () => {\n  const wallet = await wallets.findOne({ _id: userId }, { session });\n  // القراءة هنا معزولة داخل لقطة snapshot متناسقة\n}, {\n  [[0|readPreference: 'primary']],\n  [[1|readConcern: { level: 'snapshot' }]],\n  [[2|writeConcern: { w: 'majority', j: true }]]\n});",
+          "code": "await session.withTransaction(async () => {\n  const wallet = await wallets.findOne(\n    { _id: userId }, { session }\n  );\n  // القراءة هنا معزولة داخل لقطة snapshot متناسقة\n}, {\n  [[0|readPreference: 'primary']],\n  [[1|readConcern: { level: 'snapshot' }]],\n  [[2|writeConcern: { w: 'majority', j: true }]]\n});",
           "spots": [
             {
               "title": "readPreference: 'primary'",
@@ -576,7 +944,7 @@
             }
           ],
           "filename": "read-preference.mjs",
-          "code": "// ✅ توجيه تقرير تحليلات تقيل للـ Secondaries لحماية الـ Primary\nconst stats = await db.collection('orders')\n  .aggregate([{ $group: { _id: '$country', total: { $sum: '$amount' } } }], {\n    [[0|readPreference: 'secondaryPreferred']]\n  })\n  .toArray();",
+          "code": "// ✅ توجيه تقرير تحليلات تقيل للـ Secondaries لحماية الـ Primary\nconst stats = await db.collection('orders')\n  .aggregate([\n    { $group: { _id: '$country', total: { $sum: '$amount' } } }\n  ], {\n    [[0|readPreference: 'secondaryPreferred']]\n  })\n  .toArray();",
           "spots": [
             {
               "title": "secondaryPreferred للتحليلات",
@@ -714,7 +1082,7 @@
             "text": "لو حاولت تعدّل 100,000 مستند جوه معاملة واحدة، هتحرق ذاكرة WiredTiger وتخبط في حد الـ 60 ثانية وتوقف كل المستخدمين التانيين. قسّم الشغل لـ Batches صغيرة أو استخدم Idempotent Background Jobs."
           },
           "filename": "short-tx.mjs",
-          "code": "// ✅ معاملة مثالية: صغيرة وسريعة (< 50ms) وبفهارس جاهزة\nawait session.withTransaction(async () => {\n  await [[0|inventory.updateOne]]({ sku, qty: { $gte: 1 } }, { $inc: { qty: -1 } }, { session });\n  await [[1|orders.insertOne]]({ sku, userId, status: 'confirmed' }, { session });\n});",
+          "code": "// ✅ معاملة مثالية: صغيرة وسريعة (< 50ms) وبفهارس جاهزة\nawait session.withTransaction(async () => {\n  await [[0|inventory.updateOne]](\n    { sku, qty: { $gte: 1 } }, { $inc: { qty: -1 } }, { session }\n  );\n  await [[1|orders.insertOne]](\n    { sku, userId, status: 'confirmed' }, { session }\n  );\n});",
           "spots": [
             {
               "title": "Indexed Lookup جوه المعاملة",
@@ -758,7 +1126,7 @@
           "type": "bughunt",
           "prompt": "في كود الـ Checkout ده غلطتين إنتاج قاتلتين جوه المعاملة — اصطادهم!",
           "coach": "بص على أي نداءات خارجية بطيئة أو غير قابلة للـ Rollback جوه withTransaction.",
-          "code": "await session.withTransaction(async () => {\n  [[ok|await orders.insertOne(order, { session });]]\n  [[0|await stripe.charges.create({ amount: 500, source: tok });]]\n  [[ok|await inventory.updateOne({ _id: sku }, { $inc: { qty: -1 } }, { session });]]\n  [[1|await mailer.sendInvoiceEmail(user.email, order);]]\n});",
+          "code": "await session.withTransaction(async () => {\n  [[ok|await orders.insertOne(order, { session });]]\n  [[0|await stripe.charges.create({ amount: 500, source: tok });]]\n  await inventory.updateOne(\n    { _id: sku }, { $inc: { qty: -1 } }, [[ok|{ session }]]\n  );\n  [[1|await mailer.sendInvoiceEmail(user.email, order);]]\n});",
           "bugs": [
             {
               "why": "نداء Stripe جوه withTransaction كارثة! لو حصل TransientTransactionError retry هتخصم من كارت العميل مرتين، وكمان هيحبس أقفال الداتابيز!"
@@ -853,7 +1221,7 @@
           "type": "bughunt",
           "prompt": "كود الـ Checkout ده هيضرب أو يبوظ المخزون في الإنتاج — اصطاد الغلطتين القاتلتين!",
           "coach": "بص على الـ readPreference جوه المعاملة، وبص على تمرير { session }.",
-          "code": "await session.withTransaction(async () => {\n  [[ok|await wallets.updateOne({ _id: u }, { $inc: { bal: -100 } }, { session });]]\n  [[0|await products.updateOne({ _id: p }, { $inc: { stock: -1 } });]]\n}, {\n  [[1|readPreference: 'secondary']],\n  writeConcern: { w: 'majority', j: true }\n});",
+          "code": "await session.withTransaction(async () => {\n  await wallets.updateOne(\n    { _id: u }, { $inc: { bal: -100 } }, [[ok|{ session }]]\n  );\n  [[0|await products.updateOne({ _id: p }, { $inc: { stock: -1 } });]]\n}, {\n  [[1|readPreference: 'secondary']],\n  writeConcern: { w: 'majority', j: true }\n});",
           "bugs": [
             {
               "why": "نسيت تمرر { session } لخصم المخزون! لو المعاملة اتلغت، المخزون هيفضل مخصوم بره المعاملة."
@@ -917,6 +1285,65 @@
             }
           ],
           "solution": "export async function transferFunds(client, fromId, toId, amt) {\n  const wallets = client.db('bank').collection('wallets');\n  const session = client.startSession();\n  try {\n    await session.withTransaction(async () => {\n      await wallets.updateOne({ _id: fromId }, { $inc: { bal: -amt } }, { session });\n      await wallets.updateOne({ _id: toId }, { $inc: { bal: amt } }, { session });\n    }, {\n      readPreference: 'primary',\n      readConcern: { level: 'snapshot' },\n      writeConcern: { w: 'majority', j: true }\n    });\n  } finally {\n    await session.endSession();\n  }\n}"
+        },
+        {
+          "id": "b6-5",
+          "type": "trace",
+          "prompt": "نفذت معاملة تحويل مالي بـ w: \"majority\" و j: true. بعد ما الـ Primary يكتبها في ذاكرته والـ Journal، مين لازم يأكد نسخ الـ Oplog قبل ما الـ commitTransaction يرجع نجاح للتطبيق؟ اضغط على الـ Node الصح!",
+          "from": "prim",
+          "answer": "sec",
+          "packet": "Majority ACK",
+          "tone": "ok",
+          "history": [
+            {
+              "from": "app",
+              "to": "prim",
+              "packet": "commitTransaction()",
+              "tone": "amber"
+            }
+          ],
+          "nodes": [
+            {
+              "id": "app",
+              "icon": "client",
+              "label": "Node.js App",
+              "why": "التطبيق لسه مستني تأكيد الأغلبية."
+            },
+            {
+              "id": "prim",
+              "icon": "server",
+              "label": "Primary Node",
+              "why": "الـ Primary كتبها عنده خلاص، بس w: \"majority\" محتاج تأكيد كمان!"
+            },
+            {
+              "id": "sec",
+              "icon": "cache",
+              "label": "Secondary Majority",
+              "why": "صح! مع w: \"majority\"، لازم أغلبية العقد (زي Secondary تاني على الأقل في طقم من 3) تنسخ الـ Oplog وتأكد."
+            },
+            {
+              "id": "arb",
+              "icon": "shield",
+              "label": "Arbiter Node",
+              "why": "الـ Arbiter بيصوت في الانتخابات بس ومش بيخزن داتا ولا بياكد Writes!"
+            }
+          ],
+          "links": [
+            {
+              "from": "app",
+              "to": "prim"
+            },
+            {
+              "from": "prim",
+              "to": "sec"
+            },
+            {
+              "from": "prim",
+              "to": "arb"
+            }
+          ],
+          "hint": "مين العقد اللي بتخزن نسخة الداتا وتشارك في الـ Majority؟",
+          "why": "w: \"majority\" بيستنى تأكيد أغلبية العقد الحاملة للبيانات (Primary + Secondary) قبل إرجاع النجاح للتطبيق."
         }
       ]
     }

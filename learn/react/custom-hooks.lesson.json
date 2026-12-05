@@ -31,12 +31,23 @@
           "filename": "naming-rule.jsx",
           "code": "// ❌ بدون بادئة use — الـ Linter هيرفضها\nfunction calculateWidth() {\n  const [w, setW] = useState(window.innerWidth);\n  return w;\n}\n\n// ✅ تبدأ بـ use — متوافقة مع قواعد ريآكت\nfunction [[0|useWindowWidth]]() {\n  const [w, setW] = [[1|useState(window.innerWidth)]];\n  return w;\n}",
           "spots": [
-            { "title": "بادئة use الإلزامية", "say": "بتعرّف ريآكت والـ Linter إن الدالة دي Custom Hook تخضع لقواعد الـ Hooks." },
-            { "title": "استدعاء Top-level", "say": "لازم كل Hook جواها يتندّه مباشرة في المستوى الأعلى بدون شروط if." }
+            {
+              "title": "بادئة use الإلزامية",
+              "say": "بتعرّف ريآكت والـ Linter إن الدالة دي Custom Hook تخضع لقواعد الـ Hooks."
+            },
+            {
+              "title": "استدعاء Top-level",
+              "say": "لازم كل Hook جواها يتندّه مباشرة في المستوى الأعلى بدون شروط if."
+            }
           ],
           "console": [
             "ESLint react-hooks/rules-of-hooks: OK for useWindowWidth"
-          ]
+          ],
+          "callout": {
+            "kind": "tip",
+            "title": "تشبيه خطاف السباكة (الـ Blueprint القابل لإعادة الاستخدام)",
+            "text": "تخيل إن الـ <bdi>Custom Hook</bdi> عامل زي «قالب سباكة» جاهز: كل شقة (مكون) بتاخد نفس القالب وتوصل بيه مواسيرها، لكن المية (الـ <bdi>State</bdi>) اللي جوا كل شقة مفصولة تماماً عن التانية!"
+          }
         },
         {
           "tab": "المنطق مش البيانات!",
@@ -53,12 +64,205 @@
           "filename": "isolated-state.jsx",
           "code": "function useCounter() {\n  const [n, setN] = useState(0);\n  return { n, inc: () => setN(c => c + 1) };\n}\n\nfunction CardA() { const a = [[0|useCounter()]]; /* n مستقل */ }\nfunction CardB() { const b = [[1|useCounter()]]; /* n مستقل */ }",
           "spots": [
-            { "title": "نسخة CardA", "say": "زيادة a.inc() بتغير حالة CardA بس ومالهاش علاقة بـ CardB." },
-            { "title": "نسخة CardB", "say": "CardB عنده مساحة State منفصلة تماماً في الذاكرة." }
+            {
+              "title": "نسخة CardA",
+              "say": "زيادة a.inc() بتغير حالة CardA بس ومالهاش علاقة بـ CardB."
+            },
+            {
+              "title": "نسخة CardB",
+              "say": "CardB عنده مساحة State منفصلة تماماً في الذاكرة."
+            }
           ],
           "console": [
             "CardA.n = 3 | CardB.n = 0  (Isolated!)"
-          ]
+          ],
+          "scene": {
+            "title": "عزل الحالة بين مكونين بيستخدموا نفس Custom Hook",
+            "nodes": [
+              {
+                "id": "hook",
+                "icon": "api",
+                "label": "useCounter()",
+                "sub": "Logic Blueprint"
+              },
+              {
+                "id": "compA",
+                "icon": "browser",
+                "label": "HeaderCart",
+                "sub": "Fiber A"
+              },
+              {
+                "id": "compB",
+                "icon": "client",
+                "label": "SidebarCart",
+                "sub": "Fiber B"
+              },
+              {
+                "id": "memA",
+                "icon": "cache",
+                "label": "Hook State A",
+                "sub": "count = 3"
+              },
+              {
+                "id": "memB",
+                "icon": "db",
+                "label": "Hook State B",
+                "sub": "count = 0"
+              }
+            ],
+            "links": [
+              {
+                "from": "hook",
+                "to": "compA",
+                "label": "call 1"
+              },
+              {
+                "from": "hook",
+                "to": "compB",
+                "label": "call 2"
+              },
+              {
+                "from": "compA",
+                "to": "memA",
+                "label": "isolated"
+              },
+              {
+                "from": "compB",
+                "to": "memB",
+                "label": "isolated"
+              }
+            ],
+            "steps": [
+              {
+                "title": "استدعاء الـ Hook في المكون الأول",
+                "say": "مكون <bdi>HeaderCart</bdi> بينادي <bdi>useCounter()</bdi> عشان يحصل على عداد خاص بيه.",
+                "from": "hook",
+                "to": "compA",
+                "tone": "accent",
+                "packet": "useCounter()",
+                "codeLine": 2,
+                "facts": [
+                  [
+                    "CALLER",
+                    "HeaderCart"
+                  ],
+                  [
+                    "SHARED",
+                    "Logic Only"
+                  ]
+                ]
+              },
+              {
+                "title": "حجز Fiber State مستقلة للمكون A",
+                "say": "ريآكت بتحجز خانة <bdi>useState</bdi> جوا الـ <bdi>Fiber</bdi> بتاع <bdi>HeaderCart</bdi> لوحده.",
+                "from": "compA",
+                "to": "memA",
+                "tone": "ok",
+                "packet": "FiberA.memoizedState = 3",
+                "codeLine": 4,
+                "facts": [
+                  [
+                    "FIBER",
+                    "A"
+                  ],
+                  [
+                    "VALUE",
+                    "3"
+                  ]
+                ]
+              },
+              {
+                "title": "استدعاء نفس الـ Hook في المكون الثاني",
+                "say": "مكون <bdi>SidebarCart</bdi> بينادي نفس الدالة <bdi>useCounter()</bdi> لكن جوا <bdi>Fiber</bdi> تاني خالص.",
+                "from": "hook",
+                "to": "compB",
+                "tone": "amber",
+                "packet": "useCounter()",
+                "codeLine": 6,
+                "facts": [
+                  [
+                    "CALLER",
+                    "SidebarCart"
+                  ],
+                  [
+                    "FIBER",
+                    "B"
+                  ]
+                ]
+              },
+              {
+                "title": "تأكيد العزل التام للبيانات",
+                "say": "تحديث العداد في <bdi>HeaderCart</bdi> مستحيل يأثر على <bdi>SidebarCart</bdi> لأن كل واحد ليه صندوقه.",
+                "from": "compB",
+                "to": "memB",
+                "tone": "violet",
+                "packet": "FiberB.memoizedState = 0",
+                "codeLine": 7,
+                "facts": [
+                  [
+                    "A",
+                    "3"
+                  ],
+                  [
+                    "B",
+                    "0"
+                  ]
+                ],
+                "inspect": {
+                  "summary": "Custom Hook State Isolation",
+                  "segments": [
+                    {
+                      "name": "Shared Code",
+                      "bytes": 32,
+                      "tone": "accent"
+                    },
+                    {
+                      "name": "Fiber A State",
+                      "bytes": 24,
+                      "tone": "ok"
+                    },
+                    {
+                      "name": "Fiber B State",
+                      "bytes": 24,
+                      "tone": "violet"
+                    }
+                  ],
+                  "layers": [
+                    {
+                      "name": "FIBER A (HeaderCart)",
+                      "tone": "ok",
+                      "fields": [
+                        [
+                          "memoizedState",
+                          "3"
+                        ],
+                        [
+                          "re-render",
+                          "only HeaderCart"
+                        ]
+                      ]
+                    },
+                    {
+                      "name": "FIBER B (SidebarCart)",
+                      "tone": "violet",
+                      "fields": [
+                        [
+                          "memoizedState",
+                          "0"
+                        ],
+                        [
+                          "re-render",
+                          "unaffected"
+                        ]
+                      ]
+                    }
+                  ],
+                  "raw": "// Same hook function, two independent Fiber slots:\nHeaderCart -> FiberA.memoizedState (3)\nSidebarCart -> FiberB.memoizedState (0)",
+                  "note": "الـ Custom Hook بيشارك «الطريقة والمنطق» مش «البيانات»؛ لو عايز بيانات مشتركة بين مكونين استخدم Context أو Store."
+                }
+              }
+            ]
+          }
         }
       ],
       "stages": [
@@ -70,9 +274,18 @@
           "hint": "اضغط على التلات علامات المتعلمة في الكود.",
           "code": "export function [[0|useToggle]](init = false) {\n  const [on, setOn] = [[1|useState(init)]];\n  const toggle = () => setOn(v => !v);\n  return [[2|{ on, toggle }]];\n}",
           "spots": [
-            { "title": "بادئة use", "say": "بتفعّل فحص Rules of Hooks في الـ Linter والـ Compiler." },
-            { "title": "كبسلة الـ State", "say": "المكون المستهلك مش مضطر يعرف تفاصيل useState جواها." },
-            { "title": "واجهة نظيفة", "say": "بيرجّع بس القيمة والدالة اللي المكون محتاجهم." }
+            {
+              "title": "بادئة use",
+              "say": "بتفعّل فحص Rules of Hooks في الـ Linter والـ Compiler."
+            },
+            {
+              "title": "كبسلة الـ State",
+              "say": "المكون المستهلك مش مضطر يعرف تفاصيل useState جواها."
+            },
+            {
+              "title": "واجهة نظيفة",
+              "say": "بيرجّع بس القيمة والدالة اللي المكون محتاجهم."
+            }
           ]
         },
         {
@@ -105,8 +318,12 @@
           "hint": "الاسم مش بادئ بـ use، وفيه Hook جوا شرط if.",
           "code": "function [[0|fetchTheme]](enabled) {\n  if (enabled) {\n    const [t, setT] = [[1|useState('light')]];\n    return [[ok|t]];\n  }\n  return 'dark';\n}",
           "bugs": [
-            { "why": "الدالة بتستدعي Hook فلازم اسمها يبدأ بـ use (زي useTheme) عشان الـ Linter يفحصها." },
-            { "why": "ممنوع استدعاء useState جوا شرط if؛ لازم كل الـ Hooks تتندّه في المستوى الأعلى دايماً." }
+            {
+              "why": "الدالة بتستدعي Hook فلازم اسمها يبدأ بـ use (زي useTheme) عشان الـ Linter يفحصها."
+            },
+            {
+              "why": "ممنوع استدعاء useState جوا شرط if؛ لازم كل الـ Hooks تتندّه في المستوى الأعلى دايماً."
+            }
           ]
         }
       ]
@@ -133,8 +350,14 @@
           "filename": "headless-modal.jsx",
           "code": "// Headless Hook: منطق بس بدون أي JSX أو CSS\nfunction useModal() {\n  const [open, setOpen] = useState(false);\n  return {\n    isOpen: open,\n    [[0|openModal]]: () => setOpen(true),\n    [[1|closeModal]]: () => setOpen(false),\n    dialogProps: { role: 'dialog', 'aria-modal': true }\n  };\n}",
           "spots": [
-            { "title": "أفعال واضحة", "say": "المكون بيستدعي openModal من غير ما يعرف التفاصيل الداخلية." },
-            { "title": "حرية التصميم الكاملة", "say": "أي مكون يقدر يرسم الشكل اللي يعجبه ويربطه بـ dialogProps." }
+            {
+              "title": "أفعال واضحة",
+              "say": "المكون بيستدعي openModal من غير ما يعرف التفاصيل الداخلية."
+            },
+            {
+              "title": "حرية التصميم الكاملة",
+              "say": "أي مكون يقدر يرسم الشكل اللي يعجبه ويربطه بـ dialogProps."
+            }
           ],
           "console": [
             "Headless Hook ready -> 0 CSS, 0 JSX, 100% reusable logic"
@@ -148,16 +371,31 @@
             "لو بترجّع قيمتين بس وشبه <bdi>useState</bdi> (زي <bdi>[value, setValue]</bdi>)، ارجّع <bdi>Tuple (Array)</bdi> عشان المطور يقدر يسمّيهم بأي اسم يحبه. لكن لو بترجّع ٣ حاجات أو أكتر (زي <bdi>{ data, loading, error, refetch }</bdi>)، ارجّع <bdi>Object</bdi> عشان الترتيب ما يلخبطش حد."
           ],
           "table": {
-            "headers": ["النوع", "مثال", "أفضل حالة استخدام"],
+            "headers": [
+              "النوع",
+              "مثال",
+              "أفضل حالة استخدام"
+            ],
             "rows": [
-              ["<code>Tuple []</code>", "<code>[val, setVal]</code>", "قيمتين بس وسهل تغيّر أسمائهم في الـ destructuring"],
-              ["<code>Object {}</code>", "<code>{ data, loading, error }</code>", "٣ قيم أو أكتر وتاخد بس اللي محتاجه بالاسم"]
+              [
+                "<code>Tuple []</code>",
+                "<code>[val, setVal]</code>",
+                "قيمتين بس وسهل تغيّر أسمائهم في الـ destructuring"
+              ],
+              [
+                "<code>Object {}</code>",
+                "<code>{ data, loading, error }</code>",
+                "٣ قيم أو أكتر وتاخد بس اللي محتاجه بالاسم"
+              ]
             ]
           },
           "filename": "return-api.jsx",
           "code": "// Tuple: مريح مع قيمتين زي useState\nconst [theme, setTheme] = useLocalStorage('theme', 'dark');\n\n// Object: مريح مع قيم كتير وتختار اللي عايزه\nconst { data, [[0|isLoading]] } = useFetch('/api/users');",
           "spots": [
-            { "title": "اختيار بالاسم", "say": "مش مضطر تفتكر الترتيب ولا تعمل فواصل فاضية زي [, , error]." }
+            {
+              "title": "اختيار بالاسم",
+              "say": "مش مضطر تفتكر الترتيب ولا تعمل فواصل فاضية زي [, , error]."
+            }
           ],
           "console": [
             "Rule of thumb: <= 2 items -> Tuple | >= 3 items -> Object"
@@ -173,14 +411,36 @@
           "coach": "الـ Headless Hook بيمسك السلوك والحالة، والمكون بيمسك الشكل والـ JSX.",
           "hint": "أي ألوان أو CSS أو JSX مكانه الـ UI Component.",
           "buckets": [
-            { "id": "hook", "label": "جوا الـ Headless Hook" },
-            { "id": "ui", "label": "جوا الـ UI Component" }
+            {
+              "id": "hook",
+              "label": "جوا الـ Headless Hook"
+            },
+            {
+              "id": "ui",
+              "label": "جوا الـ UI Component"
+            }
           ],
           "items": [
-            { "t": "إدارة حالة الفتح والإغلاق (isOpen)", "b": "hook", "why": "إدارة الـ State مسؤولية أساسية للـ Headless Hook." },
-            { "t": "اختصار مفتاح Escape لإغلاق النافذة", "b": "hook", "why": "سلوك الكيبورد والـ a11y جزء من منطق التفاعل في الـ Hook." },
-            { "t": "ألوان الخلفية وكلاسات الـ CSS", "b": "ui", "why": "التنسيق البصري دايماً مسؤولية مكون العرض عشان نسيب حرية التصميم." },
-            { "t": "تاچات الـ JSX وترتيب الأزرار على الشاشة", "b": "ui", "why": "الـ Headless Hook ما بيفرضش أي HTML أو JSX." }
+            {
+              "t": "إدارة حالة الفتح والإغلاق (isOpen)",
+              "b": "hook",
+              "why": "إدارة الـ State مسؤولية أساسية للـ Headless Hook."
+            },
+            {
+              "t": "اختصار مفتاح Escape لإغلاق النافذة",
+              "b": "hook",
+              "why": "سلوك الكيبورد والـ a11y جزء من منطق التفاعل في الـ Hook."
+            },
+            {
+              "t": "ألوان الخلفية وكلاسات الـ CSS",
+              "b": "ui",
+              "why": "التنسيق البصري دايماً مسؤولية مكون العرض عشان نسيب حرية التصميم."
+            },
+            {
+              "t": "تاچات الـ JSX وترتيب الأزرار على الشاشة",
+              "b": "ui",
+              "why": "الـ Headless Hook ما بيفرضش أي HTML أو JSX."
+            }
           ]
         },
         {
@@ -190,8 +450,16 @@
           "coach": "اختار اسم الـ Hook الصح والـ Object اللي بيرجّع الواجهة.",
           "hint": "لازم يبدأ بـ use ويرجّع { isOpen, open, close }.",
           "code": "export function [[0]]() {\n  const [isOpen, setIsOpen] = useState(false);\n  const open = () => setIsOpen(true);\n  const close = () => setIsOpen(false);\n  return [[1]];\n}",
-          "tokens": ["useDisclosure", "{ isOpen, open, close }", "createDisclosure", "[isOpen, open, close, setIsOpen]"],
-          "answer": ["useDisclosure", "{ isOpen, open, close }"],
+          "tokens": [
+            "useDisclosure",
+            "{ isOpen, open, close }",
+            "createDisclosure",
+            "[isOpen, open, close, setIsOpen]"
+          ],
+          "answer": [
+            "useDisclosure",
+            "{ isOpen, open, close }"
+          ],
           "why": "الاسم بيبدأ بـ use، ولما نرجّع ٣ قيم أو أكتر الأفضل نرجّع Object عشان نختار بالاسم بدون لخبطة."
         },
         {
@@ -201,10 +469,22 @@
           "coach": "افتكر الفرق بين Tuple و Object و Headless UI.",
           "hint": "Tuple للقيمتين زي useState، و Object لـ ٣ قيم أو أكتر.",
           "pairs": [
-            ["Headless UI", "منطق وحالة و a11y بدون أي CSS أو JSX"],
-            ["Tuple Return []", "مثالي لقيمتين وسهل تغيّر أسمائهم"],
-            ["Object Return {}", "مثالي لـ ٣ قيم أو أكتر للاختيار بالاسم"],
-            ["State Encapsulation", "إخفاء تفاصيل useState و useEffect جوا Hook بسيط"]
+            [
+              "Headless UI",
+              "منطق وحالة و a11y بدون أي CSS أو JSX"
+            ],
+            [
+              "Tuple Return []",
+              "مثالي لقيمتين وسهل تغيّر أسمائهم"
+            ],
+            [
+              "Object Return {}",
+              "مثالي لـ ٣ قيم أو أكتر للاختيار بالاسم"
+            ],
+            [
+              "State Encapsulation",
+              "إخفاء تفاصيل useState و useEffect جوا Hook بسيط"
+            ]
           ]
         }
       ]
@@ -226,8 +506,14 @@
           "filename": "useLocalStorage.js",
           "code": "export function useLocalStorage(key, initVal) {\n  const [val, setVal] = [[0|useState(() => {]]\n    try {\n      const item = window.localStorage.getItem(key);\n      return item ? JSON.parse(item) : initVal;\n    } catch { return initVal; }\n  });\n  const setValue = (v) => {\n    setVal(v);\n    [[1|window.localStorage.setItem(key, JSON.stringify(v))]];\n  };\n  return [val, setValue];\n}",
           "spots": [
-            { "title": "Lazy Initialization", "say": "الدالة دي بتشتغل مرة واحدة بس عند أول Render لتوفير قراءة الـ Disk." },
-            { "title": "مزامنة التخزين", "say": "بنحدّث حالة ريآكت ونحفظ النسخة النصية في localStorage في خطوة واحدة." }
+            {
+              "title": "Lazy Initialization",
+              "say": "الدالة دي بتشتغل مرة واحدة بس عند أول Render لتوفير قراءة الـ Disk."
+            },
+            {
+              "title": "مزامنة التخزين",
+              "say": "بنحدّث حالة ريآكت ونحفظ النسخة النصية في localStorage في خطوة واحدة."
+            }
           ],
           "console": [
             "Saved key='theme' -> '\"dark\"'"
@@ -248,14 +534,196 @@
           "filename": "useDebounce.js",
           "code": "export function useDebounce(value, delay = 300) {\n  const [debounced, setDebounced] = useState(value);\n  useEffect(() => {\n    const id = [[0|setTimeout(() => setDebounced(value), delay)]];\n    return () => [[1|clearTimeout(id)]];\n  }, [value, delay]);\n  return debounced;\n}",
           "spots": [
-            { "title": "تأجيل التحديث", "say": "مش بنحدّث debounced إلا بعد مرور delay ملي ثانية بدون كتابة جديدة." },
-            { "title": "إلغاء التايمر القديم", "say": "لو المستخدم كتب حرف جديد قبل انتهاء الوقت، التايمر اللي فات بيتلغي فوراً." }
+            {
+              "title": "تأجيل التحديث",
+              "say": "مش بنحدّث debounced إلا بعد مرور delay ملي ثانية بدون كتابة جديدة."
+            },
+            {
+              "title": "إلغاء التايمر القديم",
+              "say": "لو المستخدم كتب حرف جديد قبل انتهاء الوقت، التايمر اللي فات بيتلغي فوراً."
+            }
           ],
           "console": [
             "Typing: 'R' -> timer reset",
             "Typing: 'Rea' -> timer reset",
             "Typing: 'React 19' -> ✅ Committed after 300ms!"
-          ]
+          ],
+          "scene": {
+            "title": "آلية عمل useDebounce وتنظيف المؤقتات",
+            "nodes": [
+              {
+                "id": "input",
+                "icon": "browser",
+                "label": "Search Input",
+                "sub": "onChange"
+              },
+              {
+                "id": "hook",
+                "icon": "worker",
+                "label": "useDebounce",
+                "sub": "useEffect"
+              },
+              {
+                "id": "timer",
+                "icon": "queue",
+                "label": "setTimeout",
+                "sub": "delay 300ms"
+              },
+              {
+                "id": "api",
+                "icon": "api",
+                "label": "Search API",
+                "sub": "fetch()"
+              }
+            ],
+            "links": [
+              {
+                "from": "input",
+                "to": "hook",
+                "label": "query"
+              },
+              {
+                "from": "hook",
+                "to": "timer",
+                "label": "schedule"
+              },
+              {
+                "from": "timer",
+                "to": "api",
+                "label": "debounced"
+              }
+            ],
+            "steps": [
+              {
+                "title": "كتابة الحرف الأول في البحث",
+                "say": "المستخدم كتب حرف \"r\"، فـ <bdi>useDebounce</bdi> بيبدأ مؤقت <bdi>300ms</bdi> قبل ما يحدث القيمة.",
+                "from": "input",
+                "to": "hook",
+                "tone": "accent",
+                "packet": "value = \"r\"",
+                "codeLine": 2,
+                "facts": [
+                  [
+                    "KEYSTROKE",
+                    "r"
+                  ],
+                  [
+                    "DELAY",
+                    "300ms"
+                  ]
+                ]
+              },
+              {
+                "title": "ضغطة سريعة تلغي المؤقت القديم",
+                "say": "المستخدم كتب \"re\" قبل مرور 300ms! دالة الـ <bdi>Cleanup</bdi> بتشغل <bdi>clearTimeout</bdi> وتلغي الطلب القديم فوراً.",
+                "from": "hook",
+                "to": "timer",
+                "tone": "bad",
+                "packet": "clearTimeout(prevId)",
+                "codeLine": 6,
+                "facts": [
+                  [
+                    "KEYSTROKE",
+                    "re"
+                  ],
+                  [
+                    "CLEANUP",
+                    "Cancelled!"
+                  ]
+                ],
+                "inspect": {
+                  "summary": "Debounce Timer Cancellation Trace",
+                  "segments": [
+                    {
+                      "name": "Key \"r\" (0ms)",
+                      "bytes": 20,
+                      "tone": "bad"
+                    },
+                    {
+                      "name": "Key \"re\" (120ms)",
+                      "bytes": 24,
+                      "tone": "amber"
+                    },
+                    {
+                      "name": "Commit (420ms)",
+                      "bytes": 32,
+                      "tone": "ok"
+                    }
+                  ],
+                  "layers": [
+                    {
+                      "name": "CLEANUP FUNCTION",
+                      "tone": "amber",
+                      "fields": [
+                        [
+                          "return () =>",
+                          "clearTimeout(timer)"
+                        ],
+                        [
+                          "prevented calls",
+                          "4 unnecessary requests"
+                        ]
+                      ]
+                    },
+                    {
+                      "name": "FINAL COMMIT",
+                      "tone": "ok",
+                      "fields": [
+                        [
+                          "debounced",
+                          "\"react\""
+                        ],
+                        [
+                          "API calls",
+                          "1"
+                        ]
+                      ]
+                    }
+                  ],
+                  "raw": "useEffect(() => {\n  const id = setTimeout(() => setVal(v), delay);\n  return () => clearTimeout(id);\n}, [v, delay]);",
+                  "note": "بدون clearTimeout في الـ Cleanup، كل ضغطة حرف كانت هتبعت طلب للسيرفر وتحصل Race Conditions!"
+                }
+              },
+              {
+                "title": "هدوء الكتابة واكتمال الـ 300ms",
+                "say": "المستخدم وقف كتابة لمدة <bdi>300ms</bdi>، فالمؤقت الأخير بيخلص وينفذ <bdi>setDebouncedValue</bdi>.",
+                "from": "timer",
+                "to": "hook",
+                "tone": "ok",
+                "packet": "setDebounced(\"react\")",
+                "codeLine": 4,
+                "facts": [
+                  [
+                    "STATUS",
+                    "Settled"
+                  ],
+                  [
+                    "VALUE",
+                    "\"react\""
+                  ]
+                ]
+              },
+              {
+                "title": "إرسال طلب واحد نظيف للسيرفر",
+                "say": "دلوقتي بس <bdi>Search API</bdi> بيتطلب مرة واحدة بدل 5 مرات!",
+                "from": "hook",
+                "to": "api",
+                "tone": "violet",
+                "packet": "GET /search?q=react",
+                "codeLine": 8,
+                "facts": [
+                  [
+                    "REQUESTS",
+                    "1"
+                  ],
+                  [
+                    "SAVED",
+                    "80%"
+                  ]
+                ]
+              }
+            ]
+          }
         }
       ],
       "stages": [
@@ -267,9 +735,18 @@
           "hint": "اضغط على التلات علامات المتعلمة في الكود.",
           "code": "function useDebounce(val, ms) {\n  const [out, setOut] = useState(val);\n  useEffect(() => {\n    const t = [[0|setTimeout(() => setOut(val), ms)]];\n    return [[1|() => clearTimeout(t)]];\n  }, [ [[2|val, ms]] ]);\n  return out;\n}",
           "spots": [
-            { "title": "بدء العدّ التنازلي", "say": "بيأجّل تحديث out لحد ما يعدّي ms ملي ثانية." },
-            { "title": "دالة الـ Cleanup", "say": "بتشتغل قبل كل Effect جديد وعند الـ Unmount عشان تلغي التايمر القديم." },
-            { "title": "مصفوفة الاعتماديات", "say": "كل تغيير في val بيشغّل الـ Cleanup ويجدد التايمر من الصفر." }
+            {
+              "title": "بدء العدّ التنازلي",
+              "say": "بيأجّل تحديث out لحد ما يعدّي ms ملي ثانية."
+            },
+            {
+              "title": "دالة الـ Cleanup",
+              "say": "بتشتغل قبل كل Effect جديد وعند الـ Unmount عشان تلغي التايمر القديم."
+            },
+            {
+              "title": "مصفوفة الاعتماديات",
+              "say": "كل تغيير في val بيشغّل الـ Cleanup ويجدد التايمر من الصفر."
+            }
           ]
         },
         {
@@ -294,7 +771,10 @@
           "coach": "ارجّع دالة من useEffect تنادي clearTimeout(timer).",
           "hint": "اكتب return () => clearTimeout(timer); تحت سطر setTimeout.",
           "start": "useEffect(() => {\n  const timer = setTimeout(() => setDebounced(val), delay);\n  // أضف الـ cleanup هنا\n}, [val, delay]);",
-          "chips": ["return () => clearTimeout(timer);", "clearTimeout(timer)"],
+          "chips": [
+            "return () => clearTimeout(timer);",
+            "clearTimeout(timer)"
+          ],
           "checks": [
             {
               "label": "إرجاع دالة Cleanup من useEffect",
@@ -325,8 +805,14 @@
           "filename": "useWindowWidth.js",
           "code": "export function useWindowWidth() {\n  const [w, setW] = useState(window.innerWidth);\n  useEffect(() => {\n    const onResize = () => setW(window.innerWidth);\n    [[0|window.addEventListener('resize', onResize)]];\n    return () => [[1|window.removeEventListener('resize', onResize)]];\n  }, []);\n  return w;\n}",
           "spots": [
-            { "title": "تسجيل المستمع", "say": "بنربط onResize بحدث resize مرة واحدة عند الـ Mount." },
-            { "title": "إزالة المستمع عند الـ Unmount", "say": "بنفس المرجع onResize عشان المتصفح يشيله فعلياً من الذاكرة." }
+            {
+              "title": "تسجيل المستمع",
+              "say": "بنربط onResize بحدث resize مرة واحدة عند الـ Mount."
+            },
+            {
+              "title": "إزالة المستمع عند الـ Unmount",
+              "say": "بنفس المرجع onResize عشان المتصفح يشيله فعلياً من الذاكرة."
+            }
           ],
           "console": [
             "Mounted -> 1 resize listener active",
@@ -341,18 +827,36 @@
             "المكون المستهلك مش مفروض يشيل هم التنظيف؛ بمجرد ما يختفي من الشاشة، الـ <bdi>Hook</bdi> بيقفل كل حاجة وراه بأمان."
           ],
           "table": {
-            "headers": ["المورد المفتوح", "تنظيفه في الـ Cleanup"],
+            "headers": [
+              "المورد المفتوح",
+              "تنظيفه في الـ Cleanup"
+            ],
             "rows": [
-              ["<code>addEventListener</code>", "<code>removeEventListener</code> بنفس المرجع"],
-              ["<code>setTimeout / setInterval</code>", "<code>clearTimeout / clearInterval</code>"],
-              ["<code>fetch(url, { signal })</code>", "<code>controller.abort()</code> عبر <bdi>AbortController</bdi>"]
+              [
+                "<code>addEventListener</code>",
+                "<code>removeEventListener</code> بنفس المرجع"
+              ],
+              [
+                "<code>setTimeout / setInterval</code>",
+                "<code>clearTimeout / clearInterval</code>"
+              ],
+              [
+                "<code>fetch(url, { signal })</code>",
+                "<code>controller.abort()</code> عبر <bdi>AbortController</bdi>"
+              ]
             ]
           },
           "filename": "cleanup-abort.js",
           "code": "useEffect(() => {\n  const ctrl = [[0|new AbortController()]];\n  fetch(url, { signal: ctrl.signal }).then(r => r.json());\n  return () => [[1|ctrl.abort()]];\n}, [url]);",
           "spots": [
-            { "title": "AbortController", "say": "بيربط طلب الشبكة بإشارة إلغاء نتحكم فيها." },
-            { "title": "إلغاء الطلب القديم", "say": "لو url اتغير أو المكون اتشال، الطلب القديم بيتلغي فوراً." }
+            {
+              "title": "AbortController",
+              "say": "بيربط طلب الشبكة بإشارة إلغاء نتحكم فيها."
+            },
+            {
+              "title": "إلغاء الطلب القديم",
+              "say": "لو url اتغير أو المكون اتشال، الطلب القديم بيتلغي فوراً."
+            }
           ],
           "console": [
             "URL changed -> Previous request aborted cleanly."
@@ -368,8 +872,12 @@
           "hint": "addEventListener محطوطة بره useEffect أو بدون إزالة بنفس المرجع.",
           "code": "function useEscape(onEsc) {\n  [[ok|useEffect]](() => {\n    const fn = (e) => e.key === 'Escape' && onEsc();\n    [[0|window.addEventListener('keydown', () => fn())]];\n    return () => [[1|window.removeEventListener('keydown', () => fn())]];\n  }, [onEsc]);\n}",
           "bugs": [
-            { "why": "تغليف fn في arrow function جديدة هنا بيمنعك من إزالتها بعدين؛ مرّر fn نفسها مباشرة!" },
-            { "why": "الـ arrow function دي مرجع مختلف تماماً عن اللي اتسجل، فـ removeEventListener مش هتشيل حاجة وهيحصل Memory Leak!" }
+            {
+              "why": "تغليف fn في arrow function جديدة هنا بيمنعك من إزالتها بعدين؛ مرّر fn نفسها مباشرة!"
+            },
+            {
+              "why": "الـ arrow function دي مرجع مختلف تماماً عن اللي اتسجل، فـ removeEventListener مش هتشيل حاجة وهيحصل Memory Leak!"
+            }
           ]
         },
         {
@@ -379,8 +887,16 @@
           "coach": "استخدم addEventListener مع التسجيل و removeEventListener في الـ Cleanup.",
           "hint": "مرّر نفس المرجع goOnline في الاتنين.",
           "code": "useEffect(() => {\n  const goOnline = () => setOnline(true);\n  window.[[0]]('online', goOnline);\n  return () => window.[[1]]('online', goOnline);\n}, []);",
-          "tokens": ["addEventListener", "removeEventListener", "dispatchEvent", "clearTimeout"],
-          "answer": ["addEventListener", "removeEventListener"],
+          "tokens": [
+            "addEventListener",
+            "removeEventListener",
+            "dispatchEvent",
+            "clearTimeout"
+          ],
+          "answer": [
+            "addEventListener",
+            "removeEventListener"
+          ],
           "why": "تسجيل المستمع بـ addEventListener وإزالته بـ removeEventListener بنفس المرجع بيضمن صفر تسريب ذاكرة."
         },
         {
@@ -429,8 +945,14 @@
           "filename": "useAuth-compose.js",
           "code": "export function useAuth() {\n  const [token, setToken] = [[0|useLocalStorage('token', null)]];\n  const { data: user } = [[1|useFetch(token ? '/api/me' : null)]];\n  const logout = () => setToken(null);\n  return { user, token, setToken, logout };\n}",
           "spots": [
-            { "title": "إعادة استخدام useLocalStorage", "say": "شال عننا هم قراءة وحفظ التوكن في المتصفح." },
-            { "title": "إعادة استخدام useFetch", "say": "بيجيب بيانات المستخدم تلقائياً أول ما التوكن يبقى موجود." }
+            {
+              "title": "إعادة استخدام useLocalStorage",
+              "say": "شال عننا هم قراءة وحفظ التوكن في المتصفح."
+            },
+            {
+              "title": "إعادة استخدام useFetch",
+              "say": "بيجيب بيانات المستخدم تلقائياً أول ما التوكن يبقى موجود."
+            }
           ],
           "console": [
             "useAuth = useLocalStorage + useFetch (Clean Composition)"
@@ -447,8 +969,14 @@
           "filename": "useEvent-pattern.js",
           "code": "function useEvent(handler) {\n  const ref = [[0|useRef(handler)]];\n  ref.current = handler;\n  return [[1|useCallback]]((...args) => ref.current(...args), []);\n}",
           "spots": [
-            { "title": "صندوق useRef", "say": "بنحدّث ref.current بأحدث نسخة من handler في كل Render بدون إعادة رسم." },
-            { "title": "دالة ثابتة للأبد", "say": "مرجعها ما بيتغيرش أبداً، فمش بتعيد تشغيل useEffect لكنها بتقرأ أحدث قيم!" }
+            {
+              "title": "صندوق useRef",
+              "say": "بنحدّث ref.current بأحدث نسخة من handler في كل Render بدون إعادة رسم."
+            },
+            {
+              "title": "دالة ثابتة للأبد",
+              "say": "مرجعها ما بيتغيرش أبداً، فمش بتعيد تشغيل useEffect لكنها بتقرأ أحدث قيم!"
+            }
           ],
           "console": [
             "Socket stays connected while callback reads latest theme!"
@@ -478,7 +1006,10 @@
           "coach": "نادي useDebounce(query, 300) وخزّن الناتج في متغير debouncedQuery.",
           "hint": "اكتب const debouncedQuery = useDebounce(query, 300);",
           "start": "export function useDebouncedSearch() {\n  const [query, setQuery] = useState('');\n  // ادمج useDebounce هنا\n  return { query, setQuery, debouncedQuery };\n}",
-          "chips": ["const debouncedQuery = useDebounce(query, 300);", "useDebounce(query, 300)"],
+          "chips": [
+            "const debouncedQuery = useDebounce(query, 300);",
+            "useDebounce(query, 300)"
+          ],
           "checks": [
             {
               "label": "استدعاء useDebounce وتمرير query",
@@ -497,15 +1028,96 @@
           "coach": "فرّق بين إعادة استخدام المنطق ومشاركة الحالة العامة وتثبيت قراءة أحدث القيم.",
           "hint": "Custom Hooks للمنطق، Context/Zustand للبيانات المشتركة.",
           "buckets": [
-            { "id": "custom", "label": "Custom Hook" },
-            { "id": "global", "label": "Context / Zustand" }
+            {
+              "id": "custom",
+              "label": "Custom Hook"
+            },
+            {
+              "id": "global",
+              "label": "Context / Zustand"
+            }
           ],
           "items": [
-            { "t": "مشاركة منطق الـ Debounce بين ٥ صفحات بحث", "b": "custom", "why": "ده منطق متكرر وكل صفحة ليها بحثها المستقل، فمكانه Custom Hook." },
-            { "t": "مشاركة بيانات المستخدم المسجّل بين الـ Navbar والـ Profile", "b": "global", "why": "دي بيانات مشتركة واحدة لازم تتزامن بين المكونات، فمكانها Context أو Zustand." },
-            { "t": "تغليف منطق localStorage والـ JSON.parse", "b": "custom", "why": "كبسلة منطق المتصفح مثال كلاسيكي لـ Custom Hook." },
-            { "t": "مشاركة محتويات سلة المشتريات في كل صفحات المتجر", "b": "global", "why": "سلة المشتريات حالة عالمية مشتركة بين مكونات كتير." }
+            {
+              "t": "مشاركة منطق الـ Debounce بين ٥ صفحات بحث",
+              "b": "custom",
+              "why": "ده منطق متكرر وكل صفحة ليها بحثها المستقل، فمكانه Custom Hook."
+            },
+            {
+              "t": "مشاركة بيانات المستخدم المسجّل بين الـ Navbar والـ Profile",
+              "b": "global",
+              "why": "دي بيانات مشتركة واحدة لازم تتزامن بين المكونات، فمكانها Context أو Zustand."
+            },
+            {
+              "t": "تغليف منطق localStorage والـ JSON.parse",
+              "b": "custom",
+              "why": "كبسلة منطق المتصفح مثال كلاسيكي لـ Custom Hook."
+            },
+            {
+              "t": "مشاركة محتويات سلة المشتريات في كل صفحات المتجر",
+              "b": "global",
+              "why": "سلة المشتريات حالة عالمية مشتركة بين مكونات كتير."
+            }
           ]
+        },
+        {
+          "id": "ch-trace",
+          "type": "trace",
+          "prompt": "مكون CardA و CardB الاتنين بيستخدموا نفس الـ Custom Hook (useToggle). لما نغير الحالة في CardA، مين اللي بتتحدث بياناته؟ اضغط على الـ Node الصح!",
+          "from": "hook",
+          "answer": "fiberA",
+          "packet": "toggle() in CardA",
+          "tone": "ok",
+          "history": [
+            {
+              "from": "cardA",
+              "to": "hook",
+              "packet": "call toggle()",
+              "tone": "accent"
+            }
+          ],
+          "nodes": [
+            {
+              "id": "cardA",
+              "icon": "browser",
+              "label": "CardA UI",
+              "why": "الضغطة طلعت من هنا."
+            },
+            {
+              "id": "hook",
+              "icon": "api",
+              "label": "useToggle()",
+              "why": "الدالة دي مجرد منطق مشترك — هتحدث مين؟"
+            },
+            {
+              "id": "fiberA",
+              "icon": "cache",
+              "label": "CardA Fiber State",
+              "why": "ممتاز! كل استدعاء لـ Custom Hook بيرتبط بـ Fiber المكون اللي ناداه بس."
+            },
+            {
+              "id": "fiberB",
+              "icon": "db",
+              "label": "CardB Fiber State",
+              "why": "لأ، CardB معزول تماماً وبياناته مش بتتلمس."
+            }
+          ],
+          "links": [
+            {
+              "from": "cardA",
+              "to": "hook"
+            },
+            {
+              "from": "hook",
+              "to": "fiberA"
+            },
+            {
+              "from": "hook",
+              "to": "fiberB"
+            }
+          ],
+          "hint": "الـ Custom Hook بيشارك المنطق مش الـ State!",
+          "why": "كل مكون بينادي Custom Hook بيحصل على نسخة State مستقلة تماماً جوا الـ Fiber Node الخاص بيه."
         }
       ]
     },
@@ -624,13 +1236,37 @@
     }
   ],
   "recall": [
-    { "q": "ليه الـ Custom Hook لازم يبدأ بـ use؟", "a": "عشان React Linter و React Compiler يتعرفوا عليه ويفرضوا Rules of Hooks (الاستدعاء في المستوى الأعلى فقط)." },
-    { "q": "هل الـ Custom Hook بيشارك الـ State بين المكونات؟", "a": "لأ! بيشارك المنطق بس؛ كل مكون بيناديه بياخد نسخة State مستقلة تماماً." },
-    { "q": "إيه هي فلسفة Headless UI؟", "a": "تقديم المنطق وحالات التفاعل واختصارات الكيبورد والـ a11y بدون فرض أي JSX أو CSS." },
-    { "q": "إمتى أرجّع Tuple [] وإمتى أرجّع Object {} من Custom Hook؟", "a": "Tuple لو قيمتين بس (زي useState)، و Object لو ٣ قيم أو أكتر عشان المطور يختار بالاسم." },
-    { "q": "ليه بنستخدم Lazy Init في useLocalStorage؟", "a": "عشان نقرأ localStorage ونعمل JSON.parse مرة واحدة بس عند أول Render مش في كل إعادة رسم." },
-    { "q": "إيه سر نجاح useDebounce؟", "a": "دالة الـ Cleanup في useEffect اللي بتعمل clearTimeout للتايمر القديم مع كل حرف جديد." },
-    { "q": "إزاي نمنع Memory Leak في useWindowWidth؟", "a": "نسجّل المستمع جوا useEffect ونرجّع cleanup تنادي removeEventListener بنفس مرجع الدالة." },
-    { "q": "إزاي بيشتغل نمط useEvent / useEffectEvent؟", "a": "بنحدّث ref.current بأحدث handler في كل Render ونرجّع دالة ثابتة بـ useCallback بتندّه ref.current." }
+    {
+      "q": "ليه الـ Custom Hook لازم يبدأ بـ use؟",
+      "a": "عشان React Linter و React Compiler يتعرفوا عليه ويفرضوا Rules of Hooks (الاستدعاء في المستوى الأعلى فقط)."
+    },
+    {
+      "q": "هل الـ Custom Hook بيشارك الـ State بين المكونات؟",
+      "a": "لأ! بيشارك المنطق بس؛ كل مكون بيناديه بياخد نسخة State مستقلة تماماً."
+    },
+    {
+      "q": "إيه هي فلسفة Headless UI؟",
+      "a": "تقديم المنطق وحالات التفاعل واختصارات الكيبورد والـ a11y بدون فرض أي JSX أو CSS."
+    },
+    {
+      "q": "إمتى أرجّع Tuple [] وإمتى أرجّع Object {} من Custom Hook؟",
+      "a": "Tuple لو قيمتين بس (زي useState)، و Object لو ٣ قيم أو أكتر عشان المطور يختار بالاسم."
+    },
+    {
+      "q": "ليه بنستخدم Lazy Init في useLocalStorage؟",
+      "a": "عشان نقرأ localStorage ونعمل JSON.parse مرة واحدة بس عند أول Render مش في كل إعادة رسم."
+    },
+    {
+      "q": "إيه سر نجاح useDebounce؟",
+      "a": "دالة الـ Cleanup في useEffect اللي بتعمل clearTimeout للتايمر القديم مع كل حرف جديد."
+    },
+    {
+      "q": "إزاي نمنع Memory Leak في useWindowWidth؟",
+      "a": "نسجّل المستمع جوا useEffect ونرجّع cleanup تنادي removeEventListener بنفس مرجع الدالة."
+    },
+    {
+      "q": "إزاي بيشتغل نمط useEvent / useEffectEvent؟",
+      "a": "بنحدّث ref.current بأحدث handler في كل Render ونرجّع دالة ثابتة بـ useCallback بتندّه ref.current."
+    }
   ]
 }

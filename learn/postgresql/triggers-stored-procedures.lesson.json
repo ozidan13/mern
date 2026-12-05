@@ -28,11 +28,27 @@
             "أما الـ <code>PROCEDURE</code> فبتتنده بأمر <code>CALL my_proc(...)</code>، ومبترجعش Result Set بالمعنى التقليدي (بس بتدعم <code>INOUT</code> parameters)، وأهم قوة فيها إنها **تقدر تعمل <code>COMMIT</code> و <code>ROLLBACK</code> جواها** — مثالية للـ Batch Jobs اللي بتعالج مليون صف على دفعات عشان متمسكش Locks طويلة!"
           ],
           "table": {
-            "headers": ["المقارنة", "CREATE FUNCTION", "CREATE PROCEDURE"],
+            "headers": [
+              "المقارنة",
+              "CREATE FUNCTION",
+              "CREATE PROCEDURE"
+            ],
             "rows": [
-              ["طريقة الاستدعاء", "<code>SELECT fn(10);</code> أو جوا <code>WHERE</code>", "<code>CALL proc(10);</code> فقط"],
-              ["إرجاع قيمة/جدول", "أساسي (<code>RETURNS INT / TABLE</code>)", "لا (إلا عبر <code>INOUT</code> params)"],
-              ["<code>COMMIT / ROLLBACK</code> جواها", "ممنوع تماماً (يرمي Error)", "مسموح! (ممتاز للـ Batch Processing)"]
+              [
+                "طريقة الاستدعاء",
+                "<code>SELECT fn(10);</code> أو جوا <code>WHERE</code>",
+                "<code>CALL proc(10);</code> فقط"
+              ],
+              [
+                "إرجاع قيمة/جدول",
+                "أساسي (<code>RETURNS INT / TABLE</code>)",
+                "لا (إلا عبر <code>INOUT</code> params)"
+              ],
+              [
+                "<code>COMMIT / ROLLBACK</code> جواها",
+                "ممنوع تماماً (يرمي Error)",
+                "مسموح! (ممتاز للـ Batch Processing)"
+              ]
             ]
           },
           "filename": "func-vs-proc.sql",
@@ -54,7 +70,12 @@
           "console": [
             "CALL transfer_funds(1, 2, 500.00);",
             "CALL  -- committed cleanly"
-          ]
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "فكّر فيها زي آلة حاسبة ضد مدير تشغيل 🧮",
+            "text": "الـ <bdi><code>FUNCTION</code></bdi> زي آلة حاسبة بتاخد مدخلات وترجّع رقم جوا جملة SQL واحدة، أما الـ <bdi><code>PROCEDURE</code></bdi> فزي مدير تشغيل مستقل بيقدر يقفل كل دفعة شغل بـ <bdi><code>COMMIT</code></bdi> بنفسه."
+          }
         },
         {
           "tab": "تشريح بلوك PL/pgSQL",
@@ -96,7 +117,7 @@
           ],
           "warning": "تجنّب وضع بلوك <bdi><code>EXCEPTION</code></bdi> جوا حلقات <bdi><code>LOOP</code></bdi> ضخمة؛ كل دخلة على بلوك فيه <code>EXCEPTION</code> بتنشئ <bdi>Subtransaction</bdi> بتستهلك XIDs وتضغط على الكاش!",
           "filename": "plpgsql-exception.sql",
-          "code": "CREATE OR REPLACE FUNCTION withdraw(p_id INT, p_amt NUMERIC)\nRETURNS NUMERIC LANGUAGE plpgsql AS $$\nDECLARE\n  v_bal NUMERIC;\nBEGIN\n  SELECT balance INTO v_bal FROM accounts WHERE id = p_id FOR UPDATE;\n  IF v_bal < p_amt THEN\n    [[0|RAISE EXCEPTION 'Insufficient funds: %', v_bal]]\n      USING ERRCODE = 'P0001';\n  END IF;\n  UPDATE accounts SET balance = balance - p_amt WHERE id = p_id\n  RETURNING balance INTO v_bal;\n  RETURN v_bal;\n[[1|EXCEPTION WHEN division_by_zero THEN]]\n  RETURN 0;\nEND;\n$$;",
+          "code": "CREATE OR REPLACE FUNCTION withdraw(p_id INT, p_amt NUMERIC)\nRETURNS NUMERIC LANGUAGE plpgsql AS $$\nDECLARE\n  v_bal NUMERIC;\nBEGIN\n  SELECT balance INTO v_bal FROM accounts\n  WHERE id = p_id FOR UPDATE;\n  IF v_bal < p_amt THEN\n    [[0|RAISE EXCEPTION 'Insufficient funds: %', v_bal]]\n      USING ERRCODE = 'P0001';\n  END IF;\n  UPDATE accounts SET balance = balance - p_amt WHERE id = p_id\n  RETURNING balance INTO v_bal;\n  RETURN v_bal;\n[[1|EXCEPTION WHEN division_by_zero THEN]]\n  RETURN 0;\nEND;\n$$;",
           "spots": [
             {
               "title": "RAISE EXCEPTION",
@@ -141,8 +162,14 @@
           "coach": "افتكر مين بيتنده بـ CALL ومين يقدر يعمل COMMIT ومين بيتحط جوا SELECT.",
           "layout": "columns",
           "buckets": [
-            { "id": "fn", "label": "CREATE FUNCTION" },
-            { "id": "proc", "label": "CREATE PROCEDURE" }
+            {
+              "id": "fn",
+              "label": "CREATE FUNCTION"
+            },
+            {
+              "id": "proc",
+              "label": "CREATE PROCEDURE"
+            }
           ],
           "items": [
             {
@@ -173,8 +200,18 @@
           "prompt": "كمّل الـ Stored Procedure دي عشان تحدث أرشيف الفواتير وتقفل المعاملة بـ COMMIT وتندها صح.",
           "coach": "الـ Procedure بتتعرف بـ PROCEDURE، وبتقفل المعاملة بـ COMMIT، وبتتنده بـ CALL.",
           "code": "CREATE OR REPLACE [[0]] archive_old_invoices()\nLANGUAGE plpgsql AS $$\nBEGIN\n  UPDATE invoices SET archived = true\n  WHERE created_at < CURRENT_DATE - INTERVAL '2 years';\n  [[1]];\nEND;\n$$;\n\n[[2]] archive_old_invoices();",
-          "tokens": ["PROCEDURE", "COMMIT", "CALL", "FUNCTION", "SELECT"],
-          "answer": ["PROCEDURE", "COMMIT", "CALL"],
+          "tokens": [
+            "PROCEDURE",
+            "COMMIT",
+            "CALL",
+            "FUNCTION",
+            "SELECT"
+          ],
+          "answer": [
+            "PROCEDURE",
+            "COMMIT",
+            "CALL"
+          ],
           "hint": "نستخدم PROCEDURE عشان نقدر نكتب COMMIT جواها، وبعدين نندها بأمر CALL.",
           "why": "CREATE PROCEDURE بتسمحلك تتحكم في المعاملة بـ COMMIT جوا الجسم، وبتتنده بأمر CALL."
         }
@@ -194,11 +231,31 @@
             "• <code>VOLATILE</code> (الافتراضي): ممكن ترجّع نتيجة مختلفة حتى لنفس المدخلات جوا نفس الصف (زي <code>random()</code>، <code>clock_timestamp()</code>، <code>nextval()</code>) أو بتعمل <code>INSERT/UPDATE/DELETE</code>. المحرك ممنوع يكاش نتيجتها وبيعيد تشغيلها لكل صف!\n• <code>STABLE</code>: مبترحش تعدّل في الداتابيز، وبترجّع **نفس النتيجة لنفس المدخلات طول مدة الاستعلام الواحد** (زي <code>NOW()</code> أو دالة بتعمل <code>SELECT</code> من جدول). الـ Planner يقدر يحسبها مرة واحدة ويستخدمها في <bdi>Index Scan</bdi>!\n• <code>IMMUTABLE</code>: دالة رياضية نقية (<bdi>Pure Function</bdi>) — نفس المدخلات بترجّع نفس النتيجة **للأبد** من غير ما تقرأ أي جدول أو وقت أو إعدادات (زي <code>lower(text)</code> أو حساب الضريبة <code>price * 1.14</code>)."
           ],
           "table": {
-            "headers": ["التصنيف", "تعديل داتابيز؟", "ثبات النتيجة", "مثال شهير"],
+            "headers": [
+              "التصنيف",
+              "تعديل داتابيز؟",
+              "ثبات النتيجة",
+              "مثال شهير"
+            ],
             "rows": [
-              ["<code>IMMUTABLE</code>", "ممنوع", "ثابتة للأبد لنفس المدخلات", "<code>price * 1.14</code>، <code>md5()</code>"],
-              ["<code>STABLE</code>", "ممنوع", "ثابتة جوا الاستعلام الواحد", "<code>NOW()</code>، <code>CURRENT_DATE</code>"],
-              ["<code>VOLATILE</code>", "مسموح", "ممكن تتغير في أي لحظة", "<code>random()</code>، <code>gen_random_uuid()</code>"]
+              [
+                "<code>IMMUTABLE</code>",
+                "ممنوع",
+                "ثابتة للأبد لنفس المدخلات",
+                "<code>price * 1.14</code>، <code>md5()</code>"
+              ],
+              [
+                "<code>STABLE</code>",
+                "ممنوع",
+                "ثابتة جوا الاستعلام الواحد",
+                "<code>NOW()</code>، <code>CURRENT_DATE</code>"
+              ],
+              [
+                "<code>VOLATILE</code>",
+                "مسموح",
+                "ممكن تتغير في أي لحظة",
+                "<code>random()</code>، <code>gen_random_uuid()</code>"
+              ]
             ]
           },
           "filename": "volatility-levels.sql",
@@ -256,10 +313,22 @@
           "prompt": "وصّل كل تصنيف Volatility بالمثال والتعريف الصح بتاعه في PostgreSQL.",
           "coach": "افتكر: مين الافتراضي، ومين مسموح في Expression Index، ومين ثابت جوا الاستعلام الواحد.",
           "pairs": [
-            ["IMMUTABLE", "حساب نقي ثابت للأبد — الوحيد المسموح في Expression Index و Generated Columns"],
-            ["STABLE", "ثابت جوا الاستعلام الواحد وميعدّلش بيانات (زي NOW() أو SELECT من جدول)"],
-            ["VOLATILE", "التصنيف الافتراضي — يسمح بتعديل البيانات أو إرجاع قيم متغيرة زي random()"],
-            ["STRICT", "لو أي Parameter قيمته NULL ترجّع NULL فوراً من غير تنفيذ جسم الدالة"]
+            [
+              "IMMUTABLE",
+              "حساب نقي ثابت للأبد — الوحيد المسموح في Expression Index و Generated Columns"
+            ],
+            [
+              "STABLE",
+              "ثابت جوا الاستعلام الواحد وميعدّلش بيانات (زي NOW() أو SELECT من جدول)"
+            ],
+            [
+              "VOLATILE",
+              "التصنيف الافتراضي — يسمح بتعديل البيانات أو إرجاع قيم متغيرة زي random()"
+            ],
+            [
+              "STRICT",
+              "لو أي Parameter قيمته NULL ترجّع NULL فوراً من غير تنفيذ جسم الدالة"
+            ]
           ]
         },
         {
@@ -337,7 +406,155 @@
           "console": [
             "UPDATE orders SET status = 'paid' WHERE id = 7;",
             "-- updated_at automatically bumped to 2026-11-28 15:30:00+00"
-          ]
+          ],
+          "scene": {
+            "title": "رحلة صف التعديل عبر BEFORE UPDATE Trigger",
+            "nodes": [
+              {
+                "id": "client",
+                "icon": "client",
+                "label": "App UPDATE",
+                "sub": "status='paid'"
+              },
+              {
+                "id": "worker",
+                "icon": "worker",
+                "label": "BEFORE Trigger",
+                "sub": "set_updated_at()"
+              },
+              {
+                "id": "cache",
+                "icon": "cache",
+                "label": "NEW Row Tuple",
+                "sub": "In-Memory Edit"
+              },
+              {
+                "id": "db",
+                "icon": "db",
+                "label": "Heap Disk",
+                "sub": "Single Write"
+              }
+            ],
+            "links": [
+              {
+                "from": "client",
+                "to": "worker",
+                "label": "UPDATE"
+              },
+              {
+                "from": "worker",
+                "to": "cache",
+                "label": "Mutate NEW"
+              },
+              {
+                "from": "cache",
+                "to": "db",
+                "label": "RETURN NEW"
+              }
+            ],
+            "steps": [
+              {
+                "title": "تفعيل الـ Trigger قبل كتابة التعديل",
+                "say": "لما التطبيق يبعت <bdi><code>UPDATE orders</code></bdi>، بوستجريس بيشغّل <bdi><code>trg_orders_updated_at</code></bdi> قبل الكتابة على الديسك.",
+                "from": "client",
+                "to": "worker",
+                "tone": "amber",
+                "packet": "UPDATE orders",
+                "badge": {
+                  "node": "worker",
+                  "text": "BEFORE ROW"
+                },
+                "codeLine": 11
+              },
+              {
+                "title": "تعديل NEW.updated_at في الذاكرة",
+                "say": "الدالة بتغيّر <bdi><code>NEW.updated_at := NOW()</code></bdi> مباشرة في الذاكرة من غير استعلام تاني!",
+                "from": "worker",
+                "to": "cache",
+                "tone": "accent",
+                "packet": "NEW.updated_at := NOW()",
+                "badge": {
+                  "node": "cache",
+                  "text": "Mutated"
+                },
+                "codeLine": 5,
+                "inspect": {
+                  "summary": "BEFORE Trigger NEW Tuple Mutation",
+                  "segments": [
+                    {
+                      "name": "OLD Tuple",
+                      "bytes": 32,
+                      "tone": "amber"
+                    },
+                    {
+                      "name": "NEW + updated_at",
+                      "bytes": 40,
+                      "tone": "ok"
+                    }
+                  ],
+                  "layers": [
+                    {
+                      "name": "IN-MEMORY TUPLE",
+                      "tone": "accent",
+                      "fields": [
+                        [
+                          "status",
+                          "'paid'"
+                        ],
+                        [
+                          "updated_at",
+                          "2026-11-28 15:30:00+00"
+                        ]
+                      ]
+                    },
+                    {
+                      "name": "DISK I/O",
+                      "tone": "ok",
+                      "fields": [
+                        [
+                          "writes_needed",
+                          "1 single heap write"
+                        ],
+                        [
+                          "extra_update",
+                          "None (no loop)"
+                        ]
+                      ]
+                    }
+                  ],
+                  "raw": "NEW.updated_at := NOW();\nRETURN NEW;",
+                  "note": "تعديل <bdi><code>NEW</code></bdi> مسموح بس في <bdi><code>BEFORE</code></bdi>؛ في <bdi><code>AFTER</code></bdi> الصف بيكون اتكتب خلاص."
+                }
+              },
+              {
+                "title": "كتابة الصف المعدل مرة واحدة على القرص",
+                "say": "أمر <bdi><code>RETURN NEW</code></bdi> بيسلّم الصف جاهز للـ <bdi><code>Heap</code></bdi> عشان يتكتب في ضربة واحدة.",
+                "from": "cache",
+                "to": "db",
+                "tone": "ok",
+                "packet": "Single Heap Write",
+                "badge": {
+                  "node": "db",
+                  "text": "Saved"
+                },
+                "codeLine": 6
+              },
+              {
+                "title": "إتمام المعاملة لكل صف",
+                "say": "كل صف متأثر في الـ <bdi><code>UPDATE</code></bdi> بيعدي على نفس المسار ويرجع للعميل بأقل تكلفة.",
+                "from": "db",
+                "to": "client",
+                "tone": "ok",
+                "packet": "UPDATE 1",
+                "badge": {
+                  "node": "client",
+                  "text": "Done"
+                },
+                "codeLine": 13,
+                "focus": "all"
+              }
+            ]
+          }
         },
         {
           "tab": "BEFORE vs AFTER & ROW vs STATEMENT",
@@ -347,11 +564,27 @@
             "أما النطاق:\n• <code>FOR EACH ROW</code>: الدالة بتشتغل مرة لكل صف اتأثر (لو الـ <code>UPDATE</code> عدّل 1000 صف، الدالة هتشتغل 1000 مرة، ومعاك <code>NEW</code> و <code>OLD</code>).\n• <code>FOR EACH STATEMENT</code>: الدالة بتشتغل **مرة واحدة بس** للجملة كلها حتى لو عدّلت 0 أو مليون صف! (فيها <code>NEW/OLD</code> بـ <code>NULL</code>، بس تقدر تستخدم <code>REFERENCING NEW TABLE AS ...</code> للوصول للصفوف كلها مرة واحدة)."
           ],
           "table": {
-            "headers": ["الاختيار", "تعديل NEW؟", "الاستخدام المثالي"],
+            "headers": [
+              "الاختيار",
+              "تعديل NEW؟",
+              "الاستخدام المثالي"
+            ],
             "rows": [
-              ["<code>BEFORE ... FOR EACH ROW</code>", "نعم (يُحفظ مع الصف)", "تعديل <code>updated_at</code>، تطبيع نصوص، تحقق مخصص"],
-              ["<code>AFTER ... FOR EACH ROW</code>", "لا (يُتجاهل)", "Audit Logging، إرسال إشعارات، مزامنة جداول تانية"],
-              ["<code>AFTER ... FOR EACH STATEMENT</code>", "لا (مرة واحدة للجملة)", "تحديث Materialized Summary أو تسجيل إحصاء مجمّع"]
+              [
+                "<code>BEFORE ... FOR EACH ROW</code>",
+                "نعم (يُحفظ مع الصف)",
+                "تعديل <code>updated_at</code>، تطبيع نصوص، تحقق مخصص"
+              ],
+              [
+                "<code>AFTER ... FOR EACH ROW</code>",
+                "لا (يُتجاهل)",
+                "Audit Logging، إرسال إشعارات، مزامنة جداول تانية"
+              ],
+              [
+                "<code>AFTER ... FOR EACH STATEMENT</code>",
+                "لا (مرة واحدة للجملة)",
+                "تحديث Materialized Summary أو تسجيل إحصاء مجمّع"
+              ]
             ]
           },
           "warning": "غلطة قاتلة للمبتدئين: لو نسيت <code>RETURN NEW;</code> (أو رجّعت <code>RETURN NULL;</code> بالغلط) في <code>BEFORE INSERT/UPDATE FOR EACH ROW</code>، الصف بيتبلع ومش بيتحفظ في الجدول من غير أي Error!",
@@ -434,7 +667,10 @@
           "prompt": "صلّح الـ Trigger ده: حالياً مكتوب AFTER UPDATE فمش هيحفظ تعديل NEW.updated_at، وناقصه شرط يمنع تشغيله لو الصف متغيرش فعلياً.",
           "coach": "غيّر AFTER UPDATE لـ BEFORE UPDATE، وأضف WHEN (OLD IS DISTINCT FROM NEW) قبل EXECUTE FUNCTION.",
           "start": "CREATE TRIGGER trg_orders_ts\nAFTER UPDATE ON orders\nFOR EACH ROW\nEXECUTE FUNCTION set_updated_at();",
-          "chips": ["BEFORE UPDATE", "WHEN (OLD IS DISTINCT FROM NEW)"],
+          "chips": [
+            "BEFORE UPDATE",
+            "WHEN (OLD IS DISTINCT FROM NEW)"
+          ],
           "checks": [
             {
               "regex": "BEFORE\\s+UPDATE\\s+ON\\s+orders",
@@ -464,7 +700,7 @@
             "وباستخدام دوال <code>to_jsonb(OLD)</code> و <code>to_jsonb(NEW)</code>، بوستجريس بيحوّل الصف كامل لكائن <code>JSONB</code> في خطوة واحدة، وتقدر تفهرسه بـ <bdi>GIN Index</bdi> وتبحث جواه لاحقاً."
           ],
           "filename": "audit-table.sql",
-          "code": "CREATE TABLE audit_logs (\n  id         BIGSERIAL PRIMARY KEY,\n  table_name TEXT NOT NULL,\n  operation  TEXT NOT NULL CHECK (operation IN ('INSERT','UPDATE','DELETE')),\n  actor_id   TEXT,\n  [[0|old_data   JSONB]],\n  [[1|new_data   JSONB]],\n  changed_at TIMESTAMPTZ NOT NULL DEFAULT NOW()\n);\n\nCREATE INDEX idx_audit_table_time\nON audit_logs (table_name, changed_at DESC);",
+          "code": "CREATE TABLE audit_logs (\n  id         BIGSERIAL PRIMARY KEY,\n  table_name TEXT NOT NULL,\n  operation  TEXT NOT NULL\n    CHECK (operation IN ('INSERT','UPDATE','DELETE')),\n  actor_id   TEXT,\n  [[0|old_data   JSONB]],\n  [[1|new_data   JSONB]],\n  changed_at TIMESTAMPTZ NOT NULL DEFAULT NOW()\n);\n\nCREATE INDEX idx_audit_table_time\nON audit_logs (table_name, changed_at DESC);",
           "spots": [
             {
               "title": "old_data JSONB",
@@ -489,7 +725,7 @@
           ],
           "tip": "ميزة روعة في <bdi>JSONB</bdi>: لو عايز تخفي كلمة السر من الـ Audit Log، اكتب <bdi><code>to_jsonb(NEW) - 'password_hash'</code></bdi> وبوستجريس هيشيل المفتاح ده من الكائن قبل الحفظ!",
           "filename": "audit-trigger-fn.sql",
-          "code": "CREATE OR REPLACE FUNCTION audit_row_changes()\nRETURNS TRIGGER LANGUAGE plpgsql AS $$\nDECLARE\n  v_actor TEXT := [[0|current_setting('app.current_user_id', true)]];\nBEGIN\n  INSERT INTO audit_logs(table_name, operation, actor_id, old_data, new_data)\n  VALUES (\n    [[1|TG_TABLE_NAME]], TG_OP, v_actor,\n    CASE WHEN TG_OP IN ('UPDATE','DELETE') THEN to_jsonb(OLD) END,\n    CASE WHEN TG_OP IN ('INSERT','UPDATE') THEN to_jsonb(NEW) END\n  );\n  RETURN [[2|COALESCE(NEW, OLD)]];\nEND;\n$$;",
+          "code": "CREATE OR REPLACE FUNCTION audit_row_changes()\nRETURNS TRIGGER LANGUAGE plpgsql AS $$\nDECLARE\n  v_actor TEXT := [[0|current_setting('app.current_user_id', true)]];\nBEGIN\n  INSERT INTO audit_logs(\n    table_name, operation, actor_id, old_data, new_data\n  )\n  VALUES (\n    [[1|TG_TABLE_NAME]], TG_OP, v_actor,\n    CASE WHEN TG_OP IN ('UPDATE','DELETE') THEN to_jsonb(OLD) END,\n    CASE WHEN TG_OP IN ('INSERT','UPDATE') THEN to_jsonb(NEW) END\n  );\n  RETURN [[2|COALESCE(NEW, OLD)]];\nEND;\n$$;",
           "spots": [
             {
               "title": "Safe Session Variable",
@@ -507,7 +743,178 @@
           "console": [
             "INSERT -> old_data=NULL, new_data={\"id\":7,\"balance\":500}",
             "UPDATE -> old_data={\"balance\":500}, new_data={\"balance\":300}"
-          ]
+          ],
+          "scene": {
+            "title": "معمارية Audit Log التلقائي بـ JSONB و TG_OP",
+            "nodes": [
+              {
+                "id": "api",
+                "icon": "api",
+                "label": "Node.js API",
+                "sub": "SET LOCAL user_id"
+              },
+              {
+                "id": "db",
+                "icon": "db",
+                "label": "orders Table",
+                "sub": "DML Commit"
+              },
+              {
+                "id": "worker",
+                "icon": "worker",
+                "label": "audit_row_changes",
+                "sub": "AFTER Trigger"
+              },
+              {
+                "id": "shield",
+                "icon": "shield",
+                "label": "Session GUC",
+                "sub": "app.current_user_id"
+              },
+              {
+                "id": "queue",
+                "icon": "queue",
+                "label": "audit_logs",
+                "sub": "JSONB Snapshot"
+              }
+            ],
+            "links": [
+              {
+                "from": "api",
+                "to": "db",
+                "label": "UPDATE"
+              },
+              {
+                "from": "db",
+                "to": "worker",
+                "label": "TG_OP"
+              },
+              {
+                "from": "worker",
+                "to": "shield",
+                "label": "actor_id"
+              },
+              {
+                "from": "worker",
+                "to": "queue",
+                "label": "INSERT JSONB"
+              }
+            ],
+            "steps": [
+              {
+                "title": "تنفيذ التعديل داخل معاملة تحمل هوية المستخدم",
+                "say": "السيرفر بيضبط <bdi><code>app.current_user_id</code></bdi> وينفّذ التعديل على جدول <bdi><code>orders</code></bdi>.",
+                "from": "api",
+                "to": "db",
+                "tone": "accent",
+                "packet": "UPDATE orders",
+                "badge": {
+                  "node": "db",
+                  "text": "Row Changed"
+                },
+                "codeLine": 4
+              },
+              {
+                "title": "إطلاق دالة المراقبة AFTER Trigger",
+                "say": "مباشرة بعد الحفظ، بوستجريس بيشغّل <bdi><code>audit_row_changes()</code></bdi> ومعاه <bdi><code>OLD</code></bdi> و <bdi><code>NEW</code></bdi>.",
+                "from": "db",
+                "to": "worker",
+                "tone": "amber",
+                "packet": "TG_OP = UPDATE",
+                "badge": {
+                  "node": "worker",
+                  "text": "Trigger Fired"
+                },
+                "codeLine": 2
+              },
+              {
+                "title": "قراءة هوية الفاعل بأمان من الجلسة",
+                "say": "الدالة بتقرأ <bdi><code>current_setting('app.current_user_id', true)</code></bdi>؛ ولو مش متضبط بترجّع <bdi><code>NULL</code></bdi> بدون خطأ.",
+                "from": "worker",
+                "to": "shield",
+                "tone": "violet",
+                "packet": "Read Session GUC",
+                "badge": {
+                  "node": "shield",
+                  "text": "v_actor"
+                },
+                "codeLine": 4
+              },
+              {
+                "title": "حفظ لقطة JSONB في audit_logs",
+                "say": "بنحول <bdi><code>OLD</code></bdi> و <bdi><code>NEW</code></bdi> بـ <bdi><code>to_jsonb()</code></bdi> ونسجلهم في <bdi><code>audit_logs</code></bdi> مع اسم الجدول أوتوماتيك.",
+                "from": "worker",
+                "to": "queue",
+                "tone": "ok",
+                "packet": "INSERT audit_logs",
+                "badge": {
+                  "node": "queue",
+                  "text": "Audited"
+                },
+                "codeLine": [
+                  6,
+                  13
+                ],
+                "focus": "all",
+                "inspect": {
+                  "summary": "Automatic JSONB Audit Trail Entry",
+                  "segments": [
+                    {
+                      "name": "Metadata (table/op/actor)",
+                      "bytes": 28,
+                      "tone": "accent"
+                    },
+                    {
+                      "name": "old_data (to_jsonb)",
+                      "bytes": 48,
+                      "tone": "amber"
+                    },
+                    {
+                      "name": "new_data (to_jsonb)",
+                      "bytes": 48,
+                      "tone": "ok"
+                    }
+                  ],
+                  "layers": [
+                    {
+                      "name": "TRIGGER CONTEXT",
+                      "tone": "accent",
+                      "fields": [
+                        [
+                          "TG_TABLE_NAME",
+                          "orders"
+                        ],
+                        [
+                          "TG_OP",
+                          "UPDATE"
+                        ],
+                        [
+                          "actor_id",
+                          "usr_91"
+                        ]
+                      ]
+                    },
+                    {
+                      "name": "JSONB SNAPSHOTS",
+                      "tone": "ok",
+                      "fields": [
+                        [
+                          "old_data",
+                          "{\"balance\": 500}"
+                        ],
+                        [
+                          "new_data",
+                          "{\"balance\": 300}"
+                        ]
+                      ]
+                    }
+                  ],
+                  "raw": "INSERT INTO audit_logs(table_name, operation, actor_id, old_data, new_data)\nVALUES (TG_TABLE_NAME, TG_OP, v_actor, to_jsonb(OLD), to_jsonb(NEW));",
+                  "note": "تقدر كمان تخفي الحقول الحساسة بطرح المفتاح: <bdi><code>to_jsonb(NEW) - 'password_hash'</code></bdi>."
+                }
+              }
+            ]
+          }
         },
         {
           "tab": "ربط هوية المستخدم (Node.js)",
@@ -542,8 +949,18 @@
           "prompt": "كمّل دالة الـ Audit Trigger دي عشان تحفظ اللقطة القديمة والجديدة بـ JSONB وتقرأ هوية المستخدم بأمان.",
           "coach": "استخدم current_setting مع true، و to_jsonb(OLD)، و to_jsonb(NEW).",
           "code": "CREATE OR REPLACE FUNCTION fn_audit()\nRETURNS TRIGGER LANGUAGE plpgsql AS $$\nBEGIN\n  INSERT INTO audit_logs(tbl, op, actor, old_row, new_row)\n  VALUES (\n    TG_TABLE_NAME, [[0]],\n    current_setting('app.user_id', [[1]]),\n    CASE WHEN TG_OP <> 'INSERT' THEN [[2]] END,\n    CASE WHEN TG_OP <> 'DELETE' THEN to_jsonb(NEW) END\n  );\n  RETURN COALESCE(NEW, OLD);\nEND;\n$$;",
-          "tokens": ["TG_OP", "true", "to_jsonb(OLD)", "false", "TG_WHEN"],
-          "answer": ["TG_OP", "true", "to_jsonb(OLD)"],
+          "tokens": [
+            "TG_OP",
+            "true",
+            "to_jsonb(OLD)",
+            "false",
+            "TG_WHEN"
+          ],
+          "answer": [
+            "TG_OP",
+            "true",
+            "to_jsonb(OLD)"
+          ],
           "hint": "TG_OP بتديك نوع العملية، و true بتمنع الخطأ لو المتغير مش متضبط، و to_jsonb(OLD) بتحوّل الصف القديم.",
           "why": "TG_OP تسجل نوع العملية، و true تجعل current_setting ترجع NULL بأمان لو المتغير غير موجود، و to_jsonb(OLD) تحوّل الصف القديم لـ JSONB."
         },
@@ -586,6 +1003,75 @@
               "why": "تخزين to_jsonb(NEW) على جدول users بيسرّب password_hash في الـ Audit Logs! لازم تشيل الحقل الحساس بـ to_jsonb(NEW) - 'password_hash'."
             }
           ]
+        },
+        {
+          "id": "s4-4",
+          "type": "trace",
+          "prompt": "مستخدم عدّل صف في جدول orders، والـ AFTER Trigger اشتغل وجاب هوية الفاعل من Session GUC وجهّز to_jsonb(OLD) و to_jsonb(NEW). دالة audit_row_changes() هتكتب السجل التاريخي فين؟",
+          "from": "worker",
+          "answer": "queue",
+          "packet": "INSERT audit_logs",
+          "tone": "ok",
+          "history": [
+            {
+              "from": "api",
+              "to": "db",
+              "packet": "UPDATE orders",
+              "tone": "accent"
+            },
+            {
+              "from": "db",
+              "to": "worker",
+              "packet": "AFTER Trigger",
+              "tone": "amber"
+            }
+          ],
+          "nodes": [
+            {
+              "id": "api",
+              "icon": "api",
+              "label": "Node.js API",
+              "why": "التطبيق بعت التعديل ومستني الرد النهائي."
+            },
+            {
+              "id": "db",
+              "icon": "db",
+              "label": "orders Table",
+              "why": "التعديل اتنفذ هنا خلاص؛ لو كتبنا تاني في orders ممكن نعمل Infinite Loop!"
+            },
+            {
+              "id": "worker",
+              "icon": "worker",
+              "label": "audit_row_changes",
+              "why": "الدالة واقفة هنا وخلصت قراءة v_actor وتحويل الصفوف لـ JSONB."
+            },
+            {
+              "id": "queue",
+              "icon": "queue",
+              "label": "audit_logs",
+              "why": "صح! السجل التاريخي بيتكتب كصف مستقل في جدول audit_logs مع old_data و new_data."
+            }
+          ],
+          "links": [
+            {
+              "from": "api",
+              "to": "db"
+            },
+            {
+              "from": "db",
+              "to": "worker"
+            },
+            {
+              "from": "worker",
+              "to": "db"
+            },
+            {
+              "from": "worker",
+              "to": "queue"
+            }
+          ],
+          "hint": "إحنا بنحفظ تاريخ التغييرات في جدول منفصل مخصص للمراجعة — فين؟",
+          "why": "دالة الـ Audit Trigger بتحول OLD و NEW لـ JSONB وتضيفهم في جدول audit_logs بشكل ذري داخل نفس المعاملة."
         }
       ]
     },
@@ -609,7 +1095,7 @@
             "text": "الـ <bdi>Generated Column</bdi> عاملة زي خلية في <bdi>Excel</bdi> مكتوب فيها <code>=B2*C2</code>: أول ما تغيّر الكمية أو السعر، الإجمالي بيتحدّث لوحده فوراً ومحدش يقدر يبوظه بقيمة غلط!"
           },
           "filename": "generated-columns.sql",
-          "code": "CREATE TABLE order_items (\n  id         SERIAL PRIMARY KEY,\n  qty        INT NOT NULL CHECK (qty > 0),\n  unit_price NUMERIC(10,2) NOT NULL CHECK (unit_price >= 0),\n  [[0|line_total NUMERIC(12,2) GENERATED ALWAYS AS (qty * unit_price) STORED]]\n);\n\n-- مثال 2: عمود بحث نصي مولّد ومفهرس بـ GIN\nALTER TABLE articles ADD COLUMN search_vec tsvector\n  [[1|GENERATED ALWAYS AS (to_tsvector('english', title || ' ' || body)) STORED]];\n\nCREATE INDEX idx_articles_search ON articles USING GIN ([[2|search_vec]]);",
+          "code": "CREATE TABLE order_items (\n  id         SERIAL PRIMARY KEY,\n  qty        INT NOT NULL CHECK (qty > 0),\n  unit_price NUMERIC(10,2) NOT NULL CHECK (unit_price >= 0),\n  line_total NUMERIC(12,2)\n    [[0|GENERATED ALWAYS AS (qty * unit_price) STORED]]\n);\n\n-- مثال 2: عمود بحث نصي مولّد ومفهرس بـ GIN\nALTER TABLE articles ADD COLUMN search_vec tsvector\n  [[1|GENERATED ALWAYS AS]] (\n    to_tsvector('english', title || ' ' || body)\n  ) STORED;\n\nCREATE INDEX idx_articles_search ON articles USING GIN ([[2|search_vec]]);",
           "spots": [
             {
               "title": "STORED Generated Column",
@@ -649,7 +1135,7 @@
             }
           ],
           "filename": "generated-vs-trigger.sql",
-          "code": "-- ❌ ممنوع: NOW() مش IMMUTABLE في Generated Column!\n-- created_day DATE GENERATED ALWAYS AS (NOW()::DATE) STORED;\n\n-- ✅ صح: حساب IMMUTABLE من أعمدة نفس الصف\nCREATE TABLE profiles (\n  first_name TEXT NOT NULL,\n  last_name  TEXT NOT NULL,\n  full_name  TEXT [[0|GENERATED ALWAYS AS (first_name || ' ' || last_name) STORED]]\n);\n\n-- ✅ الإدخال بدون ذكر العمود المولّد\nINSERT INTO profiles([[1|first_name, last_name]]) VALUES ('Omar', 'Adel');",
+          "code": "-- ❌ ممنوع: NOW() مش IMMUTABLE في Generated Column!\n-- created_day DATE GENERATED ALWAYS AS (NOW()::DATE) STORED;\n\n-- ✅ صح: حساب IMMUTABLE من أعمدة نفس الصف\nCREATE TABLE profiles (\n  first_name TEXT NOT NULL,\n  last_name  TEXT NOT NULL,\n  full_name  TEXT\n    [[0|GENERATED ALWAYS AS (first_name || ' ' || last_name) STORED]]\n);\n\n-- ✅ الإدخال بدون ذكر العمود المولّد\nINSERT INTO profiles([[1|first_name, last_name]]) VALUES ('Omar', 'Adel');",
           "spots": [
             {
               "title": "Pure Same-Row Formula",
@@ -673,16 +1159,36 @@
             "القاعدة الذهبية المتوازنة في الإنتاج:\n• **في الداتابيز (<bdi>DB Layer</bdi>)**: حط **ضمانات سلامة البيانات (<bdi>Data Invariants</bdi>)** اللي ممنوع أبداً تتكسر من أي مصدر (<code>CHECK</code>، <code>UNIQUE</code>، <code>FOREIGN KEY</code>، <code>GENERATED</code> columns، <code>updated_at</code> trigger، والـ <code>Audit Logging</code>، والعمليات اللي بتحتاج تقليل <bdi>Network Round-Trips</bdi> في Batch jobs).\n• **في التطبيق (<bdi>App Layer</bdi>)**: حط قواعد البيزنس المتغيرة، الـ Workflows، استدعاءات الـ External APIs (الدفع/الإيميل/Queues)، والـ Authorization المعقّد."
           ],
           "table": {
-            "headers": ["المهمة", "المكان الصح", "السبب المعماري"],
+            "headers": [
+              "المهمة",
+              "المكان الصح",
+              "السبب المعماري"
+            ],
             "rows": [
-              ["منع رصيد سالب + Audit Log", "DB Layer (CHECK + Trigger)", "خط دفاع أخير ضد أي Bug أو Script صيانة"],
-              ["حساب <code>line_total</code> و <code>tsvector</code>", "DB Layer (Generated Column)", "حتمي وسريع وقابل للفهرسة بدون Triggers"],
-              ["إرسال إيميل / شحن كارت Stripe", "App Layer (Node.js + Queue)", "ممنوع Network I/O جوا Transaction الداتابيز!"],
-              ["قواعد خصم موسمية وعروض معقدة", "App Layer (Node.js)", "أسهل في الـ Unit Tests والـ Deploy والتوسيع"]
+              [
+                "منع رصيد سالب + Audit Log",
+                "DB Layer (CHECK + Trigger)",
+                "خط دفاع أخير ضد أي Bug أو Script صيانة"
+              ],
+              [
+                "حساب <code>line_total</code> و <code>tsvector</code>",
+                "DB Layer (Generated Column)",
+                "حتمي وسريع وقابل للفهرسة بدون Triggers"
+              ],
+              [
+                "إرسال إيميل / شحن كارت Stripe",
+                "App Layer (Node.js + Queue)",
+                "ممنوع Network I/O جوا Transaction الداتابيز!"
+              ],
+              [
+                "قواعد خصم موسمية وعروض معقدة",
+                "App Layer (Node.js)",
+                "أسهل في الـ Unit Tests والـ Deploy والتوسيع"
+              ]
             ]
           },
           "filename": "db-vs-app-boundary.sql",
-          "code": "-- ✅ DB Layer: حماية Invariants (مستحيل تنكسر من أي مصدر)\nALTER TABLE wallets\n  ADD CONSTRAINT [[0|chk_non_negative]] CHECK (balance >= 0);\n\n-- ❌ Anti-Pattern: أبداً متعملش HTTP Call أو إرسال إيميل جوا Trigger!\n-- خليه في App Layer بعد ما الـ COMMIT ينجح (أو عبر Outbox Pattern).",
+          "code": "-- ✅ DB Layer: حماية Invariants (مستحيل تنكسر من أي مصدر)\nALTER TABLE wallets\n  ADD CONSTRAINT [[0|chk_non_negative]] CHECK (balance >= 0);\n\n-- ❌ Anti-Pattern: أبداً متعملش HTTP Call أو إيميل جوا Trigger!\n-- خليه في App Layer بعد ما الـ COMMIT ينجح (أو عبر Outbox Pattern).",
           "spots": [
             {
               "title": "Database Invariant",
@@ -701,7 +1207,7 @@
           "type": "explore",
           "prompt": "افحص تعريف الجدول ده واكشف إزاي بنجمع بين CHECK و GENERATED ALWAYS AS STORED و GIN Index.",
           "coach": "اضغط على كل جزء متلوّن وشوف ليه ماحتاجناش Trigger هنا.",
-          "code": "CREATE TABLE products (\n  id      SERIAL PRIMARY KEY,\n  price   NUMERIC(10,2) [[0|CHECK (price >= 0)]],\n  tax_pct NUMERIC(4,2) DEFAULT 0.14,\n  gross   NUMERIC(10,2) [[1|GENERATED ALWAYS AS (ROUND(price * (1 + tax_pct), 2)) STORED]],\n  tsv     tsvector [[2|GENERATED ALWAYS AS (to_tsvector('english', name)) STORED]],\n  name    TEXT NOT NULL\n);",
+          "code": "CREATE TABLE products (\n  id      SERIAL PRIMARY KEY,\n  price   NUMERIC(10,2) [[0|CHECK (price >= 0)]],\n  tax_pct NUMERIC(4,2) DEFAULT 0.14,\n  gross   NUMERIC(10,2)\n    [[1|GENERATED ALWAYS AS (ROUND(price * (1 + tax_pct), 2)) STORED]],\n  tsv     tsvector\n    [[2|GENERATED ALWAYS AS (to_tsvector('english', name)) STORED]],\n  name    TEXT NOT NULL\n);",
           "spots": [
             {
               "title": "CHECK Invariant",
@@ -724,9 +1230,18 @@
           "coach": "فرّق بين الحساب الحتمي على نفس الصف، مراقبة التعديلات، والمنطق اللي بيتكلم مع خدمات خارجية.",
           "layout": "columns",
           "buckets": [
-            { "id": "gen", "label": "Generated Column (DB)" },
-            { "id": "trg", "label": "Trigger (DB)" },
-            { "id": "app", "label": "App Layer (Node.js)" }
+            {
+              "id": "gen",
+              "label": "Generated Column (DB)"
+            },
+            {
+              "id": "trg",
+              "label": "Trigger (DB)"
+            },
+            {
+              "id": "app",
+              "label": "App Layer (Node.js)"
+            }
           ],
           "items": [
             {
@@ -762,7 +1277,10 @@
           "prompt": "أضف عموداً مولّداً اسمه total_cents نوعه BIGINT يساوي (qty * price_cents) ومخزّناً فيزيائياً بـ GENERATED ALWAYS AS (...) STORED.",
           "coach": "أضف سطر total_cents BIGINT GENERATED ALWAYS AS (qty * price_cents) STORED جوا CREATE TABLE.",
           "start": "CREATE TABLE cart_items (\n  id          SERIAL PRIMARY KEY,\n  qty         INT NOT NULL,\n  price_cents BIGINT NOT NULL\n);",
-          "chips": ["GENERATED ALWAYS AS (qty * price_cents) STORED", "total_cents BIGINT "],
+          "chips": [
+            "GENERATED ALWAYS AS (qty * price_cents) STORED",
+            "total_cents BIGINT "
+          ],
           "checks": [
             {
               "regex": "total_cents\\s+BIGINT",
@@ -815,8 +1333,18 @@
           "prompt": "كمّل الدالة والـ Expression Index ده عشان نضمن إن أسماء المستخدمين (username) فريدة من غير حساسية لحالة الحروف.",
           "coach": "الـ Index بيشترط دالة IMMUTABLE، واستخدم lower(trim(...)) جوا الدالة.",
           "code": "CREATE OR REPLACE FUNCTION norm_user(p TEXT)\nRETURNS TEXT LANGUAGE sql [[0]] STRICT AS $$\n  SELECT [[1]](trim(p));\n$$;\n\nCREATE UNIQUE INDEX idx_norm_user\nON users ([[2]]);",
-          "tokens": ["IMMUTABLE", "lower", "norm_user(username)", "STABLE", "VOLATILE"],
-          "answer": ["IMMUTABLE", "lower", "norm_user(username)"],
+          "tokens": [
+            "IMMUTABLE",
+            "lower",
+            "norm_user(username)",
+            "STABLE",
+            "VOLATILE"
+          ],
+          "answer": [
+            "IMMUTABLE",
+            "lower",
+            "norm_user(username)"
+          ],
           "hint": "Expression Index بيفرض IMMUTABLE، و lower بتصغّر الحروف، والـ Index بيتبني على norm_user(username).",
           "why": "تعليم الدالة بـ IMMUTABLE يسمح ببناء Unique Expression Index على norm_user(username) فيمنع تكرار Ahmed و ahmed."
         },
@@ -854,7 +1382,11 @@
           "prompt": "تحدي البوس الأخير: صلّح الـ Audit Trigger function دي بإضافة true لـ current_setting، وإزالة الحقل الحساس 'secret_key' من to_jsonb(NEW)، وإرجاع COALESCE(NEW, OLD).",
           "coach": "عدّل 3 أماكن: current_setting(..., true)، و to_jsonb(NEW) - 'secret_key'، و RETURN COALESCE(NEW, OLD);.",
           "start": "CREATE OR REPLACE FUNCTION audit_api_keys()\nRETURNS TRIGGER LANGUAGE plpgsql AS $$\nBEGIN\n  INSERT INTO audit_logs(tbl, op, actor, new_data)\n  VALUES (\n    TG_TABLE_NAME, TG_OP,\n    current_setting('app.user_id'),\n    to_jsonb(NEW)\n  );\n  RETURN NEW;\nEND;\n$$;",
-          "chips": ["current_setting('app.user_id', true)", "to_jsonb(NEW) - 'secret_key'", "RETURN COALESCE(NEW, OLD);"],
+          "chips": [
+            "current_setting('app.user_id', true)",
+            "to_jsonb(NEW) - 'secret_key'",
+            "RETURN COALESCE(NEW, OLD);"
+          ],
           "checks": [
             {
               "regex": "current_setting\\s*\\(\\s*'app\\.user_id'\\s*,\\s*true\\s*\\)",

@@ -33,19 +33,50 @@
             "text": "الـ <bdi>Context</bdi> زي ميكروفون بيزعق لكل الناس لما خبر واحد يتغير. أما <bdi>Zustand</bdi> زي إشعار خاص على موبايلك بيوصلك بس لما الحاجة اللي اشتركت فيها تتغير!"
           },
           "table": {
-            "headers": ["الأداة", "المعمارية", "يحتاج Provider؟", "أنسب استخدام"],
+            "headers": [
+              "الأداة",
+              "المعمارية",
+              "يحتاج Provider؟",
+              "أنسب استخدام"
+            ],
             "rows": [
-              ["<bdi>React Context</bdi>", "شجرة مكونات", "نعم", "قيم نادرة التغير (<bdi>Theme / Locale</bdi>)"],
-              ["<bdi>Zustand</bdi>", "مخزن خارجي", "لأ", "أغلب تطبيقات ريآكت الحديثة"],
-              ["<bdi>Redux Toolkit</bdi>", "<bdi>Flux</bdi> منظم", "نعم", "فرق ضخمة تحتاج <bdi>Time-travel</bdi>"],
-              ["<bdi>Jotai</bdi>", "حالة ذرية (<bdi>Atomic</bdi>)", "اختياري", "حالات مترابطة وديناميكية"]
+              [
+                "<bdi>React Context</bdi>",
+                "شجرة مكونات",
+                "نعم",
+                "قيم نادرة التغير (<bdi>Theme / Locale</bdi>)"
+              ],
+              [
+                "<bdi>Zustand</bdi>",
+                "مخزن خارجي",
+                "لأ",
+                "أغلب تطبيقات ريآكت الحديثة"
+              ],
+              [
+                "<bdi>Redux Toolkit</bdi>",
+                "<bdi>Flux</bdi> منظم",
+                "نعم",
+                "فرق ضخمة تحتاج <bdi>Time-travel</bdi>"
+              ],
+              [
+                "<bdi>Jotai</bdi>",
+                "حالة ذرية (<bdi>Atomic</bdi>)",
+                "اختياري",
+                "حالات مترابطة وديناميكية"
+              ]
             ]
           },
           "filename": "store-sim.js",
-          "code": "function createSimpleStore(initial) {\n  let state = initial;\n  const listeners = new Set();\n  return {\n    [[0|getState: () => state,]]\n    [[1|setState: (fn) => {]]\n      state = typeof fn === 'function' ? fn(state) : { ...state, ...fn };\n      listeners.forEach((l) => l(state));\n    },\n    subscribe: (l) => (listeners.add(l), () => listeners.delete(l)),\n  };\n}",
+          "code": "function createSimpleStore(initial) {\n  let state = initial;\n  const listeners = new Set();\n  return {\n    [[0|getState: () => state,]]\n    [[1|setState: (fn) => {]]\n      const next = typeof fn === 'function' ? fn(state) : fn;\n      state = { ...state, ...next };\n      listeners.forEach((l) => l(state));\n    },\n    subscribe: (l) => (listeners.add(l), () => listeners.delete(l)),\n  };\n}",
           "spots": [
-            { "title": "getState()", "say": "بيرجّع أحدث نسخة من الحالة في أي وقت، حتى خارج مكونات ريآكت." },
-            { "title": "setState()", "say": "بيحدّث الحالة بطريقة Immutable وينبّه المشتركين بس بالتغيير." }
+            {
+              "title": "getState()",
+              "say": "بيرجّع أحدث نسخة من الحالة في أي وقت، حتى خارج مكونات ريآكت."
+            },
+            {
+              "title": "setState()",
+              "say": "بيحدّث الحالة بطريقة Immutable وينبّه المشتركين بس بالتغيير."
+            }
           ],
           "console": [
             "Initial State: { cart: [], count: 0 }",
@@ -64,12 +95,191 @@
           "filename": "no-provider.jsx",
           "code": "// مفيش <Provider> في main.jsx!\nimport { useCartStore } from './store/cartStore';\n\nexport function CartBadge() {\n  [[0|const count = useCartStore((s) => s.items.length);]]\n  return <span className='badge'>{count}</span>;\n}",
           "spots": [
-            { "title": "useSyncExternalStore تحت الغطاء", "say": "useCartStore بيشترك مباشرة في المخزن الخارجي ويقارن القيمة بـ Object.is بدون أي Context Provider." }
+            {
+              "title": "useSyncExternalStore تحت الغطاء",
+              "say": "useCartStore بيشترك مباشرة في المخزن الخارجي ويقارن القيمة بـ Object.is بدون أي Context Provider."
+            }
           ],
           "console": [
             "CartBadge subscribed to items.length only",
             "Theme changed -> CartBadge did NOT re-render!"
-          ]
+          ],
+          "scene": {
+            "title": "اشتراك المكونات في Zustand Store عبر useSyncExternalStore",
+            "nodes": [
+              {
+                "id": "store",
+                "icon": "cache",
+                "label": "Zustand Store",
+                "sub": "Module Scope"
+              },
+              {
+                "id": "sync",
+                "icon": "api",
+                "label": "useSyncExternal",
+                "sub": "Selector Check"
+              },
+              {
+                "id": "compA",
+                "icon": "browser",
+                "label": "CartBadge",
+                "sub": "s => s.items"
+              },
+              {
+                "id": "compB",
+                "icon": "client",
+                "label": "ThemeSwitch",
+                "sub": "s => s.theme"
+              }
+            ],
+            "links": [
+              {
+                "from": "store",
+                "to": "sync",
+                "label": "notify listeners"
+              },
+              {
+                "from": "sync",
+                "to": "compA",
+                "label": "items changed"
+              },
+              {
+                "from": "sync",
+                "to": "compB",
+                "label": "theme same (skip)"
+              }
+            ],
+            "steps": [
+              {
+                "title": "تخزين الحالة خارج شجرة React",
+                "say": "في <bdi>Zustand</bdi>، الـ <bdi>Store</bdi> عايش في <bdi>Closure</bdi> بره شجرة <bdi>React</bdi> أصلاً، عشان كده مش محتاج <bdi>Provider</bdi>!",
+                "from": "store",
+                "to": "store",
+                "tone": "accent",
+                "packet": "createStore(closure)",
+                "codeLine": 1,
+                "facts": [
+                  [
+                    "PROVIDER",
+                    "Not Needed"
+                  ],
+                  [
+                    "SCOPE",
+                    "JS Module"
+                  ]
+                ]
+              },
+              {
+                "title": "تحديث قيمة في الـ Store وإشعار المشتركين",
+                "say": "لما ننادي <bdi>addItem()</bdi>، دالة <bdi>set()</bdi> بتحدث الحالة وتنادي كل الـ <bdi>Listeners</bdi> المسجلين.",
+                "from": "store",
+                "to": "sync",
+                "tone": "amber",
+                "packet": "items: [1] -> [1, 2]",
+                "codeLine": 3,
+                "facts": [
+                  [
+                    "ACTION",
+                    "set()"
+                  ],
+                  [
+                    "SUBSCRIBERS",
+                    "2"
+                  ]
+                ]
+              },
+              {
+                "title": "فحص الـ Selectors عبر Object.is",
+                "say": "هوك <bdi>useSyncExternalStore</bdi> بيشغل كل <bdi>Selector</bdi>: لقى <bdi>s.items</bdi> اتغيرت عند <bdi>CartBadge</bdi>، لكن <bdi>s.theme</bdi> ثابتة عند <bdi>ThemeSwitch</bdi>.",
+                "from": "sync",
+                "to": "compA",
+                "tone": "ok",
+                "packet": "Re-render CartBadge",
+                "codeLine": 5,
+                "facts": [
+                  [
+                    "CART_BADGE",
+                    "Re-render"
+                  ],
+                  [
+                    "THEME_SWITCH",
+                    "Skipped!"
+                  ]
+                ],
+                "inspect": {
+                  "summary": "Zustand Fine-Grained Selector Diff",
+                  "segments": [
+                    {
+                      "name": "Store Snapshot",
+                      "bytes": 28,
+                      "tone": "accent"
+                    },
+                    {
+                      "name": "Selector A (Changed)",
+                      "bytes": 24,
+                      "tone": "ok"
+                    },
+                    {
+                      "name": "Selector B (Equal)",
+                      "bytes": 20,
+                      "tone": "violet"
+                    }
+                  ],
+                  "layers": [
+                    {
+                      "name": "CART BADGE (s => s.items)",
+                      "tone": "ok",
+                      "fields": [
+                        [
+                          "Object.is",
+                          "false (new array)"
+                        ],
+                        [
+                          "Result",
+                          "Re-renders"
+                        ]
+                      ]
+                    },
+                    {
+                      "name": "THEME SWITCH (s => s.theme)",
+                      "tone": "violet",
+                      "fields": [
+                        [
+                          "Object.is",
+                          "true (\"dark\")"
+                        ],
+                        [
+                          "Result",
+                          "0 re-renders!"
+                        ]
+                      ]
+                    }
+                  ],
+                  "raw": "const count = useStore((s) => s.items.length);\n// Only re-renders when items.length changes!",
+                  "note": "دي أكبر ميزة لـ Zustand على Context: Context بيرندر كل المستهلكين لما القيمة تتغير، أما Zustand بيرندر بس اللي الـ Selector بتاعه اتغير."
+                }
+              },
+              {
+                "title": "تجاهل المكونات غير المتأثرة تماماً",
+                "say": "مكون <bdi>ThemeSwitch</bdi> مبيتهزش ومبيعملش <bdi>Re-render</bdi>، فالأداء بيفضل صاروخي.",
+                "from": "sync",
+                "to": "compB",
+                "tone": "violet",
+                "packet": "Bailout (0ms)",
+                "codeLine": 7,
+                "facts": [
+                  [
+                    "PERFORMANCE",
+                    "Optimal"
+                  ],
+                  [
+                    "TEARING",
+                    "Prevented"
+                  ]
+                ]
+              }
+            ]
+          }
         }
       ],
       "stages": [
@@ -81,15 +291,40 @@
           "coach": "فكر: مين محتاج يقرأ الحالة دي، وهل أصلها من API ولا محلية؟",
           "hint": "بيانات الـ API تروح لـ TanStack Query، والحالة المشتركة بين شاشات كتير تروح لـ Zustand.",
           "buckets": [
-            { "id": "local", "label": "Local useState" },
-            { "id": "global", "label": "Global Zustand" },
-            { "id": "server", "label": "TanStack Query" }
+            {
+              "id": "local",
+              "label": "Local useState"
+            },
+            {
+              "id": "global",
+              "label": "Global Zustand"
+            },
+            {
+              "id": "server",
+              "label": "TanStack Query"
+            }
           ],
           "items": [
-            { "t": "حالة فتح dropdown صغير جوا مكون واحد", "b": "local", "why": "حالة محلية تخص مكون واحد بس، فـ useState هي الأبسط والأسرع." },
-            { "t": "سلة المشتريات المشتركة بين الـ Navbar والدفع والمنتج", "b": "global", "why": "حالة عميل عالمية بتتعدل وتتقري من شاشات متعددة، فـ Zustand مثالية ليها." },
-            { "t": "قائمة المنتجات الجاية من /api/products", "b": "server", "why": "دي Server State محتاجة كاش وتطهير ومزامنة مع السيرفر." },
-            { "t": "حالة الـ Audio Player الشغال أثناء التنقل بين الصفحات", "b": "global", "why": "حالة واجهة عالمية لازم تفضل عايشة ومشتركة بين كل الصفحات." }
+            {
+              "t": "حالة فتح dropdown صغير جوا مكون واحد",
+              "b": "local",
+              "why": "حالة محلية تخص مكون واحد بس، فـ useState هي الأبسط والأسرع."
+            },
+            {
+              "t": "سلة المشتريات المشتركة بين الـ Navbar والدفع والمنتج",
+              "b": "global",
+              "why": "حالة عميل عالمية بتتعدل وتتقري من شاشات متعددة، فـ Zustand مثالية ليها."
+            },
+            {
+              "t": "قائمة المنتجات الجاية من /api/products",
+              "b": "server",
+              "why": "دي Server State محتاجة كاش وتطهير ومزامنة مع السيرفر."
+            },
+            {
+              "t": "حالة الـ Audio Player الشغال أثناء التنقل بين الصفحات",
+              "b": "global",
+              "why": "حالة واجهة عالمية لازم تفضل عايشة ومشتركة بين كل الصفحات."
+            }
           ]
         },
         {
@@ -120,11 +355,20 @@
           "prompt": "افحص محاكي المخزن الخارجي ده واضغط على الـ 3 نقاط المضيئة عشان تفهم قلب Zustand من جوه.",
           "coach": "شوف إزاي أي Store بيتكون من state و listeners و 3 دوال بس.",
           "hint": "اضغط على listeners و setState و subscribe.",
-          "code": "function createMiniStore(init) {\n  let state = init;\n  [[0|const listeners = new Set();]]\n  return {\n    getState: () => state,\n    [[1|setState: (patch) => {]]\n      state = { ...state, ...patch };\n      listeners.forEach((fn) => fn(state));\n    },\n    [[2|subscribe: (fn) => (listeners.add(fn), () => listeners.delete(fn)),]]\n  };\n}",
+          "code": "function createMiniStore(init) {\n  let state = init;\n  [[0|const listeners = new Set();]]\n  return {\n    getState: () => state,\n    [[1|setState: (patch) => {]]\n      state = { ...state, ...patch };\n      listeners.forEach((fn) => fn(state));\n    },\n    [[2|subscribe: (fn) =>\n    (listeners.add(fn), () => listeners.delete(fn)),]]\n  };\n}",
           "spots": [
-            { "title": "listeners Set", "say": "مجموعة كل المكونات أو الدوال المشتركة اللي مستنية تنبيه عند التحديث." },
-            { "title": "setState", "say": "بتدمج التعديل الجديد بطريقة Immutable وتبلغ كل المشتركين." },
-            { "title": "subscribe", "say": "بتسجل مستمع جديد وبترجع دالة إلغاء الاشتراك (unsubscribe) لمنع Memory Leaks." }
+            {
+              "title": "listeners Set",
+              "say": "مجموعة كل المكونات أو الدوال المشتركة اللي مستنية تنبيه عند التحديث."
+            },
+            {
+              "title": "setState",
+              "say": "بتدمج التعديل الجديد بطريقة Immutable وتبلغ كل المشتركين."
+            },
+            {
+              "title": "subscribe",
+              "say": "بتسجل مستمع جديد وبترجع دالة إلغاء الاشتراك (unsubscribe) لمنع Memory Leaks."
+            }
           ]
         }
       ]
@@ -146,9 +390,18 @@
           "filename": "useCartStore.js",
           "code": "import { create } from 'zustand';\n\nexport const useCartStore = [[0|create]](([[1|set]]) => ({\n  items: [],\n  [[2|addItem: (item) =>]]\n    set((s) => ({ items: [...s.items, item] })),\n  clearCart: () => set({ items: [] }),\n}));",
           "spots": [
-            { "title": "create()", "say": "بتنشئ Custom Hook جاهز للاستخدام في أي مكون ريآكت." },
-            { "title": "set()", "say": "بتحدث الحالة وتعمل Shallow Merge تلقائي وتنبّه المكونات المشتركة في الحقل اللي اتغير بس." },
-            { "title": "Action", "say": "دالة عادية جوا المخزن بتحدث الـ items بطريقة Immutable." }
+            {
+              "title": "create()",
+              "say": "بتنشئ Custom Hook جاهز للاستخدام في أي مكون ريآكت."
+            },
+            {
+              "title": "set()",
+              "say": "بتحدث الحالة وتعمل Shallow Merge تلقائي وتنبّه المكونات المشتركة في الحقل اللي اتغير بس."
+            },
+            {
+              "title": "Action",
+              "say": "دالة عادية جوا المخزن بتحدث الـ items بطريقة Immutable."
+            }
           ],
           "console": [
             "addItem({ id: 1, name: 'Book' })",
@@ -167,7 +420,10 @@
           "filename": "UserAvatar.jsx",
           "code": "// ❌ خطأ أداء: اشتراك في المخزن كله\n// const { user } = useStore();\n\n// ✅ الحل الأمثل: Selector دقيق\nfunction UserAvatar() {\n  [[0|const avatar = useStore((s) => s.user.avatar);]]\n  return <img src={avatar} alt='avatar' />;\n}",
           "spots": [
-            { "title": "Fine-Grained Selector", "say": "المكون بيتابع خاصية avatar فقط؛ لو السلة أو الإشعارات اتغيرت المكون مش هيحس بيها خالص!" }
+            {
+              "title": "Fine-Grained Selector",
+              "say": "المكون بيتابع خاصية avatar فقط؛ لو السلة أو الإشعارات اتغيرت المكون مش هيحس بيها خالص!"
+            }
           ],
           "console": [
             "cart updated -> UserAvatar skipped re-render",
@@ -205,8 +461,12 @@
           "hint": "استخدام useStore() بدون Selector بيشترك في المخزن كله، و push() بتعدّل المصفوفة مباشرة.",
           "code": "const useApp = [[ok|create((set) => ({]]\n  items: [],\n  addItem: (x) => set((s) => {\n    [[0|s.items.push(x);]]\n    return { items: s.items };\n  }),\n}));\nfunction Nav() {\n  [[1|const { items } = useApp();]]\n  return <span>{items.length}</span>;\n}",
           "bugs": [
-            { "why": "استخدام push() يعدّل المصفوفة في مكانها (Mutation) فالمقارنة بـ Object.is مش هتحس بالتغيير! الصح: { items: [...s.items, x] }." },
-            { "why": "استدعاء useApp() بدون Selector بيشترك في كل المخزن؛ الصح: const count = useApp((s) => s.items.length)." }
+            {
+              "why": "استخدام push() يعدّل المصفوفة في مكانها (Mutation) فالمقارنة بـ Object.is مش هتحس بالتغيير! الصح: { items: [...s.items, x] }."
+            },
+            {
+              "why": "استدعاء useApp() بدون Selector بيشترك في كل المخزن؛ الصح: const count = useApp((s) => s.items.length)."
+            }
           ]
         },
         {
@@ -255,8 +515,14 @@
           "filename": "slices.js",
           "code": "export const [[0|createAuthSlice]] = (set) => ({\n  user: null,\n  login: (user) => set({ user }),\n  logout: () => set({ user: null }),\n});\n\nexport const [[1|createCartSlice]] = (set, get) => ({\n  items: [],\n  checkout: () => {\n    if (!get().user) return;\n    set({ items: [] });\n  },\n});",
           "spots": [
-            { "title": "Auth Slice", "say": "شريحة مستقلة تماماً مسؤولة عن بيانات المستخدم وتسجيل الدخول والخروج." },
-            { "title": "Cart Slice + get()", "say": "شريحة السلة بتستخدم get().user عشان تتأكد إن المستخدم مسجل قبل الدفع." }
+            {
+              "title": "Auth Slice",
+              "say": "شريحة مستقلة تماماً مسؤولة عن بيانات المستخدم وتسجيل الدخول والخروج."
+            },
+            {
+              "title": "Cart Slice + get()",
+              "say": "شريحة السلة بتستخدم get().user عشان تتأكد إن المستخدم مسجل قبل الدفع."
+            }
           ],
           "console": [
             "AuthSlice & CartSlice defined independently",
@@ -275,9 +541,18 @@
           "filename": "useAppStore.js",
           "code": "import { create } from 'zustand';\nimport { createAuthSlice } from './authSlice';\nimport { createCartSlice } from './cartSlice';\n\nexport const useAppStore = create(([[0|...a]]) => ({\n  [[1|...createAuthSlice(...a),]]\n  [[2|...createCartSlice(...a),]]\n}));",
           "spots": [
-            { "title": "(...a)", "say": "بتستقبل (set, get, store) وتمررهم زي ما هم لكل Slice." },
-            { "title": "Spread Auth Slice", "say": "بتفرد خصائص ودوال المصادقة جوا المخزن الموحد." },
-            { "title": "Spread Cart Slice", "say": "بتفرد خصائص ودوال السلة في نفس المخزن الموحد." }
+            {
+              "title": "(...a)",
+              "say": "بتستقبل (set, get, store) وتمررهم زي ما هم لكل Slice."
+            },
+            {
+              "title": "Spread Auth Slice",
+              "say": "بتفرد خصائص ودوال المصادقة جوا المخزن الموحد."
+            },
+            {
+              "title": "Spread Cart Slice",
+              "say": "بتفرد خصائص ودوال السلة في نفس المخزن الموحد."
+            }
           ],
           "console": [
             "useAppStore ready with: user, login, items, checkout"
@@ -293,9 +568,18 @@
           "hint": "اضغط على (...a) و createAuthSlice و get().user.",
           "code": "const createCart = (set, get) => ({\n  items: [],\n  buy: () => [[2|get().user]] && set({ items: [] }),\n});\nexport const useStore = create(([[0|...a]]) => ({\n  [[1|...createAuth(...a),]]\n  ...createCart(...a),\n}));",
           "spots": [
-            { "title": "Rest Parameter (...a)", "say": "بيجمع (set, get, store) في مصفوفة عشان نمررها بسهولة لكل الشرائح." },
-            { "title": "Spread Slice", "say": "بيدمج حالة ودوال createAuth جوا كائن الـ Root Store." },
-            { "title": "Cross-Slice Read", "say": "بفضل الدمج في مخزن واحد، شريحة السلة بتقرا user من شريحة المصادقة عبر get()." }
+            {
+              "title": "Rest Parameter (...a)",
+              "say": "بيجمع (set, get, store) في مصفوفة عشان نمررها بسهولة لكل الشرائح."
+            },
+            {
+              "title": "Spread Slice",
+              "say": "بيدمج حالة ودوال createAuth جوا كائن الـ Root Store."
+            },
+            {
+              "title": "Cross-Slice Read",
+              "say": "بفضل الدمج في مخزن واحد، شريحة السلة بتقرا user من شريحة المصادقة عبر get()."
+            }
           ]
         },
         {
@@ -358,13 +642,191 @@
           "filename": "cartPersist.js",
           "code": "import { create } from 'zustand';\nimport { [[0|persist]] } from 'zustand/middleware';\n\nexport const useCartStore = create(\n  persist(\n    (set) => ({\n      items: [],\n      addItem: (x) => set((s) => ({ items: [...s.items, x] })),\n    }),\n    [[1|{ name: 'shopping-cart-storage' }]]\n  )\n);",
           "spots": [
-            { "title": "persist middleware", "say": "بيزامن حالة المخزن تلقائياً مع localStorage (أو sessionStorage لو حددتها)." },
-            { "title": "Storage Key (name)", "say": "مفتاح فريد إجباري يُستخدم لحفظ البيانات في المتصفح." }
+            {
+              "title": "persist middleware",
+              "say": "بيزامن حالة المخزن تلقائياً مع localStorage (أو sessionStorage لو حددتها)."
+            },
+            {
+              "title": "Storage Key (name)",
+              "say": "مفتاح فريد إجباري يُستخدم لحفظ البيانات في المتصفح."
+            }
           ],
           "console": [
             "Saved to localStorage['shopping-cart-storage']",
             "Hydrated 2 items on page reload!"
-          ]
+          ],
+          "scene": {
+            "title": "حلقات Middleware في Zustand: DevTools و Persist",
+            "nodes": [
+              {
+                "id": "ui",
+                "icon": "browser",
+                "label": "UI Action",
+                "sub": "toggleTheme()"
+              },
+              {
+                "id": "devtools",
+                "icon": "worker",
+                "label": "devtools()",
+                "sub": "Redux Extension"
+              },
+              {
+                "id": "store",
+                "icon": "cache",
+                "label": "Core Store",
+                "sub": "set(nextState)"
+              },
+              {
+                "id": "storage",
+                "icon": "db",
+                "label": "localStorage",
+                "sub": "persist()"
+              }
+            ],
+            "links": [
+              {
+                "from": "ui",
+                "to": "devtools",
+                "label": "action"
+              },
+              {
+                "from": "devtools",
+                "to": "store",
+                "label": "mutate"
+              },
+              {
+                "from": "store",
+                "to": "storage",
+                "label": "JSON.stringify"
+              }
+            ],
+            "steps": [
+              {
+                "title": "إطلاق Action من واجهة المستخدم",
+                "say": "المستخدم ضغط على تبديل الوضع الليلي، فالمكون نادى <bdi>toggle()</bdi>.",
+                "from": "ui",
+                "to": "devtools",
+                "tone": "accent",
+                "packet": "toggle()",
+                "codeLine": 2,
+                "facts": [
+                  [
+                    "ACTION",
+                    "toggle"
+                  ],
+                  [
+                    "MIDDLEWARE",
+                    "2 layers"
+                  ]
+                ]
+              },
+              {
+                "title": "تسجيل الحدث في Redux DevTools",
+                "say": "وسيط <bdi>devtools</bdi> بيلتقط التغيير ويبعته لإضافة المتصفح عشان تشوف <bdi>Time-Travel</bdi> والـ <bdi>Diff</bdi>.",
+                "from": "devtools",
+                "to": "store",
+                "tone": "amber",
+                "packet": "Log Action + Diff",
+                "codeLine": 5,
+                "facts": [
+                  [
+                    "DEVTOOLS",
+                    "Connected"
+                  ],
+                  [
+                    "TIMETRAVEL",
+                    "Enabled"
+                  ]
+                ]
+              },
+              {
+                "title": "تحديث الحالة في الذاكرة ثم الحفظ في localStorage",
+                "say": "بعد تحديث الـ <bdi>Store</bdi>، وسيط <bdi>persist</bdi> بيحفظ الحالة الجديدة تلقائياً في <bdi>localStorage</bdi>.",
+                "from": "store",
+                "to": "storage",
+                "tone": "ok",
+                "packet": "setItem(\"app-store\", JSON)",
+                "codeLine": 9,
+                "facts": [
+                  [
+                    "STORAGE",
+                    "localStorage"
+                  ],
+                  [
+                    "HYDRATE",
+                    "Auto on reload"
+                  ]
+                ],
+                "inspect": {
+                  "summary": "Zustand Middleware Stack Execution",
+                  "segments": [
+                    {
+                      "name": "devtools",
+                      "bytes": 24,
+                      "tone": "amber"
+                    },
+                    {
+                      "name": "set()",
+                      "bytes": 20,
+                      "tone": "accent"
+                    },
+                    {
+                      "name": "persist (JSON)",
+                      "bytes": 32,
+                      "tone": "ok"
+                    }
+                  ],
+                  "layers": [
+                    {
+                      "name": "LOCALSTORAGE ENTRY",
+                      "tone": "ok",
+                      "fields": [
+                        [
+                          "key",
+                          "\"theme-storage\""
+                        ],
+                        [
+                          "value",
+                          "{\"state\":{\"theme\":\"dark\"},\"version\":0}"
+                        ]
+                      ]
+                    },
+                    {
+                      "name": "REHYDRATION",
+                      "tone": "violet",
+                      "fields": [
+                        [
+                          "on page reload",
+                          "Restores state automatically"
+                        ]
+                      ]
+                    }
+                  ],
+                  "raw": "create(devtools(persist((set) => ({\n  theme: \"light\",\n  toggle: () => set(...)\n}), { name: \"theme-storage\" })))",
+                  "note": "استخدم partialize جوا persist لو عايز تحفظ جزء معين من الـ Store (زي theme) ومتحفظش بيانات مؤقتة زي isLoading."
+                }
+              },
+              {
+                "title": "استرجاع الحالة تلقائياً عند Refresh",
+                "say": "لما المستخدم يعمل <bdi>Refresh</bdi>، الـ <bdi>Store</bdi> بيقرأ من <bdi>localStorage</bdi> أوتوماتيك.",
+                "from": "storage",
+                "to": "ui",
+                "tone": "violet",
+                "packet": "Rehydrated: \"dark\"",
+                "codeLine": 11,
+                "facts": [
+                  [
+                    "PERSISTED",
+                    "Yes"
+                  ],
+                  [
+                    "UX",
+                    "Seamless"
+                  ]
+                ]
+              }
+            ]
+          }
         },
         {
           "tab": "الوصول خارج ريآكت",
@@ -378,8 +840,14 @@
           "filename": "apiClient.js",
           "code": "import { useAuthStore } from './authStore';\n\nexport async function apiFetch(url) {\n  [[0|const { token, logout } = useAuthStore.getState();]]\n  const res = await fetch(url, {\n    headers: { Authorization: `Bearer ${token}` },\n  });\n  if (res.status === 401) [[1|logout();]]\n  return res.json();\n}",
           "spots": [
-            { "title": "useAuthStore.getState()", "say": "بيقرأ الـ token ودالة logout من ملف JS عادي خارج ريآكت بدون مخالفة Rules of Hooks." },
-            { "title": "تعديل خارج المكونات", "say": "لو التوكن انتهى، بتعمل logout فالمخزن يتحدث وكل شاشات ريآكت تتصرف تلقائياً." }
+            {
+              "title": "useAuthStore.getState()",
+              "say": "بيقرأ الـ token ودالة logout من ملف JS عادي خارج ريآكت بدون مخالفة Rules of Hooks."
+            },
+            {
+              "title": "تعديل خارج المكونات",
+              "say": "لو التوكن انتهى، بتعمل logout فالمخزن يتحدث وكل شاشات ريآكت تتصرف تلقائياً."
+            }
           ],
           "console": [
             "GET /api/orders -> 401 Unauthorized",
@@ -394,7 +862,7 @@
           "prompt": "فعّل الحفظ التلقائي لمخزن الإعدادات في localStorage باستخدام وسيط persist.",
           "coach": "مرر اسم الوسيط والمفتاح الإجباري name للـ localStorage.",
           "hint": "نلف الدالة بـ persist ونمرر كائن فيه name.",
-          "code": "export const usePrefs = create(\n  [[0]](\n    (set) => ({\n      theme: 'light',\n      toggle: () => set((s) => ({ theme: s.theme === 'light' ? 'dark' : 'light' })),\n    }),\n    { [[1]]: 'user-prefs' }\n  )\n);",
+          "code": "export const usePrefs = create(\n  [[0]](\n    (set) => ({\n      theme: 'light',\n      toggle: () =>\n        set((s) => ({\n          theme: s.theme === 'light' ? 'dark' : 'light'\n        })),\n    }),\n    { [[1]]: 'user-prefs' }\n  )\n);",
           "tokens": [
             "persist",
             "name",
@@ -414,10 +882,22 @@
           "coach": "ركز في الفرق بين القراءة جوا مكون والقراءة خارج ريآكت.",
           "hint": "getState للقراءة خارج المكونات، و persist للحفظ في localStorage.",
           "pairs": [
-            ["persist", "مزامنة المخزن تلقائياً مع localStorage"],
-            ["devtools", "ربط المخزن بـ Redux DevTools للمراقبة"],
-            ["useStore.getState()", "قراءة الحالة أو استدعاء Actions خارج مكونات ريآكت"],
-            ["useStore.setState()", "تحديث الحالة مباشرة من ملف JS عادي"]
+            [
+              "persist",
+              "مزامنة المخزن تلقائياً مع localStorage"
+            ],
+            [
+              "devtools",
+              "ربط المخزن بـ Redux DevTools للمراقبة"
+            ],
+            [
+              "useStore.getState()",
+              "قراءة الحالة أو استدعاء Actions خارج مكونات ريآكت"
+            ],
+            [
+              "useStore.setState()",
+              "تحديث الحالة مباشرة من ملف JS عادي"
+            ]
           ]
         },
         {
@@ -428,8 +908,12 @@
           "hint": "جوا getToken لازم useAuth.getState() مش useAuth()، وفي persist لازم { name: '...' }.",
           "code": "const useAuth = create(\n  persist((set) => ({ token: '' }), [[0|{}]])\n);\nexport function getAuthHeader() {\n  [[1|const token = useAuth((s) => s.token);]]\n  [[ok|return { Authorization: 'Bearer ' + token };]]\n}",
           "bugs": [
-            { "why": "وسيط persist بيحتاج خاصية { name: 'auth-storage' } كعنوان فريد في localStorage." },
-            { "why": "ممنوع تنادي الـ Hook useAuth() خارج مكون ريآكت! الصح: useAuth.getState().token." }
+            {
+              "why": "وسيط persist بيحتاج خاصية { name: 'auth-storage' } كعنوان فريد في localStorage."
+            },
+            {
+              "why": "ممنوع تنادي الـ Hook useAuth() خارج مكون ريآكت! الصح: useAuth.getState().token."
+            }
           ]
         }
       ]
@@ -451,9 +935,18 @@
           "filename": "atoms.js",
           "code": "import { atom, useAtomValue } from 'jotai';\n\n[[0|const priceAtom = atom(100);]]\nconst qtyAtom = atom(2);\n[[1|const totalAtom = atom((get) => get(priceAtom) * get(qtyAtom));]]\n\nfunction TotalBadge() {\n  const total = [[2|useAtomValue(totalAtom)]];\n  return <strong>{total} EGP</strong>;\n}",
           "spots": [
-            { "title": "Primitive Atom", "say": "ذرة حالة صغيرة ومستقلة بتشيل قيمة واحدة بس." },
-            { "title": "Derived Atom", "say": "ذرة مشتقة بتتحدث تلقائياً أول ما priceAtom أو qtyAtom يتغيروا." },
-            { "title": "useAtomValue", "say": "المكون بيشترك في totalAtom بس بدون أي Selectors يدوية." }
+            {
+              "title": "Primitive Atom",
+              "say": "ذرة حالة صغيرة ومستقلة بتشيل قيمة واحدة بس."
+            },
+            {
+              "title": "Derived Atom",
+              "say": "ذرة مشتقة بتتحدث تلقائياً أول ما priceAtom أو qtyAtom يتغيروا."
+            },
+            {
+              "title": "useAtomValue",
+              "say": "المكون بيشترك في totalAtom بس بدون أي Selectors يدوية."
+            }
           ],
           "console": [
             "priceAtom=100, qtyAtom=2 -> totalAtom=200"
@@ -468,9 +961,21 @@
             "اختار <bdi><strong>Redux Toolkit (RTK)</strong></bdi> لو شغال في شركة ضخمة محتاجة قواعد صارمة (<bdi>Opinionated</bdi>) وتتبّع <bdi>Actions</bdi> و <bdi>RTK Query</bdi>، واختار <bdi><strong>Jotai</strong></bdi> لو عندك واجهات تفاعلية معقدة زي محررات الرسوم والجداول (<bdi>Canvas / Forms</bdi>)."
           ],
           "cards": [
-            { "title": "Zustand", "code": "Store-based", "desc": "بسيطة، بدون <bdi>Provider</bdi>، مثالية لـ 80% من تطبيقات <bdi>React</bdi>." },
-            { "title": "Redux Toolkit", "code": "Flux / Immer", "desc": "انضباط معماري عالي، <bdi>DevTools</bdi> قوية، ممتازة للفرق الضخمة." },
-            { "title": "Jotai", "code": "Atomic Graph", "desc": "ذرات مستقلة، <bdi>Derived State</bdi> سلسة، مثالية للمحررات التفاعلية." }
+            {
+              "title": "Zustand",
+              "code": "Store-based",
+              "desc": "بسيطة، بدون <bdi>Provider</bdi>، مثالية لـ 80% من تطبيقات <bdi>React</bdi>."
+            },
+            {
+              "title": "Redux Toolkit",
+              "code": "Flux / Immer",
+              "desc": "انضباط معماري عالي، <bdi>DevTools</bdi> قوية، ممتازة للفرق الضخمة."
+            },
+            {
+              "title": "Jotai",
+              "code": "Atomic Graph",
+              "desc": "ذرات مستقلة، <bdi>Derived State</bdi> سلسة، مثالية للمحررات التفاعلية."
+            }
           ],
           "filename": "architecture-pick.js",
           "code": "// ملخص القرار السريع:\n// 1. Server data?       -> TanStack Query\n// 2. Local UI?          -> useState / useReducer\n// 3. Global app store?  -> Zustand (Slices + Selectors)\n// 4. Strict enterprise? -> Redux Toolkit (RTK)\n// 5. Fine reactive graph-> Jotai (Atoms)",
@@ -489,16 +994,45 @@
           "coach": "افتكر مين Atomic، ومين بدون Provider، ومين بيعتمد على Flux و Actions صارمة.",
           "hint": "Jotai هي الذرات المستقلة، و Zustand بدون Provider، و RTK للانضباط الصارم.",
           "buckets": [
-            { "id": "zustand", "label": "Zustand" },
-            { "id": "rtk", "label": "Redux Toolkit" },
-            { "id": "jotai", "label": "Jotai (Atomic)" }
+            {
+              "id": "zustand",
+              "label": "Zustand"
+            },
+            {
+              "id": "rtk",
+              "label": "Redux Toolkit"
+            },
+            {
+              "id": "jotai",
+              "label": "Jotai (Atomic)"
+            }
           ],
           "items": [
-            { "t": "مخزن خارجي بدون Provider مع Selectors دقيقة", "b": "zustand", "why": "دي البصمة الأساسية لمكتبة Zustand." },
-            { "t": "تقسيم الحالة لذرات صغيرة مستقلة (Bottom-Up Atoms)", "b": "jotai", "why": "ده جوهر نموذج الـ Atomic State في Jotai." },
-            { "t": "معمارية Flux منظمة بـ createSlice و dispatch و Provider", "b": "rtk", "why": "Redux Toolkit بيحافظ على انضباط Flux مع تقليل الـ Boilerplate." },
-            { "t": "ذرات مشتقة (Derived Atoms) تتحدث تلقائياً بـ get(otherAtom)", "b": "jotai", "why": "الذرات المشتقة من أقوى مميزات Jotai." },
-            { "t": "قراءة وتعديل الحالة خارج ريآكت بـ useStore.getState()", "b": "zustand", "why": "Zustand بتوفر getState/setState مباشرة على الـ Store." }
+            {
+              "t": "مخزن خارجي بدون Provider مع Selectors دقيقة",
+              "b": "zustand",
+              "why": "دي البصمة الأساسية لمكتبة Zustand."
+            },
+            {
+              "t": "تقسيم الحالة لذرات صغيرة مستقلة (Bottom-Up Atoms)",
+              "b": "jotai",
+              "why": "ده جوهر نموذج الـ Atomic State في Jotai."
+            },
+            {
+              "t": "معمارية Flux منظمة بـ createSlice و dispatch و Provider",
+              "b": "rtk",
+              "why": "Redux Toolkit بيحافظ على انضباط Flux مع تقليل الـ Boilerplate."
+            },
+            {
+              "t": "ذرات مشتقة (Derived Atoms) تتحدث تلقائياً بـ get(otherAtom)",
+              "b": "jotai",
+              "why": "الذرات المشتقة من أقوى مميزات Jotai."
+            },
+            {
+              "t": "قراءة وتعديل الحالة خارج ريآكت بـ useStore.getState()",
+              "b": "zustand",
+              "why": "Zustand بتوفر getState/setState مباشرة على الـ Store."
+            }
           ]
         },
         {
@@ -549,6 +1083,65 @@
           ],
           "solution": "function UserAvatar() {\n  const avatar = useStore((s) => s.user.avatar);\n  return <img src={avatar} alt='user' />;\n}",
           "why": "بكده UserAvatar مش هيعيد رسم نفسه أبداً لما cart أو settings يتغيروا."
+        },
+        {
+          "id": "sm-trace",
+          "type": "trace",
+          "prompt": "في Zustand، حدثنا خاصية notifications في الـ Store. مين اللي هيفحص الـ Selectors بتاعة المكونات عشان يقرر مين يعمل Re-render ومين يتجاهل التحديث؟ اضغط على الـ Node الصح!",
+          "from": "store",
+          "answer": "sync",
+          "packet": "notify subscribers",
+          "tone": "amber",
+          "history": [
+            {
+              "from": "action",
+              "to": "store",
+              "packet": "set({ notifications: 5 })",
+              "tone": "accent"
+            }
+          ],
+          "nodes": [
+            {
+              "id": "action",
+              "icon": "browser",
+              "label": "UI Action",
+              "why": "بدأ التحديث ونادى set()."
+            },
+            {
+              "id": "store",
+              "icon": "cache",
+              "label": "Zustand Store",
+              "why": "حدث الحالة وبعت إشعار — مين بيفلتر التحديثات؟"
+            },
+            {
+              "id": "sync",
+              "icon": "api",
+              "label": "useSyncExternalStore",
+              "why": "عاش! الـ Hook ده بيشغل الـ Selector ويقارن النتيجة بـ Object.is قبل ما يرندر المكون."
+            },
+            {
+              "id": "provider",
+              "icon": "shield",
+              "label": "Context Provider",
+              "why": "لأ، Zustand مش بيستخدم Context Provider أصلاً!"
+            }
+          ],
+          "links": [
+            {
+              "from": "action",
+              "to": "store"
+            },
+            {
+              "from": "store",
+              "to": "sync"
+            },
+            {
+              "from": "store",
+              "to": "provider"
+            }
+          ],
+          "hint": "Zustand بيعتمد على Hook رسمي في React 18/19 للاشتراك في المخازن الخارجية.",
+          "why": "useSyncExternalStore بيقارن ناتج الـ Selector بـ Object.is عشان يمنع أي Re-render غير ضروري."
         }
       ]
     },
@@ -654,8 +1247,12 @@
           "hint": "في Header شوف useStore() الفاضية، وفي logCart شوف استدعاء الـ Hook بره المكون.",
           "code": "function Header() {\n  [[0|const { user, theme, cart } = useStore();]]\n  return <span>{user.name}</span>;\n}\nexport function logCart() {\n  [[1|const items = useStore((s) => s.cart);]]\n  [[ok|console.log(items);]]\n}",
           "bugs": [
-            { "why": "استدعاء useStore() بدون Selector بيشترك في المخزن كله ويسبب Re-renders مع كل تغيير في theme أو cart!" },
-            { "why": "ممنوع تنادي Hook جوا دالة JS عادية زي logCart؛ الصح: useStore.getState().cart." }
+            {
+              "why": "استدعاء useStore() بدون Selector بيشترك في المخزن كله ويسبب Re-renders مع كل تغيير في theme أو cart!"
+            },
+            {
+              "why": "ممنوع تنادي Hook جوا دالة JS عادية زي logCart؛ الصح: useStore.getState().cart."
+            }
           ]
         }
       ]
@@ -689,6 +1286,10 @@
     {
       "q": "إيه الفرق بين Jotai (Atomic State) و Zustand/Redux (Single Store)؟",
       "a": "Jotai بتبني الحالة من تحت لفوق كذرات صغيرة مستقلة ومشتقة، أما Zustand و Redux فبيجمعوا الحالة في مخزن مركزي."
+    },
+    {
+      "q": "ليه بنختار Zustand Selector دقيق زي useStore(s => s.count) بدل useStore()؟",
+      "a": "عشان المكون يشترك في count فقط وميعملش Re-render لما أي خاصية تانية في الـ Store تتغير (زي user أو theme)."
     }
   ]
 }

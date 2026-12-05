@@ -35,14 +35,199 @@
           "filename": "referential-equality.js",
           "code": "const fnA = [[0|() => 'save']];\nconst fnB = [[1|() => 'save']];\n\n// مقارنة سطحية بالعنوان في الذاكرة\nconsole.log([[2|Object.is(fnA, fnB)]]);\n\nconst a = 5, b = 5;\nconsole.log(Object.is(a, b));",
           "spots": [
-            { "title": "أول مرجع دالة", "say": "دالة اتعملت في Render رقم ١ وخدت عنوان في الذاكرة." },
-            { "title": "تاني مرجع دالة", "say": "نفس الكود بالظبط لكن عنوان جديد تماماً في Render رقم ٢." },
-            { "title": "مقارنة Object.is", "say": "بتقارن المرجعين وترجع false، وده سبب الـ Re-render الزيادة." }
+            {
+              "title": "أول مرجع دالة",
+              "say": "دالة اتعملت في Render رقم ١ وخدت عنوان في الذاكرة."
+            },
+            {
+              "title": "تاني مرجع دالة",
+              "say": "نفس الكود بالظبط لكن عنوان جديد تماماً في Render رقم ٢."
+            },
+            {
+              "title": "مقارنة Object.is",
+              "say": "بتقارن المرجعين وترجع false، وده سبب الـ Re-render الزيادة."
+            }
           ],
           "console": [
             "false  // عنوان fnA غير عنوان fnB",
             "true   // الأرقام والنصوص بتتقارن بالقيمة"
-          ]
+          ],
+          "scene": {
+            "title": "ثبات المراجع بين الـ Renders: مرجع جديد مقابل useCallback/useMemo",
+            "nodes": [
+              {
+                "id": "parent",
+                "icon": "browser",
+                "label": "Parent Render",
+                "sub": "count: 1 -> 2"
+              },
+              {
+                "id": "plain",
+                "icon": "api",
+                "label": "Plain fn / {}",
+                "sub": "New Ref 0x9F!"
+              },
+              {
+                "id": "cache",
+                "icon": "cache",
+                "label": "Memo Cache",
+                "sub": "Same Ref 0x1A"
+              },
+              {
+                "id": "child",
+                "icon": "dom",
+                "label": "React.memo Child",
+                "sub": "Object.is()"
+              }
+            ],
+            "links": [
+              {
+                "from": "parent",
+                "to": "plain",
+                "label": "re-create"
+              },
+              {
+                "from": "parent",
+                "to": "cache",
+                "label": "deps unchanged"
+              },
+              {
+                "from": "plain",
+                "to": "child",
+                "label": "breaks memo!"
+              },
+              {
+                "from": "cache",
+                "to": "child",
+                "label": "bailout!"
+              }
+            ],
+            "steps": [
+              {
+                "title": "إعادة تشغيل دالة المكون الأب",
+                "say": "لما المكون الأب يعمل <bdi>Re-render</bdi>، كل الدوال والكائنات العادية جواه بتتخلق من جديد بعناوين ذاكرة جديدة!",
+                "from": "parent",
+                "to": "plain",
+                "tone": "bad",
+                "packet": "fn1 !== fn2 (0x1A !== 0x9F)",
+                "codeLine": 2,
+                "facts": [
+                  [
+                    "REF_EQUALITY",
+                    "false"
+                  ],
+                  [
+                    "REASON",
+                    "New Closure"
+                  ]
+                ]
+              },
+              {
+                "title": "فشل React.memo بسبب تغير المرجع",
+                "say": "المكون الابن المحمي بـ <bdi>React.memo</bdi> بيقارن الـ <bdi>Props</bdi> بـ <bdi>Object.is</bdi>، فيلاقي المرجع اتغير ويعمل <bdi>Re-render</bdi> على الفاضي!",
+                "from": "plain",
+                "to": "child",
+                "tone": "bad",
+                "packet": "Object.is(0x1A, 0x9F) -> false",
+                "codeLine": 4,
+                "facts": [
+                  [
+                    "MEMO_BAILOUT",
+                    "Failed"
+                  ],
+                  [
+                    "CHILD_RENDER",
+                    "Wasted"
+                  ]
+                ]
+              },
+              {
+                "title": "تثبيت المرجع في Fiber Memo Cache",
+                "say": "لما نستخدم <bdi>useCallback</bdi> أو <bdi>useMemo</bdi> والـ <bdi>deps</bdi> متغيرتش، ريآكت بترجع نفس عنوان الذاكرة القديم <bdi>0x1A</bdi>.",
+                "from": "parent",
+                "to": "cache",
+                "tone": "ok",
+                "packet": "Return Cached 0x1A",
+                "codeLine": 6,
+                "facts": [
+                  [
+                    "DEPS",
+                    "Unchanged"
+                  ],
+                  [
+                    "REF",
+                    "0x1A (Same)"
+                  ]
+                ],
+                "inspect": {
+                  "summary": "Reference Equality & React.memo Bailout",
+                  "segments": [
+                    {
+                      "name": "Without Memo (0x9F)",
+                      "bytes": 32,
+                      "tone": "bad"
+                    },
+                    {
+                      "name": "With Memo (0x1A)",
+                      "bytes": 24,
+                      "tone": "ok"
+                    }
+                  ],
+                  "layers": [
+                    {
+                      "name": "PLAIN FUNCTION",
+                      "tone": "bad",
+                      "fields": [
+                        [
+                          "Object.is(prev, next)",
+                          "false"
+                        ],
+                        [
+                          "React.memo",
+                          "Broken (re-renders child)"
+                        ]
+                      ]
+                    },
+                    {
+                      "name": "USECALLBACK / USEMEMO",
+                      "tone": "ok",
+                      "fields": [
+                        [
+                          "Object.is(prev, next)",
+                          "true"
+                        ],
+                        [
+                          "React.memo",
+                          "Skipped (0ms render!)"
+                        ]
+                      ]
+                    }
+                  ],
+                  "raw": "const onSave = useCallback(() => save(id), [id]);\n// Same memory address 0x1A across renders while id is same!",
+                  "note": "استخدام useCallback لوحده من غير React.memo على الابن أو Dependency Array في useEffect ملوش أي فايدة في الأداء."
+                }
+              },
+              {
+                "title": "نجاح React.memo وتخطي رسم الابن",
+                "say": "الابن بيلاقي <bdi>Object.is(0x1A, 0x1A) === true</bdi>، فيتخطى الـ <bdi>Re-render</bdi> تماماً!",
+                "from": "cache",
+                "to": "child",
+                "tone": "violet",
+                "packet": "Bailout! (0ms)",
+                "codeLine": 8,
+                "facts": [
+                  [
+                    "CHILD_RENDER",
+                    "Skipped"
+                  ],
+                  [
+                    "FPS",
+                    "60fps"
+                  ]
+                ]
+              }
+            ]
+          }
         },
         {
           "tab": "الميموزيشن مش مجاني!",
@@ -53,14 +238,28 @@
           ],
           "warning": "ما تحطش <bdi>useMemo</bdi> على عمليات تافهة زي <bdi>a + b</bdi> أو تنسيق نص قصير؛ التكلفة في الذاكرة والمقارنة هتكون أعلى من الفايدة.",
           "cards": [
-            { "title": "استخدمه هنا", "code": "50,000 items filter/sort", "desc": "حسابات تقيلة أو تمرير <bdi>Props</bdi> لمكون متغلف بـ <bdi>React.memo</bdi>." },
-            { "title": "ابعد عنه هنا", "code": "const total = a + b;", "desc": "عمليات سريعة جداً أو مكونات عادية مش متغلفة بـ <bdi>React.memo</bdi>." }
+            {
+              "title": "استخدمه هنا",
+              "code": "50,000 items filter/sort",
+              "desc": "حسابات تقيلة أو تمرير <bdi>Props</bdi> لمكون متغلف بـ <bdi>React.memo</bdi>."
+            },
+            {
+              "title": "ابعد عنه هنا",
+              "code": "const total = a + b;",
+              "desc": "عمليات سريعة جداً أو مكونات عادية مش متغلفة بـ <bdi>React.memo</bdi>."
+            }
           ],
           "filename": "cost-check.js",
           "code": "// ❌ تحسين سابق لأوانه — بيزود شغل على الفاضي\nconst sum = [[0|useMemo]](() => a + b, [a, b]);\n\n// ✅ حساب تقيل فعلاً يستاهل التخزين\nconst sorted = [[1|useMemo]](() => bigList.sort(cmp), [bigList]);",
           "spots": [
-            { "title": "تكلفة أعلى من الفايدة", "say": "جمع رقمين أسرع بكتير من تخزين المصفوفة ومقارنتها كل Render." },
-            { "title": "استخدام سليم", "say": "ترتيب قائمة ضخمة عملية تقيلة، فحفظ الناتج هنا بيوفّر وقت المعالج." }
+            {
+              "title": "تكلفة أعلى من الفايدة",
+              "say": "جمع رقمين أسرع بكتير من تخزين المصفوفة ومقارنتها كل Render."
+            },
+            {
+              "title": "استخدام سليم",
+              "say": "ترتيب قائمة ضخمة عملية تقيلة، فحفظ الناتج هنا بيوفّر وقت المعالج."
+            }
           ],
           "console": [
             "Tip: قيس الأداء بـ React Profiler قبل ما تكتب useMemo!"
@@ -76,9 +275,18 @@
           "hint": "اضغط على التلات أجزاء المتعلمة في الكود بالترتيب.",
           "code": "const cache = new Map();\nfunction mockCallback(fn, key) {\n  if ([[0|!cache.has(key)]]) {\n    cache.set(key, [[1|fn]]);\n  }\n  return [[2|cache.get(key)]];\n}",
           "spots": [
-            { "title": "فحص الـ Dependencies", "say": "لو المفتاح (الاعتمادية) ما اتغيرش، مش هنخزن دالة جديدة." },
-            { "title": "حفظ المرجع أول مرة", "say": "بنخزن عنوان الدالة في الذاكرة أول مرة بس." },
-            { "title": "إرجاع نفس المرجع", "say": "بيرجّع نفس العنوان القديم فـ Object.is تطلع true!" }
+            {
+              "title": "فحص الـ Dependencies",
+              "say": "لو المفتاح (الاعتمادية) ما اتغيرش، مش هنخزن دالة جديدة."
+            },
+            {
+              "title": "حفظ المرجع أول مرة",
+              "say": "بنخزن عنوان الدالة في الذاكرة أول مرة بس."
+            },
+            {
+              "title": "إرجاع نفس المرجع",
+              "say": "بيرجّع نفس العنوان القديم فـ Object.is تطلع true!"
+            }
           ]
         },
         {
@@ -111,15 +319,41 @@
           "coach": "القيم البدائية بتتقارن بالقيمة، لكن الكائنات والدوال بتتقارن بالعنوان.",
           "hint": "أي object أو array أو function جديدة بتدي false.",
           "buckets": [
-            { "id": "same", "label": "متطابق (true)" },
-            { "id": "diff", "label": "مرجع جديد (false)" }
+            {
+              "id": "same",
+              "label": "متطابق (true)"
+            },
+            {
+              "id": "diff",
+              "label": "مرجع جديد (false)"
+            }
           ],
           "items": [
-            { "t": "Object.is(42, 42)", "b": "same", "why": "الأرقام قيم بدائية بتتقارن بالقيمة نفسها فبتطلع true." },
-            { "t": "Object.is('hi', 'hi')", "b": "same", "why": "النصوص قيم بدائية متطابقة فبتطلع true." },
-            { "t": "Object.is({}, {})", "b": "diff", "why": "كل {} بينشئ كائن جديد في عنوان مختلف بالذاكرة." },
-            { "t": "Object.is(() => 1, () => 1)", "b": "diff", "why": "كل دالة سهمية جديدة ليها مرجع مختلف تماماً." },
-            { "t": "Object.is([1], [1])", "b": "diff", "why": "المصفوفات كائنات، فكل مصفوفة جديدة عنوانها مختلف." }
+            {
+              "t": "Object.is(42, 42)",
+              "b": "same",
+              "why": "الأرقام قيم بدائية بتتقارن بالقيمة نفسها فبتطلع true."
+            },
+            {
+              "t": "Object.is('hi', 'hi')",
+              "b": "same",
+              "why": "النصوص قيم بدائية متطابقة فبتطلع true."
+            },
+            {
+              "t": "Object.is({}, {})",
+              "b": "diff",
+              "why": "كل {} بينشئ كائن جديد في عنوان مختلف بالذاكرة."
+            },
+            {
+              "t": "Object.is(() => 1, () => 1)",
+              "b": "diff",
+              "why": "كل دالة سهمية جديدة ليها مرجع مختلف تماماً."
+            },
+            {
+              "t": "Object.is([1], [1])",
+              "b": "diff",
+              "why": "المصفوفات كائنات، فكل مصفوفة جديدة عنوانها مختلف."
+            }
           ]
         }
       ]
@@ -146,8 +380,14 @@
           "filename": "filtered-list.jsx",
           "code": "const filteredList = [[0|useMemo]](() => {\n  return items\n    .filter(i => i.price > minPrice)\n    .sort((a, b) => a.id - b.id);\n}, [ [[1|items, minPrice]] ]);",
           "spots": [
-            { "title": "useMemo Hook", "say": "بينفّذ الدالة ويخزّن المصفوفة الناتجة مش الدالة نفسها." },
-            { "title": "مصفوفة الاعتماديات", "say": "لو items و minPrice ثابتين، الفلترة والترتيب مش هيشتغلوا تاني." }
+            {
+              "title": "useMemo Hook",
+              "say": "بينفّذ الدالة ويخزّن المصفوفة الناتجة مش الدالة نفسها."
+            },
+            {
+              "title": "مصفوفة الاعتماديات",
+              "say": "لو items و minPrice ثابتين، الفلترة والترتيب مش هيشتغلوا تاني."
+            }
           ],
           "console": [
             "Render 1: Computing 50,000 items... (48ms)",
@@ -162,17 +402,32 @@
             "ولو نسيت تكتب مصفوفة الاعتماديات أصلاً (مرّرت الدالة بس)، <bdi>useMemo</bdi> هيحسبها في كل <bdi>Render</bdi> وكأنك ما عملتش حاجة!"
           ],
           "table": {
-            "headers": ["شكل الـ Dependencies", "إمتى بيعيد الحساب؟"],
+            "headers": [
+              "شكل الـ Dependencies",
+              "إمتى بيعيد الحساب؟"
+            ],
             "rows": [
-              ["<code>[items, minPrice]</code>", "بس لما <bdi>items</bdi> أو <bdi>minPrice</bdi> يتغيروا"],
-              ["<code>[]</code>", "مرة واحدة بس وقت الـ <bdi>Mount</bdi>"],
-              ["بدون مصفوفة", "في كل <bdi>Render</bdi> (غلط شائع!)"]
+              [
+                "<code>[items, minPrice]</code>",
+                "بس لما <bdi>items</bdi> أو <bdi>minPrice</bdi> يتغيروا"
+              ],
+              [
+                "<code>[]</code>",
+                "مرة واحدة بس وقت الـ <bdi>Mount</bdi>"
+              ],
+              [
+                "بدون مصفوفة",
+                "في كل <bdi>Render</bdi> (غلط شائع!)"
+              ]
             ]
           },
           "filename": "deps-table.jsx",
           "code": "// ✅ بيحسب تاني بس لو data أو query اتغيروا\nconst result = useMemo(() => {\n  return search(data, query);\n}, [ [[0|data, query]] ]);",
           "spots": [
-            { "title": "اعتماديات كاملة", "say": "كل متغير تفاعلي مستخدم جوا الدالة لازم يتكتب هنا." }
+            {
+              "title": "اعتماديات كاملة",
+              "say": "كل متغير تفاعلي مستخدم جوا الدالة لازم يتكتب هنا."
+            }
           ],
           "console": [
             "query changed -> recalculating search..."
@@ -187,8 +442,16 @@
           "coach": "اختار الخطاف الصح وبعدين مصفوفة الاعتماديات الكاملة.",
           "hint": "useMemo بياخد دالة ومصفوفة فيها كل المتغيرات المستخدمة جواها.",
           "code": "const filtered = [[0]](() => {\n  return items.filter(i => i.price > minPrice);\n}, [[1]]);",
-          "tokens": ["useMemo", "[items, minPrice]", "useCallback", "[]"],
-          "answer": ["useMemo", "[items, minPrice]"],
+          "tokens": [
+            "useMemo",
+            "[items, minPrice]",
+            "useCallback",
+            "[]"
+          ],
+          "answer": [
+            "useMemo",
+            "[items, minPrice]"
+          ],
           "why": "useMemo بيحفظ ناتج الفلترة، ومصفوفة [items, minPrice] بتضمن إعادة الحساب لو أي واحد فيهم اتغير."
         },
         {
@@ -199,8 +462,12 @@
           "hint": "ممنوع تعمل setState جوا useMemo، ولازم تكتب minPrice في المصفوفة.",
           "code": "const list = [[ok|useMemo]](() => {\n  [[0|setCount(c => c + 1)]];\n  return [[ok|items.filter(x => x.price > minPrice)]];\n}, [ [[1|items]] ]);",
           "bugs": [
-            { "why": "ممنوع تعمل Side Effect أو setState جوا useMemo؛ لازم يكون Pure بيحسب ويرجّع قيمة وبس." },
-            { "why": "المتغير minPrice مستخدم جوا الفلترة لكن مش موجود في مصفوفة الاعتماديات!" }
+            {
+              "why": "ممنوع تعمل Side Effect أو setState جوا useMemo؛ لازم يكون Pure بيحسب ويرجّع قيمة وبس."
+            },
+            {
+              "why": "المتغير minPrice مستخدم جوا الفلترة لكن مش موجود في مصفوفة الاعتماديات!"
+            }
           ]
         },
         {
@@ -234,17 +501,35 @@
             "بالمناسبة، <bdi>useCallback(fn, deps)</bdi> هو بالظبط اختصار لـ <bdi>useMemo(() => fn, deps)</bdi>. بنحتاجه لما نمرر دالة لابن متغلف بـ <bdi>React.memo</bdi> أو نحطها جوا مصفوفة اعتماديات <bdi>useEffect</bdi>."
           ],
           "table": {
-            "headers": ["الخطاف", "بيخزّن إيه؟", "أشهر استخدام"],
+            "headers": [
+              "الخطاف",
+              "بيخزّن إيه؟",
+              "أشهر استخدام"
+            ],
             "rows": [
-              ["<code>useMemo</code>", "ناتج تنفيذ الدالة (قيمة/مصفوفة)", "فلترة وترتيب بيانات تقيلة"],
-              ["<code>useCallback</code>", "مرجع الدالة نفسها بدون تنفيذها", "تمرير handler لمكون <bdi>React.memo</bdi>"]
+              [
+                "<code>useMemo</code>",
+                "ناتج تنفيذ الدالة (قيمة/مصفوفة)",
+                "فلترة وترتيب بيانات تقيلة"
+              ],
+              [
+                "<code>useCallback</code>",
+                "مرجع الدالة نفسها بدون تنفيذها",
+                "تمرير handler لمكون <bdi>React.memo</bdi>"
+              ]
             ]
           },
           "filename": "callback-basics.jsx",
           "code": "const handleSelect = [[0|useCallback]]((id) => {\n  [[1|setSelectedId]](id);\n}, []);\n\n// المرجع ثابت للأبد لأن setSelectedId ثابت من ريآكت",
           "spots": [
-            { "title": "تثبيت المرجع", "say": "بيحفظ الدالة نفسها مش نتيجتها، فـ Row مش هيعيد الرسم." },
-            { "title": "مصفوفة فاضية آمنة", "say": "دوال setState مضمون ثباتها في ريآكت، فمش محتاجة تتحط هنا." }
+            {
+              "title": "تثبيت المرجع",
+              "say": "بيحفظ الدالة نفسها مش نتيجتها، فـ Row مش هيعيد الرسم."
+            },
+            {
+              "title": "مصفوفة فاضية آمنة",
+              "say": "دوال setState مضمون ثباتها في ريآكت، فمش محتاجة تتحط هنا."
+            }
           ],
           "console": [
             "prevHandleSelect === nextHandleSelect -> true"
@@ -265,8 +550,14 @@
           "filename": "stale-closure-fix.jsx",
           "code": "// ❌ Stale Closure: items قديمة للأبد\nconst badAdd = useCallback((x) => {\n  setItems([...items, x]);\n}, []);\n\n// ✅ الحل: Functional Update بدون اعتماد على items\nconst [[1|goodAdd]] = useCallback((x) => {\n  [[0|setItems]](prev => [...prev, x]);\n}, []);",
           "spots": [
-            { "title": "Functional State Update", "say": "ريآكت بتبعتلك أحدث قيمة prev تلقائياً وقت التحديث." },
-            { "title": "مصفوفة فاضية سليمة", "say": "بما إننا مش بنقرأ items الخارجية، المرجع ثابت للأبد وبأمان." }
+            {
+              "title": "Functional State Update",
+              "say": "ريآكت بتبعتلك أحدث قيمة prev تلقائياً وقت التحديث."
+            },
+            {
+              "title": "مصفوفة فاضية سليمة",
+              "say": "بما إننا مش بنقرأ items الخارجية، المرجع ثابت للأبد وبأمان."
+            }
           ],
           "console": [
             "badAdd('B') -> ['B'] (مسح العناصر القديمة!)",
@@ -282,10 +573,22 @@
           "coach": "افتكر الفرق بين القيمة والمرجع وفخ الاعتماديات الناقصة.",
           "hint": "useCallback للدوال، و Stale Closure بيحصل لما تنسى متغير في الـ deps.",
           "pairs": [
-            ["useMemo", "بيخزّن ناتج عملية حسابية تقيلة"],
-            ["useCallback", "بيثبّت مرجع الدالة بدون تشغيلها"],
-            ["Stale Closure", "دالة حابسة قيم قديمة بسبب deps ناقصة"],
-            ["prev => [...prev, x]", "تحديث حالة آمن بدون الاعتماد على المتغير الخارجي"]
+            [
+              "useMemo",
+              "بيخزّن ناتج عملية حسابية تقيلة"
+            ],
+            [
+              "useCallback",
+              "بيثبّت مرجع الدالة بدون تشغيلها"
+            ],
+            [
+              "Stale Closure",
+              "دالة حابسة قيم قديمة بسبب deps ناقصة"
+            ],
+            [
+              "prev => [...prev, x]",
+              "تحديث حالة آمن بدون الاعتماد على المتغير الخارجي"
+            ]
           ]
         },
         {
@@ -296,7 +599,11 @@
           "coach": "بدّل [...items, item] بدالة بتاخد prev وترجّع المصفوفة الجديدة.",
           "hint": "اكتب setItems(prev => [...prev, item]) جوا useCallback.",
           "start": "const handleAdd = useCallback((item) => {\n  setItems([...items, item]);\n}, []);",
-          "chips": ["prev => [...prev, item]", "useCallback", "[]"],
+          "chips": [
+            "prev => [...prev, item]",
+            "useCallback",
+            "[]"
+          ],
           "checks": [
             {
               "label": "استخدام Functional State Update",
@@ -358,13 +665,190 @@
           "filename": "memo-row.jsx",
           "code": "export const Row = [[0|React.memo]](function Row({ item, onSelect }) {\n  return (\n    <button onClick={() => onSelect(item.id)}>\n      {item.name}\n    </button>\n  );\n});\n\n// لازم onSelect تتثبت بـ [[1|useCallback]] في الأب!",
           "spots": [
-            { "title": "تغليف بـ React.memo", "say": "بيمنع إعادة رسم الصف لو item و onSelect متطابقين." },
-            { "title": "شراكة مع useCallback", "say": "لو onSelect اتبعتت inline من غير useCallback، حماية React.memo بتتكسر!" }
+            {
+              "title": "تغليف بـ React.memo",
+              "say": "بيمنع إعادة رسم الصف لو item و onSelect متطابقين."
+            },
+            {
+              "title": "شراكة مع useCallback",
+              "say": "لو onSelect اتبعتت inline من غير useCallback، حماية React.memo بتتكسر!"
+            }
           ],
           "console": [
             "Parent rendered -> Row #1 skipped!",
             "Row #2 internal state updated -> Row #2 rendered!"
-          ]
+          ],
+          "scene": {
+            "title": "مقارنة Shallow Comparison داخل React.memo",
+            "nodes": [
+              {
+                "id": "parent",
+                "icon": "browser",
+                "label": "Parent Props",
+                "sub": "{ title, onClick }"
+              },
+              {
+                "id": "memo",
+                "icon": "shield",
+                "label": "React.memo Gate",
+                "sub": "Shallow Object.is"
+              },
+              {
+                "id": "prev",
+                "icon": "cache",
+                "label": "Prev Fiber Props",
+                "sub": "Cached"
+              },
+              {
+                "id": "child",
+                "icon": "dom",
+                "label": "ExpensiveChart",
+                "sub": "Skip or Render"
+              }
+            ],
+            "links": [
+              {
+                "from": "parent",
+                "to": "memo",
+                "label": "nextProps"
+              },
+              {
+                "from": "prev",
+                "to": "memo",
+                "label": "prevProps"
+              },
+              {
+                "from": "memo",
+                "to": "child",
+                "label": "diff?"
+              }
+            ],
+            "steps": [
+              {
+                "title": "وصول Props جديدة من المكون الأب",
+                "say": "الأب عمل <bdi>Re-render</bdi> وبعت <bdi>nextProps</bdi> للمكون المحمي بـ <bdi>React.memo</bdi>.",
+                "from": "parent",
+                "to": "memo",
+                "tone": "accent",
+                "packet": "nextProps",
+                "codeLine": 2,
+                "facts": [
+                  [
+                    "GATE",
+                    "React.memo"
+                  ],
+                  [
+                    "KEYS",
+                    "title, onClick"
+                  ]
+                ]
+              },
+              {
+                "title": "مقارنة سطحية (Shallow) لكل Prop",
+                "say": "بوابة <bdi>React.memo</bdi> بتقارن كل مفتاح بين <bdi>prevProps</bdi> و <bdi>nextProps</bdi> باستخدام <bdi>Object.is</bdi>.",
+                "from": "prev",
+                "to": "memo",
+                "tone": "amber",
+                "packet": "Compare Keys O(k)",
+                "codeLine": 4,
+                "facts": [
+                  [
+                    "METHOD",
+                    "Shallow Object.is"
+                  ],
+                  [
+                    "DEEP_DIFF",
+                    "No"
+                  ]
+                ],
+                "inspect": {
+                  "summary": "React.memo Shallow Prop Comparison",
+                  "segments": [
+                    {
+                      "name": "props.title === prev",
+                      "bytes": 20,
+                      "tone": "ok"
+                    },
+                    {
+                      "name": "props.onClick === prev",
+                      "bytes": 20,
+                      "tone": "ok"
+                    }
+                  ],
+                  "layers": [
+                    {
+                      "name": "ALL PROPS EQUAL",
+                      "tone": "ok",
+                      "fields": [
+                        [
+                          "Decision",
+                          "Bailout (reuse last Fiber output)"
+                        ],
+                        [
+                          "Child Body",
+                          "Not executed"
+                        ]
+                      ]
+                    },
+                    {
+                      "name": "ANY PROP DIFFERENT",
+                      "tone": "amber",
+                      "fields": [
+                        [
+                          "Decision",
+                          "Re-render child"
+                        ],
+                        [
+                          "Note",
+                          "children JSX is a new object each render!"
+                        ]
+                      ]
+                    }
+                  ],
+                  "raw": "const Chart = React.memo(function Chart({ data }) {\n  return <HeavySVG data={data} />;\n});",
+                  "note": "خد بالك: React Compiler في React 19 بيعمل الميموزيشن ده أوتوماتيك في وقت الـ Build!"
+                }
+              },
+              {
+                "title": "تطابق كل الـ Props وتجاوز الريندر",
+                "say": "بما إن كل القيم متطابقة، <bdi>React.memo</bdi> بترجع نتيجة الريندر القديم فوراً.",
+                "from": "memo",
+                "to": "child",
+                "tone": "ok",
+                "packet": "Reuse Cached Tree",
+                "codeLine": 6,
+                "facts": [
+                  [
+                    "SAVED",
+                    "Heavy Calculation"
+                  ],
+                  [
+                    "STATUS",
+                    "Memoized"
+                  ]
+                ]
+              },
+              {
+                "title": "استثناء التحديث عند تغير Prop فعلي",
+                "say": "أول ما <bdi>data</bdi> تتغير فعلاً، البوابة بتفتح و <bdi>ExpensiveChart</bdi> بيترندر بالبيانات الجديدة.",
+                "from": "memo",
+                "to": "child",
+                "tone": "violet",
+                "packet": "data changed -> Render",
+                "codeLine": 8,
+                "facts": [
+                  [
+                    "TRIGGER",
+                    "Real Prop Change"
+                  ],
+                  [
+                    "ACCURACY",
+                    "100%"
+                  ]
+                ]
+              }
+            ]
+          }
         },
         {
           "tab": "مقارنة مخصصة arePropsEqual",
@@ -377,7 +861,10 @@
           "filename": "custom-compare.jsx",
           "code": "const UserCard = React.memo(\n  function UserCard({ user }) {\n    return <h3>{user.name}</h3>;\n  },\n  [[0|(prev, next) => prev.user.id === next.user.id]]\n);",
           "spots": [
-            { "title": "arePropsEqual", "say": "لو رجّعت true معناها الـ Props متطابقة فتتخطى الرسم؛ لو false بتعيد الرسم." }
+            {
+              "title": "arePropsEqual",
+              "say": "لو رجّعت true معناها الـ Props متطابقة فتتخطى الرسم؛ لو false بتعيد الرسم."
+            }
           ],
           "console": [
             "user.id same -> returns true -> Skip Render",
@@ -394,9 +881,18 @@
           "hint": "اضغط على التلات علامات المتعلمة في الكود.",
           "code": "const Child = [[0|React.memo]](({ onSave }) => (\n  <button onClick={onSave}>حفظ</button>\n));\n\nfunction Parent() {\n  const save = [[1|useCallback]](() => {}, []);\n  return <Child [[2|onSave={save}]] />;\n}",
           "spots": [
-            { "title": "React.memo على الابن", "say": "بيعمل مقارنة سطحية للـ Props قبل ما يعيد الرسم." },
-            { "title": "useCallback في الأب", "say": "بيضمن إن مرجع save يفضل واحد مع كل Render للأب." },
-            { "title": "تمرير المرجع الثابت", "say": "كده Object.is(prev.onSave, next.onSave) تطلع true ويتخطى الرسم." }
+            {
+              "title": "React.memo على الابن",
+              "say": "بيعمل مقارنة سطحية للـ Props قبل ما يعيد الرسم."
+            },
+            {
+              "title": "useCallback في الأب",
+              "say": "بيضمن إن مرجع save يفضل واحد مع كل Render للأب."
+            },
+            {
+              "title": "تمرير المرجع الثابت",
+              "say": "كده Object.is(prev.onSave, next.onSave) تطلع true ويتخطى الرسم."
+            }
           ]
         },
         {
@@ -407,8 +903,12 @@
           "hint": "فيه object جديد و arrow function جديدة بيتعملوا inline جوا الـ JSX.",
           "code": "function App({ title }) {\n  return (\n    <MemoBtn\n      [[ok|title={title}]]\n      [[0|style={{ color: 'teal' }}]]\n      [[1|onClick={() => log(title)}]]\n    />\n  );\n}",
           "bugs": [
-            { "why": "الـ style={{ color: 'teal' }} بينشئ كائن جديد في كل Render فيكسر مقارنة React.memo!" },
-            { "why": "الـ inline arrow function بتعمل مرجع دالة جديد كل Render، فـ React.memo هيعيد الرسم دايماً." }
+            {
+              "why": "الـ style={{ color: 'teal' }} بينشئ كائن جديد في كل Render فيكسر مقارنة React.memo!"
+            },
+            {
+              "why": "الـ inline arrow function بتعمل مرجع دالة جديد كل Render، فـ React.memo هيعيد الرسم دايماً."
+            }
           ]
         },
         {
@@ -418,8 +918,16 @@
           "coach": "افتكر إن true في arePropsEqual معناها تخطّي الرسم.",
           "hint": "قارن prev.user.id مع next.user.id باستخدام ===.",
           "code": "const UserCard = [[0]](Card, (prev, next) => {\n  return prev.user.id [[1]] next.user.id;\n});",
-          "tokens": ["React.memo", "===", "!==", "useMemo"],
-          "answer": ["React.memo", "==="],
+          "tokens": [
+            "React.memo",
+            "===",
+            "!==",
+            "useMemo"
+          ],
+          "answer": [
+            "React.memo",
+            "==="
+          ],
           "why": "React.memo بياخد دالة مقارنة ترجّع true (باستخدام ===) لما الـ Props متطابقة عشان يتخطى إعادة الرسم."
         }
       ]
@@ -446,8 +954,14 @@
           "filename": "react19-clean.jsx",
           "code": "// كودك البسيط مع React 19 Compiler\nfunction ProductList({ items, minPrice }) {\n  const filtered = [[0|items.filter(i => i.price > minPrice)]];\n  const onPick = [[1|(id) => selectItem(id)]];\n\n  return <Rows data={filtered} onSelect={onPick} />;\n}",
           "spots": [
-            { "title": "تثبيت تلقائي للقيمة", "say": "المترجم بيحفظ filtered تلقائياً وما يعيدش حسابها إلا لو items أو minPrice اتغيروا." },
-            { "title": "تثبيت تلقائي للدالة", "say": "المترجم بيثبّت مرجع onPick تلقائياً من غير ما تكتب useCallback." }
+            {
+              "title": "تثبيت تلقائي للقيمة",
+              "say": "المترجم بيحفظ filtered تلقائياً وما يعيدش حسابها إلا لو items أو minPrice اتغيروا."
+            },
+            {
+              "title": "تثبيت تلقائي للدالة",
+              "say": "المترجم بيثبّت مرجع onPick تلقائياً من غير ما تكتب useCallback."
+            }
           ],
           "console": [
             "React Compiler: Memoized 2 values & 1 JSX element at build time."
@@ -461,13 +975,24 @@
             "ولو المترجم لقى مكون بيكسر القواعد، بيتخطاه بأمان بدون ما يبوظ التطبيق. عشان كده فهمك لـ <bdi>useMemo</bdi> و <bdi>useCallback</bdi> لسه أساسي لصيانة المشاريع الحالية وفهم اللي بيحصل تحت الغطا!"
           ],
           "cards": [
-            { "title": "Immutability", "code": "[...items, x]", "desc": "اعمل نسخة جديدة بدل <bdi>items.push(x)</bdi>." },
-            { "title": "Pure Render", "code": "No side effects", "desc": "الآثار الجانبية مكانها <bdi>useEffect</bdi> أو الـ Event Handlers." }
+            {
+              "title": "Immutability",
+              "code": "[...items, x]",
+              "desc": "اعمل نسخة جديدة بدل <bdi>items.push(x)</bdi>."
+            },
+            {
+              "title": "Pure Render",
+              "code": "No side effects",
+              "desc": "الآثار الجانبية مكانها <bdi>useEffect</bdi> أو الـ Event Handlers."
+            }
           ],
           "filename": "rules-of-react.jsx",
           "code": "// ❌ تعديل مباشر بيكسر المترجم\nitems.push(newItem);\n\n// ✅ إنشاء مصفوفة جديدة نقية\nconst nextItems = [ [[0|...items, newItem]] ];",
           "spots": [
-            { "title": "تحديث غير مدمّر (Immutable)", "say": "بيسمح للمترجم وريآكت يكتشفوا التغيير بمقارنة المراجع فوراً." }
+            {
+              "title": "تحديث غير مدمّر (Immutable)",
+              "say": "بيسمح للمترجم وريآكت يكتشفوا التغيير بمقارنة المراجع فوراً."
+            }
           ],
           "console": [
             "ESLint react-compiler: 0 violations found."
@@ -483,14 +1008,36 @@
           "coach": "فرّق بين اللي المطور بيكتبه بإيده وبين اللي المترجم بيعمله وقت الـ Build.",
           "hint": "أي تحليل AST أو تثبيت وقت البناء يخص React 19 Compiler.",
           "buckets": [
-            { "id": "manual", "label": "ميموزيشن يدوي" },
-            { "id": "compiler", "label": "React 19 Compiler" }
+            {
+              "id": "manual",
+              "label": "ميموزيشن يدوي"
+            },
+            {
+              "id": "compiler",
+              "label": "React 19 Compiler"
+            }
           ],
           "items": [
-            { "t": "تغليف كل handler بـ useCallback يدوياً", "b": "manual", "why": "ده الأسلوب اليدوي قبل المترجم." },
-            { "t": "تحليل شجرة الـ AST وقت الـ Build", "b": "compiler", "why": "المترجم بيحلل الكود وقت التجميع ويحقن الكاش تلقائياً." },
-            { "t": "إدارة مصفوفات الـ Dependencies بإيدك", "b": "manual", "why": "كتابة وصيانة الـ deps يدوياً مصدر شائع للـ Stale Closures." },
-            { "t": "تثبيت دقيق للقيم والـ JSX تلقائياً", "b": "compiler", "why": "React Compiler بيعمل fine-grained memoization أوتوماتيك." }
+            {
+              "t": "تغليف كل handler بـ useCallback يدوياً",
+              "b": "manual",
+              "why": "ده الأسلوب اليدوي قبل المترجم."
+            },
+            {
+              "t": "تحليل شجرة الـ AST وقت الـ Build",
+              "b": "compiler",
+              "why": "المترجم بيحلل الكود وقت التجميع ويحقن الكاش تلقائياً."
+            },
+            {
+              "t": "إدارة مصفوفات الـ Dependencies بإيدك",
+              "b": "manual",
+              "why": "كتابة وصيانة الـ deps يدوياً مصدر شائع للـ Stale Closures."
+            },
+            {
+              "t": "تثبيت دقيق للقيم والـ JSX تلقائياً",
+              "b": "compiler",
+              "why": "React Compiler بيعمل fine-grained memoization أوتوماتيك."
+            }
           ]
         },
         {
@@ -515,7 +1062,10 @@
           "coach": "اعمل مصفوفة جديدة باستخدام الـ Spread operator (...tags).",
           "hint": "رجّع [...tags, tag] بدل tags.push(tag).",
           "start": "function addTag(tags, tag) {\n  tags.push(tag);\n  return tags;\n}",
-          "chips": ["return [...tags, tag];", "...tags"],
+          "chips": [
+            "return [...tags, tag];",
+            "...tags"
+          ],
           "checks": [
             {
               "label": "إنشاء مصفوفة جديدة بالـ Spread",
@@ -530,6 +1080,65 @@
           ],
           "solution": "function addTag(tags, tag) {\n  return [...tags, tag];\n}",
           "why": "الالتزام بالـ Immutability هو الشرط الأساسي عشان React و React Compiler يشتغلوا بدقة وأمان."
+        },
+        {
+          "id": "um-trace",
+          "type": "trace",
+          "prompt": "الأب مرر دالة handleClick عادية (بدون useCallback) لمكون ابن محمي بـ React.memo. لما الأب يعمل Re-render، مين اللي هيقرر إن الابن لازم يرندر تاني؟ اضغط على الـ Node الصح!",
+          "from": "parent",
+          "answer": "memoGate",
+          "packet": "Object.is(oldFn, newFn) === false",
+          "tone": "bad",
+          "history": [
+            {
+              "from": "state",
+              "to": "parent",
+              "packet": "setCount(c + 1)",
+              "tone": "amber"
+            }
+          ],
+          "nodes": [
+            {
+              "id": "state",
+              "icon": "cache",
+              "label": "Parent State",
+              "why": "اتغيرت وسببت Re-render للأب."
+            },
+            {
+              "id": "parent",
+              "icon": "browser",
+              "label": "Parent Component",
+              "why": "خلق دالة handleClick جديدة بعنوان ذاكرة جديد — بعتها لمين؟"
+            },
+            {
+              "id": "memoGate",
+              "icon": "shield",
+              "label": "React.memo Gate",
+              "why": "صح! بوابة React.memo بتفحص الـ Props بـ Object.is وتلاقي مرجع الدالة اتغير فبتسمح بريندر الابن."
+            },
+            {
+              "id": "compiler",
+              "icon": "worker",
+              "label": "useMemo Cache",
+              "why": "لأ، إحنا مستخدمناش useCallback أو useMemo هنا فمفيش كاش أصلاً!"
+            }
+          ],
+          "links": [
+            {
+              "from": "state",
+              "to": "parent"
+            },
+            {
+              "from": "parent",
+              "to": "memoGate"
+            },
+            {
+              "from": "parent",
+              "to": "compiler"
+            }
+          ],
+          "hint": "مين البوابة اللي بتقف قدام المكون الابن وتقارن الـ Props القديمة بالجديدة؟",
+          "why": "React.memo بتعمل مقارنة سطحية بـ Object.is؛ أي دالة جديدة بتكسر المقارنة وتجبر الابن على الـ Re-render."
         }
       ]
     },
@@ -648,12 +1257,37 @@
     }
   ],
   "recall": [
-    { "q": "ليه {} === {} بتطلع false في JavaScript؟", "a": "لأن الكائنات والدوال بتتقارن بالعنوان في الذاكرة (Referential Equality)، وكل إنشاء جديد بياخد عنوان مختلف." },
-    { "q": "إيه الفرق بين useMemo و useCallback؟", "a": "useMemo بيشغّل الدالة ويخزّن النتيجة، بينما useCallback بيخزّن مرجع الدالة نفسها من غير ما يشغّلها." },
-    { "q": "إمتى الميموزيشن يكون Premature Optimization؟", "a": "لما تغلّف عمليات بسيطة زي جمع رقمين أو دوال مش رايحة لـ React.memo؛ تكلفة الذاكرة والمقارنة بتكون أعلى من الفايدة." },
-    { "q": "إزاي نتفادى الـ Stale Closure جوا useCallback؟", "a": "إما نضيف كل المتغيرات المستخدمة في مصفوفة الـ Dependencies، أو نستخدم Functional State Update زي setItems(prev => [...prev, x])." },
-    { "q": "إيه اللي بترجعه دالة arePropsEqual في React.memo؟", "a": "بترجّع true لو الـ Props متطابقة وعايز تتخطى الرسم، و false لو اتغيرت وعايز تعيد الرسم (عكس shouldComponentUpdate)." },
-    { "q": "هل React.memo بيمنع إعادة الرسم لو الـ useState الداخلي اتغير؟", "a": "لا، React.memo بيحمي بس من تغيّر الأب بنفس الـ Props؛ أي تغيير في الحالة الداخلية أو الـ Context بيعيد الرسم عادي." },
-    { "q": "إزاي React 19 Compiler بيغيّر طريقة كتابتنا للأداء؟", "a": "بيحلل الـ AST وقت الـ Build ويحقن ميموزيشن دقيق تلقائياً طالما ملتزمين بـ Rules of React (Immutability و Pure Render)." }
+    {
+      "q": "ليه {} === {} بتطلع false في JavaScript؟",
+      "a": "لأن الكائنات والدوال بتتقارن بالعنوان في الذاكرة (Referential Equality)، وكل إنشاء جديد بياخد عنوان مختلف."
+    },
+    {
+      "q": "إيه الفرق بين useMemo و useCallback؟",
+      "a": "useMemo بيشغّل الدالة ويخزّن النتيجة، بينما useCallback بيخزّن مرجع الدالة نفسها من غير ما يشغّلها."
+    },
+    {
+      "q": "إمتى الميموزيشن يكون Premature Optimization؟",
+      "a": "لما تغلّف عمليات بسيطة زي جمع رقمين أو دوال مش رايحة لـ React.memo؛ تكلفة الذاكرة والمقارنة بتكون أعلى من الفايدة."
+    },
+    {
+      "q": "إزاي نتفادى الـ Stale Closure جوا useCallback؟",
+      "a": "إما نضيف كل المتغيرات المستخدمة في مصفوفة الـ Dependencies، أو نستخدم Functional State Update زي setItems(prev => [...prev, x])."
+    },
+    {
+      "q": "إيه اللي بترجعه دالة arePropsEqual في React.memo؟",
+      "a": "بترجّع true لو الـ Props متطابقة وعايز تتخطى الرسم، و false لو اتغيرت وعايز تعيد الرسم (عكس shouldComponentUpdate)."
+    },
+    {
+      "q": "هل React.memo بيمنع إعادة الرسم لو الـ useState الداخلي اتغير؟",
+      "a": "لا، React.memo بيحمي بس من تغيّر الأب بنفس الـ Props؛ أي تغيير في الحالة الداخلية أو الـ Context بيعيد الرسم عادي."
+    },
+    {
+      "q": "إزاي React 19 Compiler بيغيّر طريقة كتابتنا للأداء؟",
+      "a": "بيحلل الـ AST وقت الـ Build ويحقن ميموزيشن دقيق تلقائياً طالما ملتزمين بـ Rules of React (Immutability و Pure Render)."
+    },
+    {
+      "q": "إيه الفرق الجوهري بين useMemo و useCallback في React؟",
+      "a": "useMemo بتحفظ ناتج تنفيذ الدالة (القيمة المرجعة)، أما useCallback فبتحفظ مرجع الدالة نفسها بدون ما تنفذها، وفعلياً useCallback(fn, deps) بتساوي useMemo(() => fn, deps)."
+    }
   ]
 }

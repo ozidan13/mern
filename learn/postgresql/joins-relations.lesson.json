@@ -34,8 +34,14 @@
           "filename": "one-to-many.sql",
           "code": "-- 1:1 — UNIQUE على الـ Foreign Key\nCREATE TABLE user_profiles (\n  user_id BIGINT [[0|PRIMARY KEY REFERENCES users(id)]],\n  bio TEXT\n);\n\n-- 1:N — الـ FK دايما في جدول الـ Many (orders)\nCREATE TABLE orders (\n  id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,\n  [[1|customer_id BIGINT NOT NULL REFERENCES customers(id)]],\n  total NUMERIC(12, 2) NOT NULL\n);",
           "spots": [
-            { "title": "علاقة 1:1 صارمة", "say": "كون user_id هو PK و FK في نفس الوقت بيضمن إن كل مستخدم ليه بروفايل واحد بحد أقصى." },
-            { "title": "علاقة 1:N في جدول الـ Many", "say": "العميل الواحد يقدر يظهر في آلاف الصفوف في orders، لكن كل طلب تابع لعميل واحد." }
+            {
+              "title": "علاقة 1:1 صارمة",
+              "say": "كون user_id هو PK و FK في نفس الوقت بيضمن إن كل مستخدم ليه بروفايل واحد بحد أقصى."
+            },
+            {
+              "title": "علاقة 1:N في جدول الـ Many",
+              "say": "العميل الواحد يقدر يظهر في آلاف الصفوف في orders، لكن كل طلب تابع لعميل واحد."
+            }
           ]
         },
         {
@@ -48,8 +54,14 @@
           "filename": "many-to-many.sql",
           "code": "CREATE TABLE [[0|enrollments]] (\n  student_id BIGINT NOT NULL REFERENCES students(id),\n  course_id BIGINT NOT NULL REFERENCES courses(id),\n  enrolled_at TIMESTAMPTZ NOT NULL DEFAULT now(),\n  grade NUMERIC(5, 2),\n  [[1|PRIMARY KEY (student_id, course_id)]]\n);",
           "spots": [
-            { "title": "الجدول الوسيط (Junction Table)", "say": "بيكسر علاقة M:N بين students و courses لعلاقتين 1:N نظاف في 3NF." },
-            { "title": "مفتاح أساسي مركب", "say": "بيمنع تسجيل نفس الطالب في نفس الكورس مرتين وبيبني فهرس على (student_id, course_id)." }
+            {
+              "title": "الجدول الوسيط (Junction Table)",
+              "say": "بيكسر علاقة M:N بين students و courses لعلاقتين 1:N نظاف في 3NF."
+            },
+            {
+              "title": "مفتاح أساسي مركب",
+              "say": "بيمنع تسجيل نفس الطالب في نفس الكورس مرتين وبيبني فهرس على (student_id, course_id)."
+            }
           ]
         },
         {
@@ -63,9 +75,163 @@
           "filename": "fk-indexes.sql",
           "code": "-- فهرس ضروري لعمود المفتاح الأجنبي في علاقة 1:N\n[[0|CREATE INDEX idx_orders_customer_id]]\n  ON orders (customer_id);\n\n-- فهرس للعمود التاني في الجدول الوسيط M:N\n[[1|CREATE INDEX idx_enrollments_course_id]]\n  ON enrollments (course_id);",
           "spots": [
-            { "title": "فهرس الـ FK الأساسي", "say": "بيسرّع الـ JOIN بين customers و orders وبيمنع Seq Scan عند حذف عميل." },
-            { "title": "فهرس العمود التاني في M:N", "say": "المفتاح المركب (student_id, course_id) مبيخدمش البحث بـ course_id لوحده، فالفهرس ده ضروري." }
-          ]
+            {
+              "title": "فهرس الـ FK الأساسي",
+              "say": "بيسرّع الـ JOIN بين customers و orders وبيمنع Seq Scan عند حذف عميل."
+            },
+            {
+              "title": "فهرس العمود التاني في M:N",
+              "say": "المفتاح المركب (student_id, course_id) مبيخدمش البحث بـ course_id لوحده، فالفهرس ده ضروري."
+            }
+          ],
+          "scene": {
+            "title": "ليه فهرسة الـ Foreign Key بتمنع الـ Seq Scan؟",
+            "nodes": [
+              {
+                "id": "client",
+                "icon": "client",
+                "label": "JOIN Query",
+                "sub": "users JOIN orders"
+              },
+              {
+                "id": "api",
+                "icon": "api",
+                "label": "Query Planner",
+                "sub": "Choose Plan"
+              },
+              {
+                "id": "cache",
+                "icon": "cache",
+                "label": "FK B-Tree Index",
+                "sub": "idx_orders_user_id"
+              },
+              {
+                "id": "db",
+                "icon": "db",
+                "label": "orders Heap",
+                "sub": "5M Rows"
+              }
+            ],
+            "links": [
+              {
+                "from": "client",
+                "to": "api",
+                "label": "SQL"
+              },
+              {
+                "from": "api",
+                "to": "cache",
+                "label": "Index Scan"
+              },
+              {
+                "from": "cache",
+                "to": "db",
+                "label": "Fetch TIDs"
+              }
+            ],
+            "steps": [
+              {
+                "title": "طلب ربط أو حذف مستخدم",
+                "say": "لما تربط <bdi>users</bdi> مع <bdi>orders</bdi> أو تحذف مستخدم، بوستجريس محتاج يلاقي كل طلباته في <bdi>orders</bdi>.",
+                "from": "client",
+                "to": "api",
+                "tone": "accent",
+                "packet": "JOIN / DELETE",
+                "badge": {
+                  "node": "client",
+                  "text": "user_id = 42"
+                },
+                "codeLine": 2
+              },
+              {
+                "title": "تنبيه: بوستجريس لا يفهرس الـ FK تلقائياً",
+                "say": "بوستجريس مبيعملش <bdi>Index</bdi> على الـ <bdi>Foreign Key</bdi> لوحده! وجود <bdi>idx_orders_user_id</bdi> بيوفر مسح 5 مليون صف.",
+                "from": "api",
+                "to": "cache",
+                "tone": "ok",
+                "packet": "B-Tree Seek(42)",
+                "badge": {
+                  "node": "cache",
+                  "text": "O(log N)"
+                },
+                "codeLine": 4,
+                "inspect": {
+                  "summary": "Foreign Key Index Impact",
+                  "segments": [
+                    {
+                      "name": "Without Index (Seq Scan)",
+                      "bytes": 180,
+                      "tone": "bad"
+                    },
+                    {
+                      "name": "With FK Index (Bitmap/Index)",
+                      "bytes": 16,
+                      "tone": "ok"
+                    }
+                  ],
+                  "layers": [
+                    {
+                      "name": "WITHOUT INDEX",
+                      "tone": "bad",
+                      "fields": [
+                        [
+                          "scan",
+                          "Seq Scan on orders"
+                        ],
+                        [
+                          "time",
+                          "~450ms + Table Lock"
+                        ]
+                      ]
+                    },
+                    {
+                      "name": "WITH FK INDEX",
+                      "tone": "ok",
+                      "fields": [
+                        [
+                          "scan",
+                          "Index Scan"
+                        ],
+                        [
+                          "time",
+                          "~0.2ms"
+                        ]
+                      ]
+                    }
+                  ],
+                  "raw": "CREATE INDEX CONCURRENTLY idx_orders_user_id ON orders (user_id);",
+                  "note": "فهرسة كل <bdi>Foreign Key</bdi> قاعدة ذهبية في الإنتاج عشان تسريع الـ <bdi>JOIN</bdi> ومنع بطء الـ <bdi>DELETE</bdi>."
+                }
+              },
+              {
+                "title": "سحب الصفوف المطلوبة فقط",
+                "say": "الفهرس بيدّي الـ <bdi>TIDs</bdi> الدقيقة لطلبات العميل بس، فنجيبها من الـ <bdi>Heap</bdi> في أجزاء من المللي ثانية.",
+                "from": "cache",
+                "to": "db",
+                "tone": "ok",
+                "packet": "Fetch 3 Rows",
+                "badge": {
+                  "node": "db",
+                  "text": "3 Pages Read"
+                },
+                "codeLine": 6
+              },
+              {
+                "title": "إرجاع النتيجة بسرعة صاروخية",
+                "say": "النتيجة بتوصل للعميل في أقل من مللي ثانية من غير أي ضغط على القرص.",
+                "from": "db",
+                "to": "client",
+                "tone": "ok",
+                "packet": "Result (0.2ms)",
+                "badge": {
+                  "node": "client",
+                  "text": "Fast JOIN"
+                },
+                "codeLine": 7,
+                "focus": "all"
+              }
+            ]
+          }
         }
       ],
       "stages": [
@@ -76,9 +242,18 @@
           "coach": "ركّز في المفتاح المركب والفهرس الإضافي للعمود التاني.",
           "code": "CREATE TABLE [[0|order_items]] (\n  order_id BIGINT NOT NULL REFERENCES orders(id),\n  product_id BIGINT NOT NULL REFERENCES products(id),\n  qty INT NOT NULL CHECK (qty > 0),\n  [[1|PRIMARY KEY (order_id, product_id)]]\n);\n\n[[2|CREATE INDEX idx_order_items_product]]\n  ON order_items (product_id);",
           "spots": [
-            { "title": "جدول وسيط M:N", "say": "الطلب فيه منتجات كتير، والمنتج بيتطلب في طلبات كتير؛ فـ order_items بيكسر العلاقة." },
-            { "title": "Composite Primary Key", "say": "بيمنع تكرار نفس المنتج مرتين في نفس الطلب وبيفهرس order_id أولاً." },
-            { "title": "فهرسة العمود التاني", "say": "عشان لو عايز تعرف كل الطلبات اللي اشترت منتج معين بسرعة بدون Seq Scan." }
+            {
+              "title": "جدول وسيط M:N",
+              "say": "الطلب فيه منتجات كتير، والمنتج بيتطلب في طلبات كتير؛ فـ order_items بيكسر العلاقة."
+            },
+            {
+              "title": "Composite Primary Key",
+              "say": "بيمنع تكرار نفس المنتج مرتين في نفس الطلب وبيفهرس order_id أولاً."
+            },
+            {
+              "title": "فهرسة العمود التاني",
+              "say": "عشان لو عايز تعرف كل الطلبات اللي اشترت منتج معين بسرعة بدون Seq Scan."
+            }
           ]
         },
         {
@@ -88,16 +263,45 @@
           "prompt": "صنّف كل علاقة من دول لنوعها الصحيح: 1:1 ولا 1:N ولا M:N؟",
           "coach": "اسأل من الناحيتين: الواحد من هنا مرتبط بكام من هناك، والعكس؟",
           "buckets": [
-            { "id": "r11", "label": "1:1" },
-            { "id": "r1n", "label": "1:N" },
-            { "id": "rmn", "label": "M:N" }
+            {
+              "id": "r11",
+              "label": "1:1"
+            },
+            {
+              "id": "r1n",
+              "label": "1:N"
+            },
+            {
+              "id": "rmn",
+              "label": "M:N"
+            }
           ],
           "items": [
-            { "t": "مستخدم (users) وملف إعداداته الأمنية (user_security)", "b": "r11", "why": "كل مستخدم ليه ملف إعدادات أمنية واحد فقط." },
-            { "t": "قسم (departments) والموظفين اللي فيه (employees)", "b": "r1n", "why": "القسم فيه موظفين كتير، وكل موظف تابع لقسم واحد." },
-            { "t": "المقالات (posts) والوسوم (tags) المشتركة بينها", "b": "rmn", "why": "المقال ليه وسوم كتير، والوسم بيظهر في مقالات كتير (يحتاج جدول post_tags)." },
-            { "t": "الأطباء (doctors) والمرضى (patients) في مستشفى", "b": "rmn", "why": "الطبيب بيعالج مرضى كتير، والمريض بيزور أكتر من طبيب (جدول appointments)." },
-            { "t": "العميل (customers) والطلبات بتاعته (orders)", "b": "r1n", "why": "العميل بيعمل طلبات كتير، وكل طلب يخص عميل واحد." }
+            {
+              "t": "مستخدم (users) وملف إعداداته الأمنية (user_security)",
+              "b": "r11",
+              "why": "كل مستخدم ليه ملف إعدادات أمنية واحد فقط."
+            },
+            {
+              "t": "قسم (departments) والموظفين اللي فيه (employees)",
+              "b": "r1n",
+              "why": "القسم فيه موظفين كتير، وكل موظف تابع لقسم واحد."
+            },
+            {
+              "t": "المقالات (posts) والوسوم (tags) المشتركة بينها",
+              "b": "rmn",
+              "why": "المقال ليه وسوم كتير، والوسم بيظهر في مقالات كتير (يحتاج جدول post_tags)."
+            },
+            {
+              "t": "الأطباء (doctors) والمرضى (patients) في مستشفى",
+              "b": "rmn",
+              "why": "الطبيب بيعالج مرضى كتير، والمريض بيزور أكتر من طبيب (جدول appointments)."
+            },
+            {
+              "t": "العميل (customers) والطلبات بتاعته (orders)",
+              "b": "r1n",
+              "why": "العميل بيعمل طلبات كتير، وكل طلب يخص عميل واحد."
+            }
           ]
         },
         {
@@ -106,8 +310,18 @@
           "prompt": "كمّل إنشاء الجدول الوسيط post_tags والفهرس المفقود على tag_id.",
           "coach": "محتاجين REFERENCES و PRIMARY KEY مركب و CREATE INDEX.",
           "code": "CREATE TABLE post_tags (\n  post_id BIGINT NOT NULL [[0]] posts(id),\n  tag_id BIGINT NOT NULL REFERENCES tags(id),\n  [[1]] (post_id, tag_id)\n);\n[[2]] idx_post_tags_tag ON post_tags (tag_id);",
-          "tokens": ["REFERENCES", "PRIMARY KEY", "CREATE INDEX", "FOREIGN KEY", "UNIQUE"],
-          "answer": ["REFERENCES", "PRIMARY KEY", "CREATE INDEX"],
+          "tokens": [
+            "REFERENCES",
+            "PRIMARY KEY",
+            "CREATE INDEX",
+            "FOREIGN KEY",
+            "UNIQUE"
+          ],
+          "answer": [
+            "REFERENCES",
+            "PRIMARY KEY",
+            "CREATE INDEX"
+          ],
           "hint": "الربط بـ REFERENCES، والمفتاح المركب بـ PRIMARY KEY، والفهرس بـ CREATE INDEX.",
           "why": "بكده ربطنا الجدولين، منعنا التكرار بالمفتاح المركب، وفهرسنا tag_id لتسريع البحث العكسي."
         }
@@ -129,21 +343,54 @@
             "<strong>فخ خطير جداً:</strong> لو عملت <bdi><code>LEFT JOIN orders o ON c.id = o.customer_id</code></bdi> وبعدها كتبت <bdi><code>WHERE o.status = 'paid'</code></bdi>، انت كده <strong>حولت الـ LEFT JOIN لـ INNER JOIN بالغلط</strong>! لأن العملاء اللي ملهمش طلبات عندهم <bdi><code>o.status IS NULL</code></bdi>، فجملة <bdi><code>WHERE</code></bdi> هتشيلهم! الحل: حط شرط الجدول اليمين جوا جملة <bdi><code>ON</code></bdi> نفسها: <bdi><code>AND o.status = 'paid'</code></bdi>."
           ],
           "table": {
-            "headers": ["نوع الـ JOIN", "إيه اللي بيرجع في النتيجة؟", "أشهر استخدام"],
+            "headers": [
+              "نوع الـ JOIN",
+              "إيه اللي بيرجع في النتيجة؟",
+              "أشهر استخدام"
+            ],
             "rows": [
-              ["<bdi><code>INNER JOIN</code></bdi>", "التقاطع بس (الموجود في الجدولين)", "عرض الطلبات مع أسماء أصحابها"],
-              ["<bdi><code>LEFT JOIN</code></bdi>", "كل الشمال + المطابق من اليمين (أو NULL)", "كل العملاء حتى اللي مشترواش حاجة"],
-              ["<bdi><code>FULL OUTER JOIN</code></bdi>", "كل الشمال وكل اليمين معاً", "مطابقة كشفين حساب (Reconciliation)"],
-              ["<bdi><code>CROSS JOIN</code></bdi>", "ضرب كل صف × كل صف (Cartesian)", "توليد مصفوفة مقاسات × ألوان"],
-              ["<bdi><code>SELF JOIN</code></bdi>", "ربط الجدول بنفسه باستخدام Aliases", "الموظف واسم مديره من نفس الجدول"]
+              [
+                "<bdi><code>INNER JOIN</code></bdi>",
+                "التقاطع بس (الموجود في الجدولين)",
+                "عرض الطلبات مع أسماء أصحابها"
+              ],
+              [
+                "<bdi><code>LEFT JOIN</code></bdi>",
+                "كل الشمال + المطابق من اليمين (أو NULL)",
+                "كل العملاء حتى اللي مشترواش حاجة"
+              ],
+              [
+                "<bdi><code>FULL OUTER JOIN</code></bdi>",
+                "كل الشمال وكل اليمين معاً",
+                "مطابقة كشفين حساب (Reconciliation)"
+              ],
+              [
+                "<bdi><code>CROSS JOIN</code></bdi>",
+                "ضرب كل صف × كل صف (Cartesian)",
+                "توليد مصفوفة مقاسات × ألوان"
+              ],
+              [
+                "<bdi><code>SELF JOIN</code></bdi>",
+                "ربط الجدول بنفسه باستخدام Aliases",
+                "الموظف واسم مديره من نفس الجدول"
+              ]
             ]
           },
           "filename": "left-join-trap.sql",
           "code": "-- الصح: حط فلتر الجدول اليمين جوا ON عشان تحافظ على LEFT JOIN\nSELECT c.name, [[0|COALESCE(o.total, 0)]] AS paid_total\nFROM customers c\n[[1|LEFT JOIN orders o]]\n  ON o.customer_id = c.id\n  [[2|AND o.status = 'paid']];",
           "spots": [
-            { "title": "تنظيف الـ NULL بـ COALESCE", "say": "العميل اللي معندوش طلبات مدفوعة هيظهرله 0 بدل NULL." },
-            { "title": "LEFT JOIN", "say": "بيحافظ على كل صفوف جدول customers حتى لو ملهمش طلبات مدفوعة." },
-            { "title": "الشرط جوا ON مش WHERE", "say": "لو نقلت o.status = 'paid' لجملة WHERE، العملاء بدون طلبات هيختفوا!" }
+            {
+              "title": "تنظيف الـ NULL بـ COALESCE",
+              "say": "العميل اللي معندوش طلبات مدفوعة هيظهرله 0 بدل NULL."
+            },
+            {
+              "title": "LEFT JOIN",
+              "say": "بيحافظ على كل صفوف جدول customers حتى لو ملهمش طلبات مدفوعة."
+            },
+            {
+              "title": "الشرط جوا ON مش WHERE",
+              "say": "لو نقلت o.status = 'paid' لجملة WHERE، العملاء بدون طلبات هيختفوا!"
+            }
           ]
         },
         {
@@ -157,9 +404,18 @@
           "filename": "self-and-cross.sql",
           "code": "-- SELF JOIN: عرض كل موظف واسم مديره من نفس الجدول\nSELECT\n  e.name AS employee,\n  COALESCE([[0|m.name]], 'CEO') AS manager\nFROM [[1|employees e]]\n[[2|LEFT JOIN employees m]]\n  ON e.manager_id = m.id;",
           "spots": [
-            { "title": "عمود المدير من النسخة m", "say": "لو الموظف هو الـ CEO (manager_id IS NULL)، بتعرض 'CEO' بفضل LEFT JOIN و COALESCE." },
-            { "title": "النسخة الأولى e", "say": "الـ Alias إجباري في SELF JOIN عشان نفرّق بين صف الموظف وصف المدير." },
-            { "title": "الربط الذاتي بالنسخة m", "say": "استخدمنا LEFT JOIN مش INNER JOIN عشان الـ CEO نفسه ميختفيش من التقرير!" }
+            {
+              "title": "عمود المدير من النسخة m",
+              "say": "لو الموظف هو الـ CEO (manager_id IS NULL)، بتعرض 'CEO' بفضل LEFT JOIN و COALESCE."
+            },
+            {
+              "title": "النسخة الأولى e",
+              "say": "الـ Alias إجباري في SELF JOIN عشان نفرّق بين صف الموظف وصف المدير."
+            },
+            {
+              "title": "الربط الذاتي بالنسخة m",
+              "say": "استخدمنا LEFT JOIN مش INNER JOIN عشان الـ CEO نفسه ميختفيش من التقرير!"
+            }
           ]
         }
       ],
@@ -170,10 +426,22 @@
           "prompt": "وصّل كل نوع JOIN بالنتيجة أو السيناريو الصح بتاعه.",
           "coach": "افتكر جدول المقارنة: تقاطع، كل الشمال، الكل، ضرب، وربط ذاتي.",
           "pairs": [
-            ["INNER JOIN", "يرجّع الصفوف المتطابقة في الجدولين فقط"],
-            ["LEFT JOIN", "يرجّع كل صفوف الشمال مع NULL عند عدم التطابق"],
-            ["FULL OUTER JOIN", "مطابقة كشفين واكتشاف الناقص في الطرفين"],
-            ["CROSS JOIN", "ضرب كل صف × كل صف (توليد ألوان × مقاسات)"]
+            [
+              "INNER JOIN",
+              "يرجّع الصفوف المتطابقة في الجدولين فقط"
+            ],
+            [
+              "LEFT JOIN",
+              "يرجّع كل صفوف الشمال مع NULL عند عدم التطابق"
+            ],
+            [
+              "FULL OUTER JOIN",
+              "مطابقة كشفين واكتشاف الناقص في الطرفين"
+            ],
+            [
+              "CROSS JOIN",
+              "ضرب كل صف × كل صف (توليد ألوان × مقاسات)"
+            ]
           ]
         },
         {
@@ -183,8 +451,12 @@
           "coach": "ركز في مكان شرط status وفي نسيان COALESCE أو استخدام INNER/WHERE.",
           "code": "SELECT c.name, o.total\nFROM [[ok|customers c]]\nLEFT JOIN [[ok|orders o]]\n  ON c.id = o.customer_id\n[[0|WHERE o.status = 'paid']]\n  AND [[1|o.total != NULL]];",
           "bugs": [
-            { "why": "وجود o.status = 'paid' في WHERE بيلغي الـ LEFT JOIN ويخفي العملاء بدون طلبات! لازم يتنقل جوا ON." },
-            { "why": "o.total != NULL دايماً UNKNOWN؛ المقارنة مع NULL لازم تكون IS NOT NULL (أو تتشال خالص في LEFT JOIN)." }
+            {
+              "why": "وجود o.status = 'paid' في WHERE بيلغي الـ LEFT JOIN ويخفي العملاء بدون طلبات! لازم يتنقل جوا ON."
+            },
+            {
+              "why": "o.total != NULL دايماً UNKNOWN؛ المقارنة مع NULL لازم تكون IS NOT NULL (أو تتشال خالص في LEFT JOIN)."
+            }
           ]
         },
         {
@@ -193,10 +465,22 @@
           "prompt": "إيه اللي هيحصل لو ربطت جدولين كل واحد فيهم فيه 10,000 صف بـ CROSS JOIN (أو نسيت شرط الربط ON)؟",
           "coach": "احسب حاصل ضرب الصفوف في بعضها!",
           "options": [
-            { "t": "هينتج 100,000,000 صف (Cartesian Product) وممكن يخنق الرام والـ CPU بتوع السيرفر.", "why": "بالظبط! 10,000 × 10,000 = 100 مليون صف! ده أخطر خطأ ممكن تعمله في Production." },
-            { "t": "هيرجع 20,000 صف بس (مجموع الجدولين).", "why": "لأ، CROSS JOIN بيضرب الصفوف مش بيجمعها! الجمع بيكون في UNION ALL." },
-            { "t": "بوستجريس هتربطهم تلقائياً بعمود id.", "why": "بوستجريس عمرها ما تربط بـ id تلقائياً إلا لو كتبت شرط ON بنفسك (أو NATURAL JOIN اللي مبننصحش بيه)." },
-            { "t": "هيرجع 0 صفوف لأن مفيش شرط ON.", "why": "العكس تماماً! غياب شرط الربط بيخلي كل صف يطابق كل الصفوف التانية." }
+            {
+              "t": "هينتج 100,000,000 صف (Cartesian Product) وممكن يخنق الرام والـ CPU بتوع السيرفر.",
+              "why": "بالظبط! 10,000 × 10,000 = 100 مليون صف! ده أخطر خطأ ممكن تعمله في Production."
+            },
+            {
+              "t": "هيرجع 20,000 صف بس (مجموع الجدولين).",
+              "why": "لأ، CROSS JOIN بيضرب الصفوف مش بيجمعها! الجمع بيكون في UNION ALL."
+            },
+            {
+              "t": "بوستجريس هتربطهم تلقائياً بعمود id.",
+              "why": "بوستجريس عمرها ما تربط بـ id تلقائياً إلا لو كتبت شرط ON بنفسك (أو NATURAL JOIN اللي مبننصحش بيه)."
+            },
+            {
+              "t": "هيرجع 0 صفوف لأن مفيش شرط ON.",
+              "why": "العكس تماماً! غياب شرط الربط بيخلي كل صف يطابق كل الصفوف التانية."
+            }
           ],
           "answer": 0
         }
@@ -220,9 +504,18 @@
           "filename": "anti-join.sql",
           "code": "-- 1) الأفضل: NOT EXISTS (آمنة من NULL ومباشرة)\nSELECT c.id, c.name\nFROM customers c\nWHERE [[0|NOT EXISTS]] (\n  SELECT 1 FROM orders o\n  WHERE o.customer_id = c.id\n);\n\n-- 2) البديل المكافئ: LEFT JOIN + IS NULL\nSELECT c.id, c.name\nFROM customers c\n[[1|LEFT JOIN orders o]] ON o.customer_id = c.id\nWHERE [[2|o.id IS NULL]];",
           "spots": [
-            { "title": "NOT EXISTS", "say": "المعيار الذهبي للـ Anti-Join في PostgreSQL؛ آمنة ضد NULL وبتتحول لـ Hash Anti Join." },
-            { "title": "LEFT JOIN للـ Anti-Join", "say": "العملاء بدون طلبات هيطلع لهم NULL في كل أعمدة جدول orders." },
-            { "title": "فلترة o.id IS NULL", "say": "بنفحص الـ Primary Key بتاع الجدول اليمين (اللي عمره ما يكون NULL في صف حقيقي) عشان نضمن عدم وجود طلب." }
+            {
+              "title": "NOT EXISTS",
+              "say": "المعيار الذهبي للـ Anti-Join في PostgreSQL؛ آمنة ضد NULL وبتتحول لـ Hash Anti Join."
+            },
+            {
+              "title": "LEFT JOIN للـ Anti-Join",
+              "say": "العملاء بدون طلبات هيطلع لهم NULL في كل أعمدة جدول orders."
+            },
+            {
+              "title": "فلترة o.id IS NULL",
+              "say": "بنفحص الـ Primary Key بتاع الجدول اليمين (اللي عمره ما يكون NULL في صف حقيقي) عشان نضمن عدم وجود طلب."
+            }
           ]
         },
         {
@@ -240,7 +533,10 @@
           "filename": "not-in-trap.sql",
           "code": "-- خطر! لو في صف واحد بـ NULL النتيجة بتبقى 0 صفوف!\nSELECT id FROM customers\nWHERE id [[0|NOT IN]] (SELECT customer_id FROM orders);\n\n-- التفسير: id != 1 AND id != NULL  ==>  UNKNOWN!",
           "spots": [
-            { "title": "فخ NOT IN مع NULL", "say": "قيمة NULL واحدة في الـ Subquery بتبوظ كل نتائج الاستعلام وتخليه يرجّع فاضي!" }
+            {
+              "title": "فخ NOT IN مع NULL",
+              "say": "قيمة NULL واحدة في الـ Subquery بتبوظ كل نتائج الاستعلام وتخليه يرجّع فاضي!"
+            }
           ],
           "console": [
             "(0 rows)  -- Silent bug caused by 1 NULL value!"
@@ -255,10 +551,78 @@
           "coach": "لاحظ إزاي NOT EXISTS بتفحص وجود تطابق واحد بس باستخدام SELECT 1.",
           "code": "SELECT p.id, p.title\nFROM [[0|products p]]\nWHERE [[1|NOT EXISTS]] (\n  SELECT 1\n  FROM order_items oi\n  WHERE [[2|oi.product_id = p.id]]\n);",
           "spots": [
-            { "title": "الجدول الأساسي products", "say": "المنتجات اللي عايزين نفلترها ونطلع منها اللي متباعش." },
-            { "title": "NOT EXISTS (Anti-Join)", "say": "بوستجريس بتحوّلها لـ Hash Anti Join سريعة وآمنة تماماً حتى لو في NULL." },
-            { "title": "شرط الربط الداخلي", "say": "بيربط كل منتج ببنود الطلبات؛ لو مفيش ولا صف مطابق، المنتج بيظهر في النتيجة." }
+            {
+              "title": "الجدول الأساسي products",
+              "say": "المنتجات اللي عايزين نفلترها ونطلع منها اللي متباعش."
+            },
+            {
+              "title": "NOT EXISTS (Anti-Join)",
+              "say": "بوستجريس بتحوّلها لـ Hash Anti Join سريعة وآمنة تماماً حتى لو في NULL."
+            },
+            {
+              "title": "شرط الربط الداخلي",
+              "say": "بيربط كل منتج ببنود الطلبات؛ لو مفيش ولا صف مطابق، المنتج بيظهر في النتيجة."
+            }
           ]
+        },
+        {
+          "id": "s-trace-hash-join",
+          "type": "trace",
+          "prompt": "في خوارزمية Hash Join لربط جدول users الصغير بجدول orders الكبير، فين بوستجريس بيبني جدول الـ Hash الخاص بـ users في المرحلة الأولى؟",
+          "from": "db",
+          "answer": "cache",
+          "packet": "Build Hash(users)",
+          "tone": "accent",
+          "history": [
+            {
+              "from": "client",
+              "to": "db",
+              "packet": "SELECT * FROM users JOIN orders",
+              "tone": "accent"
+            }
+          ],
+          "nodes": [
+            {
+              "id": "client",
+              "icon": "client",
+              "label": "App Client",
+              "why": "العميل مستني النتيجة النهائية بعد انتهاء الربط."
+            },
+            {
+              "id": "db",
+              "icon": "db",
+              "label": "users Table",
+              "why": "الصفوف بتطلع من هنا دلوقتي — لازم تتخزن في مكان سريع في الرام!"
+            },
+            {
+              "id": "cache",
+              "icon": "cache",
+              "label": "work_mem Hash Table",
+              "why": "صح! المرحلة الأولى (Build) بتبني Hash Table للجدول الصغير جوا work_mem."
+            },
+            {
+              "id": "worker",
+              "icon": "worker",
+              "label": "Probe Output",
+              "why": "الـ Probe بيحصل في المرحلة التانية لما نعدّي على جدول orders."
+            }
+          ],
+          "links": [
+            {
+              "from": "db",
+              "to": "cache"
+            },
+            {
+              "from": "db",
+              "to": "worker"
+            },
+            {
+              "from": "cache",
+              "to": "client"
+            }
+          ],
+          "hint": "المرحلة الأولى محتاجة مساحة ذاكرة سريعة مخصصة للاستعلام.",
+          "why": "Hash Join بيبني جدول التجزئة من الجدول الأصغر جوا work_mem الأول عشان يطابق الجدول الكبير في O(1)."
         },
         {
           "id": "s3-2",
@@ -266,10 +630,22 @@
           "prompt": "جدول archived_orders فيه 3 قيم لـ customer_id هم: (5, 8, NULL). إيه اللي هيرجعه الاستعلام SELECT id FROM customers WHERE id NOT IN (SELECT customer_id FROM archived_orders)؟",
           "coach": "فُك جملة NOT IN لـ AND مع != وشوف NULL هتعمل إيه!",
           "options": [
-            { "t": "0 صفوف (نتيجة فاضية تماماً) بسبب وجود NULL واحدة في القائمة!", "why": "برافو! لأن id != NULL بتدي UNKNOWN، فشرط الـ AND كله بيبقى UNKNOWN لكل العملاء." },
-            { "t": "كل العملاء ما عدا العميل 5 والعميل 8.", "why": "ده اللي المطور كان يتمنى يحصل، لكن وجود NULL في NOT IN بيدمّر الشرط كله!" },
-            { "t": "العميل 5 والعميل 8 بس.", "why": "لأ، دي NOT IN مش IN، ومع وجود NULL بترجع 0 صفوف." },
-            { "t": "السيرفر هيضرب Division by Zero Error.", "why": "مفيش أي Error هيطلع؛ وده اللي بيخلي فخ NOT IN خطير جداً لأنه بيفشل بصمت!" }
+            {
+              "t": "0 صفوف (نتيجة فاضية تماماً) بسبب وجود NULL واحدة في القائمة!",
+              "why": "برافو! لأن id != NULL بتدي UNKNOWN، فشرط الـ AND كله بيبقى UNKNOWN لكل العملاء."
+            },
+            {
+              "t": "كل العملاء ما عدا العميل 5 والعميل 8.",
+              "why": "ده اللي المطور كان يتمنى يحصل، لكن وجود NULL في NOT IN بيدمّر الشرط كله!"
+            },
+            {
+              "t": "العميل 5 والعميل 8 بس.",
+              "why": "لأ، دي NOT IN مش IN، ومع وجود NULL بترجع 0 صفوف."
+            },
+            {
+              "t": "السيرفر هيضرب Division by Zero Error.",
+              "why": "مفيش أي Error هيطلع؛ وده اللي بيخلي فخ NOT IN خطير جداً لأنه بيفشل بصمت!"
+            }
           ],
           "answer": 0
         },
@@ -279,11 +655,24 @@
           "prompt": "أصلح الاستعلام ده بحذف NOT IN الخطيرة واستبدالها بـ NOT EXISTS سليمة تجيب المستخدمين اللي معندهمش ولا فاتورة في جدول invoices.",
           "coach": "استخدم WHERE NOT EXISTS (SELECT 1 FROM invoices i WHERE i.user_id = u.id).",
           "start": "SELECT u.id, u.email\nFROM users u\nWHERE u.id NOT IN (\n  SELECT user_id FROM invoices\n);",
-          "chips": ["WHERE NOT EXISTS (", "SELECT 1 FROM invoices i", "WHERE i.user_id = u.id"],
+          "chips": [
+            "WHERE NOT EXISTS (",
+            "SELECT 1 FROM invoices i",
+            "WHERE i.user_id = u.id"
+          ],
           "checks": [
-            { "notRegex": "NOT\\s+IN", "fail": "شيل NOT IN الخطيرة تماماً!" },
-            { "regex": "NOT\\s+EXISTS\\s*\\(", "fail": "استخدم NOT EXISTS (...) عشان تعمل Anti-Join آمن من NULL." },
-            { "regex": "user_id\\s*=\\s*u\\.id|u\\.id\\s*=\\s*\\w*\\.?user_id", "fail": "لازم تربط عمود user_id في invoices بـ u.id جوا الـ Subquery." }
+            {
+              "notRegex": "NOT\\s+IN",
+              "fail": "شيل NOT IN الخطيرة تماماً!"
+            },
+            {
+              "regex": "NOT\\s+EXISTS\\s*\\(",
+              "fail": "استخدم NOT EXISTS (...) عشان تعمل Anti-Join آمن من NULL."
+            },
+            {
+              "regex": "user_id\\s*=\\s*u\\.id|u\\.id\\s*=\\s*\\w*\\.?user_id",
+              "fail": "لازم تربط عمود user_id في invoices بـ u.id جوا الـ Subquery."
+            }
           ],
           "solution": "SELECT u.id, u.email\nFROM users u\nWHERE NOT EXISTS (\n  SELECT 1 FROM invoices i\n  WHERE i.user_id = u.id\n);"
         }
@@ -306,9 +695,18 @@
           "filename": "group-by-having.sql",
           "code": "SELECT\n  customer_id,\n  COUNT(id) AS orders_cnt,\n  SUM(total) AS total_spent\nFROM orders\n[[0|WHERE status = 'paid']]\n[[1|GROUP BY customer_id]]\n[[2|HAVING SUM(total) >= 5000]]\nORDER BY total_spent DESC;",
           "spots": [
-            { "title": "WHERE قبل التجميع", "say": "بتستبعد الطلبات الملغية والمعلقة بدري قبل ما المحرك يجمع أي أرقام." },
-            { "title": "GROUP BY", "say": "بتجمع كل صفوف نفس العميل في سلة واحدة عشان نحسب COUNT و SUM لكل عميل." },
-            { "title": "HAVING بعد التجميع", "say": "بتفلتر المجموعات نفسها وتسيب بس العملاء VIP اللي صرفوا 5000 فأكثر." }
+            {
+              "title": "WHERE قبل التجميع",
+              "say": "بتستبعد الطلبات الملغية والمعلقة بدري قبل ما المحرك يجمع أي أرقام."
+            },
+            {
+              "title": "GROUP BY",
+              "say": "بتجمع كل صفوف نفس العميل في سلة واحدة عشان نحسب COUNT و SUM لكل عميل."
+            },
+            {
+              "title": "HAVING بعد التجميع",
+              "say": "بتفلتر المجموعات نفسها وتسيب بس العملاء VIP اللي صرفوا 5000 فأكثر."
+            }
           ]
         },
         {
@@ -322,8 +720,14 @@
           "filename": "count-and-filter.sql",
           "code": "SELECT\n  c.id,\n  c.name,\n  [[0|COUNT(o.id)]] AS total_orders,\n  COUNT(o.id) [[1|FILTER (WHERE o.status = 'paid')]] AS paid_orders\nFROM customers c\nLEFT JOIN orders o ON o.customer_id = c.id\nGROUP BY c.id, c.name;",
           "spots": [
-            { "title": "COUNT(o.id) مش COUNT(*)", "say": "بتتجاهل الـ NULL فترجّع 0 للعميل اللي معملش ولا طلب." },
-            { "title": "FILTER (WHERE ...)", "say": "ميزة SQL قياسية مدعومة في PostgreSQL لحساب تجميعات مشروطة بسطر نظيف وسريع." }
+            {
+              "title": "COUNT(o.id) مش COUNT(*)",
+              "say": "بتتجاهل الـ NULL فترجّع 0 للعميل اللي معملش ولا طلب."
+            },
+            {
+              "title": "FILTER (WHERE ...)",
+              "say": "ميزة SQL قياسية مدعومة في PostgreSQL لحساب تجميعات مشروطة بسطر نظيف وسريع."
+            }
           ]
         },
         {
@@ -341,7 +745,10 @@
           "filename": "avoid-correlated.sql",
           "code": "-- الحل السريع بدون Correlated Subquery\nWITH order_totals AS (\n  SELECT customer_id, COUNT(*) AS cnt, SUM(total) AS spent\n  FROM orders\n  GROUP BY customer_id\n)\nSELECT c.name, COALESCE(ot.cnt, 0) AS orders_cnt\nFROM customers c\n[[0|LEFT JOIN order_totals ot]] ON ot.customer_id = c.id;",
           "spots": [
-            { "title": "تجميع في CTE ثم LEFT JOIN", "say": "بيمسح جدول orders مرة واحدة بس بدل مرة لكل عميل، وبيمنع تضاعف الصفوف (Fan-out)." }
+            {
+              "title": "تجميع في CTE ثم LEFT JOIN",
+              "say": "بيمسح جدول orders مرة واحدة بس بدل مرة لكل عميل، وبيمنع تضاعف الصفوف (Fan-out)."
+            }
           ]
         }
       ],
@@ -367,8 +774,12 @@
           "coach": "بص على دالة العد مع LEFT JOIN وعلى مكان شرط COUNT.",
           "code": "SELECT c.id, c.name, [[0|COUNT(*)]] AS cnt\nFROM customers c\nLEFT JOIN orders o ON [[ok|o.customer_id = c.id]]\n[[1|WHERE COUNT(o.id) < 3]]\nGROUP BY [[ok|c.id, c.name]];",
           "bugs": [
-            { "why": "مع LEFT JOIN، دالة COUNT(*) بتعد العميل اللي ملوش طلبات كـ 1 مش 0! لازم COUNT(o.id)." },
-            { "why": "ممنوع استخدام دوال التجميع زي COUNT جوا WHERE! لازم تتكتب HAVING COUNT(o.id) < 3 بعد GROUP BY." }
+            {
+              "why": "مع LEFT JOIN، دالة COUNT(*) بتعد العميل اللي ملوش طلبات كـ 1 مش 0! لازم COUNT(o.id)."
+            },
+            {
+              "why": "ممنوع استخدام دوال التجميع زي COUNT جوا WHERE! لازم تتكتب HAVING COUNT(o.id) < 3 بعد GROUP BY."
+            }
           ]
         },
         {
@@ -377,8 +788,18 @@
           "prompt": "كمّل الاستعلام لحساب عدد الطلبات المدفوعة لكل عميل وعرض العملاء اللي صرفوا أكتر من 1000 جنيه بس.",
           "coach": "استخدم FILTER و GROUP BY و HAVING.",
           "code": "SELECT c.id,\n  COUNT(o.id) [[0]] (WHERE o.status = 'paid') AS paid_cnt\nFROM customers c\nLEFT JOIN orders o ON o.customer_id = c.id\n[[1]] c.id\n[[2]] SUM(o.total) > 1000;",
-          "tokens": ["FILTER", "GROUP BY", "HAVING", "WHERE", "CASE"],
-          "answer": ["FILTER", "GROUP BY", "HAVING"],
+          "tokens": [
+            "FILTER",
+            "GROUP BY",
+            "HAVING",
+            "WHERE",
+            "CASE"
+          ],
+          "answer": [
+            "FILTER",
+            "GROUP BY",
+            "HAVING"
+          ],
           "hint": "للتجميع المشروط FILTER، وللتجميع GROUP BY، ولفلترة المجموعات HAVING.",
           "why": "FILTER (WHERE ...) بتحسب تجميع مشروط بنظافة، و GROUP BY بتجمع لكل عميل، و HAVING بتفلتر الإجمالي."
         }
@@ -400,25 +821,215 @@
             "<strong>2. Hash Join</strong>: البطل للجداول المتوسطة والكبيرة بدون فهارس مرتبة! بيبني <strong>Hash Table</strong> في الرام (<bdi><code>work_mem</code></bdi>) للجدول الأصغر، وبعدين يمسح الجدول الأكبر مرة واحدة ويدور في الـ Hash Table بـ <bdi><code>O(1)</code></bdi>. <strong>3. Merge Join</strong>: لو الجدولين مرتبين أصلاً على عمود الربط (بفضل B-Tree Indexes مثلاً)، بيمشي بمؤشرين بالتوازي على الجدولين بذاكرة قليلة جداً وسرعة صاروخية!"
           ],
           "table": {
-            "headers": ["الخوارزمية", "متى يختارها المحرك؟", "متطلبات الأداء"],
+            "headers": [
+              "الخوارزمية",
+              "متى يختارها المحرك؟",
+              "متطلبات الأداء"
+            ],
             "rows": [
-              ["<bdi><strong>Nested Loop</strong></bdi>", "جدول صغير جداً + فهرس على الجدول التاني", "فهرس B-Tree على عمود الربط (FK)"],
-              ["<bdi><strong>Hash Join</strong></bdi>", "جداول كبيرة غير مرتبة وشرط تساوي (=)", "ذاكرة <bdi><code>work_mem</code></bdi> كافية للجدول الأصغر"],
-              ["<bdi><strong>Merge Join</strong></bdi>", "جدولين كبيرين مرتبين مسبقاً على مفتاح الربط", "بيانات مرتبة (فهارس أو Sort) وشرط (=)"]
+              [
+                "<bdi><strong>Nested Loop</strong></bdi>",
+                "جدول صغير جداً + فهرس على الجدول التاني",
+                "فهرس B-Tree على عمود الربط (FK)"
+              ],
+              [
+                "<bdi><strong>Hash Join</strong></bdi>",
+                "جداول كبيرة غير مرتبة وشرط تساوي (=)",
+                "ذاكرة <bdi><code>work_mem</code></bdi> كافية للجدول الأصغر"
+              ],
+              [
+                "<bdi><strong>Merge Join</strong></bdi>",
+                "جدولين كبيرين مرتبين مسبقاً على مفتاح الربط",
+                "بيانات مرتبة (فهارس أو Sort) وشرط (=)"
+              ]
             ]
           },
           "filename": "explain-joins.sql",
           "code": "-- فحص خوارزمية الربط اللي اختارها المحرك فعليا\n[[0|EXPLAIN (ANALYZE, BUFFERS)]]\nSELECT c.name, o.total\nFROM customers c\nJOIN orders o ON [[1|o.customer_id = c.id]]\nWHERE c.city = 'Cairo';",
           "spots": [
-            { "title": "EXPLAIN (ANALYZE, BUFFERS)", "say": "أهم أداة لمهندس PostgreSQL: بتوريك الخوارزمية الفعلية (Hash/Nested Loop/Merge) والوقت والذاكرة." },
-            { "title": "شرط التساوي (=)", "say": "Hash Join و Merge Join بيشتغلوا مع شروط التساوي (=)؛ الشروط زي < أو > بتضطر المحرك لـ Nested Loop." }
+            {
+              "title": "EXPLAIN (ANALYZE, BUFFERS)",
+              "say": "أهم أداة لمهندس PostgreSQL: بتوريك الخوارزمية الفعلية (Hash/Nested Loop/Merge) والوقت والذاكرة."
+            },
+            {
+              "title": "شرط التساوي (=)",
+              "say": "Hash Join و Merge Join بيشتغلوا مع شروط التساوي (=)؛ الشروط زي < أو > بتضطر المحرك لـ Nested Loop."
+            }
           ],
           "console": [
             "Hash Join  (actual time=1.2..8.4 rows=1420)",
             "  Hash Cond: (o.customer_id = c.id)",
             "  -> Seq Scan on orders o",
             "  -> Hash  (Buckets: 1024  Memory: 42kB)"
-          ]
+          ],
+          "scene": {
+            "title": "تنفيذ خوارزمية Hash Join جوا work_mem",
+            "nodes": [
+              {
+                "id": "db",
+                "icon": "db",
+                "label": "Tables",
+                "sub": "users & orders"
+              },
+              {
+                "id": "cache",
+                "icon": "cache",
+                "label": "work_mem",
+                "sub": "Hash Table"
+              },
+              {
+                "id": "worker",
+                "icon": "worker",
+                "label": "Hash Join",
+                "sub": "Probe Phase"
+              },
+              {
+                "id": "client",
+                "icon": "client",
+                "label": "Result Set",
+                "sub": "Matched Rows"
+              }
+            ],
+            "links": [
+              {
+                "from": "db",
+                "to": "cache",
+                "label": "Build Phase"
+              },
+              {
+                "from": "db",
+                "to": "worker",
+                "label": "Stream orders"
+              },
+              {
+                "from": "cache",
+                "to": "worker",
+                "label": "O(1) Lookup"
+              },
+              {
+                "from": "worker",
+                "to": "client",
+                "label": "Output"
+              }
+            ],
+            "steps": [
+              {
+                "title": "مرحلة البناء (Build Phase)",
+                "say": "الـ <bdi>Planner</bdi> بيختار الجدول الأصغر (<bdi>users</bdi>) ويبني منه <bdi>Hash Table</bdi> سريعة جوا ذاكرة <bdi>work_mem</bdi>.",
+                "from": "db",
+                "to": "cache",
+                "tone": "accent",
+                "packet": "Build Hash(users)",
+                "badge": {
+                  "node": "cache",
+                  "text": "In-Memory Hash"
+                },
+                "codeLine": 2,
+                "facts": [
+                  [
+                    "PHASE",
+                    "Build"
+                  ],
+                  [
+                    "MEMORY",
+                    "work_mem"
+                  ]
+                ]
+              },
+              {
+                "title": "مرحلة الفحص (Probe Phase)",
+                "say": "بعدها بيمر على صفوف الجدول الكبير (<bdi>orders</bdi>) صف بصف ويحسب الـ <bdi>Hash</bdi> لـ <bdi>user_id</bdi>.",
+                "from": "db",
+                "to": "worker",
+                "tone": "amber",
+                "packet": "Scan orders",
+                "badge": {
+                  "node": "worker",
+                  "text": "Probing..."
+                },
+                "codeLine": 4,
+                "inspect": {
+                  "summary": "Hash Join Execution Plan",
+                  "segments": [
+                    {
+                      "name": "Build (users)",
+                      "bytes": 64,
+                      "tone": "accent"
+                    },
+                    {
+                      "name": "Hash Probe (O(1))",
+                      "bytes": 48,
+                      "tone": "amber"
+                    },
+                    {
+                      "name": "Joined Tuples",
+                      "bytes": 80,
+                      "tone": "ok"
+                    }
+                  ],
+                  "layers": [
+                    {
+                      "name": "JOIN STRATEGY",
+                      "tone": "accent",
+                      "fields": [
+                        [
+                          "algorithm",
+                          "Hash Join"
+                        ],
+                        [
+                          "cost",
+                          "O(N + M)"
+                        ]
+                      ]
+                    },
+                    {
+                      "name": "MEMORY",
+                      "tone": "ok",
+                      "fields": [
+                        [
+                          "work_mem",
+                          "4MB–64MB"
+                        ],
+                        [
+                          "spill_to_disk",
+                          "Batches=1 (RAM)"
+                        ]
+                      ]
+                    }
+                  ],
+                  "raw": "Hash Join  (cost=35.50..1840.20 rows=50000)\n  Hash Cond: (orders.user_id = users.id)\n  -> Seq Scan on orders\n  -> Hash (Buckets: 1024  Memory Usage: 48kB)",
+                  "note": "لو <bdi>work_mem</bdi> أصغر من الـ Hash Table، بوستجريس بيقسمها لـ <bdi>Batches</bdi> على القرص وده بيبطّأ الربط."
+                }
+              },
+              {
+                "title": "مطابقة المفتاح في O(1)",
+                "say": "الـ <bdi>Hash Join</bdi> بيطابق كل طلب مع صاحبه في <bdi>work_mem</bdi> في خطوة واحدة <bdi>O(1)</bdi>.",
+                "from": "cache",
+                "to": "worker",
+                "tone": "ok",
+                "packet": "Match user_id",
+                "badge": {
+                  "node": "worker",
+                  "text": "Matched!"
+                },
+                "codeLine": 5
+              },
+              {
+                "title": "إرجاع النتائج للعميل",
+                "say": "الصفوف المربوطة بتتجمع وتتبعت للعميل بأعلى سرعة ممكنة لربط الجداول الكبيرة.",
+                "from": "worker",
+                "to": "client",
+                "tone": "ok",
+                "packet": "Joined Rows",
+                "badge": {
+                  "node": "client",
+                  "text": "Done"
+                },
+                "codeLine": 6,
+                "focus": "all"
+              }
+            ]
+          }
         },
         {
           "tab": "CTEs و CTE Inlining",
@@ -430,8 +1041,14 @@
           "filename": "cte-inlining.sql",
           "code": "[[0|WITH]] monthly_rev AS (\n  SELECT customer_id, SUM(total) AS spent\n  FROM orders\n  WHERE ordered_at >= now() - INTERVAL '30 days'\n  GROUP BY customer_id\n)\nSELECT c.name, COALESCE(m.spent, 0) AS spent\nFROM customers c\nLEFT JOIN [[1|monthly_rev m]] ON c.id = m.customer_id\nORDER BY spent DESC;",
           "spots": [
-            { "title": "تعريف CTE بـ WITH", "say": "بيفصل حساب إيرادات آخر 30 يوم في خطوة نظيفة ومقروءة، وبوستجريس 12+ بتحسّنها تلقائياً بـ Inlining." },
-            { "title": "استخدام الـ CTE كجدول مؤقت", "say": "بنربط customers بنتيجة الـ CTE بـ LEFT JOIN آمن مع COALESCE." }
+            {
+              "title": "تعريف CTE بـ WITH",
+              "say": "بيفصل حساب إيرادات آخر 30 يوم في خطوة نظيفة ومقروءة، وبوستجريس 12+ بتحسّنها تلقائياً بـ Inlining."
+            },
+            {
+              "title": "استخدام الـ CTE كجدول مؤقت",
+              "say": "بنربط customers بنتيجة الـ CTE بـ LEFT JOIN آمن مع COALESCE."
+            }
           ]
         },
         {
@@ -444,9 +1061,18 @@
           "filename": "recursive-cte.sql",
           "code": "[[0|WITH RECURSIVE]] org_tree AS (\n  -- 1. Base Query: الجذر\n  SELECT id, name, manager_id, 1 AS depth\n  FROM employees WHERE manager_id IS NULL\n  [[1|UNION ALL]]\n  -- 2. Recursive Query: المرؤوسين\n  SELECT e.id, e.name, e.manager_id, t.depth + 1\n  FROM employees e\n  JOIN [[2|org_tree t]] ON e.manager_id = t.id\n)\nSELECT * FROM org_tree ORDER BY depth;",
           "spots": [
-            { "title": "WITH RECURSIVE", "say": "بيسمح للـ CTE إنه ينادي نفسه بشكل تكراري للمشي جوا الهياكل الشجرية بأي عمق." },
-            { "title": "UNION ALL", "say": "بيربط نتيجة الـ Base Query بنتائج كل دورة تكرارية (أسرع من UNION لأنه مبيعملش Sort لإزالة التكرار)." },
-            { "title": "الربط بنتيجة الدورة السابقة", "say": "كل دورة بتاخد الموظفين الجداد بس وتجيب اللي تحتهم لحد ما الشجرة تخلص." }
+            {
+              "title": "WITH RECURSIVE",
+              "say": "بيسمح للـ CTE إنه ينادي نفسه بشكل تكراري للمشي جوا الهياكل الشجرية بأي عمق."
+            },
+            {
+              "title": "UNION ALL",
+              "say": "بيربط نتيجة الـ Base Query بنتائج كل دورة تكرارية (أسرع من UNION لأنه مبيعملش Sort لإزالة التكرار)."
+            },
+            {
+              "title": "الربط بنتيجة الدورة السابقة",
+              "say": "كل دورة بتاخد الموظفين الجداد بس وتجيب اللي تحتهم لحد ما الشجرة تخلص."
+            }
           ]
         }
       ],
@@ -458,15 +1084,40 @@
           "prompt": "اختار خوارزمية الربط الفيزيائية اللي PostgreSQL غالباً هتختارها لكل سيناريو.",
           "coach": "صغير + Index = Nested Loop، كبير غير مرتب = Hash Join، كبير ومرتب مسبقاً = Merge Join.",
           "buckets": [
-            { "id": "nl", "label": "Nested Loop Join" },
-            { "id": "hj", "label": "Hash Join" },
-            { "id": "mj", "label": "Merge Join" }
+            {
+              "id": "nl",
+              "label": "Nested Loop Join"
+            },
+            {
+              "id": "hj",
+              "label": "Hash Join"
+            },
+            {
+              "id": "mj",
+              "label": "Merge Join"
+            }
           ],
           "items": [
-            { "t": "عميل واحد (بعد WHERE id = 5) مربوط بجدول طلبات عليه Index على customer_id", "b": "nl", "why": "الجدول الخارجي فيه صف واحد والتاني مفهرس؛ Nested Loop مع Index Scan بتخلص في ميكروثانية!" },
-            { "t": "ربط جدولين ضخمين بدون فهارس على عمود الربط بشرط تساوي (=)", "b": "hj", "why": "Hash Join بيبني Hash Table للجدول الأصغر في work_mem ويمسح الأكبر مرة واحدة." },
-            { "t": "ربط جدولين ضخمين الاتنين متخزنين ومرتبين بالفعل على مفتاح الربط", "b": "mj", "why": "Merge Join بيمشي بمؤشرين متوازيين على الجدولين المرتبين بأقل استهلاك للرام." },
-            { "t": "ربط 10 فروع بجدول مبيعات مفهرس بـ branch_id", "b": "nl", "why": "10 صفوف بس ضد جدول مفهرس: Nested Loop هو الخيار الأسرع." }
+            {
+              "t": "عميل واحد (بعد WHERE id = 5) مربوط بجدول طلبات عليه Index على customer_id",
+              "b": "nl",
+              "why": "الجدول الخارجي فيه صف واحد والتاني مفهرس؛ Nested Loop مع Index Scan بتخلص في ميكروثانية!"
+            },
+            {
+              "t": "ربط جدولين ضخمين بدون فهارس على عمود الربط بشرط تساوي (=)",
+              "b": "hj",
+              "why": "Hash Join بيبني Hash Table للجدول الأصغر في work_mem ويمسح الأكبر مرة واحدة."
+            },
+            {
+              "t": "ربط جدولين ضخمين الاتنين متخزنين ومرتبين بالفعل على مفتاح الربط",
+              "b": "mj",
+              "why": "Merge Join بيمشي بمؤشرين متوازيين على الجدولين المرتبين بأقل استهلاك للرام."
+            },
+            {
+              "t": "ربط 10 فروع بجدول مبيعات مفهرس بـ branch_id",
+              "b": "nl",
+              "why": "10 صفوف بس ضد جدول مفهرس: Nested Loop هو الخيار الأسرع."
+            }
           ]
         },
         {
@@ -476,9 +1127,18 @@
           "coach": "دور على الأجزاء التلاتة: Base Query و UNION ALL و Recursive Step.",
           "code": "[[0|WITH RECURSIVE]] thread AS (\n  SELECT id, body, parent_id, 0 AS lvl\n  FROM comments WHERE [[1|parent_id IS NULL]]\n  [[2|UNION ALL]]\n  SELECT c.id, c.body, c.parent_id, t.lvl + 1\n  FROM comments c\n  JOIN thread t ON c.parent_id = t.id\n)\nSELECT * FROM thread;",
           "spots": [
-            { "title": "WITH RECURSIVE", "say": "يعلن إن الـ CTE ده تكراري لمعالجة الهياكل الهرمية والشجرية." },
-            { "title": "نقطة البداية (Base Query)", "say": "بيبدأ بالتعليقات الرئيسية (اللي ملهاش parent_id) بمستوى lvl = 0." },
-            { "title": "UNION ALL", "say": "يدمج الردود الجديدة في كل مستوى مع المستويات السابقة بدون تكلفة فرز إضافية." }
+            {
+              "title": "WITH RECURSIVE",
+              "say": "يعلن إن الـ CTE ده تكراري لمعالجة الهياكل الهرمية والشجرية."
+            },
+            {
+              "title": "نقطة البداية (Base Query)",
+              "say": "بيبدأ بالتعليقات الرئيسية (اللي ملهاش parent_id) بمستوى lvl = 0."
+            },
+            {
+              "title": "UNION ALL",
+              "say": "يدمج الردود الجديدة في كل مستوى مع المستويات السابقة بدون تكلفة فرز إضافية."
+            }
           ]
         },
         {
@@ -487,10 +1147,22 @@
           "prompt": "إيه اللي اتغيّر في PostgreSQL 12+ بخصوص الـ CTEs وميزة CTE Inlining؟",
           "coach": "افتكر الفرق بين Optimization Barrier زمان والـ Predicate Pushdown دلوقتي!",
           "options": [
-            { "t": "المحرك بقى يدمج الـ CTE جوا الاستعلام الرئيسي تلقائياً ويمرر شروط WHERE للفهارس إلا لو كتبت AS MATERIALIZED.", "why": "ممتاز! ميزة CTE Inlining خلتك تكتب CTEs نظيفة من غير ما تخسر سرعة الفهارس." },
-            { "t": "بوستجريس لغت الـ CTEs واستبدلتها بـ Subqueries بس.", "why": "بالعكس، الـ CTEs أصبحت أسرع وأقوى في PostgreSQL 12+." },
-            { "t": "الـ CTE بقت تحفظ جدول دائم على الهارد ديسك أوتوماتيك.", "why": "الـ CTE مؤقتة بتعيش لمدة الاستعلام الواحد بس؛ اللي بيتخزن هو MATERIALIZED VIEW." },
-            { "t": "ممنوع استخدام LEFT JOIN مع الـ CTE بعد PG 12.", "why": "تقدر تستخدم أي نوع JOIN مع الـ CTE عادي جداً." }
+            {
+              "t": "المحرك بقى يدمج الـ CTE جوا الاستعلام الرئيسي تلقائياً ويمرر شروط WHERE للفهارس إلا لو كتبت AS MATERIALIZED.",
+              "why": "ممتاز! ميزة CTE Inlining خلتك تكتب CTEs نظيفة من غير ما تخسر سرعة الفهارس."
+            },
+            {
+              "t": "بوستجريس لغت الـ CTEs واستبدلتها بـ Subqueries بس.",
+              "why": "بالعكس، الـ CTEs أصبحت أسرع وأقوى في PostgreSQL 12+."
+            },
+            {
+              "t": "الـ CTE بقت تحفظ جدول دائم على الهارد ديسك أوتوماتيك.",
+              "why": "الـ CTE مؤقتة بتعيش لمدة الاستعلام الواحد بس؛ اللي بيتخزن هو MATERIALIZED VIEW."
+            },
+            {
+              "t": "ممنوع استخدام LEFT JOIN مع الـ CTE بعد PG 12.",
+              "why": "تقدر تستخدم أي نوع JOIN مع الـ CTE عادي جداً."
+            }
           ],
           "answer": 0
         }
@@ -509,10 +1181,22 @@
           "prompt": "عندك جدول customers وجدول orders مربوطين بـ FK، لكن مفيش Index على orders(customer_id). إيه اللي بيحصل لما تمسح عميل من customers أو تعمل JOIN؟",
           "coach": "افتكر حقيقة PostgreSQL عن فهرسة الـ Foreign Keys!",
           "options": [
-            { "t": "بوستجريس هتعمل Seq Scan على جدول orders كله لأنها مبتعملش Index تلقائياً للـ Foreign Key.", "why": "إجابة دقيقة! لازم دايماً تعمل CREATE INDEX على أعمدة الـ Foreign Keys بنفسك." },
-            { "t": "بوستجريس عملت Index مخفي على customer_id تلقائياً وقت إنشاء الـ FK.", "why": "لأ! دي خرافة شائعة — PostgreSQL بتعمل Index للـ PK والـ UNIQUE بس." },
-            { "t": "الـ JOIN هيرفض يشتغل ويطلع Missing Index Error.", "why": "الـ JOIN هيشتغل عادي بس هيكون بطيء جداً (Seq Scan) لما الجدول يكبر." },
-            { "t": "هيتحول تلقائياً لـ Merge Join بدون فرز.", "why": "Merge Join بيحتاج بيانات مرتبة؛ بدون Index هيضطر يعمل Seq Scan وغالباً Hash Join." }
+            {
+              "t": "بوستجريس هتعمل Seq Scan على جدول orders كله لأنها مبتعملش Index تلقائياً للـ Foreign Key.",
+              "why": "إجابة دقيقة! لازم دايماً تعمل CREATE INDEX على أعمدة الـ Foreign Keys بنفسك."
+            },
+            {
+              "t": "بوستجريس عملت Index مخفي على customer_id تلقائياً وقت إنشاء الـ FK.",
+              "why": "لأ! دي خرافة شائعة — PostgreSQL بتعمل Index للـ PK والـ UNIQUE بس."
+            },
+            {
+              "t": "الـ JOIN هيرفض يشتغل ويطلع Missing Index Error.",
+              "why": "الـ JOIN هيشتغل عادي بس هيكون بطيء جداً (Seq Scan) لما الجدول يكبر."
+            },
+            {
+              "t": "هيتحول تلقائياً لـ Merge Join بدون فرز.",
+              "why": "Merge Join بيحتاج بيانات مرتبة؛ بدون Index هيضطر يعمل Seq Scan وغالباً Hash Join."
+            }
           ],
           "answer": 0
         },
@@ -523,8 +1207,12 @@
           "coach": "دقق في COUNT(*) وفي شرط WHERE على الجدول اليمين.",
           "code": "SELECT c.id, [[0|COUNT(*)]] AS paid_orders\nFROM [[ok|customers c]]\nLEFT JOIN orders o ON o.customer_id = c.id\n[[1|WHERE o.status = 'paid']]\nGROUP BY [[ok|c.id]];",
           "bugs": [
-            { "why": "COUNT(*) هتعد العميل اللي معندوش طلبات كـ 1 مش 0؛ الصح COUNT(o.id)." },
-            { "why": "WHERE o.status = 'paid' بيحوّل الـ LEFT JOIN لـ INNER JOIN ويحذف العملاء بدون طلبات؛ لازم يتنقل لـ ON." }
+            {
+              "why": "COUNT(*) هتعد العميل اللي معندوش طلبات كـ 1 مش 0؛ الصح COUNT(o.id)."
+            },
+            {
+              "why": "WHERE o.status = 'paid' بيحوّل الـ LEFT JOIN لـ INNER JOIN ويحذف العملاء بدون طلبات؛ لازم يتنقل لـ ON."
+            }
           ]
         },
         {
@@ -533,11 +1221,24 @@
           "prompt": "اكتب استعلام يجيب كل المنتجات (p.id, p.title) اللي متباعتش أبداً في جدول order_items باستخدام NOT EXISTS، أو عدّل الكود ليصبح Anti-Join سليم.",
           "coach": "استخدم WHERE NOT EXISTS (SELECT 1 FROM order_items oi WHERE oi.product_id = p.id).",
           "start": "SELECT p.id, p.title\nFROM products p\nWHERE p.id NOT IN (\n  SELECT product_id FROM order_items\n);",
-          "chips": ["WHERE NOT EXISTS (", "SELECT 1 FROM order_items oi", "WHERE oi.product_id = p.id"],
+          "chips": [
+            "WHERE NOT EXISTS (",
+            "SELECT 1 FROM order_items oi",
+            "WHERE oi.product_id = p.id"
+          ],
           "checks": [
-            { "notRegex": "NOT\\s+IN", "fail": "شيل NOT IN لأنها بتفشل بصمت لو في NULL!" },
-            { "regex": "NOT\\s+EXISTS\\s*\\(", "fail": "استخدم NOT EXISTS (...) لعمل Anti-Join آمن وسريع." },
-            { "regex": "product_id\\s*=\\s*p\\.id|p\\.id\\s*=\\s*\\w*\\.?product_id", "fail": "لازم تربط oi.product_id بـ p.id جوا الـ Subquery." }
+            {
+              "notRegex": "NOT\\s+IN",
+              "fail": "شيل NOT IN لأنها بتفشل بصمت لو في NULL!"
+            },
+            {
+              "regex": "NOT\\s+EXISTS\\s*\\(",
+              "fail": "استخدم NOT EXISTS (...) لعمل Anti-Join آمن وسريع."
+            },
+            {
+              "regex": "product_id\\s*=\\s*p\\.id|p\\.id\\s*=\\s*\\w*\\.?product_id",
+              "fail": "لازم تربط oi.product_id بـ p.id جوا الـ Subquery."
+            }
           ],
           "solution": "SELECT p.id, p.title\nFROM products p\nWHERE NOT EXISTS (\n  SELECT 1 FROM order_items oi\n  WHERE oi.product_id = p.id\n);"
         },
@@ -560,10 +1261,22 @@
           "prompt": "اربط كل مشكلة أداء أو منطق في SQL بالحل الهندسي الصح بتاعها.",
           "coach": "مراجعة سريعة لأهم 4 حلول عملية في درس النهاردة.",
           "pairs": [
-            ["فخ NOT IN مع قيم NULL", "استبدالها بـ NOT EXISTS (Anti-Join)"],
-            ["Correlated Subquery في SELECT (N+1)", "استبدالها بـ LEFT JOIN + GROUP BY أو CTE"],
-            ["تمثيل شجرة تعليقات بعمق غير معروف", "استخدام WITH RECURSIVE + UNION ALL"],
-            ["تضاعف مجموع SUM عند ربط جدولين 1:N", "تجميع كل جدول في CTE مستقلة قبل الـ JOIN"]
+            [
+              "فخ NOT IN مع قيم NULL",
+              "استبدالها بـ NOT EXISTS (Anti-Join)"
+            ],
+            [
+              "Correlated Subquery في SELECT (N+1)",
+              "استبدالها بـ LEFT JOIN + GROUP BY أو CTE"
+            ],
+            [
+              "تمثيل شجرة تعليقات بعمق غير معروف",
+              "استخدام WITH RECURSIVE + UNION ALL"
+            ],
+            [
+              "تضاعف مجموع SUM عند ربط جدولين 1:N",
+              "تجميع كل جدول في CTE مستقلة قبل الـ JOIN"
+            ]
           ]
         }
       ]

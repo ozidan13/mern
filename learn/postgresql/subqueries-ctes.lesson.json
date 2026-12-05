@@ -34,7 +34,7 @@
           },
           "warning": "في PostgreSQL، أي <bdi>Derived Table</bdi> جوا جملة <bdi>FROM (SELECT ...)</bdi> من غير <bdi>Alias</bdi> هيرمي Syntax Error فوراً: <bdi><code>subquery in FROM must have an alias</code></bdi>.",
           "filename": "subquery-types.sql",
-          "code": "-- 1) Scalar Subquery (قيمة واحدة: متوسط السعر)\nSELECT name, price\nFROM products\nWHERE price > [[0|(SELECT AVG(price) FROM products)]];\n\n-- 2) Correlated Subquery (بطيء لو الجدول كبير)\nSELECT c.name,\n  [[1|(SELECT COUNT(*) FROM orders o WHERE o.customer_id = c.id)]] AS cnt\nFROM customers c;\n\n-- 3) Derived Table مع Alias إجباري\nSELECT dept, avg_sal\nFROM (SELECT dept, AVG(salary) AS avg_sal FROM emp GROUP BY dept) [[2|AS d]]\nWHERE avg_sal > 15000;",
+          "code": "-- 1) Scalar Subquery (قيمة واحدة: متوسط السعر)\nSELECT name, price\nFROM products\nWHERE price > [[0|(SELECT AVG(price) FROM products)]];\n\n-- 2) Correlated Subquery (بطيء لو الجدول كبير)\nSELECT c.name,\n  [[1|(SELECT COUNT(*) FROM orders o WHERE o.customer_id = c.id)]] AS cnt\nFROM customers c;\n\n-- 3) Derived Table مع Alias إجباري\nSELECT dept, avg_sal\nFROM (\n  SELECT dept, AVG(salary) AS avg_sal FROM emp GROUP BY dept\n) [[2|AS d]]\nWHERE avg_sal > 15000;",
           "spots": [
             {
               "title": "Scalar Subquery",
@@ -110,11 +110,27 @@
             "text": "لو العمود اللي جوا الـ Subquery معليهوش قيد <bdi><code>NOT NULL</code></bdi>، **ممنوع** تستخدم <bdi><code>NOT IN</code></bdi>! استخدم <bdi><code>NOT EXISTS</code></bdi> وهتضمن صحة النتيجة وأداء <bdi>Anti-Join</bdi> أسرع."
           },
           "table": {
-            "headers": ["المقارنة", "لو فيه NULL في النتيجة", "خطة PostgreSQL"],
+            "headers": [
+              "المقارنة",
+              "لو فيه NULL في النتيجة",
+              "خطة PostgreSQL"
+            ],
             "rows": [
-              ["<code>NOT IN (subquery)</code>", "يرجّع 0 صفوف! (كارثة صامتة)", "غالباً SubPlan بطيء"],
-              ["<code>NOT EXISTS (subquery)</code>", "شغال صح 100% بيتجاهل الـ NULL", "Hash Anti Join سريع"],
-              ["<code>LEFT JOIN ... IS NULL</code>", "شغال صح 100%", "Hash Anti Join سريع"]
+              [
+                "<code>NOT IN (subquery)</code>",
+                "يرجّع 0 صفوف! (كارثة صامتة)",
+                "غالباً SubPlan بطيء"
+              ],
+              [
+                "<code>NOT EXISTS (subquery)</code>",
+                "شغال صح 100% بيتجاهل الـ NULL",
+                "Hash Anti Join سريع"
+              ],
+              [
+                "<code>LEFT JOIN ... IS NULL</code>",
+                "شغال صح 100%",
+                "Hash Anti Join سريع"
+              ]
             ]
           },
           "filename": "not-in-null-trap.sql",
@@ -249,11 +265,27 @@
             "ولو إنت عايز تتحكم بإيدك، بوستجريس أدّاك كلمتين سحريتين: <code>AS MATERIALIZED</code> عشان تجبره يحسبها مرة واحدة ويخزنها مؤقتاً (ممتاز لو فيها دالة تقيلة أو <bdi>Volatile</bdi> زي <code>random()</code>)، أو <code>AS NOT MATERIALIZED</code> عشان تجبره يعملها Inlining حتى لو اتندهت أكتر من مرة."
           ],
           "table": {
-            "headers": ["الاختيار", "سلوك PostgreSQL 12+", "إمتى تستخدمه؟"],
+            "headers": [
+              "الاختيار",
+              "سلوك PostgreSQL 12+",
+              "إمتى تستخدمه؟"
+            ],
             "rows": [
-              ["الافتراضي (بدون كلمة)", "Inlining لو اتندهت مرة واحدة، Materialize لو أكتر", "95% من الحالات اليومية"],
-              ["<code>AS MATERIALIZED</code>", "ينفّذها مرة واحدة ويخزنها في Temp Buffer", "دوال تقيلة/Volatile أو تمنع خطة سيئة للـ Planner"],
-              ["<code>AS NOT MATERIALIZED</code>", "يجبر الدمج و Predicate Pushdown", "CTE بتتنده مرتين بس كل مرة بـ WHERE مختلفة ومفهرسة"]
+              [
+                "الافتراضي (بدون كلمة)",
+                "Inlining لو اتندهت مرة واحدة، Materialize لو أكتر",
+                "95% من الحالات اليومية"
+              ],
+              [
+                "<code>AS MATERIALIZED</code>",
+                "ينفّذها مرة واحدة ويخزنها في Temp Buffer",
+                "دوال تقيلة/Volatile أو تمنع خطة سيئة للـ Planner"
+              ],
+              [
+                "<code>AS NOT MATERIALIZED</code>",
+                "يجبر الدمج و Predicate Pushdown",
+                "CTE بتتنده مرتين بس كل مرة بـ WHERE مختلفة ومفهرسة"
+              ]
             ]
           },
           "filename": "cte-materialized.sql",
@@ -271,7 +303,161 @@
           "console": [
             "MATERIALIZED     -> CTE Scan on picked (evaluated once)",
             "NOT MATERIALIZED -> Index Scan using idx_orders_created_at"
-          ]
+          ],
+          "scene": {
+            "title": "رحلة CTE Planner: Inlining مقابل MATERIALIZED",
+            "nodes": [
+              {
+                "id": "client",
+                "icon": "client",
+                "label": "SQL Query",
+                "sub": "WITH recent_orders"
+              },
+              {
+                "id": "worker",
+                "icon": "worker",
+                "label": "PG12+ Planner",
+                "sub": "CTE Inlining"
+              },
+              {
+                "id": "cache",
+                "icon": "cache",
+                "label": "Temp Buffer",
+                "sub": "MATERIALIZED"
+              },
+              {
+                "id": "db",
+                "icon": "db",
+                "label": "Orders Index",
+                "sub": "Predicate Pushdown"
+              }
+            ],
+            "links": [
+              {
+                "from": "client",
+                "to": "worker",
+                "label": "Query AST"
+              },
+              {
+                "from": "worker",
+                "to": "cache",
+                "label": "Fence"
+              },
+              {
+                "from": "worker",
+                "to": "db",
+                "label": "Pushdown"
+              }
+            ],
+            "steps": [
+              {
+                "title": "فحص نوع الـ CTE في الـ Planner",
+                "say": "الـ <bdi><code>Planner</code></bdi> بيبص على الـ <bdi><code>CTE</code></bdi>: هل فيها <bdi><code>AS MATERIALIZED</code></bdi> ولا ينفع يدمجها؟",
+                "from": "client",
+                "to": "worker",
+                "tone": "amber",
+                "packet": "Analyze CTE",
+                "badge": {
+                  "node": "worker",
+                  "text": "PG12+ Check"
+                },
+                "codeLine": 2
+              },
+              {
+                "title": "حاجز التحسين مع AS MATERIALIZED",
+                "say": "مع <bdi><code>AS MATERIALIZED</code></bdi> المحرك بيحسب الـ <bdi><code>CTE</code></bdi> مرة واحدة في <bdi><code>Temp Buffer</code></bdi> عشان دالة زي <bdi><code>random()</code></bdi> متتغيرش.",
+                "from": "worker",
+                "to": "cache",
+                "tone": "violet",
+                "packet": "Evaluate Once",
+                "badge": {
+                  "node": "cache",
+                  "text": "CTE Scan"
+                },
+                "codeLine": [
+                  2,
+                  5
+                ],
+                "inspect": {
+                  "summary": "MATERIALIZED Fence vs CTE Inlining",
+                  "segments": [
+                    {
+                      "name": "MATERIALIZED (Temp)",
+                      "bytes": 80,
+                      "tone": "violet"
+                    },
+                    {
+                      "name": "INLINED (Pushdown)",
+                      "bytes": 24,
+                      "tone": "ok"
+                    }
+                  ],
+                  "layers": [
+                    {
+                      "name": "AS MATERIALIZED",
+                      "tone": "violet",
+                      "fields": [
+                        [
+                          "plan",
+                          "CTE Scan on picked"
+                        ],
+                        [
+                          "use_case",
+                          "random() / volatile / expensive once"
+                        ]
+                      ]
+                    },
+                    {
+                      "name": "AS NOT MATERIALIZED",
+                      "tone": "ok",
+                      "fields": [
+                        [
+                          "plan",
+                          "Index Scan (Predicate Pushdown)"
+                        ],
+                        [
+                          "use_case",
+                          "push WHERE into base index"
+                        ]
+                      ]
+                    }
+                  ],
+                  "raw": "EXPLAIN ANALYZE\nWITH recent_orders AS NOT MATERIALIZED (...)\nSELECT * FROM recent_orders WHERE created_at >= '2026-01-01';",
+                  "note": "من <bdi><code>PostgreSQL 12+</code></bdi> الـ <bdi><code>Inlining</code></bdi> بقى افتراضي لو الـ CTE اتندهت مرة واحدة!"
+                }
+              },
+              {
+                "title": "دمج الـ CTE ودفع الشرط للفهرس",
+                "say": "مع <bdi><code>AS NOT MATERIALIZED</code></bdi>، المحرك بيدمج الـ <bdi><code>CTE</code></bdi> ويزق شرط <bdi><code>created_at</code></bdi> مباشرة للـ <bdi><code>Index</code></bdi>!",
+                "from": "worker",
+                "to": "db",
+                "tone": "ok",
+                "packet": "WHERE Pushdown",
+                "badge": {
+                  "node": "db",
+                  "text": "Index Scan"
+                },
+                "codeLine": [
+                  8,
+                  12
+                ]
+              },
+              {
+                "title": "الرجوع بالصفوف المطلوبة فقط",
+                "say": "النتيجة: قراءة سريعة من الفهرس من غير بناء جدول مؤقت ضخم في الذاكرة.",
+                "from": "db",
+                "to": "client",
+                "tone": "ok",
+                "packet": "Filtered Rows",
+                "badge": {
+                  "node": "client",
+                  "text": "Fast Result"
+                },
+                "codeLine": 11,
+                "focus": "all"
+              }
+            ]
+          }
         },
         {
           "tab": "Writable CTEs",
@@ -310,8 +496,18 @@
           "prompt": "كمّل الـ Writable CTE دي عشان تمسح السجلات المنتهية من sessions وتنقلها لجدول sessions_archive في جملة واحدة.",
           "coach": "الـ CTE بتبدأ بكلمة WITH، ومحتاجة RETURNING * عشان تسلّم الصفوف الممسوحة للـ INSERT.",
           "code": "[[0]] expired AS (\n  DELETE FROM sessions\n  WHERE expires_at < NOW()\n  [[1]]\n)\nINSERT INTO sessions_archive\nSELECT * FROM [[2]];",
-          "tokens": ["WITH", "RETURNING *", "expired", "SELECT *", "MATERIALIZED"],
-          "answer": ["WITH", "RETURNING *", "expired"],
+          "tokens": [
+            "WITH",
+            "RETURNING *",
+            "expired",
+            "SELECT *",
+            "MATERIALIZED"
+          ],
+          "answer": [
+            "WITH",
+            "RETURNING *",
+            "expired"
+          ],
           "hint": "ابدأ بـ WITH، ورجّع الصفوف الممسوحة بـ RETURNING *، واقرأ من اسم الـ CTE.",
           "why": "WITH بتعرّف الـ Writable CTE، و RETURNING * بترجع الصفوف الممسوحة للـ INSERT اللي بيقرأ من expired في عملية ذرّية واحدة."
         },
@@ -322,8 +518,14 @@
           "coach": "فكّر: هل عايزين الـ CTE تتنفّذ مرة واحدة وتتحفظ، ولا تندمج عشان الـ Planner يزق الـ WHERE ويستخدم الـ Index؟",
           "layout": "columns",
           "buckets": [
-            { "id": "mat", "label": "AS MATERIALIZED" },
-            { "id": "inline", "label": "AS NOT MATERIALIZED" }
+            {
+              "id": "mat",
+              "label": "AS MATERIALIZED"
+            },
+            {
+              "id": "inline",
+              "label": "AS NOT MATERIALIZED"
+            }
           ],
           "items": [
             {
@@ -360,6 +562,65 @@
             "تنفيذ الخطة وإرجاع الصفوف النهائية بعد الفرز بـ ORDER BY"
           ],
           "why": "في PostgreSQL 12+ الـ Planner بيقرر الـ Inlining الأول، بعدين يزق الشروط لجوا عشان يقدر يختار Index Scan بدل ما يخزن الجدول كله في الذاكرة."
+        },
+        {
+          "id": "s2-4",
+          "type": "trace",
+          "prompt": "نفذنا WITH recent_orders AS NOT MATERIALIZED (...) SELECT * FROM recent_orders WHERE created_at >= '2026-01-01'. بعد ما الـ PG12+ Planner دمج الـ CTE وزق الشرط لجوا، التنفيذ هيروح فين مباشرة بدل ما يخزن Temp Buffer؟",
+          "from": "worker",
+          "answer": "db",
+          "packet": "Predicate Pushdown",
+          "tone": "ok",
+          "history": [
+            {
+              "from": "client",
+              "to": "worker",
+              "packet": "WITH AS NOT MATERIALIZED",
+              "tone": "amber"
+            }
+          ],
+          "nodes": [
+            {
+              "id": "client",
+              "icon": "client",
+              "label": "SQL Query",
+              "why": "الاستعلام اتبعت من هنا بالفعل للـ Planner."
+            },
+            {
+              "id": "worker",
+              "icon": "worker",
+              "label": "PG12+ Planner",
+              "why": "الـ Planner واقف هنا وعمل Inlining للـ CTE."
+            },
+            {
+              "id": "cache",
+              "icon": "cache",
+              "label": "Temp Buffer",
+              "why": "لا! Temp Buffer بيحصل مع AS MATERIALIZED لما تجبره يعزل الـ CTE."
+            },
+            {
+              "id": "db",
+              "icon": "db",
+              "label": "Orders Index",
+              "why": "صح! الـ Planner بيزق شرط created_at مباشرة لـ Orders Index عشان يعمل Index Scan سريع."
+            }
+          ],
+          "links": [
+            {
+              "from": "client",
+              "to": "worker"
+            },
+            {
+              "from": "worker",
+              "to": "cache"
+            },
+            {
+              "from": "worker",
+              "to": "db"
+            }
+          ],
+          "hint": "لما الـ Planner يعمل Inlining ويزق شرط WHERE، هيضرب إيه؟",
+          "why": "ميزة NOT MATERIALIZED و PG12+ Inlining هي إن شرط الـ WHERE الخارجي بيتزق للفهرس الأساسي (Predicate Pushdown)."
         }
       ]
     },
@@ -402,7 +663,161 @@
             "depth=1 | CEO: Omar",
             "depth=2 | CTO: Salma, CFO: Karim",
             "depth=3 | Lead: Youssef"
-          ]
+          ],
+          "scene": {
+            "title": "آلية WITH RECURSIVE: Anchor + Working Table",
+            "nodes": [
+              {
+                "id": "db",
+                "icon": "db",
+                "label": "Employees",
+                "sub": "manager_id"
+              },
+              {
+                "id": "worker",
+                "icon": "worker",
+                "label": "Anchor Term",
+                "sub": "depth = 1"
+              },
+              {
+                "id": "cache",
+                "icon": "cache",
+                "label": "Working Table",
+                "sub": "Delta Queue"
+              },
+              {
+                "id": "api",
+                "icon": "api",
+                "label": "org_tree",
+                "sub": "Final Result"
+              }
+            ],
+            "links": [
+              {
+                "from": "db",
+                "to": "worker",
+                "label": "Root Row"
+              },
+              {
+                "from": "worker",
+                "to": "cache",
+                "label": "Seed"
+              },
+              {
+                "from": "cache",
+                "to": "db",
+                "label": "JOIN Next"
+              },
+              {
+                "from": "cache",
+                "to": "api",
+                "label": "UNION ALL"
+              }
+            ],
+            "steps": [
+              {
+                "title": "تنفيذ Anchor Term مرة واحدة",
+                "say": "البداية بتكون بجلب الجذر (الـ <bdi><code>CEO</code></bdi> اللي <bdi><code>manager_id IS NULL</code></bdi>) ونديله <bdi><code>depth = 1</code></bdi>.",
+                "from": "db",
+                "to": "worker",
+                "tone": "accent",
+                "packet": "Anchor: CEO",
+                "badge": {
+                  "node": "worker",
+                  "text": "depth=1"
+                },
+                "codeLine": [
+                  3,
+                  5
+                ]
+              },
+              {
+                "title": "تعبئة الـ Working Table",
+                "say": "صفوف البداية بتتحط في الـ <bdi><code>Working Table</code></bdi> وبتتنسخ للنتيجة النهائية.",
+                "from": "worker",
+                "to": "cache",
+                "tone": "amber",
+                "packet": "Seed Queue",
+                "badge": {
+                  "node": "cache",
+                  "text": "1 Row"
+                },
+                "codeLine": 7
+              },
+              {
+                "title": "تكرار Recursive Term على صفوف اللفة الأخيرة",
+                "say": "في كل لفة، الجزء التكراري بيعمل <bdi><code>JOIN</code></bdi> مع صفوف الـ <bdi><code>Working Table</code></bdi> الحالية بس عشان يجيب المستوى التالي.",
+                "from": "cache",
+                "to": "db",
+                "tone": "violet",
+                "packet": "JOIN e.manager_id = t.id",
+                "badge": {
+                  "node": "db",
+                  "text": "depth + 1"
+                },
+                "codeLine": [
+                  10,
+                  12
+                ],
+                "inspect": {
+                  "summary": "WITH RECURSIVE Iteration Loop",
+                  "segments": [
+                    {
+                      "name": "Iter 1 (Anchor)",
+                      "bytes": 20,
+                      "tone": "accent"
+                    },
+                    {
+                      "name": "Iter 2 (Reports)",
+                      "bytes": 40,
+                      "tone": "amber"
+                    },
+                    {
+                      "name": "Iter 3 (0 rows -> Stop)",
+                      "bytes": 10,
+                      "tone": "ok"
+                    }
+                  ],
+                  "layers": [
+                    {
+                      "name": "ITERATION TRACE",
+                      "tone": "violet",
+                      "fields": [
+                        [
+                          "depth=1",
+                          "Omar (CEO)"
+                        ],
+                        [
+                          "depth=2",
+                          "Salma, Karim"
+                        ],
+                        [
+                          "depth=3",
+                          "Youssef -> next 0 rows"
+                        ]
+                      ]
+                    }
+                  ],
+                  "raw": "depth=1 | CEO: Omar\ndepth=2 | CTO: Salma, CFO: Karim\ndepth=3 | Lead: Youssef\n-- Working Table empty -> terminate",
+                  "note": "أول ما الـ <bdi><code>Working Table</code></bdi> تفضى (0 صفوف جديدة)، التكرار بيقف لوحده فوراً."
+                }
+              },
+              {
+                "title": "تجميع الشجرة الكاملة وإنهاء التكرار",
+                "say": "بعد ما آخر مستوى ميبقاش تحته موظفين، الـ <bdi><code>Working Table</code></bdi> بتفضى والنتيجة بتترتب في <bdi><code>org_tree</code></bdi>.",
+                "from": "cache",
+                "to": "api",
+                "tone": "ok",
+                "packet": "UNION ALL Done",
+                "badge": {
+                  "node": "api",
+                  "text": "Complete"
+                },
+                "codeLine": 14,
+                "focus": "all"
+              }
+            ]
+          }
         },
         {
           "tab": "المسار والـ Breadcrumb",
@@ -507,7 +922,11 @@
           "prompt": "صلّح الـ Recursive CTE دي: ناقصها كلمة RECURSIVE، وناقصها شرط يوقف الـ Cycle بعد عمق 10 (g.depth < 10) أو جملة CYCLE.",
           "coach": "أضف RECURSIVE بعد WITH، وأضف شرط g.depth < 10 أو CYCLE id SET is_cycle USING path.",
           "start": "WITH nav AS (\n  SELECT id, parent_id, 1 AS depth\n  FROM menu WHERE parent_id IS NULL\n  UNION ALL\n  SELECT m.id, m.parent_id, g.depth + 1\n  FROM menu m\n  JOIN nav g ON m.parent_id = g.id\n)\nSELECT * FROM nav;",
-          "chips": ["RECURSIVE ", "WHERE g.depth < 10", "CYCLE id SET is_cycle USING path"],
+          "chips": [
+            "RECURSIVE ",
+            "WHERE g.depth < 10",
+            "CYCLE id SET is_cycle USING path"
+          ],
           "checks": [
             {
               "regex": "WITH\\s+RECURSIVE\\s+nav",
@@ -571,16 +990,41 @@
             "• <code>ROW_NUMBER()</code>: بيدي أرقام فريدة متتالية دايماً (<code>1, 2, 3, 4</code>) — حتى لو فيه تعادل بيكسر التعادل عشوائياً (عشان كده ضيف عمود تاني زي <code>id</code> في <code>ORDER BY</code> عشان الترتيب يبقى <bdi>Deterministic</bdi>).\n• <code>RANK()</code>: بيدي المتعادلين نفس الرقم، بس **بيسيب فجوة** بعدهم (<code>1, 2, 2, 4</code> — زي الأولمبياد).\n• <code>DENSE_RANK()</code>: بيدي المتعادلين نفس الرقم **من غير فجوات** (<code>1, 2, 2, 3</code> — ممتاز لما تقول «هاتلي أعلى 3 شرائح مرتبات»)."
           ],
           "table": {
-            "headers": ["المرتب", "ROW_NUMBER()", "RANK()", "DENSE_RANK()"],
+            "headers": [
+              "المرتب",
+              "ROW_NUMBER()",
+              "RANK()",
+              "DENSE_RANK()"
+            ],
             "rows": [
-              ["25,000", "1", "1", "1"],
-              ["20,000", "2", "2", "2"],
-              ["20,000 (تعادل)", "3", "2", "2"],
-              ["18,000", "4", "4 (فجوة!)", "3 (بدون فجوة)"]
+              [
+                "25,000",
+                "1",
+                "1",
+                "1"
+              ],
+              [
+                "20,000",
+                "2",
+                "2",
+                "2"
+              ],
+              [
+                "20,000 (تعادل)",
+                "3",
+                "2",
+                "2"
+              ],
+              [
+                "18,000",
+                "4",
+                "4 (فجوة!)",
+                "3 (بدون فجوة)"
+              ]
             ]
           },
           "filename": "ranking-top-n.sql",
-          "code": "-- أشهر باترن في المقابلات: أعلى 3 موظفين في كل قسم (Top-N per group)\nWITH ranked AS (\n  SELECT name, dept, salary,\n         [[0|DENSE_RANK() OVER (PARTITION BY dept ORDER BY salary DESC)]] AS rnk\n  FROM employees\n)\nSELECT name, dept, salary, rnk\nFROM ranked\nWHERE [[1|rnk <= 3]]\nORDER BY dept, rnk;",
+          "code": "-- باترن المقابلات: أعلى 3 موظفين في كل قسم (Top-N)\nWITH ranked AS (\n  SELECT name, dept, salary,\n    [[0|DENSE_RANK() OVER (PARTITION BY dept ORDER BY salary DESC)]]\n      AS rnk\n  FROM employees\n)\nSELECT name, dept, salary, rnk\nFROM ranked\nWHERE [[1|rnk <= 3]]\nORDER BY dept, rnk;",
           "spots": [
             {
               "title": "DENSE_RANK per Dept",
@@ -635,10 +1079,22 @@
           "prompt": "وصّل كل Window Function بالوظيفة الصح بتاعتها مع وجود تعادل (Ties).",
           "coach": "ركّز في الفرق بين الفجوات في RANK وعدم وجود فجوات في DENSE_RANK.",
           "pairs": [
-            ["ROW_NUMBER()", "أرقام فريدة متتالية (1, 2, 3, 4) دايماً حتى مع التعادل"],
-            ["RANK()", "نفس الرقم للمتعادلين مع ترك فجوة بعدهم (1, 2, 2, 4)"],
-            ["DENSE_RANK()", "نفس الرقم للمتعادلين بدون فجوات (1, 2, 2, 3)"],
-            ["NTILE(4)", "تقسيم الصفوف المرتّبة إلى 4 شرائح متساوية تقريباً"]
+            [
+              "ROW_NUMBER()",
+              "أرقام فريدة متتالية (1, 2, 3, 4) دايماً حتى مع التعادل"
+            ],
+            [
+              "RANK()",
+              "نفس الرقم للمتعادلين مع ترك فجوة بعدهم (1, 2, 2, 4)"
+            ],
+            [
+              "DENSE_RANK()",
+              "نفس الرقم للمتعادلين بدون فجوات (1, 2, 2, 3)"
+            ],
+            [
+              "NTILE(4)",
+              "تقسيم الصفوف المرتّبة إلى 4 شرائح متساوية تقريباً"
+            ]
           ]
         },
         {
@@ -646,7 +1102,7 @@
           "type": "choice",
           "prompt": "ليه الاستعلام ده بيرمي Error في PostgreSQL؟",
           "coach": "افتكر ترتيب التنفيذ المنطقي في SQL: مين بيتنفذ قبل مين؟",
-          "code": "SELECT id, dept, salary\nFROM employees\nWHERE ROW_NUMBER() OVER (PARTITION BY dept ORDER BY salary DESC) = 1;",
+          "code": "SELECT id, dept, salary\nFROM employees\nWHERE ROW_NUMBER() OVER (\n  PARTITION BY dept ORDER BY salary DESC\n) = 1;",
           "options": [
             {
               "t": "لأن ROW_NUMBER() مينفعش تشتغل مع PARTITION BY",
@@ -673,8 +1129,18 @@
           "prompt": "كمّل الاستعلام ده عشان يجيب أعلى 2 منتجات مبيعاً في كل category باستخدام CTE و ROW_NUMBER.",
           "coach": "قسّم النافذة بـ PARTITION BY category ورتّب بـ sales DESC، بعدين فلتر في الـ WHERE الخارجية.",
           "code": "WITH ranked AS (\n  SELECT name, category, sales,\n         ROW_NUMBER() [[0]] ([[1]] category ORDER BY sales DESC) AS rn\n  FROM products\n)\nSELECT name, category, sales\nFROM ranked\nWHERE [[2]];",
-          "tokens": ["OVER", "PARTITION BY", "rn <= 2", "GROUP BY", "HAVING rn <= 2"],
-          "answer": ["OVER", "PARTITION BY", "rn <= 2"],
+          "tokens": [
+            "OVER",
+            "PARTITION BY",
+            "rn <= 2",
+            "GROUP BY",
+            "HAVING rn <= 2"
+          ],
+          "answer": [
+            "OVER",
+            "PARTITION BY",
+            "rn <= 2"
+          ],
           "hint": "أي Window Function لازم بعدها OVER، والتقسيم جواها بـ PARTITION BY، والفلترة على rn في WHERE.",
           "why": "OVER (PARTITION BY category ORDER BY sales DESC) بتدّي ترتيب لكل قسم، والـ CTE بتسمحلنا نفلتر بـ WHERE rn <= 2."
         }
@@ -695,7 +1161,7 @@
             "ميزة تانية خطيرة: تقدر تحسب التغيّر مباشرة في سطر واحد وتستخدم <code>NULLIF(prev_rev, 0)</code> عشان تحمي نفسك من القسمة على صفر!"
           ],
           "filename": "lag-lead-growth.sql",
-          "code": "WITH monthly AS (\n  SELECT month, revenue,\n    [[0|LAG(revenue, 1, 0) OVER (ORDER BY month)]] AS prev_rev,\n    [[1|LEAD(revenue) OVER (ORDER BY month)]] AS next_rev\n  FROM monthly_revenue\n)\nSELECT month, revenue, prev_rev,\n  [[2|ROUND((revenue - prev_rev) * 100.0 / NULLIF(prev_rev, 0), 1)]] AS mom_pct\nFROM monthly;",
+          "code": "WITH monthly AS (\n  SELECT month, revenue,\n    [[0|LAG(revenue, 1, 0) OVER (ORDER BY month)]] AS prev_rev,\n    [[1|LEAD(revenue) OVER (ORDER BY month)]] AS next_rev\n  FROM monthly_revenue\n)\nSELECT month, revenue, prev_rev,\n  [[2|ROUND((revenue - prev_rev) * 100.0 / NULLIF(prev_rev, 0), 1)]]\n    AS mom_pct\nFROM monthly;",
           "spots": [
             {
               "title": "LAG with Default 0",
@@ -755,7 +1221,7 @@
             "text": "لو كتبت <bdi><code>LAST_VALUE(price) OVER (PARTITION BY cat ORDER BY price)</code></bdi> من غير <bdi><code>UNBOUNDED FOLLOWING</code></bdi>، هترجّعلك سعر الصف الحالي نفسه! الحل يا إما تضيف الـ Frame الكامل، يا إما تعكس الترتيب وتستخدم <bdi><code>FIRST_VALUE(price) OVER (PARTITION BY cat ORDER BY price DESC)</code></bdi>!"
           },
           "filename": "last-value-trap.sql",
-          "code": "SELECT name, dept, salary,\n  -- ❌ فخ: الإطار الافتراضي بيقف عند CURRENT ROW\n  [[0|LAST_VALUE(name) OVER (PARTITION BY dept ORDER BY salary)]] AS buggy_top,\n\n  -- ✅ صح: فتح الإطار لحد UNBOUNDED FOLLOWING\n  LAST_VALUE(name) OVER (\n    PARTITION BY dept ORDER BY salary\n    [[1|ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING]]\n  ) AS true_top_earner\nFROM employees;",
+          "code": "SELECT name, dept, salary,\n  -- ❌ فخ: الإطار الافتراضي بيقف عند CURRENT ROW\n  [[0|LAST_VALUE(name) OVER (PARTITION BY dept ORDER BY salary)]]\n    AS buggy_top,\n\n  -- ✅ صح: فتح الإطار لحد UNBOUNDED FOLLOWING\n  LAST_VALUE(name) OVER (\n    PARTITION BY dept ORDER BY salary\n    [[1|ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING]]\n  ) AS true_top_earner\nFROM employees;",
           "spots": [
             {
               "title": "Default Frame Bug",
@@ -815,7 +1281,10 @@
           "prompt": "عدّل الاستعلام ده عشان يحسب متوسط متحرك لآخر 7 صفوف (6 صفوف سابقة + الحالي) باستخدام ROWS BETWEEN.",
           "coach": "أضف جملة ROWS BETWEEN 6 PRECEDING AND CURRENT ROW جوا OVER بعد ORDER BY day.",
           "start": "SELECT\n  day,\n  revenue,\n  AVG(revenue) OVER (\n    ORDER BY day\n  ) AS moving_avg_7d\nFROM daily_sales;",
-          "chips": ["ROWS BETWEEN 6 PRECEDING AND CURRENT ROW", "PARTITION BY store_id "],
+          "chips": [
+            "ROWS BETWEEN 6 PRECEDING AND CURRENT ROW",
+            "PARTITION BY store_id "
+          ],
           "checks": [
             {
               "regex": "ROWS\\s+BETWEEN\\s+6\\s+PRECEDING\\s+AND\\s+CURRENT\\s+ROW",
@@ -867,9 +1336,19 @@
           "type": "slot",
           "prompt": "كمّل الاستعلام ده لحساب الـ Top Earner الحقيقي في كل قسم والفرق بينه وبين مرتب كل موظف بـ FIRST_VALUE.",
           "coach": "استخدم FIRST_VALUE مع ORDER BY salary DESC جوا OVER (PARTITION BY dept ...).",
-          "code": "SELECT name, dept, salary,\n  [[0]](salary) [[1]] (PARTITION BY dept ORDER BY salary [[2]]) - salary AS gap_to_top\nFROM employees;",
-          "tokens": ["FIRST_VALUE", "OVER", "DESC", "LAST_VALUE", "ASC"],
-          "answer": ["FIRST_VALUE", "OVER", "DESC"],
+          "code": "SELECT name, dept, salary,\n  [[0]](salary) [[1]] (\n    PARTITION BY dept ORDER BY salary [[2]]\n  ) - salary AS gap_to_top\nFROM employees;",
+          "tokens": [
+            "FIRST_VALUE",
+            "OVER",
+            "DESC",
+            "LAST_VALUE",
+            "ASC"
+          ],
+          "answer": [
+            "FIRST_VALUE",
+            "OVER",
+            "DESC"
+          ],
           "hint": "FIRST_VALUE مع DESC بتتفادى فخ LAST_VALUE من غير ما تحتاج تكتب UNBOUNDED FOLLOWING!",
           "why": "FIRST_VALUE(salary) OVER (PARTITION BY dept ORDER BY salary DESC) بتجيب أعلى مرتب في القسم فوراً من أول صف في الإطار الافتراضي."
         },
@@ -895,9 +1374,18 @@
           "coach": "فرّق بين الأرشفة الذرّية، الشجر المتداخل، منع فخ NULL، وتحليل المقارنات بين الصفوف.",
           "layout": "columns",
           "buckets": [
-            { "id": "cte", "label": "Writable / Recursive CTE" },
-            { "id": "win", "label": "Window Functions" },
-            { "id": "sub", "label": "EXISTS / Anti-Join" }
+            {
+              "id": "cte",
+              "label": "Writable / Recursive CTE"
+            },
+            {
+              "id": "win",
+              "label": "Window Functions"
+            },
+            {
+              "id": "sub",
+              "label": "EXISTS / Anti-Join"
+            }
           ],
           "items": [
             {
@@ -933,7 +1421,10 @@
           "prompt": "تحدي البوس الأخير: حوّل الـ NOT IN الخطرة دي لـ NOT EXISTS آمنة، وأضف دالة DENSE_RANK() OVER (PARTITION BY dept ORDER BY salary DESC) AS rnk.",
           "coach": "بدّل NOT IN بـ NOT EXISTS مع ربط sub.emp_id = e.id، وأضف عمود rnk في الـ SELECT.",
           "start": "SELECT e.name, e.dept, e.salary\nFROM employees e\nWHERE e.id NOT IN (SELECT emp_id FROM terminated_emps);",
-          "chips": ["NOT EXISTS (SELECT 1 FROM terminated_emps t WHERE t.emp_id = e.id)", "DENSE_RANK() OVER (PARTITION BY e.dept ORDER BY e.salary DESC) AS rnk"],
+          "chips": [
+            "NOT EXISTS (SELECT 1 FROM terminated_emps t WHERE t.emp_id = e.id)",
+            "DENSE_RANK() OVER (PARTITION BY e.dept ORDER BY e.salary DESC) AS rnk"
+          ],
           "checks": [
             {
               "notRegex": "NOT\\s+IN",

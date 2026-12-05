@@ -396,6 +396,178 @@
             "kind": "tip",
             "title": "قاعدة المصدر الواحد للحقيقة",
             "text": "لما مكونين شقيقين يحتاجوا يتزامنوا، ما تكررش الـ <bdi>State</bdi> في الاتنين. ارفعها للأب المشترك عشان يكون في <bdi>Single Source of Truth</bdi>."
+          },
+          "scene": {
+            "title": "رفع الحالة للأب المشترك (Lifting State Up) وتدفق البيانات",
+            "nodes": [
+              {
+                "id": "search",
+                "icon": "browser",
+                "label": "SearchBar",
+                "sub": "onChange"
+              },
+              {
+                "id": "parent",
+                "icon": "worker",
+                "label": "FilterableTable",
+                "sub": "Shared Owner"
+              },
+              {
+                "id": "table",
+                "icon": "dom",
+                "label": "ProductTable",
+                "sub": "props.query"
+              },
+              {
+                "id": "stats",
+                "icon": "cache",
+                "label": "ResultCount",
+                "sub": "derived length"
+              }
+            ],
+            "links": [
+              {
+                "from": "search",
+                "to": "parent",
+                "label": "onSearch(q)"
+              },
+              {
+                "from": "parent",
+                "to": "table",
+                "label": "query down"
+              },
+              {
+                "from": "parent",
+                "to": "stats",
+                "label": "count down"
+              }
+            ],
+            "steps": [
+              {
+                "title": "كتابة المستخدم في SearchBar",
+                "say": "المستخدم كتب \"laptop\" في <bdi>SearchBar</bdi>. المكون ده محتاج يبلغ <bdi>ProductTable</bdi> عشان يفلتر المنتجات.",
+                "from": "search",
+                "to": "parent",
+                "tone": "amber",
+                "packet": "onQueryChange(\"laptop\")",
+                "codeLine": 1,
+                "facts": [
+                  [
+                    "DIRECTION",
+                    "Events Up ↑"
+                  ],
+                  [
+                    "OWNER",
+                    "Parent"
+                  ]
+                ]
+              },
+              {
+                "title": "تحديث الـ State في الأب المشترك",
+                "say": "لأن الأخوات مش بيكلموا بعض مباشرة، رفعنا <bdi>query</bdi> للأب المشترك <bdi>FilterableTable</bdi> عشان يملكها.",
+                "from": "parent",
+                "to": "parent",
+                "tone": "accent",
+                "packet": "setQuery(\"laptop\")",
+                "codeLine": 2,
+                "facts": [
+                  [
+                    "SINGLE_SOURCE",
+                    "FilterableTable"
+                  ],
+                  [
+                    "STATE",
+                    "\"laptop\""
+                  ]
+                ],
+                "inspect": {
+                  "summary": "Unidirectional Data Flow (Props Down, Events Up)",
+                  "segments": [
+                    {
+                      "name": "Events Up ↑",
+                      "bytes": 24,
+                      "tone": "amber"
+                    },
+                    {
+                      "name": "Parent State",
+                      "bytes": 20,
+                      "tone": "accent"
+                    },
+                    {
+                      "name": "Props Down ↓",
+                      "bytes": 32,
+                      "tone": "ok"
+                    }
+                  ],
+                  "layers": [
+                    {
+                      "name": "TOP-DOWN DATA",
+                      "tone": "ok",
+                      "fields": [
+                        [
+                          "Parent -> SearchBar",
+                          "query, onChange"
+                        ],
+                        [
+                          "Parent -> ProductTable",
+                          "filteredProducts"
+                        ]
+                      ]
+                    },
+                    {
+                      "name": "DERIVED VALUE",
+                      "tone": "violet",
+                      "fields": [
+                        [
+                          "ResultCount",
+                          "filteredProducts.length (no extra state!)"
+                        ]
+                      ]
+                    }
+                  ],
+                  "raw": "// Common Ancestor owns the state:\nconst [query, setQuery] = useState(\"\");\nconst filtered = items.filter(i => i.includes(query));",
+                  "note": "إياك تنسخ filteredProducts في useState تانية! احسبها مباشرة أثناء الـ Render من query و items."
+                }
+              },
+              {
+                "title": "تدفق البيانات المفلترة لأسفل إلى الجدول",
+                "say": "الأب بيمرر المنتجات المفلترة عبر الـ <bdi>Props</bdi> لـ <bdi>ProductTable</bdi> عشان يعرضها.",
+                "from": "parent",
+                "to": "table",
+                "tone": "ok",
+                "packet": "props.items (3)",
+                "codeLine": 3,
+                "facts": [
+                  [
+                    "DIRECTION",
+                    "Data Down ↓"
+                  ],
+                  [
+                    "ROWS",
+                    "3"
+                  ]
+                ]
+              },
+              {
+                "title": "تحديث العداد كقيمة مشتقة (Derived State)",
+                "say": "مكون <bdi>ResultCount</bdi> بياخد العدد المحسوب مباشرة بدون أي <bdi>State</bdi> مكررة.",
+                "from": "parent",
+                "to": "stats",
+                "tone": "violet",
+                "packet": "count = 3",
+                "codeLine": 4,
+                "facts": [
+                  [
+                    "DERIVED",
+                    "Yes"
+                  ],
+                  [
+                    "SYNC_BUGS",
+                    "0"
+                  ]
+                ]
+              }
+            ]
           }
         },
         {
@@ -508,7 +680,174 @@
               "title": "3. Zustand / Redux Toolkit",
               "desc": "مكتبات إدارة الحالة لما تطبيقك يكبر ويبقى فيه حالات مشتركة معقدة."
             }
-          ]
+          ],
+          "scene": {
+            "title": "تجنب Prop Drilling باستخدام Component Composition (children)",
+            "nodes": [
+              {
+                "id": "app",
+                "icon": "worker",
+                "label": "App (Owner)",
+                "sub": "has user"
+              },
+              {
+                "id": "layout",
+                "icon": "cache",
+                "label": "PageLayout",
+                "sub": "{children}"
+              },
+              {
+                "id": "sidebar",
+                "icon": "dom",
+                "label": "Sidebar",
+                "sub": "No user prop!"
+              },
+              {
+                "id": "avatar",
+                "icon": "browser",
+                "label": "UserAvatar",
+                "sub": "user={user}"
+              }
+            ],
+            "links": [
+              {
+                "from": "app",
+                "to": "avatar",
+                "label": "direct prop!"
+              },
+              {
+                "from": "app",
+                "to": "layout",
+                "label": "passes JSX"
+              },
+              {
+                "from": "layout",
+                "to": "sidebar",
+                "label": "renders slot"
+              }
+            ],
+            "steps": [
+              {
+                "title": "المشكلة: تمرير user عبر وسطاء لا يحتاجونه",
+                "say": "في <bdi>Prop Drilling</bdi>، <bdi>PageLayout</bdi> و <bdi>Sidebar</bdi> بيضطروا يستقبلوا <bdi>user</bdi> ويمرروه رغم إنهم مش بيستخدموه!",
+                "from": "layout",
+                "to": "sidebar",
+                "tone": "bad",
+                "packet": "Drilling: user prop",
+                "codeLine": 1,
+                "facts": [
+                  [
+                    "PROBLEM",
+                    "Coupling"
+                  ],
+                  [
+                    "MEDIATORS",
+                    "2"
+                  ]
+                ]
+              },
+              {
+                "title": "الحل: تركيب UserAvatar في App مباشرة",
+                "say": "بدل ما نبعت البيانات، <bdi>App</bdi> بيبني <bdi>&lt;UserAvatar user={user} /&gt;</bdi> بنفسه ويبعته جاهز كـ <bdi>children</bdi>!",
+                "from": "app",
+                "to": "avatar",
+                "tone": "ok",
+                "packet": "<UserAvatar user={user} />",
+                "codeLine": 2,
+                "facts": [
+                  [
+                    "PATTERN",
+                    "Composition"
+                  ],
+                  [
+                    "CONTEXT_NEEDED",
+                    "No"
+                  ]
+                ],
+                "inspect": {
+                  "summary": "Prop Drilling vs Component Composition",
+                  "segments": [
+                    {
+                      "name": "Prop Drilling (3 hops)",
+                      "bytes": 48,
+                      "tone": "bad"
+                    },
+                    {
+                      "name": "Composition (children)",
+                      "bytes": 24,
+                      "tone": "ok"
+                    }
+                  ],
+                  "layers": [
+                    {
+                      "name": "PROP DRILLING",
+                      "tone": "bad",
+                      "fields": [
+                        [
+                          "App -> Layout -> Sidebar -> Avatar",
+                          "Every layer coupled to user"
+                        ]
+                      ]
+                    },
+                    {
+                      "name": "COMPOSITION",
+                      "tone": "ok",
+                      "fields": [
+                        [
+                          "App",
+                          "Passes <UserAvatar user={user} /> as slot"
+                        ],
+                        [
+                          "Layout & Sidebar",
+                          "Zero knowledge of user!"
+                        ]
+                      ]
+                    }
+                  ],
+                  "raw": "// Clean Composition:\n<PageLayout sidebar={<UserAvatar user={user} />} />",
+                  "note": "قبل ما تجري على Context أو Redux، اسأل نفسك: هل ينفع أحلها بتمرير JSX جوا children أو slot prop؟"
+                }
+              },
+              {
+                "title": "تمرير الـ JSX الجاهز عبر Layout",
+                "say": "<bdi>PageLayout</bdi> بيستقبل <bdi>children</bdi> كصندوق مقفول وميعرفش أي حاجة عن <bdi>user</bdi>.",
+                "from": "app",
+                "to": "layout",
+                "tone": "accent",
+                "packet": "children (opaque slot)",
+                "codeLine": 3,
+                "facts": [
+                  [
+                    "COUPLING",
+                    "Decoupled"
+                  ],
+                  [
+                    "REUSABLE",
+                    "Yes"
+                  ]
+                ]
+              },
+              {
+                "title": "عرض الـ Slot داخل Sidebar",
+                "say": "النتيجة: <bdi>UserAvatar</bdi> وصلتله بياناته نظيفة من غير ما نلوث ولا مكون وسيط.",
+                "from": "layout",
+                "to": "sidebar",
+                "tone": "violet",
+                "packet": "Render {children}",
+                "codeLine": 4,
+                "facts": [
+                  [
+                    "PROPS_CLEANED",
+                    "100%"
+                  ],
+                  [
+                    "CODE",
+                    "Simpler"
+                  ]
+                ]
+              }
+            ]
+          }
         },
         {
           "tab": "نمط Composition",
@@ -586,6 +925,65 @@
           ],
           "solution": "function Layout({ children }) {\n  return (\n    <div className=\"shell\">\n      {children}\n    </div>\n  );\n}",
           "why": "برافو! دلوقتي Layout بقى مرن ونظيف ومش مربوط بـ user ولا Header."
+        },
+        {
+          "id": "tr-trace",
+          "type": "trace",
+          "prompt": "في شجرة التطبيق، SearchBar و ResultsList أخوات ومحتاجين يتشاركوا قيمة searchQuery. فين المكان الصح اللي نرفع فيه الـ State؟ اضغط على الـ Node الصح!",
+          "from": "search",
+          "answer": "parent",
+          "packet": "Lift State Up",
+          "tone": "ok",
+          "history": [
+            {
+              "from": "user",
+              "to": "search",
+              "packet": "types \"react\"",
+              "tone": "accent"
+            }
+          ],
+          "nodes": [
+            {
+              "id": "user",
+              "icon": "client",
+              "label": "المستخدم",
+              "why": "بدأ الكتابة في مربع البحث."
+            },
+            {
+              "id": "search",
+              "icon": "browser",
+              "label": "SearchBar",
+              "why": "لو فضلت هنا، ResultsList مش هيقدر يقرأها!"
+            },
+            {
+              "id": "parent",
+              "icon": "worker",
+              "label": "Common Parent",
+              "why": "ممتاز! بنرفع الـ State لأقرب أب مشترك عشان يبعتها للاتنين عبر Props."
+            },
+            {
+              "id": "results",
+              "icon": "dom",
+              "label": "ResultsList",
+              "why": "ده أخ موازي لـ SearchBar، مينفعش يبعتله البيانات مباشرة بدون أب مشترك."
+            }
+          ],
+          "links": [
+            {
+              "from": "user",
+              "to": "search"
+            },
+            {
+              "from": "search",
+              "to": "parent"
+            },
+            {
+              "from": "parent",
+              "to": "results"
+            }
+          ],
+          "hint": "البيانات في React بتمشي من فوق لتحت بس (Top-Down)!",
+          "why": "مبدأ Lifting State Up بيحط الحالة في أقرب أب مشترك بين المكونات اللي محتاجاها."
         }
       ]
     },
@@ -696,6 +1094,10 @@
     {
       "q": "إيه هو الـ Prop Drilling وإيه أشهر 3 حلول ليه؟",
       "a": "تمرير Props عبر طبقات وسيطة مش محتاجاها. الحلول: Component Composition (children)، ثم Context API، ثم Zustand أو Redux Toolkit."
+    },
+    {
+      "q": "إيه الـ 3 أسئلة الذهبية عشان تعرف هل المعلومة دي State ولا لأ؟",
+      "a": "(1) هل بتتغير مع الوقت؟ (2) هل جاية من الأب عبر Props؟ (3) هل نقدر نحسبها من State أو Props موجودة بالفعل؟ لو إجابتك لا-نعم-نعم، فهي مش State!"
     }
   ]
 }

@@ -33,12 +33,32 @@
             "text": "الـ ORM العادي زي الفتيس الأوتوماتيك — مريح وآمن في 90% من الطريق. لكن لما تطلع مطلع تقيل زي تقرير تحليلي معقد أو قفل صفوف وقت ضغط، بتحتاج تنقل على <bdi><code>$queryRaw</code></bdi> عشان تتحكم في الموتور بنفسك."
           },
           "table": {
-            "headers": ["المهمة", "الأداة الأنسب", "السبب الهندسي"],
+            "headers": [
+              "المهمة",
+              "الأداة الأنسب",
+              "السبب الهندسي"
+            ],
             "rows": [
-              ["CRUD عادي + علاقات بسيطة", "<code>prisma.model.findMany</code>", "أمان نوعي تلقائي وكود قصير ونظيف"],
-              ["ترتيب تراكمي Window Functions", "<code>prisma.$queryRaw</code>", "حسابات <code>OVER (PARTITION BY)</code> غير مدعومة في الـ ORM"],
-              ["شجرة أقسام غير محدودة العمق", "<code>WITH RECURSIVE</code> في Raw SQL", "تتبع الآباء والأبناء في استعلام واحد بدل N+1"],
-              ["بحث جغرافي (أقرب 5 فروع)", "PostGIS عبر <code>$queryRaw</code>", "استغلال فهارس <code>GIST</code> ودوال <code>ST_DWithin</code>"]
+              [
+                "CRUD عادي + علاقات بسيطة",
+                "<code>prisma.model.findMany</code>",
+                "أمان نوعي تلقائي وكود قصير ونظيف"
+              ],
+              [
+                "ترتيب تراكمي Window Functions",
+                "<code>prisma.$queryRaw</code>",
+                "حسابات <code>OVER (PARTITION BY)</code> غير مدعومة في الـ ORM"
+              ],
+              [
+                "شجرة أقسام غير محدودة العمق",
+                "<code>WITH RECURSIVE</code> في Raw SQL",
+                "تتبع الآباء والأبناء في استعلام واحد بدل N+1"
+              ],
+              [
+                "بحث جغرافي (أقرب 5 فروع)",
+                "PostGIS عبر <code>$queryRaw</code>",
+                "استغلال فهارس <code>GIST</code> ودوال <code>ST_DWithin</code>"
+              ]
             ]
           }
         },
@@ -50,12 +70,24 @@
             "في المثال اللي تحت، بنستخدم <bdi><code>$queryRaw</code></bdi> مع دالة <bdi><code>RANK() OVER</code></bdi> عشان نجيب أعلى المنتجات مبيعاً داخل كل تصنيف في استعلام واحد سريع، مع تمرير <bdi><strong>Generic Type</strong></bdi> لتعريف شكل النتيجة في TypeScript."
           ],
           "filename": "analytics.service.ts",
-          "code": "interface RankedProduct {\n  id: string;\n  category: string;\n  revenue: number;\n  sales_rank: number;\n}\n\nexport async function getTopByCategory(minRev: number) {\n  return prisma.[[0|$queryRaw]]<[[1|RankedProduct]]>`\n    SELECT id, category, revenue,\n      [[2|RANK() OVER (PARTITION BY category ORDER BY revenue DESC)]] AS sales_rank\n    FROM \"products\"\n    WHERE revenue >= [[3|${minRev}]]\n  `;\n}",
+          "code": "interface RankedProduct {\n  id: string;\n  category: string;\n  revenue: number;\n  sales_rank: number;\n}\n\nexport async function getTopByCategory(minRev: number) {\n  return prisma.[[0|$queryRaw]]<[[1|RankedProduct]]>`\n    SELECT id, category, revenue,\n      [[2|RANK() OVER (PARTITION BY category)]] AS sales_rank\n    FROM \"products\"\n    WHERE revenue >= [[3|${minRev}]]\n  `;\n}",
           "spots": [
-            { "title": "$queryRaw", "say": "دالة قراءة البيانات الخام — بترجع مصفوفة صفوف (Array of Objects) وبتعالج المتغيرات تلقائياً كـ Parameters آمنة." },
-            { "title": "Generic Type", "say": "تمرير <RankedProduct[]> بيعرّف TypeScript شكل الكائنات الراجعة، لكنه لا يتحقق من الـ SQL وقت البناء (عكس TypedSQL)." },
-            { "title": "Window Function", "say": "دالة RANK() OVER بتحسب ترتيب كل منتج داخل تصنيفه مباشرة جوه الداتابيز بدون ما تسحب الجدول كله للـ Node.js." },
-            { "title": "Parameterized Value", "say": "المتغير ${minRev} مش بيتلزق كنص؛ Prisma بيبعته كمعامل منفصل $1 لمحرك الداتابيز." }
+            {
+              "title": "$queryRaw",
+              "say": "دالة قراءة البيانات الخام — بترجع مصفوفة صفوف (Array of Objects) وبتعالج المتغيرات تلقائياً كـ Parameters آمنة."
+            },
+            {
+              "title": "Generic Type",
+              "say": "تمرير <RankedProduct[]> بيعرّف TypeScript شكل الكائنات الراجعة، لكنه لا يتحقق من الـ SQL وقت البناء (عكس TypedSQL)."
+            },
+            {
+              "title": "Window Function",
+              "say": "دالة RANK() OVER بتحسب ترتيب كل منتج داخل تصنيفه مباشرة جوه الداتابيز بدون ما تسحب الجدول كله للـ Node.js."
+            },
+            {
+              "title": "Parameterized Value",
+              "say": "المتغير ${minRev} مش بيتلزق كنص؛ Prisma بيبعته كمعامل منفصل $1 لمحرك الداتابيز."
+            }
           ],
           "tip": "لو الاستعلام بيرجع صفوف (حتى لو كان <code>INSERT ... RETURNING</code>) استخدم <code>$queryRaw</code>. لو مش بيرجع صفوف وعايز عدد الصفوف المتأثرة بس، استخدم <code>$executeRaw</code>."
         }
@@ -68,10 +100,22 @@
           "coach": "ركّز على إزاي بنجمع بين قوة Window Functions وأمان الـ Tagged Template في نفس الاستعلام.",
           "code": "const rows = await prisma.[[0|$queryRaw]]<[[1|SalesRow]]>`\n  SELECT user_id,\n    [[2|SUM(amount) OVER (ORDER BY created_at)]] AS running_total\n  FROM \"orders\"\n  WHERE status = [[3|${status}]]\n`;",
           "spots": [
-            { "title": "$queryRaw", "say": "بتنفذ استعلام SELECT خام وترجع مصفوفة من الصفوف، وتحمي المتغيرات تلقائياً." },
-            { "title": "Type Parameter", "say": "بتحدد نوع الصفوف الراجعة لـ TypeScript عشان تاخد Auto-complete سليم في الكود." },
-            { "title": "Running Total", "say": "دالة Window Function بتحسب المجموع التراكمي داخل الداتابيز مباشرة — حاجة الـ ORM العادي مش بيدعمها." },
-            { "title": "Safe Parameter", "say": "المتغير status بيتحول تلقائياً لـ $1 في PostgreSQL ومستحيل يكسر بنية الاستعلام." }
+            {
+              "title": "$queryRaw",
+              "say": "بتنفذ استعلام SELECT خام وترجع مصفوفة من الصفوف، وتحمي المتغيرات تلقائياً."
+            },
+            {
+              "title": "Type Parameter",
+              "say": "بتحدد نوع الصفوف الراجعة لـ TypeScript عشان تاخد Auto-complete سليم في الكود."
+            },
+            {
+              "title": "Running Total",
+              "say": "دالة Window Function بتحسب المجموع التراكمي داخل الداتابيز مباشرة — حاجة الـ ORM العادي مش بيدعمها."
+            },
+            {
+              "title": "Safe Parameter",
+              "say": "المتغير status بيتحول تلقائياً لـ $1 في PostgreSQL ومستحيل يكسر بنية الاستعلام."
+            }
           ]
         },
         {
@@ -81,15 +125,41 @@
           "coach": "ما تهربش لـ Raw SQL غير لما الـ ORM فعلاً ما يقدرش يعملها بكفاءة.",
           "layout": "columns",
           "buckets": [
-            { "id": "orm", "label": "Prisma ORM العادي" },
-            { "id": "raw", "label": "Raw SQL ($queryRaw)" }
+            {
+              "id": "orm",
+              "label": "Prisma ORM العادي"
+            },
+            {
+              "id": "raw",
+              "label": "Raw SQL ($queryRaw)"
+            }
           ],
           "items": [
-            { "t": "جلب مستخدم بالإيميل مع آخر 5 طلبات", "b": "orm", "why": "findUnique مع include أبسط وأأمن وبياخد Type Safety كامل تلقائياً." },
-            { "t": "استعلام شجري غير محدود العمق بـ WITH RECURSIVE", "b": "raw", "why": "Prisma ORM ما بيدعمش Recursive CTEs، فالـ Raw SQL بيحلها في استعلام واحد." },
-            { "t": "حساب أقرب 10 مطاعم بدوال PostGIS المكانية", "b": "raw", "why": "دوال ST_DWithin وفهارس PostGIS المكانية بتحتاج $queryRaw." },
-            { "t": "تحديث اسم مستخدم وتاريخ تعديله", "b": "orm", "why": "prisma.user.update بتعمل ده بسطر واحد ومعها @updatedAt تلقائي." },
-            { "t": "حساب الترتيب التراكمي بـ ROW_NUMBER() OVER", "b": "raw", "why": "الـ Window Functions مش متاحة في واجهة Prisma العادية." }
+            {
+              "t": "جلب مستخدم بالإيميل مع آخر 5 طلبات",
+              "b": "orm",
+              "why": "findUnique مع include أبسط وأأمن وبياخد Type Safety كامل تلقائياً."
+            },
+            {
+              "t": "استعلام شجري غير محدود العمق بـ WITH RECURSIVE",
+              "b": "raw",
+              "why": "Prisma ORM ما بيدعمش Recursive CTEs، فالـ Raw SQL بيحلها في استعلام واحد."
+            },
+            {
+              "t": "حساب أقرب 10 مطاعم بدوال PostGIS المكانية",
+              "b": "raw",
+              "why": "دوال ST_DWithin وفهارس PostGIS المكانية بتحتاج $queryRaw."
+            },
+            {
+              "t": "تحديث اسم مستخدم وتاريخ تعديله",
+              "b": "orm",
+              "why": "prisma.user.update بتعمل ده بسطر واحد ومعها @updatedAt تلقائي."
+            },
+            {
+              "t": "حساب الترتيب التراكمي بـ ROW_NUMBER() OVER",
+              "b": "raw",
+              "why": "الـ Window Functions مش متاحة في واجهة Prisma العادية."
+            }
           ]
         },
         {
@@ -98,10 +168,22 @@
           "prompt": "عايز تنفذ استعلام بيجيب صفوف بيانات باستخدام PostgreSQL Window Function وبأعلى أمان. تختار أي دالة؟",
           "coach": "افتكر الفرق بين القراءة والتعديل وبين النسخة الآمنة و Unsafe.",
           "options": [
-            { "t": "prisma.$queryRaw`SELECT ...`", "why": "ممتاز! $queryRaw بترجع صفوف البيانات وبتحوّل المتغيرات تلقائياً لـ Parameterized Query آمنة." },
-            { "t": "prisma.$executeRaw`SELECT ...`", "why": "$executeRaw معمولة لأوامر التعديل والـ DDL وبترجع رقم عدد الصفوف المتأثرة مش البيانات نفسها." },
-            { "t": "prisma.$queryRawUnsafe('SELECT ...')", "why": "Unsafe بتتخطى حماية الـ Tagged Templates وتفتح باب SQL Injection لو فيها مدخلات مستخدم." },
-            { "t": "prisma.product.groupBy()", "why": "groupBy بتعمل تجميع بسيط بس، ومش بتدعم Window Functions زي RANK() OVER." }
+            {
+              "t": "prisma.$queryRaw`SELECT ...`",
+              "why": "ممتاز! $queryRaw بترجع صفوف البيانات وبتحوّل المتغيرات تلقائياً لـ Parameterized Query آمنة."
+            },
+            {
+              "t": "prisma.$executeRaw`SELECT ...`",
+              "why": "$executeRaw معمولة لأوامر التعديل والـ DDL وبترجع رقم عدد الصفوف المتأثرة مش البيانات نفسها."
+            },
+            {
+              "t": "prisma.$queryRawUnsafe('SELECT ...')",
+              "why": "Unsafe بتتخطى حماية الـ Tagged Templates وتفتح باب SQL Injection لو فيها مدخلات مستخدم."
+            },
+            {
+              "t": "prisma.product.groupBy()",
+              "why": "groupBy بتعمل تجميع بسيط بس، ومش بتدعم Window Functions زي RANK() OVER."
+            }
           ],
           "answer": 0
         }
@@ -124,15 +206,168 @@
           "filename": "safe-login-query.ts",
           "code": "const userInput = \"' OR '1'='1\";\n\n// ✅ Prisma يفصل النص عن القيمة تلقائياً\nconst users = await prisma.[[0|$queryRaw]]`\n  SELECT id, email FROM \"users\"\n  WHERE email = [[1|${userInput}]]\n`;\n\n// الاستعلام الفعلي المبعوث لـ PostgreSQL:\n// SQL:    SELECT id, email FROM \"users\" WHERE email = $1\n// Params: [\"' OR '1'='1\"]",
           "spots": [
-            { "title": "Tagged Template Call", "say": "الاستدعاء بالـ Backticks مباشرة بدون أقواس هو اللي بيدي Prisma مصفوفة strings ومصفوفة values منفصلين." },
-            { "title": "Auto-Parameterized", "say": "ما تحطش علامات تنصيص مفردة حول ${userInput} أبداً! Prisma بيبعتها كـ Parameter جاهز بنوعه." }
+            {
+              "title": "Tagged Template Call",
+              "say": "الاستدعاء بالـ Backticks مباشرة بدون أقواس هو اللي بيدي Prisma مصفوفة strings ومصفوفة values منفصلين."
+            },
+            {
+              "title": "Auto-Parameterized",
+              "say": "ما تحطش علامات تنصيص مفردة حول ${userInput} أبداً! Prisma بيبعتها كـ Parameter جاهز بنوعه."
+            }
           ],
           "console": [
             "SQL:    SELECT id, email FROM \"users\" WHERE email = $1",
             "Params: [\"' OR '1'='1\"]",
             "Rows:   [] (SQL Injection blocked 100%!)"
           ],
-          "warning": "غلط شائع جداً: كتابة <code>WHERE email = '${email}'</code> داخل <code>$queryRaw</code>! وجود علامات التنصيص المفردة بيلغي الـ Parameter أو بيسبب Syntax Error. اكتبها دايماً بدون تنصيص: <code>WHERE email = ${email}</code>."
+          "warning": "غلط شائع جداً: كتابة <code>WHERE email = '${email}'</code> داخل <code>$queryRaw</code>! وجود علامات التنصيص المفردة بيلغي الـ Parameter أو بيسبب Syntax Error. اكتبها دايماً بدون تنصيص: <code>WHERE email = ${email}</code>.",
+          "scene": {
+            "title": "تشفير وتأمين Tagged Template $queryRaw ضد SQL Injection",
+            "nodes": [
+              {
+                "id": "app",
+                "icon": "server",
+                "label": "User Input",
+                "sub": "role = \"' OR 1=1--\""
+              },
+              {
+                "id": "tag",
+                "icon": "shield",
+                "label": "$queryRaw`...`",
+                "sub": "Tagged Template Split"
+              },
+              {
+                "id": "pg",
+                "icon": "db",
+                "label": "PostgreSQL",
+                "sub": "SQL Plan != $1 Param"
+              },
+              {
+                "id": "safe",
+                "icon": "cache",
+                "label": "0 Rows Returned",
+                "sub": "Injection Blocked"
+              }
+            ],
+            "links": [
+              {
+                "from": "app",
+                "to": "tag",
+                "label": "Raw String Var"
+              },
+              {
+                "from": "tag",
+                "to": "pg",
+                "label": "Template + [$1]"
+              },
+              {
+                "from": "pg",
+                "to": "safe",
+                "label": "Safe Compare"
+              }
+            ],
+            "steps": [
+              {
+                "title": "وصول مدخل خبيث يحمل محاولة SQL Injection",
+                "say": "مهاجم بعت في الحقل <bdi>' OR 1=1 --</bdi> أملاً إن السيرفر يدمجه جوه النص.",
+                "from": "app",
+                "to": "tag",
+                "tone": "bad",
+                "packet": "input: ' OR 1=1--",
+                "codeLine": 2,
+                "facts": [
+                  [
+                    "ATTACK",
+                    "SQL Injection"
+                  ],
+                  [
+                    "METHOD",
+                    "$queryRaw``"
+                  ]
+                ]
+              },
+              {
+                "title": "فصل نص الـ SQL عن القيمة عبر Tagged Template",
+                "say": "جافاسكربت بتبعت لدالة <bdi>$queryRaw</bdi> جزئين مفصولين: هيكل الـ SQL ثابت + مصفوفة معاملات <bdi>[$1]</bdi>.",
+                "from": "tag",
+                "to": "pg",
+                "tone": "ok",
+                "packet": "SQL + $1 Param",
+                "codeLine": 4,
+                "inspect": {
+                  "summary": "Tagged Template Parameter Binding ($1)",
+                  "segments": [
+                    {
+                      "name": "Compiled SQL Plan (Immutable)",
+                      "bytes": 64,
+                      "tone": "ok"
+                    },
+                    {
+                      "name": "Bound Data Parameter ($1)",
+                      "bytes": 28,
+                      "tone": "amber"
+                    }
+                  ],
+                  "layers": [
+                    {
+                      "name": "SENT TO POSTGRES",
+                      "tone": "ok",
+                      "fields": [
+                        [
+                          "query",
+                          "SELECT id, email FROM \"User\" WHERE role = $1"
+                        ],
+                        [
+                          "params[0]",
+                          "\"' OR 1=1--\""
+                        ]
+                      ]
+                    }
+                  ],
+                  "raw": "PREPARE q (text) AS SELECT id, email FROM \"User\" WHERE role = $1;\nEXECUTE q(''' OR 1=1--');",
+                  "note": "قاعدة البيانات بتعامل $1 كنص حرفي عمره ما بيتنفذ كأمر SQL مهما كان فيه علامات تنصيص."
+                },
+                "facts": [
+                  [
+                    "BOUND PARAM",
+                    "$1"
+                  ],
+                  [
+                    "SQL ALTERED?",
+                    "Never"
+                  ]
+                ]
+              },
+              {
+                "title": "البحث الحرفي وفشل الهجوم تماماً",
+                "say": "الداتابيز بتدور حرفياً على وظيفة اسمها <bdi>' OR 1=1--</bdi> وما بتلاقيش حاجة، فترجّع مصفوفة فاضية بأمان!",
+                "from": "pg",
+                "to": "safe",
+                "tone": "ok",
+                "packet": "0 Rows (Safe)",
+                "facts": [
+                  [
+                    "LEAKED ROWS",
+                    "0"
+                  ]
+                ]
+              },
+              {
+                "title": "عودة نتيجة آمنة للتطبيق",
+                "say": "الهجوم فشل بالكامل بعكس <bdi>$queryRawUnsafe</bdi> اللي كانت هتدمج النص وتكشف الجدول.",
+                "from": "safe",
+                "to": "app",
+                "tone": "accent",
+                "packet": "[] Empty Safe",
+                "facts": [
+                  [
+                    "DEFENSE",
+                    "Tagged Template"
+                  ]
+                ]
+              }
+            ]
+          }
         },
         {
           "tab": "فخ $queryRawUnsafe ومتى نضطر له؟",
@@ -144,9 +379,18 @@
           "filename": "unsafe-vs-allowlist.ts",
           "code": "// ❌ كارثة SQL Injection!\nawait prisma.$queryRawUnsafe(\n  `SELECT * FROM users WHERE email = '${req.body.email}'`\n);\n\n// ✅ لو اضطريت لاسم عمود ديناميكي: Allowlist + Positional Params\nconst ALLOWED_COLS = new Set(['email', 'username']);\nconst col = ALLOWED_COLS.has(req.query.by) ? req.query.by : 'email';\n\nconst rows = await prisma.[[0|$queryRawUnsafe]](\n  `SELECT id, email FROM \"users\" WHERE \"${col}\" = [[1|$1]]`,\n  [[2|req.query.value]]\n);",
           "spots": [
-            { "title": "$queryRawUnsafe + Params", "say": "الدالة بتقبل معاملات إضافية بعد نص الاستعلام عشان تبعتها كـ $1, $2 بأمان." },
-            { "title": "Placeholder $1", "say": "بدل ما نلزق قيمة البحث في النص، بنحط $1 عشان تتبعت كـ Parameter معزول." },
-            { "title": "Positional Value", "say": "القيمة الفعلية بتتبعت كمعامل تاني للدالة، فمستحيل يحصل منها SQL Injection." }
+            {
+              "title": "$queryRawUnsafe + Params",
+              "say": "الدالة بتقبل معاملات إضافية بعد نص الاستعلام عشان تبعتها كـ $1, $2 بأمان."
+            },
+            {
+              "title": "Placeholder $1",
+              "say": "بدل ما نلزق قيمة البحث في النص، بنحط $1 عشان تتبعت كـ Parameter معزول."
+            },
+            {
+              "title": "Positional Value",
+              "say": "القيمة الفعلية بتتبعت كمعامل تاني للدالة، فمستحيل يحصل منها SQL Injection."
+            }
           ],
           "callout": {
             "kind": "warn",
@@ -161,10 +405,14 @@
           "type": "bughunt",
           "prompt": "في ثغرتين/خطأين قاتلين في كود البحث ده. اصطادهم وسيب الأجزاء السليمة!",
           "coach": "دور على دمج مدخلات المستخدم المباشر في Unsafe وعلى علامات التنصيص الغلط حول المتغير.",
-          "code": "const [[ok|safeLimit]] = Math.min(Number(req.query.limit) || 20, 100);\n\n// استعلام 1\nconst a = await prisma.[[0|$queryRawUnsafe(`SELECT * FROM users WHERE role = '${role}'`)]];\n\n// استعلام 2\nconst b = await prisma.[[ok|$queryRaw]]`\n  SELECT id FROM \"users\"\n  WHERE email = [[1|'${email}']] AND active = true\n  LIMIT ${safeLimit}\n`;",
+          "code": "const [[ok|safeLimit]] = Math.min(Number(req.query.limit) || 20, 100);\n\n// استعلام 1\nconst sql = `SELECT * FROM users WHERE role = '${role}'`;\nconst a = await prisma.[[0|$queryRawUnsafe(sql)]];\n\n// استعلام 2\nconst b = await prisma.[[ok|$queryRaw]]`\n  SELECT id FROM \"users\"\n  WHERE email = [[1|'${email}']] AND active = true\n  LIMIT ${safeLimit}\n`;",
           "bugs": [
-            { "why": "ثغرة SQL Injection مباشرة! دمج المتغير role داخل $queryRawUnsafe يسمح للمهاجم بحقن كود SQL. استخدم $queryRaw بالـ Backticks." },
-            { "why": "ما ينفعش تحط علامات تنصيص مفردة حول ${email} جوه $queryRaw؛ لأن Prisma بيحولها لـ Parameter تلقائياً فالتنصيص هيكسر الاستعلام." }
+            {
+              "why": "ثغرة SQL Injection مباشرة! دمج المتغير role داخل $queryRawUnsafe يسمح للمهاجم بحقن كود SQL. استخدم $queryRaw بالـ Backticks."
+            },
+            {
+              "why": "ما ينفعش تحط علامات تنصيص مفردة حول ${email} جوه $queryRaw؛ لأن Prisma بيحولها لـ Parameter تلقائياً فالتنصيص هيكسر الاستعلام."
+            }
           ]
         },
         {
@@ -173,10 +421,22 @@
           "prompt": "ليه ما نقدرش نمرر اسم جدول ديناميكي بالطريقة دي: prisma.$queryRaw`SELECT * FROM ${tableName}`؟",
           "coach": "فكر في إيه اللي بروتوكول SQL بيسمح بيه كـ Parameter وإيه اللي بيرفضه.",
           "options": [
-            { "t": "لأن بروتوكول SQL بيسمح بالـ Parameters للقيم فقط، مش لأسماء الجداول أو الأعمدة", "why": "برافو! قاعدة البيانات بتحتاج تعرف أسماء الجداول والأعمدة وقت تحضير خطة الاستعلام (Query Plan) قبل ربط القيم." },
-            { "t": "لأن Prisma بيمنع استخدام المتغيرات في جملة SELECT", "why": "لأ، Prisma بيسمح بالمتغيرات كقيم في WHERE و LIMIT و HAVING عادي جداً." },
-            { "t": "لأن PostgreSQL مش بيدعم الـ Tagged Templates", "why": "الـ Tagged Templates ميزة في JavaScript مش في PostgreSQL، وهي بتترجم لـ Prepared Statement عادية." },
-            { "t": "لأن أسماء الجداول لازم تكون أرقام مش نصوص", "why": "أسماء الجداول نصوص طبعاً (Identifiers)، لكنها جزء من بنية الاستعلام مش قيمة بيانات." }
+            {
+              "t": "لأن بروتوكول SQL بيسمح بالـ Parameters للقيم فقط، مش لأسماء الجداول أو الأعمدة",
+              "why": "برافو! قاعدة البيانات بتحتاج تعرف أسماء الجداول والأعمدة وقت تحضير خطة الاستعلام (Query Plan) قبل ربط القيم."
+            },
+            {
+              "t": "لأن Prisma بيمنع استخدام المتغيرات في جملة SELECT",
+              "why": "لأ، Prisma بيسمح بالمتغيرات كقيم في WHERE و LIMIT و HAVING عادي جداً."
+            },
+            {
+              "t": "لأن PostgreSQL مش بيدعم الـ Tagged Templates",
+              "why": "الـ Tagged Templates ميزة في JavaScript مش في PostgreSQL، وهي بتترجم لـ Prepared Statement عادية."
+            },
+            {
+              "t": "لأن أسماء الجداول لازم تكون أرقام مش نصوص",
+              "why": "أسماء الجداول نصوص طبعاً (Identifiers)، لكنها جزء من بنية الاستعلام مش قيمة بيانات."
+            }
           ],
           "answer": 0
         },
@@ -186,10 +446,72 @@
           "prompt": "كمّل استعلام $queryRawUnsafe الآمن اللي بيسمح بعمود ديناميكي متفلتر بـ Allowlist مع تمرير القيمة كـ Parameter.",
           "coach": "اتأكد إن اسم العمود من القائمة البيضاء بس، والقيمة مبعوتة كمعامل منفصل.",
           "code": "const ALLOWED = new Set(['email', 'phone']);\nconst col = ALLOWED.has(field) ? field : 'email';\n\nconst rows = await prisma.[[0]](\n  `SELECT id FROM \"users\" WHERE \"${col}\" = [[1]]`,\n  [[2]]\n);",
-          "tokens": ["$queryRawUnsafe", "$1", "searchVal", "$queryRaw", "'${searchVal}'"],
-          "answer": ["$queryRawUnsafe", "$1", "searchVal"],
+          "tokens": [
+            "$queryRawUnsafe",
+            "$1",
+            "searchVal",
+            "$queryRaw",
+            "'${searchVal}'"
+          ],
+          "answer": [
+            "$queryRawUnsafe",
+            "$1",
+            "searchVal"
+          ],
           "hint": "نستخدم $queryRawUnsafe لما نحتاج اسم عمود ديناميكي، وبنحط $1 مكان القيمة ونمررها كمعامل تاني.",
           "why": "التحقق بالـ Allowlist بيحمي اسم العمود، وتمرير searchVal مقابل $1 بيحمي القيمة ضد SQL Injection تماماً."
+        },
+        {
+          "id": "s2-4",
+          "type": "trace",
+          "prompt": "المهاجم أرسل نص خبيث `' OR 1=1--` في متغير role. عشان يفصل المتغير كمعامل $1 آمن وما يندمجش كأمر SQL، لازم تمرّره على مين؟",
+          "from": "app",
+          "answer": "tag",
+          "packet": "role input",
+          "tone": "amber",
+          "history": [],
+          "nodes": [
+            {
+              "id": "app",
+              "icon": "server",
+              "label": "User Input",
+              "why": "المدخل المشبوه هنا — اختار الآلية الصح لتمريره."
+            },
+            {
+              "id": "tag",
+              "icon": "shield",
+              "label": "$queryRaw Tagged Template",
+              "why": "صح! الـ Tagged Template بيفصل الـ SQL عن البيانات ويبعتها في $1 فتتفشل ثغرة SQLi تماماً."
+            },
+            {
+              "id": "pg",
+              "icon": "db",
+              "label": "$queryRawUnsafe(String)",
+              "why": "كارثة! دمج النص في $queryRawUnsafe هينفذ كود المهاجم مباشرة في الداتابيز!"
+            },
+            {
+              "id": "safe",
+              "icon": "cache",
+              "label": "0 Rows Output",
+              "why": "النتيجة النهائية الآمنة مش بتوصل غير بعد مرور المدخل على Tagged Template الأول."
+            }
+          ],
+          "links": [
+            {
+              "from": "app",
+              "to": "tag"
+            },
+            {
+              "from": "app",
+              "to": "pg"
+            },
+            {
+              "from": "tag",
+              "to": "safe"
+            }
+          ],
+          "hint": "الدالة اللي بتستخدم backticks مباشرة (`...`) وبتعمل Parameterization هي $queryRaw.",
+          "why": "$queryRaw Tagged Template يحمي من SQL Injection تلقائياً بعكس $queryRawUnsafe."
         }
       ]
     },
@@ -210,10 +532,22 @@
           "filename": "bulk-archive.ts",
           "code": "// ✅ تعديل جماعي سريع يرجع عدد الصفوف المتأثرة\nconst affected: number = await prisma.[[0|$executeRaw]]`\n  UPDATE \"orders\"\n  SET status = 'ARCHIVED'\n  WHERE status = 'COMPLETED'\n    AND created_at < [[1|${cutoffDate}]]\n`;\n\nconsole.log(`Archived ${affected} old orders`);\n\n// ✅ لو محتاج الـ IDs المعدّلة (RETURNING) استخدم $queryRaw\nconst updated = await prisma.[[2|$queryRaw]]<{ id: string }[]>`\n  UPDATE \"orders\" SET status = 'ARCHIVED'\n  WHERE created_at < ${cutoffDate}\n  [[3|RETURNING id]]\n`;",
           "spots": [
-            { "title": "$executeRaw", "say": "بتنفذ أمر التعديل وترجع رقم عدد الصفوف اللي اتحدثت فعلياً (مثلاً 1420)." },
-            { "title": "Safe Date Param", "say": "كائن Date في JavaScript بيتحوّل تلقائياً لـ Timestamp parameter مناسب للداتابيز." },
-            { "title": "$queryRaw مع RETURNING", "say": "لما تضيف RETURNING في PostgreSQL، الاستعلام بيرجع صفوف، فبنستخدم $queryRaw عشان نستلمها." },
-            { "title": "RETURNING id", "say": "ميزة قوية في PostgreSQL بترجعلك البيانات بعد التعديل مباشرة في نفس الرحلة للداتابيز." }
+            {
+              "title": "$executeRaw",
+              "say": "بتنفذ أمر التعديل وترجع رقم عدد الصفوف اللي اتحدثت فعلياً (مثلاً 1420)."
+            },
+            {
+              "title": "Safe Date Param",
+              "say": "كائن Date في JavaScript بيتحوّل تلقائياً لـ Timestamp parameter مناسب للداتابيز."
+            },
+            {
+              "title": "$queryRaw مع RETURNING",
+              "say": "لما تضيف RETURNING في PostgreSQL، الاستعلام بيرجع صفوف، فبنستخدم $queryRaw عشان نستلمها."
+            },
+            {
+              "title": "RETURNING id",
+              "say": "ميزة قوية في PostgreSQL بترجعلك البيانات بعد التعديل مباشرة في نفس الرحلة للداتابيز."
+            }
           ],
           "console": [
             "Archived 1420 old orders",
@@ -228,12 +562,24 @@
             "القاعدة الذهبية جوه الـ Interactive Transaction: لازم تستدعي <bdi><code>tx.$queryRaw</code></bdi> و <bdi><code>tx.$executeRaw</code></bdi> على كائن <bdi><code>tx</code></bdi> نفسه — لو استخدمت <bdi><code>prisma</code></bdi> العام، الاستعلام هيخرج بره الـ Transaction ويفقد القفل والـ Rollback!"
           ],
           "filename": "wallet-lock.ts",
-          "code": "export async function deductBalance(userId: string, amount: number) {\n  return prisma.$transaction(async ([[0|tx]]) => {\n    // 1. قفل صف المحفظة حتى انتهاء المعاملة\n    const [wallet] = await [[1|tx.$queryRaw]]<{ balance: number }[]>`\n      SELECT balance FROM \"wallets\"\n      WHERE user_id = ${userId}\n      [[2|FOR UPDATE]]\n    `;\n\n    if (!wallet || wallet.balance < amount) {\n      throw new Error('رصيد غير كافٍ');\n    }\n\n    // 2. الخصم الذري وإرجاع عدد الصفوف المتأثرة\n    return [[3|tx.$executeRaw]]`\n      UPDATE \"wallets\" SET balance = balance - ${amount}\n      WHERE user_id = ${userId}\n    `;\n  });\n}",
+          "code": "export async function deductBalance(\n  userId: string, amount: number\n) {\n  return prisma.$transaction(async ([[0|tx]]) => {\n    // 1. قفل صف المحفظة حتى انتهاء المعاملة\n    const [wallet] = await [[1|tx.$queryRaw]]<{ balance: number }[]>`\n      SELECT balance FROM \"wallets\"\n      WHERE user_id = ${userId}\n      [[2|FOR UPDATE]]\n    `;\n\n    if (!wallet || wallet.balance < amount) {\n      throw new Error('رصيد غير كافٍ');\n    }\n\n    // 2. الخصم الذري وإرجاع عدد الصفوف المتأثرة\n    return [[3|tx.$executeRaw]]`\n      UPDATE \"wallets\" SET balance = balance - ${amount}\n      WHERE user_id = ${userId}\n    `;\n  });\n}",
           "spots": [
-            { "title": "Transaction Client tx", "say": "كائن tx بيمثل نفس اتصال الداتابيز المفتوح عليه BEGIN TRANSACTION." },
-            { "title": "tx.$queryRaw", "say": "استخدام tx يضمن إن القفل FOR UPDATE مربوط بالمعاملة الحالية وهيتفك عند COMMIT أو ROLLBACK." },
-            { "title": "FOR UPDATE", "say": "بيقفل الصف على مستوى PostgreSQL فاي طلب تاني لنفس المستخدم يستنى لحد ما الخصم يخلص." },
-            { "title": "tx.$executeRaw", "say": "تحديث الرصيد داخل نفس المعاملة، وبيرجع 1 لو الصف اتحدث." }
+            {
+              "title": "Transaction Client tx",
+              "say": "كائن tx بيمثل نفس اتصال الداتابيز المفتوح عليه BEGIN TRANSACTION."
+            },
+            {
+              "title": "tx.$queryRaw",
+              "say": "استخدام tx يضمن إن القفل FOR UPDATE مربوط بالمعاملة الحالية وهيتفك عند COMMIT أو ROLLBACK."
+            },
+            {
+              "title": "FOR UPDATE",
+              "say": "بيقفل الصف على مستوى PostgreSQL فاي طلب تاني لنفس المستخدم يستنى لحد ما الخصم يخلص."
+            },
+            {
+              "title": "tx.$executeRaw",
+              "say": "تحديث الرصيد داخل نفس المعاملة، وبيرجع 1 لو الصف اتحدث."
+            }
           ],
           "tip": "بعض قواعد البيانات (زي PostgreSQL) بترمي خطأ لو بعت أكتر من جملة SQL مفصولة بفاصلة منقوطة <code>;</code> داخل استدعاء <code>$executeRaw</code> واحد. نفّذ كل جملة في استدعاء منفصل جوه <code>$transaction</code>."
         }
@@ -245,10 +591,22 @@
           "prompt": "وصّل كل استدعاء Raw SQL بالنتيجة أو السلوك الصحيح بتاعه.",
           "coach": "فرّق بين اللي بيرجع مصفوفة صفوف، واللي بيرجع رقم، واللي بيدعم RETURNING.",
           "pairs": [
-            ["prisma.$executeRaw`DELETE FROM logs WHERE age > ${days}`", "بيرجع رقم عدد الصفوف اللي اتمسحت"],
-            ["prisma.$queryRaw`UPDATE t SET x=1 RETURNING id`", "بيرجع مصفوفة فيها الـ IDs المعدّلة"],
-            ["tx.$queryRaw`SELECT * FROM wallets WHERE id=${id} FOR UPDATE`", "بيقفل الصف داخل المعاملة الجارية لمنع Race Condition"],
-            ["prisma.$executeRawUnsafe(sql, v1)", "أمر تعديل نصي خام مع تمرير معاملات موضعية"]
+            [
+              "prisma.$executeRaw`DELETE FROM logs WHERE age > ${days}`",
+              "بيرجع رقم عدد الصفوف اللي اتمسحت"
+            ],
+            [
+              "prisma.$queryRaw`UPDATE t SET x=1 RETURNING id`",
+              "بيرجع مصفوفة فيها الـ IDs المعدّلة"
+            ],
+            [
+              "tx.$queryRaw`SELECT * FROM wallets WHERE id=${id} FOR UPDATE`",
+              "بيقفل الصف داخل المعاملة الجارية لمنع Race Condition"
+            ],
+            [
+              "prisma.$executeRawUnsafe(sql, v1)",
+              "أمر تعديل نصي خام مع تمرير معاملات موضعية"
+            ]
           ]
         },
         {
@@ -270,11 +628,24 @@
           "prompt": "عدّل الدالة دي عشان تقفل الصف وتخصم الرصيد بشكل آمن جوه الـ Transaction (استخدم tx و $executeRaw).",
           "coach": "الكود الحالي بيستخدم prisma العام بدل tx، وبيستخدم $queryRaw للـ UPDATE بدون RETURNING.",
           "start": "async function archiveOld(tx, cutoff) {\n  const count = await prisma.$queryRaw`\n    UPDATE \"sessions\" SET expired = true\n    WHERE created_at < ${cutoff}\n  `;\n  return count;\n}",
-          "chips": ["tx.$executeRaw", "${cutoff}", "UPDATE"],
+          "chips": [
+            "tx.$executeRaw",
+            "${cutoff}",
+            "UPDATE"
+          ],
           "checks": [
-            { "regex": "tx\\.\\$executeRaw`", "fail": "استخدم tx.$executeRaw بالـ Backticks عشان تنفذ التعديل جوه نفس الـ Transaction وترجع عدد الصفوف." },
-            { "notRegex": "prisma\\.\\$queryRaw", "fail": "شيل prisma.$queryRaw لأن استخدام prisma العام بيخرج بره الـ Transaction و$queryRaw مش للـ UPDATE بدون RETURNING." },
-            { "regex": "\\$\\{cutoff\\}", "fail": "حافظ على تمرير ${cutoff} كـ Parameter آمن داخل الـ Tagged Template." }
+            {
+              "regex": "tx\\.\\$executeRaw`",
+              "fail": "استخدم tx.$executeRaw بالـ Backticks عشان تنفذ التعديل جوه نفس الـ Transaction وترجع عدد الصفوف."
+            },
+            {
+              "notRegex": "prisma\\.\\$queryRaw",
+              "fail": "شيل prisma.$queryRaw لأن استخدام prisma العام بيخرج بره الـ Transaction و$queryRaw مش للـ UPDATE بدون RETURNING."
+            },
+            {
+              "regex": "\\$\\{cutoff\\}",
+              "fail": "حافظ على تمرير ${cutoff} كـ Parameter آمن داخل الـ Tagged Template."
+            }
           ],
           "solution": "async function archiveOld(tx, cutoff) {\n  const count = await tx.$executeRaw`\n    UPDATE \"sessions\" SET expired = true\n    WHERE created_at < ${cutoff}\n  `;\n  return count;\n}"
         }
@@ -296,9 +667,18 @@
           "filename": "dynamic-filters.ts",
           "code": "import { Prisma } from '@prisma/client';\n\nexport function searchOrders(status?: string, minTotal?: number) {\n  const statusFilter = status\n    ? [[0|Prisma.sql]]`AND status = ${status}`\n    : [[1|Prisma.empty]];\n\n  const priceFilter = minTotal != null\n    ? Prisma.sql`AND total >= ${minTotal}`\n    : Prisma.empty;\n\n  return prisma.$queryRaw`\n    SELECT id, status, total FROM \"orders\"\n    WHERE 1 = 1\n    [[2|${statusFilter}]]\n    ${priceFilter}\n  `;\n}",
           "spots": [
-            { "title": "Prisma.sql", "say": "بتنشئ كائن Sql معزول؛ القيمة ${status} لسه محمية كـ Parameter، بس جزء 'AND status =' هيتدمج كـ SQL حقيقي." },
-            { "title": "Prisma.empty", "say": "قطعة SQL فاضية تماماً — أنضف وأأمن من تمرير '' لأنها ما بتضيفش Parameter فاضي." },
-            { "title": "Nested Sql Object", "say": "Prisma بيدمج كائنات Prisma.sql جوه $queryRaw ويرقّم الـ Parameters تلقائياً ($1, $2)." }
+            {
+              "title": "Prisma.sql",
+              "say": "بتنشئ كائن Sql معزول؛ القيمة ${status} لسه محمية كـ Parameter، بس جزء 'AND status =' هيتدمج كـ SQL حقيقي."
+            },
+            {
+              "title": "Prisma.empty",
+              "say": "قطعة SQL فاضية تماماً — أنضف وأأمن من تمرير '' لأنها ما بتضيفش Parameter فاضي."
+            },
+            {
+              "title": "Nested Sql Object",
+              "say": "Prisma بيدمج كائنات Prisma.sql جوه $queryRaw ويرقّم الـ Parameters تلقائياً ($1, $2)."
+            }
           ]
         },
         {
@@ -311,9 +691,18 @@
           "filename": "join-helper.ts",
           "code": "import { Prisma } from '@prisma/client';\n\nexport async function getUsersByIds(ids: string[]) {\n  // ⚠️ فخ شائع: IN () فاضية بترمي Syntax Error في SQL!\n  if ([[0|ids.length === 0]]) return [];\n\n  return prisma.$queryRaw`\n    SELECT id, email FROM \"users\"\n    WHERE id IN ([[1|${Prisma.join(ids)}]])\n  `;\n}\n\n// دمج عدة شروط Prisma.sql بفاصل AND\nconst whereSql = conditions.length\n  ? Prisma.sql`WHERE ${[[2|Prisma.join(conditions, ' AND ')]]}`\n  : Prisma.empty;",
           "spots": [
-            { "title": "Empty Array Guard", "say": "لازم تتأكد إن المصفوفة مش فاضية قبل Prisma.join، وإلا الناتج هيبقى IN () وده يرمي خطأ SQL!" },
-            { "title": "Prisma.join(ids)", "say": "بيحوّل المصفوفة لـ $1, $2, $3 بأمان تام مع فصل كل عنصر كـ Parameter." },
-            { "title": "Custom Separator", "say": "المعامل التاني في Prisma.join بيحدد الفاصل (افتراضياً ', ') — ممتاز لدمج شروط AND أو OR." }
+            {
+              "title": "Empty Array Guard",
+              "say": "لازم تتأكد إن المصفوفة مش فاضية قبل Prisma.join، وإلا الناتج هيبقى IN () وده يرمي خطأ SQL!"
+            },
+            {
+              "title": "Prisma.join(ids)",
+              "say": "بيحوّل المصفوفة لـ $1, $2, $3 بأمان تام مع فصل كل عنصر كـ Parameter."
+            },
+            {
+              "title": "Custom Separator",
+              "say": "المعامل التاني في Prisma.join بيحدد الفاصل (افتراضياً ', ') — ممتاز لدمج شروط AND أو OR."
+            }
           ]
         },
         {
@@ -331,8 +720,14 @@
           "filename": "safe-sorting.ts",
           "code": "const SORT_MAP = new Map([\n  ['newest', 'created_at DESC'],\n  ['price_asc', 'price ASC'],\n  ['price_desc', 'price DESC'],\n]);\n\nexport function listProducts(sortKey: string, category: string) {\n  const orderClause = [[0|SORT_MAP.get(sortKey) ?? 'created_at DESC']];\n\n  return prisma.$queryRaw`\n    SELECT id, name, price FROM \"products\"\n    WHERE category = ${category}\n    ORDER BY [[1|${Prisma.raw(orderClause)}]]\n  `;\n}",
           "spots": [
-            { "title": "Strict Allowlist Map", "say": "الـ Map بتضمن إن orderClause مستحيل يخرج بره الـ 3 قيم الثابتة اللي إحنا كاتبينها بنفسنا." },
-            { "title": "Safe Prisma.raw", "say": "هنا Prisma.raw آمنة 100% لأن قيمتها جاية من الكود الثابت مش من المستخدم." }
+            {
+              "title": "Strict Allowlist Map",
+              "say": "الـ Map بتضمن إن orderClause مستحيل يخرج بره الـ 3 قيم الثابتة اللي إحنا كاتبينها بنفسنا."
+            },
+            {
+              "title": "Safe Prisma.raw",
+              "say": "هنا Prisma.raw آمنة 100% لأن قيمتها جاية من الكود الثابت مش من المستخدم."
+            }
           ]
         }
       ],
@@ -344,9 +739,18 @@
           "coach": "لاحظ إزاي Prisma.sql و Prisma.join و Prisma.empty بيشتغلوا مع بعض كأنهم مكعبات ليجو آمنة.",
           "code": "const tagsSql = tags.length\n  ? [[0|Prisma.sql]]`AND tag IN (${[[1|Prisma.join(tags)]]})`\n  : [[2|Prisma.empty]];\n\nconst posts = await prisma.$queryRaw`\n  SELECT id, title FROM \"posts\"\n  WHERE published = true ${tagsSql}\n`;",
           "spots": [
-            { "title": "Prisma.sql", "say": "بيجهّز شرط SQL اختياري قابل للدمج داخل $queryRaw مع الحفاظ على أمان المعاملات." },
-            { "title": "Prisma.join(tags)", "say": "بيفرد عناصر المصفوفة كـ $1, $2, ... جوه جملة IN بأمان ضد SQL Injection." },
-            { "title": "Prisma.empty", "say": "لو المصفوفة فاضية، بيحط قطعة فاضية تماماً فنتجنب خطأ IN () في SQL." }
+            {
+              "title": "Prisma.sql",
+              "say": "بيجهّز شرط SQL اختياري قابل للدمج داخل $queryRaw مع الحفاظ على أمان المعاملات."
+            },
+            {
+              "title": "Prisma.join(tags)",
+              "say": "بيفرد عناصر المصفوفة كـ $1, $2, ... جوه جملة IN بأمان ضد SQL Injection."
+            },
+            {
+              "title": "Prisma.empty",
+              "say": "لو المصفوفة فاضية، بيحط قطعة فاضية تماماً فنتجنب خطأ IN () في SQL."
+            }
           ]
         },
         {
@@ -355,8 +759,17 @@
           "prompt": "كمّل دالة البحث الديناميكي باستخدام أدوات Prisma المساعدة الصحيحة.",
           "coach": "اختار الـ Helper الصح للشرط الاختياري، والبديل الفاضي، وفرد مصفوفة المعرفات.",
           "code": "const roleSql = role ? [[0]]`AND role = ${role}` : [[1]];\n\nif (ids.length === 0) return [];\nconst users = await prisma.$queryRaw`\n  SELECT id FROM \"users\"\n  WHERE id IN (${[[2]](ids)}) ${roleSql}\n`;",
-          "tokens": ["Prisma.sql", "Prisma.empty", "Prisma.join", "Prisma.raw"],
-          "answer": ["Prisma.sql", "Prisma.empty", "Prisma.join"],
+          "tokens": [
+            "Prisma.sql",
+            "Prisma.empty",
+            "Prisma.join",
+            "Prisma.raw"
+          ],
+          "answer": [
+            "Prisma.sql",
+            "Prisma.empty",
+            "Prisma.join"
+          ],
           "hint": "نستخدم Prisma.sql للشرط، و Prisma.empty لو مفيش شرط، و Prisma.join لقائمة IN.",
           "why": "المزيج ده بيبني استعلام ديناميكي معقد مع ضمان إن كل قيمة بتتبعت كـ Parameter معزول."
         },
@@ -367,8 +780,12 @@
           "coach": "راقب إزاي sortDir بتدخل في Prisma.raw، وراقب إيه هيحصل لو ids فاضية.",
           "code": "export async function fetchItems(ids, sortDir) {\n  const [[ok|limit]] = 20;\n  return prisma.$queryRaw`\n    SELECT id, price FROM \"items\"\n    WHERE id IN (${[[0|Prisma.join(ids)]]})\n    ORDER BY price ${[[1|Prisma.raw(sortDir)]]}\n    LIMIT ${limit}\n  `;\n}",
           "bugs": [
-            { "why": "مفيش فحص لو مصفوفة ids فاضية! لو ids = [] هينتج WHERE id IN () وده يرمي Syntax Error في SQL." },
-            { "why": "ثغرة SQL Injection! تمرير sortDir من المستخدم مباشرة إلى Prisma.raw بدون Allowlist (زي sortDir === 'ASC' ? 'ASC' : 'DESC') يسمح بحقن SQL." }
+            {
+              "why": "مفيش فحص لو مصفوفة ids فاضية! لو ids = [] هينتج WHERE id IN () وده يرمي Syntax Error في SQL."
+            },
+            {
+              "why": "ثغرة SQL Injection! تمرير sortDir من المستخدم مباشرة إلى Prisma.raw بدون Allowlist (زي sortDir === 'ASC' ? 'ASC' : 'DESC') يسمح بحقن SQL."
+            }
           ]
         }
       ]
@@ -388,12 +805,162 @@
             "اللي بيحصل سحري: Prisma بيتصل بقاعدة البيانات وقت البناء، بيتأكد إن الـ SQL سليم 100%، وبيولّد لك دالة TypeScript في <bdi><code>@prisma/client/sql</code></bdi> بأنواع المدخلات والمخرجات الحقيقية، وتناديها بـ <bdi><code>prisma.$queryRawTyped(...)</code></bdi>!"
           ],
           "filename": "prisma/sql/topCustomers.sql + usage.ts",
-          "code": "// 1. prisma/sql/topCustomers.sql\n-- @param {Decimal} $1:minSpent\nSELECT u.id, u.email, COUNT(o.id)::int AS order_count\nFROM \"users\" u\nJOIN \"orders\" o ON o.user_id = u.id\nGROUP BY u.id\nHAVING SUM(o.total) >= $1;\n\n// 2. في كود TypeScript (بعد npx prisma generate --sql)\nimport { [[0|topCustomers]] } from '@prisma/client/sql';\n\nconst list = await prisma.[[1|$queryRawTyped]](topCustomers(500));\n// list نوعها مستنتج تلقائياً: { id: string; email: string; order_count: number }[]",
+          "code": "// 1. prisma/sql/topCustomers.sql\n-- @param {Decimal} $1:minSpent\nSELECT u.id, u.email, COUNT(o.id)::int AS order_count\nFROM \"users\" u\nJOIN \"orders\" o ON o.user_id = u.id\nGROUP BY u.id\nHAVING SUM(o.total) >= $1;\n\n// 2. في كود TypeScript (بعد npx prisma generate --sql)\nimport { [[0|topCustomers]] } from '@prisma/client/sql';\n\nconst list = await prisma.[[1|$queryRawTyped]](topCustomers(500));\n// النوع مستنتج تلقائياً: { id, email, order_count }[]",
           "spots": [
-            { "title": "Generated SQL Function", "say": "دالة مولّدة تلقائياً من ملف topCustomers.sql بأنواع المدخلات والمخرجات المفحوصة ضد الداتابيز." },
-            { "title": "$queryRawTyped", "say": "تنفيذ آمن ومفحوص نوعياً 100% بدون أي Generic Type يدوي." }
+            {
+              "title": "Generated SQL Function",
+              "say": "دالة مولّدة تلقائياً من ملف topCustomers.sql بأنواع المدخلات والمخرجات المفحوصة ضد الداتابيز."
+            },
+            {
+              "title": "$queryRawTyped",
+              "say": "تنفيذ آمن ومفحوص نوعياً 100% بدون أي Generic Type يدوي."
+            }
           ],
-          "tip": "لتفعيل TypedSQL أضف <code>previewFeatures = [\"typedSql\"]</code> في <code>generator client</code> (أو تأكد من دعم نسختك في Prisma 6/7) وشغّل <code>npx prisma generate --sql</code>."
+          "tip": "لتفعيل TypedSQL أضف <code>previewFeatures = [\"typedSql\"]</code> في <code>generator client</code> (أو تأكد من دعم نسختك في Prisma 6/7) وشغّل <code>npx prisma generate --sql</code>.",
+          "scene": {
+            "title": "سير عمل TypedSQL: من ملف .sql خام إلى دوال TypeScript آمنة",
+            "nodes": [
+              {
+                "id": "sqlfile",
+                "icon": "api",
+                "label": "prisma/sql/report.sql",
+                "sub": "Raw Window/CTE SQL"
+              },
+              {
+                "id": "cli",
+                "icon": "worker",
+                "label": "prisma generate --sql",
+                "sub": "Validates Against DB"
+              },
+              {
+                "id": "gen",
+                "icon": "cache",
+                "label": "@prisma/client/sql",
+                "sub": "Typed Function"
+              },
+              {
+                "id": "app",
+                "icon": "server",
+                "label": "Node.js App",
+                "sub": "Autocomplete + Safe"
+              }
+            ],
+            "links": [
+              {
+                "from": "sqlfile",
+                "to": "cli",
+                "label": "Read .sql"
+              },
+              {
+                "from": "cli",
+                "to": "gen",
+                "label": "Compile Types"
+              },
+              {
+                "from": "gen",
+                "to": "app",
+                "label": "$queryRawTyped()"
+              }
+            ],
+            "steps": [
+              {
+                "title": "كتابة استعلام SQL متقدم في ملف مستقل",
+                "say": "نكتب استعلام تقارير أو <bdi>Window Functions</bdi> عادي في ملف <bdi>prisma/sql/topUsers.sql</bdi>.",
+                "from": "sqlfile",
+                "to": "cli",
+                "tone": "amber",
+                "packet": "topUsers.sql",
+                "codeLine": 2,
+                "facts": [
+                  [
+                    "FILE",
+                    "prisma/sql/*.sql"
+                  ],
+                  [
+                    "PARAMS",
+                    ":minOrders"
+                  ]
+                ]
+              },
+              {
+                "title": "التحقق وتوليد الأنواع عبر --sql",
+                "say": "الأمر <bdi>prisma generate --sql</bdi> يفحص صحة الأعمدة أمام الداتابيز ويولّد أنواع المدخلات والمخرجات.",
+                "from": "cli",
+                "to": "gen",
+                "tone": "accent",
+                "packet": "Compile .d.ts",
+                "codeLine": 5,
+                "facts": [
+                  [
+                    "VALIDATED",
+                    "Against Live DB"
+                  ]
+                ]
+              },
+              {
+                "title": "استيراد واستدعاء $queryRawTyped بآمان 100%",
+                "say": "نستورد دالة <bdi>topUsers</bdi> ونمررها لـ <bdi>$queryRawTyped</bdi> فتدينا فحص أنواع وقت الـ Compile!",
+                "from": "gen",
+                "to": "app",
+                "tone": "ok",
+                "packet": "Typed Results[]",
+                "codeLine": 9,
+                "inspect": {
+                  "summary": "TypedSQL Compile-Time Checked Raw Query",
+                  "segments": [
+                    {
+                      "name": "Raw .sql Source",
+                      "bytes": 48,
+                      "tone": "amber"
+                    },
+                    {
+                      "name": "Generated TS Signature",
+                      "bytes": 64,
+                      "tone": "ok"
+                    }
+                  ],
+                  "layers": [
+                    {
+                      "name": "GENERATED FN",
+                      "tone": "ok",
+                      "fields": [
+                        [
+                          "import",
+                          "@prisma/client/sql"
+                        ],
+                        [
+                          "returnType",
+                          "{ id: string; email: string; order_count: number }[]"
+                        ]
+                      ]
+                    }
+                  ],
+                  "raw": "const list = await prisma.$queryRawTyped(topUsers(5));",
+                  "note": "TypedSQL بيديك قوة 100% من ميزات SQL المعقدة + 100% TypeScript Safety!"
+                },
+                "facts": [
+                  [
+                    "TYPE SAFETY",
+                    "100%"
+                  ]
+                ]
+              },
+              {
+                "title": "اكتشاف أي خطأ عمود قبل النشر",
+                "say": "لو عمود اتمسح من الجدول، الكود يطلع خطأ TypeScript فوراً في البناء.",
+                "from": "app",
+                "to": "sqlfile",
+                "tone": "violet",
+                "packet": "Zero Runtime Surprises",
+                "facts": [
+                  [
+                    "DRIFT CAUGHT",
+                    "Compile Time"
+                  ]
+                ]
+              }
+            ]
+          }
         },
         {
           "tab": "فخ BigInt في COUNT و SUM",
@@ -406,7 +973,10 @@
           "filename": "bigint-fix.ts",
           "code": "// ❌ هيرجع { total: 42n } ويوقع res.json()!\nconst bad = await prisma.$queryRaw`\n  SELECT COUNT(*) AS total FROM \"orders\"\n`;\n\n// ✅ الحل الأنظف في PostgreSQL: Cast لـ int مباشرة\nconst good = await prisma.$queryRaw<{ total: number }[]>`\n  SELECT [[0|COUNT(*)::int]] AS total FROM \"orders\"\n`;\n// good[0].total === 42 (number جاهز لـ JSON.stringify)",
           "spots": [
-            { "title": "COUNT(*)::int", "say": "الـ Cast في PostgreSQL يحوّل INT8 (BigInt) إلى INT4 (number عادي) قبل ما يوصل لـ Node.js." }
+            {
+              "title": "COUNT(*)::int",
+              "say": "الـ Cast في PostgreSQL يحوّل INT8 (BigInt) إلى INT4 (number عادي) قبل ما يوصل لـ Node.js."
+            }
           ],
           "console": [
             "bad  => [{ total: 42n }] -> TypeError: Do not know how to serialize a BigInt",
@@ -434,10 +1004,22 @@
           "prompt": "شغّلت $queryRaw فيه SELECT COUNT(*) AS total وبعدها Express ضرب TypeError: Do not know how to serialize a BigInt. إيه السبب والحل الأنظف؟",
           "coach": "فكر في نوع البيانات اللي PostgreSQL بيرجعه لـ COUNT(*) وإزاي نحوله قبل ما يوصل لـ JSON.stringify.",
           "options": [
-            { "t": "COUNT(*) بترجع BigInt (42n) و JSON.stringify لا يدعمه؛ الحل نحولها بـ COUNT(*)::int في SQL أو Number()", "why": "مظبوط 100%! تحويلها بـ ::int في SQL بيخليها number جاهز للـ JSON بدون أي كود تحويل إضافي." },
-            { "t": "لأن $queryRaw ما بتدعمش دوال التجميع زي COUNT(*)", "why": "$queryRaw بتدعم أي SQL صالح بما فيه COUNT(*)، المشكلة في تحويل BigInt لـ JSON." },
-            { "t": "لأن لازم تستخدم $executeRaw بدل $queryRaw مع COUNT(*)", "why": "$executeRaw ما بترجعش نتيجة SELECT؛ هي بترجع عدد الصفوف المتأثرة بأوامر التعديل بس." },
-            { "t": "لأن Prisma 6 منع استخدام res.json() مع الاستعلامات الخام", "why": "دي طبيعة JSON.stringify في JavaScript نفسه مع نوع BigInt، مش قيد من Prisma." }
+            {
+              "t": "COUNT(*) بترجع BigInt (42n) و JSON.stringify لا يدعمه؛ الحل نحولها بـ COUNT(*)::int في SQL أو Number()",
+              "why": "مظبوط 100%! تحويلها بـ ::int في SQL بيخليها number جاهز للـ JSON بدون أي كود تحويل إضافي."
+            },
+            {
+              "t": "لأن $queryRaw ما بتدعمش دوال التجميع زي COUNT(*)",
+              "why": "$queryRaw بتدعم أي SQL صالح بما فيه COUNT(*)، المشكلة في تحويل BigInt لـ JSON."
+            },
+            {
+              "t": "لأن لازم تستخدم $executeRaw بدل $queryRaw مع COUNT(*)",
+              "why": "$executeRaw ما بترجعش نتيجة SELECT؛ هي بترجع عدد الصفوف المتأثرة بأوامر التعديل بس."
+            },
+            {
+              "t": "لأن Prisma 6 منع استخدام res.json() مع الاستعلامات الخام",
+              "why": "دي طبيعة JSON.stringify في JavaScript نفسه مع نوع BigInt، مش قيد من Prisma."
+            }
           ],
           "answer": 0
         },
@@ -447,10 +1029,20 @@
           "prompt": "صلّح الاستعلام ده في PostgreSQL: حوّل COUNT(*) لـ int عشان ما يضربش BigInt، ورجّع created_at باسم camelCase \"createdAt\".",
           "coach": "استخدم ::int مع COUNT(*)، واستخدم AS \"createdAt\" بعلامات تنصيص مزدوجة.",
           "start": "const stats = await prisma.$queryRaw`\n  SELECT created_at,\n    COUNT(*) AS total\n  FROM \"orders\"\n  GROUP BY created_at\n`;",
-          "chips": ["COUNT(*)::int", "AS \"createdAt\"", "created_at"],
+          "chips": [
+            "COUNT(*)::int",
+            "AS \"createdAt\"",
+            "created_at"
+          ],
           "checks": [
-            { "regex": "COUNT\\(\\*\\)::int", "fail": "ضيف ::int بعد COUNT(*) عشان يرجع كـ number بدل BigInt." },
-            { "regex": "created_at\\s+AS\\s+\"createdAt\"", "fail": "حوّل العمود باستخدام created_at AS \"createdAt\" بعلامات تنصيص مزدوجة للحفاظ على camelCase." }
+            {
+              "regex": "COUNT\\(\\*\\)::int",
+              "fail": "ضيف ::int بعد COUNT(*) عشان يرجع كـ number بدل BigInt."
+            },
+            {
+              "regex": "created_at\\s+AS\\s+\"createdAt\"",
+              "fail": "حوّل العمود باستخدام created_at AS \"createdAt\" بعلامات تنصيص مزدوجة للحفاظ على camelCase."
+            }
           ],
           "solution": "const stats = await prisma.$queryRaw`\n  SELECT created_at AS \"createdAt\",\n    COUNT(*)::int AS total\n  FROM \"orders\"\n  GROUP BY created_at\n`;"
         },
@@ -461,14 +1053,36 @@
           "coach": "افتكر مين بيفحص الـ SQL ضد الداتابيز وقت البناء ومين مجرد Type Assertion.",
           "layout": "columns",
           "buckets": [
-            { "id": "raw", "label": "$queryRaw<T[]> اليدوي" },
-            { "id": "typed", "label": "TypedSQL ($queryRawTyped)" }
+            {
+              "id": "raw",
+              "label": "$queryRaw<T[]> اليدوي"
+            },
+            {
+              "id": "typed",
+              "label": "TypedSQL ($queryRawTyped)"
+            }
           ],
           "items": [
-            { "t": "يكتب الاستعلام داخل ملفات .sql منفصلة في prisma/sql/", "b": "typed", "why": "TypedSQL بيقرأ ملفات .sql ويولّد منها دوال TypeScript جاهزة." },
-            { "t": "يعتمد على Interface يكتبه المطور يدوياً بدون فحص حقيقي", "b": "raw", "why": "الـ Generic Type في $queryRaw مجرد Cast ما بيتحققش من أعمدة الداتابيز." },
-            { "t": "يكتشف أخطاء أسماء الأعمدة والـ SQL Syntax وقت npx prisma generate --sql", "b": "typed", "why": "TypedSQL بيتحقق من الاستعلام ضد قاعدة البيانات الفعلية وقت التوليد." },
-            { "t": "مناسب للاستعلامات الديناميكية جداً مع Prisma.sql و Prisma.join", "b": "raw", "why": "TypedSQL للاستعلامات الثابتة في ملفات .sql، بينما $queryRaw يدعم تركيب شروط ديناميكية." }
+            {
+              "t": "يكتب الاستعلام داخل ملفات .sql منفصلة في prisma/sql/",
+              "b": "typed",
+              "why": "TypedSQL بيقرأ ملفات .sql ويولّد منها دوال TypeScript جاهزة."
+            },
+            {
+              "t": "يعتمد على Interface يكتبه المطور يدوياً بدون فحص حقيقي",
+              "b": "raw",
+              "why": "الـ Generic Type في $queryRaw مجرد Cast ما بيتحققش من أعمدة الداتابيز."
+            },
+            {
+              "t": "يكتشف أخطاء أسماء الأعمدة والـ SQL Syntax وقت npx prisma generate --sql",
+              "b": "typed",
+              "why": "TypedSQL بيتحقق من الاستعلام ضد قاعدة البيانات الفعلية وقت التوليد."
+            },
+            {
+              "t": "مناسب للاستعلامات الديناميكية جداً مع Prisma.sql و Prisma.join",
+              "b": "raw",
+              "why": "TypedSQL للاستعلامات الثابتة في ملفات .sql، بينما $queryRaw يدعم تركيب شروط ديناميكية."
+            }
           ]
         }
       ]
@@ -487,8 +1101,12 @@
           "coach": "افحص Prisma.raw وافحص نوع COUNT(*) اللي راجع لـ res.json().",
           "code": "app.get('/report', async (req, res) => {\n  const [[ok|min]] = Number(req.query.min) || 0;\n  const rows = await prisma.$queryRaw`\n    SELECT category, [[0|COUNT(*)]] AS total\n    FROM \"products\"\n    WHERE price >= ${min}\n    GROUP BY category\n    ORDER BY ${[[1|Prisma.raw(req.query.sort)]]}\n  `;\n  res.json(rows);\n});",
           "bugs": [
-            { "why": "COUNT(*) هترجع BigInt وهتوقع res.json(rows) بـ TypeError! لازم تحولها بـ COUNT(*)::int." },
-            { "why": "ثغرة SQL Injection قاتلة! تمرير req.query.sort مباشرة لـ Prisma.raw بدون Allowlist يسمح بحقن أي SQL." }
+            {
+              "why": "COUNT(*) هترجع BigInt وهتوقع res.json(rows) بـ TypeError! لازم تحولها بـ COUNT(*)::int."
+            },
+            {
+              "why": "ثغرة SQL Injection قاتلة! تمرير req.query.sort مباشرة لـ Prisma.raw بدون Allowlist يسمح بحقن أي SQL."
+            }
           ]
         },
         {
@@ -510,8 +1128,18 @@
           "prompt": "كمّل استعلام البحث المركّب اللي بيفلتر بمصفوفة فئات وشرط سعر اختياري بأمان تام.",
           "coach": "اختار الـ Helpers الصح: Prisma.sql و Prisma.empty و Prisma.join.",
           "code": "const priceCond = maxPrice\n  ? [[0]]`AND price <= ${maxPrice}`\n  : [[1]];\n\nconst rows = await prisma.$queryRaw`\n  SELECT id, title FROM \"products\"\n  WHERE category IN (${[[2]](categories)})\n  ${priceCond}\n`;",
-          "tokens": ["Prisma.sql", "Prisma.empty", "Prisma.join", "Prisma.raw", "$queryRawUnsafe"],
-          "answer": ["Prisma.sql", "Prisma.empty", "Prisma.join"],
+          "tokens": [
+            "Prisma.sql",
+            "Prisma.empty",
+            "Prisma.join",
+            "Prisma.raw",
+            "$queryRawUnsafe"
+          ],
+          "answer": [
+            "Prisma.sql",
+            "Prisma.empty",
+            "Prisma.join"
+          ],
           "hint": "الشرط الاختياري بـ Prisma.sql، والبديل الفاضي بـ Prisma.empty، وفرد المصفوفة بـ Prisma.join.",
           "why": "كده الاستعلام ديناميكي بالكامل وفي نفس الوقت محمي 100% بـ Parameterized Queries."
         },
@@ -521,10 +1149,22 @@
           "prompt": "عندك موديل Order في schema.prisma عليه @@map(\"orders\") وحقل totalAmount عليه @map(\"total_amount\"). عايز تجيبه بـ $queryRaw في PostgreSQL ويرجع بـ camelCase. إيه الكود الصح؟",
           "coach": "افتكر إن Raw SQL بيكلم الداتابيز مباشرة، وإن PostgreSQL بيصغّر الحروف بدون تنصيص مزدوج.",
           "options": [
-            { "t": "SELECT total_amount AS \"totalAmount\" FROM \"orders\"", "why": "ممتاز! استخدمت اسم الجدول والعمود الحقيقيين في SQL وعملت Alias بعلامات تنصيص مزدوجة للحفاظ على camelCase." },
-            { "t": "SELECT totalAmount FROM Order", "why": "Raw SQL ما بيترجمش @map و @@map، فالداتابيز هتقولك إن جدول Order وعمود totalAmount مش موجودين." },
-            { "t": "SELECT total_amount AS totalAmount FROM orders", "why": "بدون علامات تنصيص مزدوجة، PostgreSQL هيرجع الاسم كله حروف صغيرة: totalamount!" },
-            { "t": "SELECT * FROM @map(orders)", "why": "@map دي سمة في schema.prisma بس، مش صيغة SQL صالحة." }
+            {
+              "t": "SELECT total_amount AS \"totalAmount\" FROM \"orders\"",
+              "why": "ممتاز! استخدمت اسم الجدول والعمود الحقيقيين في SQL وعملت Alias بعلامات تنصيص مزدوجة للحفاظ على camelCase."
+            },
+            {
+              "t": "SELECT totalAmount FROM Order",
+              "why": "Raw SQL ما بيترجمش @map و @@map، فالداتابيز هتقولك إن جدول Order وعمود totalAmount مش موجودين."
+            },
+            {
+              "t": "SELECT total_amount AS totalAmount FROM orders",
+              "why": "بدون علامات تنصيص مزدوجة، PostgreSQL هيرجع الاسم كله حروف صغيرة: totalamount!"
+            },
+            {
+              "t": "SELECT * FROM @map(orders)",
+              "why": "@map دي سمة في schema.prisma بس، مش صيغة SQL صالحة."
+            }
           ],
           "answer": 0
         },
@@ -534,10 +1174,22 @@
           "prompt": "وصّل كل أداة في ترسانة Prisma Raw SQL بوظيفتها الدقيقة.",
           "coach": "دي الخريطة النهائية اللي هتحتاجها في أي مشروع أو إنترفيو.",
           "pairs": [
-            ["$queryRaw", "جلب صفوف SQL خام مع Parameterization تلقائي عبر Tagged Templates"],
-            ["$executeRaw", "تنفيذ أوامر تعديل أو DDL وإرجاع رقم عدد الصفوف المتأثرة"],
-            ["Prisma.join", "فرد مصفوفة قيم بأمان داخل جملة IN أو دمج شروط بـ AND"],
-            ["$queryRawTyped", "تشغيل ملفات .sql مفحوصة نوعياً وقت البناء في Prisma 6+"]
+            [
+              "$queryRaw",
+              "جلب صفوف SQL خام مع Parameterization تلقائي عبر Tagged Templates"
+            ],
+            [
+              "$executeRaw",
+              "تنفيذ أوامر تعديل أو DDL وإرجاع رقم عدد الصفوف المتأثرة"
+            ],
+            [
+              "Prisma.join",
+              "فرد مصفوفة قيم بأمان داخل جملة IN أو دمج شروط بـ AND"
+            ],
+            [
+              "$queryRawTyped",
+              "تشغيل ملفات .sql مفحوصة نوعياً وقت البناء في Prisma 6+"
+            ]
           ]
         }
       ]

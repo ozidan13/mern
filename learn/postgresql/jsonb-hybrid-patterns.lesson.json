@@ -71,7 +71,12 @@
           "console": [
             "      raw_json      | binary_jsonb",
             " {\"a\": 1, \"a\": 2}   | {\"a\": 2}"
-          ]
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "فكّر فيها زي كتاب مفهرس ضد لفافة ورق 📜",
+            "text": "نوع <bdi><code>JSON</code></bdi> العادي زي لفافة ورق لازم تفردها وتقراها من الأول في كل مرة، أما <bdi><code>JSONB</code></bdi> فمتقسم ومفهرس جوا ملف ثنائي جاهز تفتح الصفحة المطلوبة فوراً!"
+          }
         },
         {
           "tab": "تصميم الجدول الهجين",
@@ -391,7 +396,174 @@
               "title": "الحالة في عمود مستقل",
               "say": "أسهل في الفهرسة الجزئية (Partial Index) وأخف بكتير في الـ WAL."
             }
-          ]
+          ],
+          "scene": {
+            "title": "رحلة التعديل: عمود علائقي vs مستند TOAST",
+            "nodes": [
+              {
+                "id": "api",
+                "icon": "api",
+                "label": "UPDATE Query",
+                "sub": "views_count + 1"
+              },
+              {
+                "id": "worker",
+                "icon": "worker",
+                "label": "Heap Executor",
+                "sub": "MVCC Tuple"
+              },
+              {
+                "id": "db",
+                "icon": "db",
+                "label": "Heap Page",
+                "sub": "Inline Columns"
+              },
+              {
+                "id": "cache",
+                "icon": "cache",
+                "label": "TOAST Table",
+                "sub": "2KB+ Compressed"
+              },
+              {
+                "id": "queue",
+                "icon": "queue",
+                "label": "WAL Stream",
+                "sub": "Write Log"
+              }
+            ],
+            "links": [
+              {
+                "from": "api",
+                "to": "worker",
+                "label": "SQL"
+              },
+              {
+                "from": "worker",
+                "to": "db",
+                "label": "New Tuple"
+              },
+              {
+                "from": "db",
+                "to": "cache",
+                "label": "TOAST Ptr"
+              },
+              {
+                "from": "worker",
+                "to": "queue",
+                "label": "WAL Record"
+              }
+            ],
+            "steps": [
+              {
+                "title": "استقبال أمر التحديث",
+                "say": "التطبيق بيبعت <bdi><code>UPDATE</code></bdi> لزيادة <bdi><code>views_count</code></bdi> في جدول <bdi><code>articles</code></bdi>.",
+                "from": "api",
+                "to": "worker",
+                "tone": "amber",
+                "packet": "UPDATE views_count",
+                "badge": {
+                  "node": "worker",
+                  "text": "MVCC Copy"
+                },
+                "codeLine": 4
+              },
+              {
+                "title": "نسخ الصف والحفاظ على مؤشر TOAST",
+                "say": "لأن <bdi><code>views_count</code></bdi> عمود علائقي برّه الـ <bdi><code>JSONB</code></bdi>، المحرك بينسخ الصف في الـ <bdi><code>Heap</code></bdi> ويعيد استخدام مؤشر <bdi><code>TOAST</code></bdi> القديم!",
+                "from": "worker",
+                "to": "db",
+                "tone": "ok",
+                "packet": "Reuse TOAST Ptr",
+                "badge": {
+                  "node": "db",
+                  "text": "HOT / Light"
+                },
+                "codeLine": [
+                  4,
+                  6
+                ]
+              },
+              {
+                "title": "تجنب إعادة كتابة الـ 100KB في TOAST",
+                "say": "لو كان العداد جوا <bdi><code>metadata</code></bdi>، <bdi><code>PostgreSQL</code></bdi> كان هيضطر يفك الضغط ويعيد كتابة الـ 100KB بالكامل في <bdi><code>TOAST</code></bdi>!",
+                "from": "db",
+                "to": "cache",
+                "tone": "violet",
+                "packet": "Skip 100KB Rewrite",
+                "badge": {
+                  "node": "cache",
+                  "text": "Untouched"
+                },
+                "codeLine": 6,
+                "inspect": {
+                  "summary": "Inline Column Update vs TOAST Rewrite",
+                  "segments": [
+                    {
+                      "name": "Heap Tuple Header",
+                      "bytes": 24,
+                      "tone": "accent"
+                    },
+                    {
+                      "name": "views_count (INT)",
+                      "bytes": 4,
+                      "tone": "ok"
+                    },
+                    {
+                      "name": "TOAST Pointer (Reused)",
+                      "bytes": 18,
+                      "tone": "violet"
+                    }
+                  ],
+                  "layers": [
+                    {
+                      "name": "SEPARATE COLUMN (GOOD)",
+                      "tone": "ok",
+                      "fields": [
+                        [
+                          "written_bytes",
+                          "~64 bytes"
+                        ],
+                        [
+                          "toast_chunks_rewritten",
+                          "0"
+                        ]
+                      ]
+                    },
+                    {
+                      "name": "INSIDE JSONB (BAD)",
+                      "tone": "bad",
+                      "fields": [
+                        [
+                          "written_bytes",
+                          "100+ KB"
+                        ],
+                        [
+                          "toast_chunks_rewritten",
+                          "50+ chunks + WAL"
+                        ]
+                      ]
+                    }
+                  ],
+                  "raw": "UPDATE articles SET views_count = views_count + 1 WHERE id = 42;\n-- Reuses existing TOAST value_id without decompress/recompress",
+                  "note": "فصل الأعمدة كثيرة التعديل عن <bdi><code>JSONB</code></bdi> بيمنع تضخم الـ <bdi><code>WAL</code></bdi> وتضاعف الكتابة على الديسك."
+                }
+              },
+              {
+                "title": "تسجيل سجل WAL خفيف",
+                "say": "في النهاية بيتسجل في الـ <bdi><code>WAL</code></bdi> سطر صغير للتعديل بدل ميجا بايتس من البيانات المعاد كتابتها.",
+                "from": "worker",
+                "to": "queue",
+                "tone": "ok",
+                "packet": "Tiny WAL",
+                "badge": {
+                  "node": "queue",
+                  "text": "Committed"
+                },
+                "codeLine": 2,
+                "focus": "all"
+              }
+            ]
+          }
         }
       ],
       "stages": [
@@ -503,7 +675,155 @@
               "title": "jsonb_path_ops المخصص",
               "say": "الاختيار الأفضل لأغلب الـ APIs اللي بتفلتر بالاحتواء @>؛ حجم أصغر بكتير وبناء أسرع."
             }
-          ]
+          ],
+          "scene": {
+            "title": "رحلة البحث بفهرس GIN: jsonb_ops vs jsonb_path_ops",
+            "nodes": [
+              {
+                "id": "client",
+                "icon": "client",
+                "label": "JSONB Query",
+                "sub": "specs @> {...}"
+              },
+              {
+                "id": "worker",
+                "icon": "worker",
+                "label": "GIN Extractor",
+                "sub": "Path Hashing"
+              },
+              {
+                "id": "cache",
+                "icon": "cache",
+                "label": "GIN Posting Tree",
+                "sub": "60% Smaller"
+              },
+              {
+                "id": "db",
+                "icon": "db",
+                "label": "Heap Table",
+                "sub": "Bitmap Heap Scan"
+              }
+            ],
+            "links": [
+              {
+                "from": "client",
+                "to": "worker",
+                "label": "@> Filter"
+              },
+              {
+                "from": "worker",
+                "to": "cache",
+                "label": "32-bit Hash"
+              },
+              {
+                "from": "cache",
+                "to": "db",
+                "label": "ctid List"
+              }
+            ],
+            "steps": [
+              {
+                "title": "استخراج مفاتيح ومسارات البحث",
+                "say": "لما تبعت استعلام احتواء <bdi><code>@&gt;</code></bdi>، الـ <bdi><code>GIN Extractor</code></bdi> بيحوّل الشرط لعناصر بحث في الفهرس.",
+                "from": "client",
+                "to": "worker",
+                "tone": "amber",
+                "packet": "specs @> {\"brand\":\"Apple\"}",
+                "badge": {
+                  "node": "worker",
+                  "text": "Extract"
+                },
+                "codeLine": 3
+              },
+              {
+                "title": "حساب Hash المسار الكامل في jsonb_path_ops",
+                "say": "مع <bdi><code>jsonb_path_ops</code></bdi> المحرك بيحسب Hash واحد للمسار والقيمة مع بعض بدل ما يفهرس كل مفتاح لوحده.",
+                "from": "worker",
+                "to": "cache",
+                "tone": "accent",
+                "packet": "hash(specs.brand=Apple)",
+                "badge": {
+                  "node": "cache",
+                  "text": "1 Hash Entry"
+                },
+                "codeLine": 7,
+                "inspect": {
+                  "summary": "jsonb_ops vs jsonb_path_ops Index Entry",
+                  "segments": [
+                    {
+                      "name": "jsonb_ops (Key + Val)",
+                      "bytes": 64,
+                      "tone": "amber"
+                    },
+                    {
+                      "name": "jsonb_path_ops (Hash)",
+                      "bytes": 24,
+                      "tone": "ok"
+                    }
+                  ],
+                  "layers": [
+                    {
+                      "name": "JSONB_OPS (DEFAULT)",
+                      "tone": "amber",
+                      "fields": [
+                        [
+                          "entries",
+                          "key:\"brand\", val:\"Apple\""
+                        ],
+                        [
+                          "supports",
+                          "@>, ?, ?|, ?&"
+                        ]
+                      ]
+                    },
+                    {
+                      "name": "JSONB_PATH_OPS",
+                      "tone": "ok",
+                      "fields": [
+                        [
+                          "entries",
+                          "hash(\"brand.Apple\")"
+                        ],
+                        [
+                          "size_saving",
+                          "~60% smaller, faster @>"
+                        ]
+                      ]
+                    }
+                  ],
+                  "raw": "CREATE INDEX idx_prod_specs_path\nON products USING GIN (specs jsonb_path_ops);",
+                  "note": "لو كل استعلاماتك بـ <bdi><code>@&gt;</code></bdi>، خيار <bdi><code>jsonb_path_ops</code></bdi> بيوفر مساحة ضخمة ويسرّع البحث."
+                }
+              },
+              {
+                "title": "تجميع قائمة الصفوف المرشحة",
+                "say": "شجرة الـ <bdi><code>GIN</code></bdi> بتقاطع قوائم الـ <bdi><code>ctid</code></bdi> جوا الذاكرة وتجهّز <bdi><code>Bitmap</code></bdi> دقيقة.",
+                "from": "cache",
+                "to": "cache",
+                "tone": "violet",
+                "packet": "Posting Intersect",
+                "badge": {
+                  "node": "cache",
+                  "text": "Bitmap Ready"
+                },
+                "codeLine": 7
+              },
+              {
+                "title": "جلب الصفوف المطابقة من الـ Heap",
+                "say": "الـ <bdi><code>Bitmap Heap Scan</code></bdi> يقرأ الصفحات المطابقة بس من الجدول ويرجّع النتائج في أجزاء من المللي ثانية.",
+                "from": "cache",
+                "to": "db",
+                "tone": "ok",
+                "packet": "Fetch Matching ctids",
+                "badge": {
+                  "node": "db",
+                  "text": "Fast Result"
+                },
+                "codeLine": 6,
+                "focus": "all"
+              }
+            ]
+          }
         },
         {
           "tab": "Expression B-Tree و Generated Columns",
@@ -582,6 +902,65 @@
               "why": "فهرس jsonb_path_ops مش بيدعم مشغل وجود المفتاح ? (بيدعم @> و @? بس)! لو محتاج ? استخدم jsonb_ops الافتراضي."
             }
           ]
+        },
+        {
+          "id": "s4-4",
+          "type": "trace",
+          "prompt": "بعتنا استعلام يحتوي على WHERE specs @> '{\"brand\":\"Apple\"}' على جدول عليه فهرس GIN (jsonb_path_ops). بعد ما الـ GIN Extractor حسب الـ Hash، أنهي محطة هتجيب قوائم الـ ctid قبل قراءة الجدول؟",
+          "from": "worker",
+          "answer": "cache",
+          "packet": "hash(brand.Apple)",
+          "tone": "accent",
+          "history": [
+            {
+              "from": "client",
+              "to": "worker",
+              "packet": "specs @> {\"brand\":\"Apple\"}",
+              "tone": "amber"
+            }
+          ],
+          "nodes": [
+            {
+              "id": "client",
+              "icon": "client",
+              "label": "SQL Query",
+              "why": "الاستعلام طلع من هنا خلاص ودخل مرحلة استخراج المسار."
+            },
+            {
+              "id": "worker",
+              "icon": "worker",
+              "label": "GIN Extractor",
+              "why": "الـ Extractor واقف هنا وحسب الـ 32-bit Hash بالفعل."
+            },
+            {
+              "id": "cache",
+              "icon": "cache",
+              "label": "GIN Posting Tree",
+              "why": "صح! شجرة الفهرس بتدور على الـ Hash وترجع الـ Bitmap بتاع الـ ctids المطابقة."
+            },
+            {
+              "id": "db",
+              "icon": "db",
+              "label": "Heap Table",
+              "why": "بدري! مينفعش نعمل Scan على الجدول قبل ما نجيب قائمة الـ ctids من الفهرس."
+            }
+          ],
+          "links": [
+            {
+              "from": "client",
+              "to": "worker"
+            },
+            {
+              "from": "worker",
+              "to": "cache"
+            },
+            {
+              "from": "worker",
+              "to": "db"
+            }
+          ],
+          "hint": "قبل ما تقرأ الصفحات من الـ Heap Table، الفهرس نفسه بيجمع الـ ctids فين؟",
+          "why": "الـ Bitmap Index Scan بيفحص الـ GIN Posting Tree الأول عشان يحدد الصفوف المطلوبة فقط."
         }
       ]
     },

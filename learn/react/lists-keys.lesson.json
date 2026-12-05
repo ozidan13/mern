@@ -43,7 +43,178 @@
               "title": "معرّف ثابت وفريد (user.id)",
               "say": "جاي من بيانات المستخدم الفعلية؛ فريد بين أشقائه وثابت طول عمر العنصر."
             }
-          ]
+          ],
+          "scene": {
+            "title": "تطابق العناصر في القوائم عبر Keyed Reconciliation",
+            "nodes": [
+              {
+                "id": "prev",
+                "icon": "cache",
+                "label": "Old Fiber List",
+                "sub": "[A, B, C]"
+              },
+              {
+                "id": "diff",
+                "icon": "worker",
+                "label": "Key Reconciler",
+                "sub": "Map by key"
+              },
+              {
+                "id": "next",
+                "icon": "browser",
+                "label": "New Elements",
+                "sub": "[New, A, B, C]"
+              },
+              {
+                "id": "dom",
+                "icon": "dom",
+                "label": "Real DOM",
+                "sub": "Insert 1 Node"
+              }
+            ],
+            "links": [
+              {
+                "from": "prev",
+                "to": "diff",
+                "label": "keys: a,b,c"
+              },
+              {
+                "from": "next",
+                "to": "diff",
+                "label": "keys: x,a,b,c"
+              },
+              {
+                "from": "diff",
+                "to": "dom",
+                "label": "minimal patch"
+              }
+            ],
+            "steps": [
+              {
+                "title": "القائمة القديمة في الذاكرة",
+                "say": "عندنا قائمة فيها 3 عناصر بمفاتيح ثابتة <bdi>id-1, id-2, id-3</bdi>.",
+                "from": "prev",
+                "to": "diff",
+                "tone": "accent",
+                "packet": "Keys: [1, 2, 3]",
+                "codeLine": 2,
+                "facts": [
+                  [
+                    "OLD_COUNT",
+                    "3"
+                  ],
+                  [
+                    "MATCH_BY",
+                    "key"
+                  ]
+                ]
+              },
+              {
+                "title": "إضافة عنصر جديد في أول القائمة",
+                "say": "المستخدم ضاف عنصر جديد <bdi>id-0</bdi> في أول القائمة، فالقائمة الجديدة بقت <bdi>[0, 1, 2, 3]</bdi>.",
+                "from": "next",
+                "to": "diff",
+                "tone": "amber",
+                "packet": "Keys: [0, 1, 2, 3]",
+                "codeLine": 5,
+                "facts": [
+                  [
+                    "NEW_COUNT",
+                    "4"
+                  ],
+                  [
+                    "POSITION",
+                    "Index 0"
+                  ]
+                ]
+              },
+              {
+                "title": "مطابقة المفاتيح في الـ Reconciler",
+                "say": "بفضل الـ <bdi>key</bdi>، ريآكت بتكتشف إن <bdi>1, 2, 3</bdi> هما نفس العناصر القديمة واتزاحوا بس، و <bdi>0</bdi> هو الوحيد الجديد!",
+                "from": "diff",
+                "to": "diff",
+                "tone": "ok",
+                "packet": "Reuse 1,2,3 + Insert 0",
+                "codeLine": 7,
+                "facts": [
+                  [
+                    "REUSED",
+                    "3 Fibers"
+                  ],
+                  [
+                    "CREATED",
+                    "1 Fiber"
+                  ]
+                ],
+                "inspect": {
+                  "summary": "Keyed vs Index Diffing Cost",
+                  "segments": [
+                    {
+                      "name": "With key={u.id}",
+                      "bytes": 24,
+                      "tone": "ok"
+                    },
+                    {
+                      "name": "With key={index}",
+                      "bytes": 64,
+                      "tone": "bad"
+                    }
+                  ],
+                  "layers": [
+                    {
+                      "name": "KEY={U.ID} (CORRECT)",
+                      "tone": "ok",
+                      "fields": [
+                        [
+                          "DOM Ops",
+                          "1 insertBefore"
+                        ],
+                        [
+                          "Input State",
+                          "Preserved on right row"
+                        ]
+                      ]
+                    },
+                    {
+                      "name": "KEY={INDEX} (BUG)",
+                      "tone": "bad",
+                      "fields": [
+                        [
+                          "DOM Ops",
+                          "4 mutations"
+                        ],
+                        [
+                          "Input State",
+                          "Shifted to wrong user!"
+                        ]
+                      ]
+                    }
+                  ],
+                  "raw": "// key={id}: Insert only \"x\" at top\n// key={index}: Mutates every single row & scrambles state!",
+                  "note": "الـ key هو بطاقة الهوية بتاعة العنصر؛ لو استخدمت index، الهوية بتتلزق في الكرسي مش في الشخص!"
+                }
+              },
+              {
+                "title": "تحديث الـ DOM بأقل تكلفة ممكنة",
+                "say": "ريآكت بتعمل <bdi>insertBefore</bdi> لعنصر واحد فقط في الـ <bdi>DOM</bdi> وتسيب الباقي سليم.",
+                "from": "diff",
+                "to": "dom",
+                "tone": "violet",
+                "packet": "1 DOM Insertion",
+                "codeLine": 9,
+                "facts": [
+                  [
+                    "DOM_MUTATIONS",
+                    "1"
+                  ],
+                  [
+                    "STATE",
+                    "Intact"
+                  ]
+                ]
+              }
+            ]
+          }
         },
         {
           "tab": "شروط الـ Key ومكانه الصح",
@@ -66,7 +237,7 @@
             }
           ],
           "filename": "key-placement.jsx",
-          "code": "// ❌ غلط: الـ key جوا الابن مش على العنصر الراجع من map\nfunction BadRow({ user }) {\n  return <li key={user.id}>{user.name}</li>;\n}\n\n// ✅ صح: الـ key على العنصر الخارجي المباشر جوا map\nfunction GoodList({ users }) {\n  return users.map(u => [[0|<GoodRow key={u.id} id={u.id} name={u.name} />]]);\n}",
+          "code": "// ❌ غلط: الـ key جوا الابن مش على العنصر الراجع من map\nfunction BadRow({ user }) {\n  return <li key={user.id}>{user.name}</li>;\n}\n\n// ✅ صح: الـ key على العنصر الخارجي المباشر جوا map\nfunction GoodList({ users }) {\n  return users.map(\n    u => [[0|<GoodRow key={u.id} id={u.id} name={u.name} />]]);\n}",
           "spots": [
             {
               "title": "المكان الصح للـ key + تمرير id",
@@ -105,8 +276,18 @@
           "coach": "استخدم المعرّف الثابت لكل مهمة مش رقم الفهرس.",
           "hint": "نكتب key={task.id} على TaskCard نفسه.",
           "code": "function TaskList({ tasks }) {\n  return (\n    <section>\n      {tasks.map(task => (\n        <TaskCard [[0]]={[[1]]} title={task.[[2]]} />\n      ))}\n    </section>\n  );\n}",
-          "tokens": ["key", "task.id", "title", "index", "Math.random()"],
-          "answer": ["key", "task.id", "title"],
+          "tokens": [
+            "key",
+            "task.id",
+            "title",
+            "index",
+            "Math.random()"
+          ],
+          "answer": [
+            "key",
+            "task.id",
+            "title"
+          ],
           "why": "وضع key={task.id} على TaskCard مباشرة جوا map() بيدي ريآكت هوية ثابتة وفريدة لكل مهمة."
         },
         {
@@ -172,11 +353,27 @@
             "1) القائمة <strong>ثابتة تماماً (<bdi>Static</bdi>)</strong> مش بيتم حذف أو إضافة عناصر فيها، 2) مفيش <strong>إعادة ترتيب أو فلترة</strong> (<bdi>No Sort / Filter</bdi>)، و3) العناصر مالهاش <bdi>id</bdi> طبيعي ومالهاش <bdi>State</bdi> داخلية زي <bdi>Inputs</bdi> — مثلاً قائمة <bdi>Skeleton Loaders</bdi> ثابتة."
           ],
           "table": {
-            "headers": ["نوع القائمة", "استخدام key={index}", "البديل الصح"],
+            "headers": [
+              "نوع القائمة",
+              "استخدام key={index}",
+              "البديل الصح"
+            ],
             "rows": [
-              ["Todo List (حذف/إضافة/Checkbox)", "ممنوع ❌ (تسريب State)", "<code>key={todo.id}</code>"],
-              ["جدول قابل للفرز والفلترة", "ممنوع ❌ (خلط الصفوف)", "<code>key={row.id}</code>"],
-              ["5 كروت Skeleton ثابتة", "مسموح ✅ (ثابتة وبلا State)", "<code>key={i}</code> مقبول"]
+              [
+                "Todo List (حذف/إضافة/Checkbox)",
+                "ممنوع ❌ (تسريب State)",
+                "<code>key={todo.id}</code>"
+              ],
+              [
+                "جدول قابل للفرز والفلترة",
+                "ممنوع ❌ (خلط الصفوف)",
+                "<code>key={row.id}</code>"
+              ],
+              [
+                "5 كروت Skeleton ثابتة",
+                "مسموح ✅ (ثابتة وبلا State)",
+                "<code>key={i}</code> مقبول"
+              ]
             ]
           },
           "filename": "safe-todos.jsx",
@@ -238,8 +435,14 @@
           "coach": "اسأل نفسك: هل القائمة بتتغير (حذف/إضافة/ترتيب/فلترة) أو فيها State؟",
           "hint": "أي قائمة ديناميكية أو فيها Inputs ممنوع فيها index؛ الثابتة تماماً بس هي المقبولة.",
           "buckets": [
-            { "id": "danger", "label": "ممنوع key={index} ❌" },
-            { "id": "ok", "label": "مقبول key={index} ✅" }
+            {
+              "id": "danger",
+              "label": "ممنوع key={index} ❌"
+            },
+            {
+              "id": "ok",
+              "label": "مقبول key={index} ✅"
+            }
           ],
           "items": [
             {
@@ -290,7 +493,7 @@
           "spots": [
             {
               "title": "تدمير الـ DOM في كل Render",
-              "say": "كل ما الأب يعمل Re-render، الرقم بيتغير فريآكت تمسح Row وتبنيه من الصفر."
+              "say": "كل ما الأب يعمل Re-render، الراعمل يتغير فريآكت تمسح Row وتبنيه من الصفر."
             },
             {
               "title": "المكان الغلط لـ randomUUID()",
@@ -376,10 +579,22 @@
           "coach": "افتكر تأثير كل مفتاح على الـ Focus والـ State والأداء.",
           "hint": "Math.random() بيطير الـ Focus؛ index بيسرب State؛ db.id هو المثالي.",
           "pairs": [
-            ["key={item.id}", "هوية ثابتة وأداء ممتاز O(n)"],
-            ["key={index}", "تسريب State عند الحذف أو الترتيب"],
-            ["key={Math.random()}", "Unmount كامل وتدمير Focus في كل Render"],
-            ["crypto.randomUUID() في onAdd", "مفتاح آمن لعنصر جديد قبل حفظه في DB"]
+            [
+              "key={item.id}",
+              "هوية ثابتة وأداء ممتاز O(n)"
+            ],
+            [
+              "key={index}",
+              "تسريب State عند الحذف أو الترتيب"
+            ],
+            [
+              "key={Math.random()}",
+              "Unmount كامل وتدمير Focus في كل Render"
+            ],
+            [
+              "crypto.randomUUID() في onAdd",
+              "مفتاح آمن لعنصر جديد قبل حفظه في DB"
+            ]
           ]
         }
       ]
@@ -404,13 +619,184 @@
             "text": "توثيق ريآكت الرسمي بينصح بـ <bdi>&lt;Form key={userId} /&gt;</bdi> بدل تصفير الـ <bdi>State</bdi> جوا <bdi>useEffect</bdi>؛ أسرع، أنضف، وبدون Render إضافي فاضي!"
           },
           "filename": "key-reset.jsx",
-          "code": "function ChatWorkspace({ activeUserId }) {\n  return (\n    <main>\n      {/* 🔄 كل ما activeUserId يتغير، الشات يبدأ فريش بـ State مصفّرة */}\n      [[0|<ChatComposer key={activeUserId} userId={activeUserId} />]]\n    </main>\n  );\n}",
+          "code": "function ChatWorkspace({ activeUserId }) {\n  return (\n    <main>\n      {/* 🔄 تغيّر activeUserId يصفر State الشات */}\n      [[0|<ChatComposer key={activeUserId} userId={activeUserId} />]]\n    </main>\n  );\n}",
           "spots": [
             {
               "title": "تغيير الهوية قسرياً (Key Reset)",
               "say": "لما تنتقل لمحادثة تانية، المسودة القديمة بتتمسح تلقائياً من غير ولا سطر useEffect."
             }
-          ]
+          ],
+          "scene": {
+            "title": "تصفير الـ State تلقائياً بتغيير key المكون",
+            "nodes": [
+              {
+                "id": "parent",
+                "icon": "browser",
+                "label": "ChatApp",
+                "sub": "activeUserId"
+              },
+              {
+                "id": "reconciler",
+                "icon": "worker",
+                "label": "Reconciler",
+                "sub": "Compare key"
+              },
+              {
+                "id": "oldFiber",
+                "icon": "cache",
+                "label": "Old ChatBox",
+                "sub": "key=\"user-1\""
+              },
+              {
+                "id": "newFiber",
+                "icon": "dom",
+                "label": "Fresh ChatBox",
+                "sub": "key=\"user-2\""
+              }
+            ],
+            "links": [
+              {
+                "from": "parent",
+                "to": "reconciler",
+                "label": "key=\"user-2\""
+              },
+              {
+                "from": "reconciler",
+                "to": "oldFiber",
+                "label": "Unmount"
+              },
+              {
+                "from": "reconciler",
+                "to": "newFiber",
+                "label": "Mount Fresh"
+              }
+            ],
+            "steps": [
+              {
+                "title": "تغيير المستخدم المختار في الأب",
+                "say": "المستخدم اختار محادثة جديدة، فـ <bdi>activeUserId</bdi> اتغير من <bdi>\"user-1\"</bdi> إلى <bdi>\"user-2\"</bdi>.",
+                "from": "parent",
+                "to": "reconciler",
+                "tone": "amber",
+                "packet": "key: \"user-1\" -> \"user-2\"",
+                "codeLine": 4,
+                "facts": [
+                  [
+                    "OLD_KEY",
+                    "user-1"
+                  ],
+                  [
+                    "NEW_KEY",
+                    "user-2"
+                  ]
+                ]
+              },
+              {
+                "title": "فصل وتدمير الـ Fiber القديم",
+                "say": "أول ما الـ <bdi>key</bdi> يتغير على نفس المكون، ريآكت بتعتبره مكون مختلف تماماً وتعمل له <bdi>Unmount</bdi>.",
+                "from": "reconciler",
+                "to": "oldFiber",
+                "tone": "bad",
+                "packet": "Unmount + Wipe State",
+                "codeLine": 5,
+                "facts": [
+                  [
+                    "DRAFT_TEXT",
+                    "Cleared"
+                  ],
+                  [
+                    "EFFECTS",
+                    "Cleaned up"
+                  ]
+                ],
+                "inspect": {
+                  "summary": "Key-Based State Reset Mechanism",
+                  "segments": [
+                    {
+                      "name": "Unmount Old Fiber",
+                      "bytes": 30,
+                      "tone": "bad"
+                    },
+                    {
+                      "name": "Mount New Fiber",
+                      "bytes": 34,
+                      "tone": "ok"
+                    }
+                  ],
+                  "layers": [
+                    {
+                      "name": "OLD INSTANCE (key=\"user-1\")",
+                      "tone": "bad",
+                      "fields": [
+                        [
+                          "draft",
+                          "\"أهلاً يا أحمد\" (wiped)"
+                        ],
+                        [
+                          "useEffect",
+                          "cleanup executed"
+                        ]
+                      ]
+                    },
+                    {
+                      "name": "NEW INSTANCE (key=\"user-2\")",
+                      "tone": "ok",
+                      "fields": [
+                        [
+                          "draft",
+                          "\"\" (fresh initial)"
+                        ],
+                        [
+                          "useEffect",
+                          "mounted cleanly"
+                        ]
+                      ]
+                    }
+                  ],
+                  "raw": "<ChatBox key={activeUserId} userId={activeUserId} />",
+                  "note": "دي أنظف طريقة لتصفير الفورم أو الشات عند تبديل العناصر، وأسرع من كتابة useEffect يصفر الـ State!"
+                }
+              },
+              {
+                "title": "إنشاء Fiber جديد بحالة مصفرة",
+                "say": "ريآكت بتبني <bdi>ChatBox</bdi> جديد من الصفر بقيم <bdi>useState</bdi> الابتدائية بدون أي <bdi>useEffect</bdi> إضافي.",
+                "from": "reconciler",
+                "to": "newFiber",
+                "tone": "ok",
+                "packet": "Mount Fresh Instance",
+                "codeLine": 6,
+                "facts": [
+                  [
+                    "STATE",
+                    "Initial"
+                  ],
+                  [
+                    "USE_EFFECT",
+                    "0 needed"
+                  ]
+                ]
+              },
+              {
+                "title": "ظهور الشات الجديد للمستخدم",
+                "say": "المستخدم بيشوف شاشة نظيفة جاهزة لكتابة رسالة جديدة للمستخدم التاني.",
+                "from": "newFiber",
+                "to": "parent",
+                "tone": "violet",
+                "packet": "Ready for Input",
+                "codeLine": 7,
+                "facts": [
+                  [
+                    "UX",
+                    "Clean Slate"
+                  ],
+                  [
+                    "BUGS",
+                    "0"
+                  ]
+                ]
+              }
+            ]
+          }
         },
         {
           "tab": "كواليس Fiber Child Reconciler",
@@ -498,8 +884,18 @@
           "coach": "الـ key للتصفير والـ prop عشان المكون يقرأ البيانات.",
           "hint": "استخدم key={productId} ومعاها id={productId}.",
           "code": "function ProductDrawer({ productId }) {\n  return (\n    <aside>\n      <ReviewForm [[0]]={[[1]]} id={[[2]]} />\n    </aside>\n  );\n}",
-          "tokens": ["key", "productId", "productId", "index", "reset"],
-          "answer": ["key", "productId", "productId"],
+          "tokens": [
+            "key",
+            "productId",
+            "productId",
+            "index",
+            "reset"
+          ],
+          "answer": [
+            "key",
+            "productId",
+            "productId"
+          ],
           "why": "تمرير key={productId} يجبر ReviewForm على إعادة التهيئة عند تبديل المنتج، و id={productId} يوصل المعرّف للمكون."
         }
       ]
@@ -533,12 +929,32 @@
             "قبل أي <bdi>Pull Request</bdi> فيه <bdi>.map()</bdi>، راجع الـ 4 نقط دول في 10 ثواني:"
           ],
           "table": {
-            "headers": ["القاعدة", "الصح ✅", "الغلط ❌"],
+            "headers": [
+              "القاعدة",
+              "الصح ✅",
+              "الغلط ❌"
+            ],
             "rows": [
-              ["المصدر", "<code>item.id</code> أو <code>uuid</code> متخزن", "<code>index</code> في قائمة متغيرة أو <code>Math.random()</code>"],
-              ["المكان", "على العنصر المباشر جوا <code>map()</code>", "جوا المكون الابن"],
-              ["عناصر متعددة", "<code>&lt;Fragment key={id}&gt;</code>", "<code>&lt;&gt;...&lt;/&gt;</code> بدون key"],
-              ["تصفير مكون", "<code>&lt;Form key={userId} /&gt;</code>", "<code>useEffect</code> معقد لتصفير 10 states"]
+              [
+                "المصدر",
+                "<code>item.id</code> أو <code>uuid</code> متخزن",
+                "<code>index</code> في قائمة متغيرة أو <code>Math.random()</code>"
+              ],
+              [
+                "المكان",
+                "على العنصر المباشر جوا <code>map()</code>",
+                "جوا المكون الابن"
+              ],
+              [
+                "عناصر متعددة",
+                "<code>&lt;Fragment key={id}&gt;</code>",
+                "<code>&lt;&gt;...&lt;/&gt;</code> بدون key"
+              ],
+              [
+                "تصفير مكون",
+                "<code>&lt;Form key={userId} /&gt;</code>",
+                "<code>useEffect</code> معقد لتصفير 10 states"
+              ]
             ]
           },
           "filename": "checklist.jsx",
@@ -587,8 +1003,14 @@
           "coach": "ركز في الاستقرار والهوية ومكان الـ key.",
           "hint": "الـ IDs الثابتة والـ Fragment key صح؛ العشوائي و index في قوائم متغيرة غلط.",
           "buckets": [
-            { "id": "good", "label": "Best Practice ✅" },
-            { "id": "bad", "label": "Anti-Pattern ❌" }
+            {
+              "id": "good",
+              "label": "Best Practice ✅"
+            },
+            {
+              "id": "bad",
+              "label": "Anti-Pattern ❌"
+            }
           ],
           "items": [
             {
@@ -620,11 +1042,82 @@
           "coach": "فكّر في كل مشكلة: Fragment، Key Reset، UUID، أو DB ID.",
           "hint": "تاجين جنب بعض = Fragment؛ تصفير فورم = key={id}؛ عنصر محلي جديد = randomUUID في الحدث.",
           "pairs": [
-            ["رسم <dt> و <dd> جوا map()", "<Fragment key={item.id}>"],
-            ["تصفير فورم عند تغيير المستخدم", "<Form key={userId} />"],
-            ["إضافة عنصر جديد قبل السيرفر", "crypto.randomUUID() في handleAdd"],
-            ["قائمة منتجات جاية من API", "key={product.id}"]
+            [
+              "رسم <dt> و <dd> جوا map()",
+              "<Fragment key={item.id}>"
+            ],
+            [
+              "تصفير فورم عند تغيير المستخدم",
+              "<Form key={userId} />"
+            ],
+            [
+              "إضافة عنصر جديد قبل السيرفر",
+              "crypto.randomUUID() في handleAdd"
+            ],
+            [
+              "قائمة منتجات جاية من API",
+              "key={product.id}"
+            ]
           ]
+        },
+        {
+          "id": "lk-trace",
+          "type": "trace",
+          "prompt": "غيرنا قيمة key على مكون <Profile key={userId} /> من 1 إلى 2 — الـ Reconciler هيعمل إيه في نسخة user 1 القديمة؟ اضغط على الـ Node الصح!",
+          "from": "reconciler",
+          "answer": "unmount",
+          "packet": "key mismatch (1 !== 2)",
+          "tone": "bad",
+          "history": [
+            {
+              "from": "parent",
+              "to": "reconciler",
+              "packet": "userId: 1 -> 2",
+              "tone": "amber"
+            }
+          ],
+          "nodes": [
+            {
+              "id": "parent",
+              "icon": "browser",
+              "label": "Parent App",
+              "why": "مرّر userId جديد للـ key."
+            },
+            {
+              "id": "reconciler",
+              "icon": "worker",
+              "label": "Fiber Reconciler",
+              "why": "اكتشف إن الـ key اتغير — قراره إيه؟"
+            },
+            {
+              "id": "unmount",
+              "icon": "shield",
+              "label": "Unmount & Reset",
+              "why": "صح! اختلاف الـ key بيجبر ريآكت تدمر الـ Fiber القديم وتبني واحد جديد بـ State مصفرة."
+            },
+            {
+              "id": "reuse",
+              "icon": "cache",
+              "label": "Reuse & Patch Props",
+              "why": "لأ، إعادة الاستخدام بتحصل بس لو الـ type والـ key هما هما!"
+            }
+          ],
+          "links": [
+            {
+              "from": "parent",
+              "to": "reconciler"
+            },
+            {
+              "from": "reconciler",
+              "to": "unmount"
+            },
+            {
+              "from": "reconciler",
+              "to": "reuse"
+            }
+          ],
+          "hint": "تغيير الـ key معناه عند React: ده كائن جديد تماماً!",
+          "why": "لما الـ key يتغير، ريآكت بتعمل Unmount كامل للنسخة القديمة و Mount لنسخة جديدة بحالة ابتدائية نظيفة."
         }
       ]
     },
@@ -691,7 +1184,7 @@
           "id": "b3",
           "type": "choice",
           "prompt": "فين بالظبط لازم تحط خاصية key لما ترسم قائمة مكونات فرعية جوا map()؟",
-          "coach": "افتكر الفرق بين UserRow جوا map و <li> جوا UserRow.",
+          "coach": "افتكر الفرق بين UserRow جوا map وعنصر li جوا UserRow.",
           "hint": "على العنصر الخارجي المباشر اللي راجع من دالة map().",
           "options": [
             {
@@ -703,8 +1196,8 @@
               "why": "ريآكت بتبص على عناصر المصفوفة الراجعة من map() مباشرة مش جوا الابن."
             },
             {
-              "t": "على الحاوية الأب <ul>",
-              "why": "الـ <ul> عنصر واحد بره القائمة مش شقيق جواها."
+              "t": "على الحاوية الأب ul",
+              "why": "عنصر ul واحد بره القائمة مش شقيق جواها."
             },
             {
               "t": "على كل تاج HTML جوا المكون الابن",
@@ -796,6 +1289,10 @@
     {
       "q": "إزاي نحط key لما map() يرجّع عنصرين أشقاء بدون div إضافي؟",
       "a": "نستخدم <Fragment key={item.id}>...</Fragment> لأن الصيغة المختصرة <> لا تقبل key."
+    },
+    {
+      "q": "إزاي نستخدم خاصية key لتصفير State مكون بالكامل بدون useEffect؟",
+      "a": "لما نمرر key={selectedUserId} لمكون زي <ChatBox key={userId} />، أول ما userId يتغير ريآكت بتعمل Unmount للنسخة القديمة و Mount لنسخة جديدة بـ State مصفرة تماماً."
     }
   ]
 }

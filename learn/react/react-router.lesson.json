@@ -7,7 +7,7 @@
   "lang": "js",
   "summary": [
     "فهمنا إزاي الـ Client-Side Routing بيستعمل HTML5 History API لتبديل الصفحات فورياً من غير Full Page Refresh.",
-    "عرفنا ليه بنستخدم <Link to> بدل <a href> عشان نحافظ على الـ State جوا الذاكرة.",
+    "عرفنا ليه بنستخدم Link to بدل وسم a href عشان نحافظ على الـ State جوا الذاكرة.",
     "بنينا Nested Layouts متداخلة مع createBrowserRouter وعنصر <Outlet /> لتثبيت الهيدر والـ Sidebar.",
     "قضينا على شلالات جلب البيانات (Fetch Waterfalls) باستخدام Loaders و useLoaderData.",
     "اتقنّا استخراج المعلمات بـ useParams و useSearchParams وبناء Protected Routes مع replace وحفظ الرابط الأصلي."
@@ -35,13 +35,194 @@
           "filename": "mini-router.js",
           "code": "const routes = {\n  '/': 'Home Component',\n  '/dashboard': 'Dashboard Component'\n};\nfunction navigate(path) {\n  [[0|window.history.pushState({}, '', path)]];\n  [[1|renderView]](routes[path]);\n}",
           "spots": [
-            { "title": "تحديث الـ URL بدون Refresh", "say": "history.pushState بتغيّر شريط العنوان في المتصفح من غير ما تطلب صفحة من السيرفر." },
-            { "title": "تبديل المكون فوراً", "say": "ريآكت بتعرض مكون الصفحة الجديدة بنعومة مع الحفاظ على كل الـ State." }
+            {
+              "title": "تحديث الـ URL بدون Refresh",
+              "say": "history.pushState بتغيّر شريط العنوان في المتصفح من غير ما تطلب صفحة من السيرفر."
+            },
+            {
+              "title": "تبديل المكون فوراً",
+              "say": "ريآكت بتعرض مكون الصفحة الجديدة بنعومة مع الحفاظ على كل الـ State."
+            }
           ],
           "console": [
             "History API Push: [URL -> /dashboard]",
             "Active View: Dashboard Component (0 page reloads)"
-          ]
+          ],
+          "scene": {
+            "title": "التنقل في SPA عبر History API مقابل إعادة تحميل MPA",
+            "nodes": [
+              {
+                "id": "link",
+                "icon": "browser",
+                "label": "<Link to=\"/about\">",
+                "sub": "Click Event"
+              },
+              {
+                "id": "router",
+                "icon": "router",
+                "label": "React Router",
+                "sub": "preventDefault()"
+              },
+              {
+                "id": "history",
+                "icon": "cache",
+                "label": "History API",
+                "sub": "pushState()"
+              },
+              {
+                "id": "outlet",
+                "icon": "dom",
+                "label": "DOM View Swap",
+                "sub": "No Reload!"
+              }
+            ],
+            "links": [
+              {
+                "from": "link",
+                "to": "router",
+                "label": "intercept"
+              },
+              {
+                "from": "router",
+                "to": "history",
+                "label": "update URL"
+              },
+              {
+                "from": "router",
+                "to": "outlet",
+                "label": "swap component"
+              }
+            ],
+            "steps": [
+              {
+                "title": "ضغطة المستخدم على مكون Link",
+                "say": "المستخدم ضغط على <bdi>&lt;Link to=\"/about\"&gt;</bdi> عشان ينتقل لصفحة تانية جوا التطبيق.",
+                "from": "link",
+                "to": "router",
+                "tone": "accent",
+                "packet": "click /about",
+                "codeLine": 2,
+                "facts": [
+                  [
+                    "MODE",
+                    "SPA"
+                  ],
+                  [
+                    "LINK",
+                    "/about"
+                  ]
+                ]
+              },
+              {
+                "title": "منع إعادة التحميل الكاملة (preventDefault)",
+                "say": "مكون <bdi>Link</bdi> بينادي <bdi>e.preventDefault()</bdi> عشان المتصفح ميبعتش طلب <bdi>HTML</bdi> جديد للسيرفر ويمسح الـ <bdi>State</bdi>.",
+                "from": "router",
+                "to": "router",
+                "tone": "amber",
+                "packet": "e.preventDefault()",
+                "codeLine": 4,
+                "facts": [
+                  [
+                    "FULL_RELOAD",
+                    "Blocked"
+                  ],
+                  [
+                    "RAM_STATE",
+                    "Preserved"
+                  ]
+                ],
+                "inspect": {
+                  "summary": "SPA Client-Side Navigation vs MPA Reload",
+                  "segments": [
+                    {
+                      "name": "SPA (<Link>)",
+                      "bytes": 20,
+                      "tone": "ok"
+                    },
+                    {
+                      "name": "MPA (<a href>)",
+                      "bytes": 68,
+                      "tone": "bad"
+                    }
+                  ],
+                  "layers": [
+                    {
+                      "name": "REACT ROUTER (<Link>)",
+                      "tone": "ok",
+                      "fields": [
+                        [
+                          "Network",
+                          "0 HTML requests"
+                        ],
+                        [
+                          "JS State",
+                          "100% Preserved"
+                        ],
+                        [
+                          "Speed",
+                          "Instant (<16ms)"
+                        ]
+                      ]
+                    },
+                    {
+                      "name": "NATIVE (<a href>)",
+                      "tone": "bad",
+                      "fields": [
+                        [
+                          "Network",
+                          "Full HTML/CSS/JS reload"
+                        ],
+                        [
+                          "JS State",
+                          "Wiped completely"
+                        ]
+                      ]
+                    }
+                  ],
+                  "raw": "window.history.pushState({}, \"\", \"/about\");\n// URL changes without refreshing the browser tab!",
+                  "note": "استخدم <a> العادي بس للروابط الخارجية (زي https://google.com) أو تحميل ملفات PDF."
+                }
+              },
+              {
+                "title": "تحديث شريط العنوان بـ History API",
+                "say": "الـ <bdi>Router</bdi> بيغير الرابط في المتصفح عن طريق <bdi>window.history.pushState</bdi> في جزء من الثانية.",
+                "from": "router",
+                "to": "history",
+                "tone": "violet",
+                "packet": "pushState(\"/about\")",
+                "codeLine": 6,
+                "facts": [
+                  [
+                    "URL",
+                    "/about"
+                  ],
+                  [
+                    "HISTORY",
+                    "Pushed"
+                  ]
+                ]
+              },
+              {
+                "title": "تبديل المكون المعروض في الـ DOM فوراً",
+                "say": "ريآكت بتبدل المكون اللي جوا الصفحة بس وتسيب الـ <bdi>Header</bdi> والـ <bdi>State</bdi> شغالين بسلاسة.",
+                "from": "router",
+                "to": "outlet",
+                "tone": "ok",
+                "packet": "Render <AboutPage />",
+                "codeLine": 8,
+                "facts": [
+                  [
+                    "FLASH",
+                    "None"
+                  ],
+                  [
+                    "UX",
+                    "Native-like"
+                  ]
+                ]
+              }
+            ]
+          }
         },
         {
           "tab": "ليه Link بدل a؟",
@@ -54,7 +235,10 @@
           "filename": "link-vs-anchor.jsx",
           "code": "// ❌ غلط: بيعمل Full Page Refresh ويمسح الـ State\n<a href=\"/dashboard\">لوحة التحكم</a>\n\n// ✅ صح: تنقل ناعم من جانب العميل عبر React Router\n[[0|<Link to=\"/dashboard\">]]لوحة التحكم</Link>",
           "spots": [
-            { "title": "مكون Link", "say": "بيمنع إعادة التحميل ويخلّي التنقل فوري من غير ما يفقد أي State." }
+            {
+              "title": "مكون Link",
+              "say": "بيمنع إعادة التحميل ويخلّي التنقل فوري من غير ما يفقد أي State."
+            }
           ],
           "console": [
             "Link clicked -> e.preventDefault() -> Client Navigation!"
@@ -70,15 +254,24 @@
           "hint": "اضغط على التلات علامات المتعلمة في الكود.",
           "code": "function onLinkClick(e, to) {\n  [[0|e.preventDefault()]];\n  [[1|window.history.pushState({}, '', to)]];\n  [[2|setCurrentPath(to)]];\n}",
           "spots": [
-            { "title": "منع الـ Full Refresh", "say": "بيوقف السلوك الافتراضي للمتصفح عشان ما يبعتش طلب صفحة جديدة للسيرفر." },
-            { "title": "تحديث شريط العنوان", "say": "بيغيّر الـ URL في المتصفح عبر HTML5 History API." },
-            { "title": "تحديث الواجهة في ريآكت", "say": "بيبلّغ ريآكت تعرض المكون المطابق للمسار الجديد فوراً." }
+            {
+              "title": "منع الـ Full Refresh",
+              "say": "بيوقف السلوك الافتراضي للمتصفح عشان ما يبعتش طلب صفحة جديدة للسيرفر."
+            },
+            {
+              "title": "تحديث شريط العنوان",
+              "say": "بيغيّر الـ URL في المتصفح عبر HTML5 History API."
+            },
+            {
+              "title": "تحديث الواجهة في ريآكت",
+              "say": "بيبلّغ ريآكت تعرض المكون المطابق للمسار الجديد فوراً."
+            }
           ]
         },
         {
           "id": "r1-2",
           "type": "choice",
-          "prompt": "إيه الفرق المعماري بين <a href=\"/dashboard\"> وبين <Link to=\"/dashboard\"> جوا تطبيق React Router؟",
+          "prompt": "إيه الفرق المعماري بين وسم a href=\"/dashboard\" وبين مكون Link to=\"/dashboard\" جوا تطبيق React Router؟",
           "coach": "افتكر إيه اللي بيحصل للذاكرة والـ State عند الضغط على كل واحد.",
           "hint": "تاج a بيعمل Hard Refresh، لكن Link بيعمل Client-side Navigation.",
           "options": [
@@ -101,18 +294,40 @@
           "id": "r1-3",
           "type": "buckets",
           "layout": "columns",
-          "prompt": "صنّف كل رابط: هل نستخدم معاه <Link to> بتاع React Router ولا تاج <a href> العادي؟",
+          "prompt": "صنّف كل رابط: هل نستخدم معاه Link to بتاع React Router ولا وسم a العادي؟",
           "coach": "التنقل جوا التطبيق بـ Link، وأي حاجة خارج التطبيق أو تحميل ملف بـ a.",
           "hint": "الروابط اللي بتبدأ بـ / جوا تطبيقك بتاخد Link.",
           "buckets": [
-            { "id": "link", "label": "<Link to>" },
-            { "id": "anchor", "label": "<a href>" }
+            {
+              "id": "link",
+              "label": "<Link to>"
+            },
+            {
+              "id": "anchor",
+              "label": "<a href>"
+            }
           ],
           "items": [
-            { "t": "الانتقال لصفحة /dashboard جوا التطبيق", "b": "link", "why": "مسار داخلي في الـ SPA، فـ Link بيبدّله فوراً بدون Refresh." },
-            { "t": "فتح مستندات GitHub الخارجية (https://github.com)", "b": "anchor", "why": "ده موقع خارجي تماماً، فمكانه تاج a مع target='_blank'." },
-            { "t": "الانتقال لصفحة /settings في نفس التطبيق", "b": "link", "why": "تنقل داخلي بيحافظ على الـ State بتاعة التطبيق." },
-            { "t": "رابط تحميل ملف PDF مباشر (download)", "b": "anchor", "why": "تحميل الملفات سلوك أصلي في المتصفح ومكانه تاج a." }
+            {
+              "t": "الانتقال لصفحة /dashboard جوا التطبيق",
+              "b": "link",
+              "why": "مسار داخلي في الـ SPA، فـ Link بيبدّله فوراً بدون Refresh."
+            },
+            {
+              "t": "فتح مستندات GitHub الخارجية (https://github.com)",
+              "b": "anchor",
+              "why": "ده موقع خارجي تماماً، فمكانه تاج a مع target='_blank'."
+            },
+            {
+              "t": "الانتقال لصفحة /settings في نفس التطبيق",
+              "b": "link",
+              "why": "تنقل داخلي بيحافظ على الـ State بتاعة التطبيق."
+            },
+            {
+              "t": "رابط تحميل ملف PDF مباشر (download)",
+              "b": "anchor",
+              "why": "تحميل الملفات سلوك أصلي في المتصفح ومكانه تاج a."
+            }
           ]
         }
       ]
@@ -134,9 +349,18 @@
           "filename": "router.jsx",
           "code": "const router = [[0|createBrowserRouter]]([\n  {\n    path: '/',\n    element: <RootLayout />,\n    [[1|children]]: [\n      { [[2|index: true]], element: <Home /> },\n      { path: 'settings', element: <Settings /> }\n    ]\n  }\n]);",
           "spots": [
-            { "title": "Data Router Engine", "say": "بيفعّل كل مميزات React Router 7 الحديثة زي Loaders و Actions." },
-            { "title": "المسارات الفرعية", "say": "بتتعرض جوا <Outlet /> بتاع RootLayout من غير ما تعيد رسم الهيدر." },
-            { "title": "المسار الافتراضي", "say": "index: true معناها لما الرابط يكون / اعرض <Home /> جوا الـ Outlet." }
+            {
+              "title": "Data Router Engine",
+              "say": "بيفعّل كل مميزات React Router 7 الحديثة زي Loaders و Actions."
+            },
+            {
+              "title": "المسارات الفرعية",
+              "say": "بتتعرض جوا <Outlet /> بتاع RootLayout من غير ما تعيد رسم الهيدر."
+            },
+            {
+              "title": "المسار الافتراضي",
+              "say": "index: true معناها لما الرابط يكون / اعرض <Home /> جوا الـ Outlet."
+            }
           ],
           "console": [
             "Route '/' -> RootLayout + Home",
@@ -158,7 +382,10 @@
           "filename": "RootLayout.jsx",
           "code": "import { Outlet, Link } from 'react-router';\n\nexport function RootLayout() {\n  return (\n    <div className=\"app\">\n      <nav><Link to=\"/\">الرئيسية</Link></nav>\n      <main>[[0|<Outlet />]]</main>\n    </div>\n  );\n}",
           "spots": [
-            { "title": "مكان الصفحات الفرعية", "say": "أي route جوا children بيتعرض بالظبط في السطر ده." }
+            {
+              "title": "مكان الصفحات الفرعية",
+              "say": "أي route جوا children بيتعرض بالظبط في السطر ده."
+            }
           ],
           "console": [
             "Navbar stayed mounted | Swapped <Outlet /> to <Settings />"
@@ -173,8 +400,16 @@
           "coach": "اختار المفتاح اللي بيشيل المسارات الفرعية والعنصر اللي بيعرضها جوا الأب.",
           "hint": "بنستخدم children في الشجرة و <Outlet /> جوا RootLayout.",
           "code": "const routes = [{\n  path: '/', element: <RootLayout />,\n  [[0]]: [{ index: true, element: <Home /> }]\n}];\nfunction RootLayout() {\n  return <main>[[1]]</main>;\n}",
-          "tokens": ["children", "<Outlet />", "routes", "<Navigate />"],
-          "answer": ["children", "<Outlet />"],
+          "tokens": [
+            "children",
+            "<Outlet />",
+            "routes",
+            "<Navigate />"
+          ],
+          "answer": [
+            "children",
+            "<Outlet />"
+          ],
           "why": "children بتعرّف المسارات المتداخلة، و <Outlet /> هو المكان اللي بيعرض المسار الفرعي المطابق جوا الأب."
         },
         {
@@ -185,8 +420,12 @@
           "hint": "المسار الفرعي ما يبدأش بـ / لو نسبي، و RootLayout ناسي <Outlet />.",
           "code": "const router = [[ok|createBrowserRouter]]([\n  {\n    path: '/app', element: <AppLayout />,\n    children: [\n      { path: [[0|'/profile']], element: <Profile /> }\n    ]\n  }\n]);\nfunction AppLayout() {\n  return <nav>Menu</nav>; [[1|/* مفيش Outlet */]]\n}",
           "bugs": [
-            { "why": "المسار الفرعي تحت /app لازم يكون نسبي بدون شرطة مائلة (profile)؛ كتابة /profile بتكسر التداخل في Data Router!" },
-            { "why": "مكون AppLayout ناسي يحط <Outlet />، فمفيش مكان يتعرض فيه <Profile /> أصلاً!" }
+            {
+              "why": "المسار الفرعي تحت /app لازم يكون نسبي بدون شرطة مائلة (profile)؛ كتابة /profile بتكسر التداخل في Data Router!"
+            },
+            {
+              "why": "مكون AppLayout ناسي يحط <Outlet />، فمفيش مكان يتعرض فيه <Profile /> أصلاً!"
+            }
           ]
         },
         {
@@ -227,13 +466,194 @@
           "filename": "user-loader.jsx",
           "code": "// في تعريف المسار\n{\n  path: 'users/:id',\n  [[0|loader: async ({ params }) => fetchUser(params.id)]],\n  element: <UserProfile />\n}\n// جوا UserProfile\nfunction UserProfile() {\n  const user = [[1|useLoaderData()]];\n  return <h2>{user.name}</h2>;\n}",
           "spots": [
-            { "title": "دالة الـ Loader", "say": "بتشتغل لحظة النقر على الرابط وتستقبل params مباشرة." },
-            { "title": "useLoaderData()", "say": "بتقرأ البيانات اللي رجّعها الـ loader جاهزة من غير useEffect ولا loading boilerplate." }
+            {
+              "title": "دالة الـ Loader",
+              "say": "بتشتغل لحظة النقر على الرابط وتستقبل params مباشرة."
+            },
+            {
+              "title": "useLoaderData()",
+              "say": "بتقرأ البيانات اللي رجّعها الـ loader جاهزة من غير useEffect ولا loading boilerplate."
+            }
           ],
           "console": [
             "Navigating to /users/42 -> loader fired immediately!",
             "UserProfile rendered with data ready."
-          ]
+          ],
+          "scene": {
+            "title": "جلب البيانات بالتوازي عبر Route Loaders قبل الـ Render",
+            "nodes": [
+              {
+                "id": "nav",
+                "icon": "browser",
+                "label": "Navigate /user/5",
+                "sub": "User Click"
+              },
+              {
+                "id": "router",
+                "icon": "router",
+                "label": "Route Matcher",
+                "sub": "Match Tree"
+              },
+              {
+                "id": "loader",
+                "icon": "api",
+                "label": "Parallel Loaders",
+                "sub": "fetch() x2"
+              },
+              {
+                "id": "view",
+                "icon": "dom",
+                "label": "Page + Outlet",
+                "sub": "useLoaderData()"
+              }
+            ],
+            "links": [
+              {
+                "from": "nav",
+                "to": "router",
+                "label": "match"
+              },
+              {
+                "from": "router",
+                "to": "loader",
+                "label": "parallel"
+              },
+              {
+                "from": "loader",
+                "to": "view",
+                "label": "ready data"
+              }
+            ],
+            "steps": [
+              {
+                "title": "طلب الانتقال لمسار متداخل",
+                "say": "المستخدم فتح <bdi>/users/5/posts</bdi>. لو جبنا البيانات جوا <bdi>useEffect</bdi>، الأب هيستنى يخلص قبل ما الابن يبدأ (شلال بطيء)!",
+                "from": "nav",
+                "to": "router",
+                "tone": "amber",
+                "packet": "GET /users/5/posts",
+                "codeLine": 1,
+                "facts": [
+                  [
+                    "ROUTE",
+                    "Nested"
+                  ],
+                  [
+                    "ANTI_PATTERN",
+                    "Waterfall"
+                  ]
+                ]
+              },
+              {
+                "title": "تحديد كل المسارات المتطابقة معاً",
+                "say": "<bdi>React Router</bdi> بيعرف فوراً إن المسار ده محتاج <bdi>UserLayout</bdi> وكمان <bdi>PostsPage</bdi> قبل ما يرسم أي بكسل.",
+                "from": "router",
+                "to": "loader",
+                "tone": "accent",
+                "packet": "Trigger Both Loaders",
+                "codeLine": 4,
+                "facts": [
+                  [
+                    "LOADERS",
+                    "2 Parallel"
+                  ],
+                  [
+                    "WAIT_RENDER",
+                    "No"
+                  ]
+                ]
+              },
+              {
+                "title": "تشغيل الـ Loaders بالتوازي في نفس اللحظة",
+                "say": "الـ <bdi>Router</bdi> بيبعت طلب بيانات المستخدم وطلب البوستات في نفس الثانية بالتوازي!",
+                "from": "loader",
+                "to": "loader",
+                "tone": "violet",
+                "packet": "Promise.all([u, posts])",
+                "codeLine": 7,
+                "facts": [
+                  [
+                    "TIME",
+                    "max(t1, t2)"
+                  ],
+                  [
+                    "SAVED",
+                    "~50% Latency"
+                  ]
+                ],
+                "inspect": {
+                  "summary": "Render-then-Fetch Waterfall vs Loader Parallelism",
+                  "segments": [
+                    {
+                      "name": "useEffect Waterfall",
+                      "bytes": 60,
+                      "tone": "bad"
+                    },
+                    {
+                      "name": "Router Parallel Loader",
+                      "bytes": 28,
+                      "tone": "ok"
+                    }
+                  ],
+                  "layers": [
+                    {
+                      "name": "WATERFALL (SLOW)",
+                      "tone": "bad",
+                      "fields": [
+                        [
+                          "Step 1",
+                          "Fetch User (300ms)"
+                        ],
+                        [
+                          "Step 2",
+                          "Render Child -> Fetch Posts (300ms)"
+                        ],
+                        [
+                          "Total",
+                          "600ms + spinners"
+                        ]
+                      ]
+                    },
+                    {
+                      "name": "LOADER (FAST)",
+                      "tone": "ok",
+                      "fields": [
+                        [
+                          "Parallel",
+                          "User + Posts start at 0ms"
+                        ],
+                        [
+                          "Total",
+                          "300ms, 1 clean render"
+                        ]
+                      ]
+                    }
+                  ],
+                  "raw": "{ path: \"users/:id\", loader: userLoader, children: [\n  { path: \"posts\", loader: postsLoader }\n]}",
+                  "note": "الـ Loaders بتبدأ تجلب البيانات بمجرد ضغطة الرابط حتى قبل ما المكون يتعمله Render!"
+                }
+              },
+              {
+                "title": "قراءة البيانات الجاهزة بـ useLoaderData()",
+                "say": "أول ما البيانات توصل، المكونات بتترسم فوراً وبتقرأ بياناتها من <bdi>useLoaderData()</bdi> بدون شاشات تحميل متقطعة.",
+                "from": "loader",
+                "to": "view",
+                "tone": "ok",
+                "packet": "useLoaderData()",
+                "codeLine": 10,
+                "facts": [
+                  [
+                    "RENDER",
+                    "Instant"
+                  ],
+                  [
+                    "SPINNERS",
+                    "Eliminated"
+                  ]
+                ]
+              }
+            ]
+          }
         },
         {
           "tab": "تعديل البيانات عبر Actions",
@@ -245,8 +665,14 @@
           "filename": "create-action.jsx",
           "code": "async function createAction({ request }) {\n  const fd = await [[0|request.formData()]];\n  await savePost({ title: fd.get('title') });\n  return [[1|redirect('/posts')]];\n}",
           "spots": [
-            { "title": "قراءة بيانات الفورم", "say": "بتستعمل Web Standard FormData مباشرة من الـ request." },
-            { "title": "إعادة توجيه بعد الحفظ", "say": "دالة redirect بتنقلك لصفحة تانية وتحدّث البيانات تلقائياً." }
+            {
+              "title": "قراءة بيانات الفورم",
+              "say": "بتستعمل Web Standard FormData مباشرة من الـ request."
+            },
+            {
+              "title": "إعادة توجيه بعد الحفظ",
+              "say": "دالة redirect بتنقلك لصفحة تانية وتحدّث البيانات تلقائياً."
+            }
           ],
           "console": [
             "POST /posts/new -> action completed -> loaders revalidated!"
@@ -262,9 +688,18 @@
           "hint": "اضغط على التلات علامات المتعلمة في الكود.",
           "code": "{\n  path: 'orders/:orderId',\n  loader: async ({ [[0|params]] }) => {\n    return [[1|fetchOrder(params.orderId)]];\n  },\n  element: <OrderPage />\n}\n// inside OrderPage:\nconst order = [[2|useLoaderData()]];",
           "spots": [
-            { "title": "استقبال params", "say": "الراوتر بيبعت params.orderId تلقائياً للـ loader." },
-            { "title": "جلب البيانات مبكراً", "say": "الطلب بيطلع للسيرفر في نفس لحظة النقر قبل ما OrderPage يترسم." },
-            { "title": "قراءة النتيجة", "say": "useLoaderData() بترجّع بيانات الطلب جاهزة للعرض فوراً." }
+            {
+              "title": "استقبال params",
+              "say": "الراوتر بيبعت params.orderId تلقائياً للـ loader."
+            },
+            {
+              "title": "جلب البيانات مبكراً",
+              "say": "الطلب بيطلع للسيرفر في نفس لحظة النقر قبل ما OrderPage يترسم."
+            },
+            {
+              "title": "قراءة النتيجة",
+              "say": "useLoaderData() بترجّع بيانات الطلب جاهزة للعرض فوراً."
+            }
           ]
         },
         {
@@ -274,10 +709,22 @@
           "coach": "فرّق بين القراءة والتعديل وإعادة التوجيه.",
           "hint": "loader للقراءة و action للتعديل و useLoaderData لاستقبال النتيجة.",
           "pairs": [
-            ["loader", "جلب بيانات المسار بالتوازي لحظة التنقل"],
-            ["useLoaderData()", "قراءة البيانات اللي رجّعها الـ loader جوا المكون"],
-            ["action", "معالجة إرسال الفورم وتعديل البيانات (POST/DELETE)"],
-            ["Revalidation", "إعادة تشغيل الـ loaders تلقائياً بعد نجاح الـ action"]
+            [
+              "loader",
+              "جلب بيانات المسار بالتوازي لحظة التنقل"
+            ],
+            [
+              "useLoaderData()",
+              "قراءة البيانات اللي رجّعها الـ loader جوا المكون"
+            ],
+            [
+              "action",
+              "معالجة إرسال الفورم وتعديل البيانات (POST/DELETE)"
+            ],
+            [
+              "Revalidation",
+              "إعادة تشغيل الـ loaders تلقائياً بعد نجاح الـ action"
+            ]
           ]
         },
         {
@@ -288,7 +735,10 @@
           "coach": "استبدل السطر الفاضي بنداء useLoaderData() وخزّنه في product.",
           "hint": "اكتب const product = useLoaderData();",
           "start": "function ProductPage() {\n  // اقرأ بيانات الـ loader هنا\n  return <h1>{product.title}</h1>;\n}",
-          "chips": ["const product = useLoaderData();", "useLoaderData()"],
+          "chips": [
+            "const product = useLoaderData();",
+            "useLoaderData()"
+          ],
           "checks": [
             {
               "label": "استخدام useLoaderData لتعريف product",
@@ -318,8 +768,14 @@
           "filename": "order-details.jsx",
           "code": "// المسار: /orders/:orderId\nimport { useParams } from 'react-router';\n\nexport function OrderDetails() {\n  const { [[0|orderId]] } = [[1|useParams()]];\n  return <h2>طلب رقم #{orderId}</h2>;\n}",
           "spots": [
-            { "title": "نفس اسم المعلمة", "say": "لازم الاسم هنا (orderId) يطابق بالظبط الاسم اللي بعد النقطتين في المسار." },
-            { "title": "useParams()", "say": "بيرجّع كائن بالقيم المستخرجة من المسار الديناميكي." }
+            {
+              "title": "نفس اسم المعلمة",
+              "say": "لازم الاسم هنا (orderId) يطابق بالظبط الاسم اللي بعد النقطتين في المسار."
+            },
+            {
+              "title": "useParams()",
+              "say": "بيرجّع كائن بالقيم المستخرجة من المسار الديناميكي."
+            }
           ],
           "console": [
             "URL: /orders/905 -> useParams() = { orderId: '905' }"
@@ -333,17 +789,35 @@
             "الميزة إن تخزين الفلاتر في الـ URL بدل <bdi>useState</bdi> بيخلي الرابط قابل للمشاركة (<bdi>Shareable</bdi>) وبيفضل شغال حتى لو المستخدم عمل <bdi>Refresh</bdi>!"
           ],
           "table": {
-            "headers": ["الخطاف", "بيقرأ إيه من الرابط؟", "مثال"],
+            "headers": [
+              "الخطاف",
+              "بيقرأ إيه من الرابط؟",
+              "مثال"
+            ],
             "rows": [
-              ["<code>useParams()</code>", "المعلمات الديناميكية في المسار", "<code>/users/:id</code> ← <code>id</code>"],
-              ["<code>useSearchParams()</code>", "فلاتر البحث بعد علامة <code>?</code>", "<code>?sort=asc</code> ← <code>sort</code>"]
+              [
+                "<code>useParams()</code>",
+                "المعلمات الديناميكية في المسار",
+                "<code>/users/:id</code> ← <code>id</code>"
+              ],
+              [
+                "<code>useSearchParams()</code>",
+                "فلاتر البحث بعد علامة <code>?</code>",
+                "<code>?sort=asc</code> ← <code>sort</code>"
+              ]
             ]
           },
           "filename": "search-params.jsx",
           "code": "const [params, setParams] = [[0|useSearchParams()]];\nconst sort = params.get('sort') || 'newest';\n\nconst onSort = (val) => [[1|setParams({ sort: val })]];",
           "spots": [
-            { "title": "قراءة وتعديل Query String", "say": "شبه useState بس القيمة محفوظة جوا شريط العنوان في المتصفح." },
-            { "title": "تحديث الرابط", "say": "بيغيّر الرابط إلى ?sort=price من غير ما يعمل Refresh." }
+            {
+              "title": "قراءة وتعديل Query String",
+              "say": "شبه useState بس القيمة محفوظة جوا شريط العنوان في المتصفح."
+            },
+            {
+              "title": "تحديث الرابط",
+              "say": "بيغيّر الرابط إلى ?sort=price من غير ما يعمل Refresh."
+            }
           ],
           "console": [
             "URL updated -> /products?sort=price (Shareable!)"
@@ -358,8 +832,16 @@
           "coach": "استخدم useParams للمسار و useSearchParams للـ Query String.",
           "hint": "useParams() للمعلمة userId، و useSearchParams() لقراءة tab.",
           "code": "function Profile() {\n  const { userId } = [[0]]();\n  const [searchParams] = [[1]]();\n  const tab = searchParams.get('tab');\n  return <div>{userId} - {tab}</div>;\n}",
-          "tokens": ["useParams", "useSearchParams", "useLocation", "useNavigate"],
-          "answer": ["useParams", "useSearchParams"],
+          "tokens": [
+            "useParams",
+            "useSearchParams",
+            "useLocation",
+            "useNavigate"
+          ],
+          "answer": [
+            "useParams",
+            "useSearchParams"
+          ],
           "why": "useParams بتستخرج :userId من المسار، و useSearchParams بتتعامل مع الـ Query String زي ?tab=posts."
         },
         {
@@ -392,8 +874,12 @@
           "hint": "الاسم في المسار courseId مش id، و searchParams بتتقرأ بـ .get('level').",
           "code": "function CourseView() {\n  const { [[0|id]] } = [[ok|useParams()]];\n  const [sp] = useSearchParams();\n  const level = [[1|sp.level]];\n  return <h1>{id} - {level}</h1>;\n}",
           "bugs": [
-            { "why": "المسار فيه :courseId مش :id، فلازم تعمل destructuring لـ { courseId } وإلا هتطلع undefined!" },
-            { "why": "sp ده كائن URLSearchParams، فمينفعش تقرأ sp.level مباشرة؛ لازم تستخدم sp.get('level')." }
+            {
+              "why": "المسار فيه :courseId مش :id، فلازم تعمل destructuring لـ { courseId } وإلا هتطلع undefined!"
+            },
+            {
+              "why": "sp ده كائن URLSearchParams، فمينفعش تقرأ sp.level مباشرة؛ لازم تستخدم sp.get('level')."
+            }
           ]
         }
       ]
@@ -414,10 +900,16 @@
           ],
           "warning": "لو نسيت <bdi>replace</bdi> في <bdi>Navigate</bdi> أو <bdi>navigate('/login', { replace: true })</bdi>، كل ما المستخدم يضغط Back هيرجع لـ <bdi>/dashboard</bdi> اللي هترجّعه تاني لـ <bdi>/login</bdi> للأبد!",
           "filename": "ProtectedRoute.jsx",
-          "code": "function ProtectedRoute({ children }) {\n  const { user } = useAuth();\n  const location = useLocation();\n  if (!user) {\n    return <Navigate to=\"/login\" [[0|state={{ from: location }}]] [[1|replace]] />;\n  }\n  return children;\n}",
+          "code": "function ProtectedRoute({ children }) {\n  const { user } = useAuth();\n  const location = useLocation();\n  if (!user) {\n    return (\n      <Navigate to=\"/login\" [[0|state={{ from: location }}]] [[1|replace]] />\n    );\n  }\n  return children;\n}",
           "spots": [
-            { "title": "حفظ الرابط الأصلي", "say": "بنبعت location في state عشان نرجّع المستخدم لصفحته الأصلية بعد تسجيل الدخول." },
-            { "title": "خيار replace", "say": "بيستبدل السجل في الـ History عشان يمنع حلقة زر الرجوع المزعجة." }
+            {
+              "title": "حفظ الرابط الأصلي",
+              "say": "بنبعت location في state عشان نرجّع المستخدم لصفحته الأصلية بعد تسجيل الدخول."
+            },
+            {
+              "title": "خيار replace",
+              "say": "بيستبدل السجل في الـ History عشان يمنع حلقة زر الرجوع المزعجة."
+            }
           ],
           "console": [
             "Guest hit /billing -> redirected to /login (saved from: /billing)"
@@ -434,8 +926,14 @@
           "filename": "LoginPage.jsx",
           "code": "function LoginPage() {\n  const navigate = useNavigate();\n  const location = useLocation();\n  const from = [[0|location.state?.from?.pathname || '/dashboard']];\n  async function onLogin() {\n    await signIn();\n    [[1|navigate(from, { replace: true })]];\n  }\n}",
           "spots": [
-            { "title": "استرجاع الرابط الأصلي", "say": "بيقرأ الصفحة اللي كان رايحها المستخدم، أو يوديه /dashboard كافتراضي." },
-            { "title": "توجيه مع replace", "say": "عشان لو ضغط Back بعد الدخول ما يرجعش تاني لصفحة تسجيل الدخول." }
+            {
+              "title": "استرجاع الرابط الأصلي",
+              "say": "بيقرأ الصفحة اللي كان رايحها المستخدم، أو يوديه /dashboard كافتراضي."
+            },
+            {
+              "title": "توجيه مع replace",
+              "say": "عشان لو ضغط Back بعد الدخول ما يرجعش تاني لصفحة تسجيل الدخول."
+            }
           ],
           "console": [
             "Login success -> Returning user to /billing!"
@@ -465,7 +963,10 @@
           "coach": "أضف state={{ from: location }} و replace جوا تاج Navigate.",
           "hint": "اكتب <Navigate to=\"/login\" state={{ from: location }} replace />",
           "start": "function ProtectedRoute({ children }) {\n  const { user } = useAuth();\n  const location = useLocation();\n  if (!user) return <Navigate to=\"/login\" />;\n  return children;\n}",
-          "chips": ["state={{ from: location }}", "replace"],
+          "chips": [
+            "state={{ from: location }}",
+            "replace"
+          ],
           "checks": [
             {
               "label": "حفظ الرابط الأصلي في state",
@@ -489,15 +990,96 @@
           "coach": "فرّق بين الأدوات اللي بتغيّر الصفحة والأدوات اللي بتقرأ بيانات الصفحة الحالية.",
           "hint": "Link و Navigate و useNavigate للتنقل؛ useParams و useLocation للقراءة.",
           "buckets": [
-            { "id": "nav", "label": "للتنقل والتوجيه" },
-            { "id": "read", "label": "لقراءة معلومات الرابط" }
+            {
+              "id": "nav",
+              "label": "للتنقل والتوجيه"
+            },
+            {
+              "id": "read",
+              "label": "لقراءة معلومات الرابط"
+            }
           ],
           "items": [
-            { "t": "<Link to='/home'>", "b": "nav", "why": "مكون لإنشاء روابط تنقل ناعمة من جانب العميل." },
-            { "t": "useNavigate()", "b": "nav", "why": "خطاف للتنقل البرمجي بعد حدث زي نجاح تسجيل الدخول." },
-            { "t": "useLocation()", "b": "read", "why": "بيرجّع كائن فيه pathname والـ search والـ state بتاعة الرابط الحالي." },
-            { "t": "useParams()", "b": "read", "why": "بيستخرج المعلمات الديناميكية من المسار زي :userId." }
+            {
+              "t": "<Link to='/home'>",
+              "b": "nav",
+              "why": "مكون لإنشاء روابط تنقل ناعمة من جانب العميل."
+            },
+            {
+              "t": "useNavigate()",
+              "b": "nav",
+              "why": "خطاف للتنقل البرمجي بعد حدث زي نجاح تسجيل الدخول."
+            },
+            {
+              "t": "useLocation()",
+              "b": "read",
+              "why": "بيرجّع كائن فيه pathname والـ search والـ state بتاعة الرابط الحالي."
+            },
+            {
+              "t": "useParams()",
+              "b": "read",
+              "why": "بيستخرج المعلمات الديناميكية من المسار زي :userId."
+            }
           ]
+        },
+        {
+          "id": "rr-trace",
+          "type": "trace",
+          "prompt": "المستخدم ضغط على <Link to=\"/profile\"> في تطبيق React Router — الـ Router هيحدث عنوان المتصفح بدون Reload عن طريق مين؟ اضغط على الـ Node الصح!",
+          "from": "router",
+          "answer": "history",
+          "packet": "pushState(\"/profile\")",
+          "tone": "accent",
+          "history": [
+            {
+              "from": "link",
+              "to": "router",
+              "packet": "preventDefault()",
+              "tone": "amber"
+            }
+          ],
+          "nodes": [
+            {
+              "id": "link",
+              "icon": "browser",
+              "label": "<Link> Click",
+              "why": "منع إعادة التحميل وسلم الأمر للـ Router."
+            },
+            {
+              "id": "router",
+              "icon": "router",
+              "label": "React Router",
+              "why": "إحنا هنا دلوقتي — هيكلم مين عشان يغير الـ URL بدون Reload؟"
+            },
+            {
+              "id": "history",
+              "icon": "cache",
+              "label": "History API",
+              "why": "مظبوط! window.history.pushState بتغير الـ URL في المتصفح من غير أي طلب للسيرفر."
+            },
+            {
+              "id": "server",
+              "icon": "server",
+              "label": "Origin Server",
+              "why": "لأ، في الـ SPA مش بنروح نطلب صفحة HTML جديدة من السيرفر عند التنقل الداخلي!"
+            }
+          ],
+          "links": [
+            {
+              "from": "link",
+              "to": "router"
+            },
+            {
+              "from": "router",
+              "to": "history"
+            },
+            {
+              "from": "router",
+              "to": "server"
+            }
+          ],
+          "hint": "مين الـ Browser API المسؤول عن الـ pushState والرجوع للخلف؟",
+          "why": "React Router بيعتمد على History API (pushState/replaceState) لتحديث الرابط لحظياً داخل المتصفح."
         }
       ]
     },
@@ -616,12 +1198,37 @@
     }
   ],
   "recall": [
-    { "q": "إزاي React Router بيغيّر الرابط بدون Page Refresh؟", "a": "بيعترض نقرات <Link> وينادي e.preventDefault() ويحدّث العنوان عبر HTML5 History API (history.pushState)." },
-    { "q": "ليه ما نستخدمش <a href> للتنقل الداخلي في الـ SPA؟", "a": "لأنه بيعمل Hard Refresh ويمسح كل الـ State والمتغيرات من الذاكرة." },
-    { "q": "إيه وظيفة عنصر <Outlet />؟", "a": "بيحدد المكان جوا القالب الأب (Nested Layout) اللي هيتعرض فيه المكون الفرعي المطابق للرابط." },
-    { "q": "إزاي Loaders بتقضي على Fetch Waterfalls؟", "a": "بتبدأ جلب البيانات بالتوازي فور النقر على الرابط وقبل بدء رسم المكونات، والمكون بيقرأها بـ useLoaderData()." },
-    { "q": "إيه الفرق بين useParams() و useSearchParams()؟", "a": "useParams للمعلمات الديناميكية في المسار (/orders/:id)، و useSearchParams لفلاتر البحث بعد علامة ?." },
-    { "q": "ليه بنحط replace في ProtectedRoute؟", "a": "عشان نستبدل السجل الحالي في History Stack ونمنع حبس المستخدم في حلقة إعادة توجيه عند ضغط Back." },
-    { "q": "إزاي نرجّع المستخدم للصفحة الأصلية بعد تسجيل الدخول؟", "a": "نبعت state={{ from: location }} مع <Navigate>، ونقرأها في LoginPage بـ location.state?.from?.pathname." }
+    {
+      "q": "إزاي React Router بيغيّر الرابط بدون Page Refresh؟",
+      "a": "بيعترض نقرات <Link> وينادي e.preventDefault() ويحدّث العنوان عبر HTML5 History API (history.pushState)."
+    },
+    {
+      "q": "ليه ما نستخدمش وسم a href للتنقل الداخلي في الـ SPA؟",
+      "a": "لأنه بيعمل Hard Refresh ويمسح كل الـ State والمتغيرات من الذاكرة."
+    },
+    {
+      "q": "إيه وظيفة عنصر <Outlet />؟",
+      "a": "بيحدد المكان جوا القالب الأب (Nested Layout) اللي هيتعرض فيه المكون الفرعي المطابق للرابط."
+    },
+    {
+      "q": "إزاي Loaders بتقضي على Fetch Waterfalls؟",
+      "a": "بتبدأ جلب البيانات بالتوازي فور النقر على الرابط وقبل بدء رسم المكونات، والمكون بيقرأها بـ useLoaderData()."
+    },
+    {
+      "q": "إيه الفرق بين useParams() و useSearchParams()؟",
+      "a": "useParams للمعلمات الديناميكية في المسار (/orders/:id)، و useSearchParams لفلاتر البحث بعد علامة ?."
+    },
+    {
+      "q": "ليه بنحط replace في ProtectedRoute؟",
+      "a": "عشان نستبدل السجل الحالي في History Stack ونمنع حبس المستخدم في حلقة إعادة توجيه عند ضغط Back."
+    },
+    {
+      "q": "إزاي نرجّع المستخدم للصفحة الأصلية بعد تسجيل الدخول؟",
+      "a": "نبعت state={{ from: location }} مع <Navigate>، ونقرأها في LoginPage بـ location.state?.from?.pathname."
+    },
+    {
+      "q": "إيه فائدة خاصية replace في <Navigate to=\"/login\" replace />؟",
+      "a": "بتستبدل الصفحة المحمية في سجل المتصفح (History Stack) بصفحة الدخول، فلو المستخدم ضغط زر Back ميرجعش يتحدف تاني للصفحة المحمية في حلقة مفرغة."
+    }
   ]
 }

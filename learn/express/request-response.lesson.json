@@ -329,7 +329,141 @@
           "console": [
             "1st Request -> 200 OK | ETag: W/\"a1b2\" (500 KB)",
             "2nd Request (If-None-Match: W/\"a1b2\") -> 304 Not Modified (0 B)"
-          ]
+          ],
+          "scene": {
+            "title": "آلية ETag و 304 Not Modified لتوفير الباندويدث",
+            "nodes": [
+              {
+                "id": "client",
+                "icon": "browser",
+                "label": "Browser Cache",
+                "sub": "If-None-Match"
+              },
+              {
+                "id": "api",
+                "icon": "api",
+                "label": "Express Route",
+                "sub": "GET /catalog"
+              },
+              {
+                "id": "etag",
+                "icon": "cache",
+                "label": "ETag Generator",
+                "sub": "W/\"a4f-9c\""
+              },
+              {
+                "id": "res",
+                "icon": "server",
+                "label": "Response",
+                "sub": "304 / 200"
+              }
+            ],
+            "links": [
+              {
+                "from": "client",
+                "to": "api",
+                "label": "If-None-Match"
+              },
+              {
+                "from": "api",
+                "to": "etag",
+                "label": "Hash Check"
+              },
+              {
+                "from": "etag",
+                "to": "res",
+                "label": "Match!"
+              },
+              {
+                "from": "res",
+                "to": "client",
+                "label": "304 Empty"
+              }
+            ],
+            "steps": [
+              {
+                "title": "إرسال الطلب مع بصمة الكاش",
+                "say": "المتصفح بيبعت <bdi>If-None-Match</bdi> وفيها الـ <bdi>ETag</bdi> القديم اللي عنده.",
+                "from": "client",
+                "to": "api",
+                "tone": "amber",
+                "packet": "If-None-Match: W/\"a4f\"",
+                "lock": true
+              },
+              {
+                "title": "ضبط Cache-Control وتوليد ETag",
+                "say": "<bdi>Express</bdi> بيظبط <bdi>Cache-Control</bdi> ويحسب بصمة البيانات الحالية.",
+                "from": "api",
+                "to": "etag",
+                "tone": "violet",
+                "packet": "Compute ETag",
+                "codeLine": [
+                  2,
+                  4
+                ]
+              },
+              {
+                "title": "تطابق البصمتين وإصدار 304",
+                "say": "لو البيانات متغيرتش، <bdi>Express</bdi> بيرد بـ <bdi>304 Not Modified</bdi> من غير أي <bdi>Body</bdi>.",
+                "from": "etag",
+                "to": "res",
+                "tone": "ok",
+                "packet": "ETag Match -> 304",
+                "inspect": {
+                  "summary": "304 Not Modified Bandwidth Savings",
+                  "segments": [
+                    {
+                      "name": "Status + Headers",
+                      "bytes": 112,
+                      "tone": "ok"
+                    },
+                    {
+                      "name": "Response Body",
+                      "bytes": 0,
+                      "tone": "accent"
+                    }
+                  ],
+                  "layers": [
+                    {
+                      "name": "REQUEST",
+                      "tone": "amber",
+                      "fields": [
+                        [
+                          "If-None-Match",
+                          "W/\"a4f-9c\""
+                        ]
+                      ]
+                    },
+                    {
+                      "name": "RESPONSE",
+                      "tone": "ok",
+                      "fields": [
+                        [
+                          "Status",
+                          "304 Not Modified"
+                        ],
+                        [
+                          "Body Size",
+                          "0 bytes"
+                        ]
+                      ]
+                    }
+                  ],
+                  "raw": "HTTP/1.1 304 Not Modified\nCache-Control: public, max-age=60\nETag: W/\"a4f-9c\"\n\n(empty body)",
+                  "note": "توفير 100% من حجم البيانات المتنقلة عبر الشبكة عند عدم تغيّر المحتوى."
+                }
+              },
+              {
+                "title": "استخدام النسخة المخزنة في المتصفح",
+                "say": "المتصفح بيستلم <bdi>304</bdi> ويعرض الكتالوج فوراً من الكاش المحلي.",
+                "from": "res",
+                "to": "client",
+                "tone": "ok",
+                "packet": "304 Use Cache",
+                "focus": "all"
+              }
+            ]
+          }
         },
         {
           "tab": "التدفقات Stream Piping",
@@ -619,7 +753,136 @@
           "console": [
             "Valid payload -> req.body sanitized -> next()",
             "Invalid payload -> 400 Bad Request { errors: [...] }"
-          ]
+          ],
+          "scene": {
+            "title": "بوابة التحقق المركزي validate(schema) بـ Zod",
+            "nodes": [
+              {
+                "id": "client",
+                "icon": "browser",
+                "label": "Client",
+                "sub": "POST JSON"
+              },
+              {
+                "id": "val",
+                "icon": "shield",
+                "label": "validate(schema)",
+                "sub": "safeParseAsync"
+              },
+              {
+                "id": "err400",
+                "icon": "api",
+                "label": "400 Bad Request",
+                "sub": "errors[]"
+              },
+              {
+                "id": "ctrl",
+                "icon": "server",
+                "label": "Controller",
+                "sub": "Clean req.body"
+              }
+            ],
+            "links": [
+              {
+                "from": "client",
+                "to": "val",
+                "label": "Raw Body"
+              },
+              {
+                "from": "val",
+                "to": "err400",
+                "label": "!success"
+              },
+              {
+                "from": "val",
+                "to": "ctrl",
+                "label": "next()"
+              }
+            ],
+            "steps": [
+              {
+                "title": "استقبال البيانات الخام في الوسيط",
+                "say": "الوسيط بيستلم <bdi>req.body</bdi> ويمررها لـ <bdi>schema.safeParseAsync</bdi>.",
+                "from": "client",
+                "to": "val",
+                "tone": "amber",
+                "packet": "req.body",
+                "codeLine": 2,
+                "lock": true
+              },
+              {
+                "title": "حالة الفشل: إرجاع 400 فوراً",
+                "say": "لو البيانات ناقصة أو غلط، بنرد فوراً بـ <bdi>400</bdi> ونمنع وصولها للكنترولر.",
+                "from": "val",
+                "to": "err400",
+                "tone": "bad",
+                "packet": "400 Validation Error",
+                "codeLine": 4
+              },
+              {
+                "title": "حالة النجاح: تنقية البيانات",
+                "say": "لو البيانات سليمة، بنستبدل <bdi>req.body</bdi> بـ <bdi>result.data</bdi> المنقّاة من أي حقول زيادة.",
+                "from": "val",
+                "to": "val",
+                "tone": "ok",
+                "packet": "req.body = result.data",
+                "codeLine": 6,
+                "inspect": {
+                  "summary": "Zod Stripping & Sanitization",
+                  "segments": [
+                    {
+                      "name": "Allowed Fields",
+                      "bytes": 42,
+                      "tone": "ok"
+                    },
+                    {
+                      "name": "Stripped Unknown",
+                      "bytes": 0,
+                      "tone": "bad"
+                    }
+                  ],
+                  "layers": [
+                    {
+                      "name": "RAW INPUT",
+                      "tone": "amber",
+                      "fields": [
+                        [
+                          "email",
+                          "\"ali@dev.io\""
+                        ],
+                        [
+                          "role",
+                          "\"admin\" (stripped!)"
+                        ]
+                      ]
+                    },
+                    {
+                      "name": "RESULT.DATA",
+                      "tone": "ok",
+                      "fields": [
+                        [
+                          "email",
+                          "\"ali@dev.io\""
+                        ]
+                      ]
+                    }
+                  ],
+                  "raw": "req.body = result.data; // Unknown fields stripped safely",
+                  "note": "استبدال req.body بـ result.data بيحميك من ثغرة Mass Assignment."
+                }
+              },
+              {
+                "title": "تمرير البيانات النظيفة للكنترولر",
+                "say": "الوسيط بينادي <bdi>next()</bdi> والكنترولر بيشتغل وهو واثق في شكل البيانات.",
+                "from": "val",
+                "to": "ctrl",
+                "tone": "ok",
+                "packet": "next() Safe Body",
+                "codeLine": 7,
+                "focus": "all"
+              }
+            ]
+          }
         }
       ],
       "stages": [
@@ -688,6 +951,65 @@
               "الكود القياسي عند فشل التحقق من مدخلات المستخدم"
             ]
           ]
+        },
+        {
+          "id": "s-trace-reqres",
+          "type": "trace",
+          "prompt": "المستخدم بعت POST فيها حقل زيادة خطير role: \"admin\" — لو وسيط validate() لقى البيانات الأساسية سليمة بس عايز يحمي الكنترولر، هيبعت إيه للخطوة الجاية؟ اضغط على الـ Node الصح!",
+          "from": "val",
+          "answer": "ctrl",
+          "packet": "next() + result.data",
+          "tone": "ok",
+          "history": [
+            {
+              "from": "client",
+              "to": "val",
+              "packet": "POST { email, role }",
+              "tone": "amber"
+            }
+          ],
+          "nodes": [
+            {
+              "id": "client",
+              "icon": "browser",
+              "label": "Client",
+              "why": "البيانات وصلت بالفعل لوسيط التحقق."
+            },
+            {
+              "id": "val",
+              "icon": "shield",
+              "label": "validate(schema)",
+              "why": "Zod نضّف الـ body وحذف حقل role الزيادة — دلوقتي هيمرره لفين؟"
+            },
+            {
+              "id": "ctrl",
+              "icon": "server",
+              "label": "Controller",
+              "why": "عاش! بعد استبدال req.body بـ result.data، بننادي next() عشان الكنترولر يكمل بأمان."
+            },
+            {
+              "id": "err400",
+              "icon": "api",
+              "label": "400 Error",
+              "why": "Zod في الوضع الافتراضي بيعمل Strip للحقول الزيادة من غير ما يرمي 400 إلا لو استخدمت strict()."
+            }
+          ],
+          "links": [
+            {
+              "from": "client",
+              "to": "val"
+            },
+            {
+              "from": "val",
+              "to": "ctrl"
+            },
+            {
+              "from": "val",
+              "to": "err400"
+            }
+          ],
+          "hint": "بعد تنقية req.body بـ result.data، الدور على مين يكمل تنفيذ الطلب؟",
+          "why": "بعد نجاح safeParseAsync، بنحفظ result.data في req.body وننادي next() لتمرير الطلب للكنترولر."
         }
       ]
     },
@@ -859,6 +1181,10 @@
     {
       "q": "ليه لازم تحدد limit في express.json({ limit: '50kb' })؟",
       "a": "لحماية السيرفر من هجمات الـ DoS بالطلبات المتضخمة اللي بتستهلك الـ RAM والمعالج."
+    },
+    {
+      "q": "إزاي نستبدل البيانات الخام ببيانات نظيفة جوه وسيط Zod قبل ما توصل للكنترولر؟",
+      "a": "بنحفظ result.data في req.body بعد نجاح safeParseAsync عشان نحذف أي حقول غير معرفة ونمنع Mass Assignment."
     }
   ]
 }

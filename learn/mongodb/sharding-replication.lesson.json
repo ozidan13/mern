@@ -85,7 +85,7 @@
             }
           ],
           "filename": "rs-init.js",
-          "code": "// تهيئة Replica Set من 3 عقد بيانات (PSS)\n[[0|rs.initiate]]({\n  _id: [[1|\"rs0\"]],\n  members: [\n    { _id: 0, host: \"db1.internal:27017\", [[2|priority: 2]] },\n    { _id: 1, host: \"db2.internal:27017\", priority: 1 },\n    { _id: 2, host: \"db3.internal:27017\", [[3|hidden: true, priority: 0]] }\n  ]\n});",
+          "code": "// تهيئة Replica Set من 3 عقد بيانات (PSS)\n[[0|rs.initiate]]({\n  _id: [[1|\"rs0\"]],\n  members: [\n    { _id: 0, host: \"db1.internal:27017\", [[2|priority: 2]] },\n    { _id: 1, host: \"db2.internal:27017\", priority: 1 },\n    {\n      _id: 2, host: \"db3.internal:27017\",\n      [[3|hidden: true, priority: 0]]\n    }\n  ]\n});",
           "spots": [
             {
               "title": "rs.initiate()",
@@ -394,7 +394,74 @@
             "{ votingNodes: 3, majority: 2, faultTolerance: 1 }",
             "{ votingNodes: 4, majority: 3, faultTolerance: 1 }",
             "{ votingNodes: 5, majority: 3, faultTolerance: 2 }"
-          ]
+          ],
+          "scene": {
+            "title": "انتخاب Raft التلقائي ومنع الـ Split-Brain",
+            "nodes": [
+              { "id": "p1", "icon": "server", "label": "Node 1 (Old)", "sub": "Step Down" },
+              { "id": "s2", "icon": "db", "label": "Node 2 (Cand)", "sub": "Term +1" },
+              { "id": "s3", "icon": "db", "label": "Node 3 (Voter)", "sub": "Secondary" },
+              { "id": "app", "icon": "client", "label": "App Driver", "sub": "Auto Reconnect" }
+            ],
+            "steps": [
+              {
+                "title": "انقطاع نبض Heartbeat عن الـ Primary",
+                "say": "العقد بتتبعت <bdi><code>Heartbeats</code></bdi> كل ثانيتين؛ لو انقطع الرد بعد المهلة تبدأ الانتخابات.",
+                "from": "p1",
+                "to": "s2",
+                "tone": "bad",
+                "packet": "Heartbeat Lost",
+                "codeLine": 2,
+                "facts": [["HEARTBEAT", "2s"], ["TIMEOUT", "10s"]]
+              },
+              {
+                "title": "طلب الأصوات وحساب الأغلبية الصارمة",
+                "say": "العقدة المرشحة بتزود الـ <bdi><code>Term</code></bdi> وتحسب <bdi><code>majority</code></bdi> بـ <bdi><code>floor(N/2)+1</code></bdi>.",
+                "from": "s2",
+                "to": "s3",
+                "tone": "amber",
+                "packet": "RequestVote",
+                "codeLine": [3, 4],
+                "facts": [["QUORUM", "2 / 3 Nodes"], ["N=4", "Still 1 Fault"]]
+              },
+              {
+                "title": "منح الصوت ومنع الـ Split-Brain",
+                "say": "العقدة بتصوّت للأحدث في الـ <bdi><code>Oplog</code></bdi>، ولو <bdi>Node 1</bdi> رجع معزول بينزل لـ <bdi><code>Secondary</code></bdi> فوراً.",
+                "from": "s3",
+                "to": "s2",
+                "tone": "violet",
+                "packet": "VoteGranted",
+                "lock": true,
+                "codeLine": 8,
+                "facts": [["OPLOG", "Latest Wins"], ["SPLIT-BRAIN", "0%"]],
+                "inspect": {
+                  "summary": "Raft Quorum Election Packet",
+                  "segments": [
+                    { "name": "Term + Candidate", "bytes": 32, "tone": "amber" },
+                    { "name": "Last Oplog TS", "bytes": 24, "tone": "violet" },
+                    { "name": "Majority Quorum", "bytes": 16, "tone": "ok" }
+                  ],
+                  "layers": [
+                    { "name": "QUORUM MATH", "tone": "accent", "fields": [["3 nodes", "majority 2 (tolerate 1)"], ["4 nodes", "majority 3 (still 1)"]] },
+                    { "name": "FAILOVER", "tone": "ok", "fields": [["newPrimary", "Node 2"], ["oldPrimary", "Step Down"]] }
+                  ],
+                  "raw": "term: 14 | candidate: db2 | lastOptime: 1732800005\nvotes: 2/3 -> ELECTED PRIMARY",
+                  "note": "العدد الفردي (3 أو 5) يدي نفس أو أعلى تحمل أعطال بدون خطر تعادل 2-2."
+                }
+              },
+              {
+                "title": "تولي القيادة واستقبال الكتابة",
+                "say": "الـ <bdi>Driver</bdi> بيكتشف الـ <bdi>Primary</bdi> الجديد ويكمل كتابة تلقائياً في ثانية أو اتنين.",
+                "from": "app",
+                "to": "s2",
+                "tone": "ok",
+                "focus": "all",
+                "packet": "New Primary",
+                "codeLine": 5,
+                "facts": [["FAILOVER", "< 2s"], ["STATUS", "Writable"]]
+              }
+            ]
+          }
         },
         {
           "tab": "Read Preferences",
@@ -586,7 +653,75 @@
           "console": [
             "Targeted -> shards queried: ['rsShard2']",
             "Scatter-Gather -> shards queried: ['rsShard1','rsShard2','rsShard3']"
-          ]
+          ],
+          "scene": {
+            "title": "توجيه الاستعلامات في Sharded Cluster عبر mongos",
+            "nodes": [
+              { "id": "app", "icon": "client", "label": "App Client", "sub": "find()" },
+              { "id": "router", "icon": "router", "label": "mongos", "sub": "Query Router" },
+              { "id": "csrs", "icon": "cache", "label": "Config CSRS", "sub": "Chunk Map" },
+              { "id": "sh1", "icon": "db", "label": "Shard 1", "sub": "Replica Set" },
+              { "id": "sh2", "icon": "db", "label": "Shard 2", "sub": "Replica Set" }
+            ],
+            "steps": [
+              {
+                "title": "سحب خريطة الـ Chunks من CSRS",
+                "say": "موجه <bdi><code>mongos</code></bdi> بيحتفظ بنسخة كاش من خريطة الـ <bdi><code>Chunks</code></bdi> اللي في الـ <bdi><code>CSRS</code></bdi>.",
+                "from": "csrs",
+                "to": "router",
+                "tone": "accent",
+                "packet": "Routing Table",
+                "codeLine": 1,
+                "facts": [["CHUNK", "128MB"], ["SHARD KEY", "userId hashed"]]
+              },
+              {
+                "title": "استعلام Targeted بمفتاح التجزئة",
+                "say": "لما الفلتر فيه <bdi><code>userId</code></bdi>، الموجه بيحسب الـ Hash ويعرف مكانه بالظبط.",
+                "from": "app",
+                "to": "router",
+                "tone": "ok",
+                "packet": "find({userId})",
+                "lock": true,
+                "codeLine": 4,
+                "facts": [["TYPE", "Targeted"], ["KEY", "USR_9921"]],
+                "inspect": {
+                  "summary": "Targeted vs Scatter-Gather Routing",
+                  "segments": [
+                    { "name": "Filter Key", "bytes": 28, "tone": "ok" },
+                    { "name": "Hash Lookup", "bytes": 16, "tone": "accent" },
+                    { "name": "Single Shard", "bytes": 42, "tone": "ok" }
+                  ],
+                  "layers": [
+                    { "name": "TARGETED", "tone": "ok", "fields": [["filter", "{ userId: 'USR_9921' }"], ["shards", "['rsShard2'] (1 shard)"]] },
+                    { "name": "SCATTER-GATHER", "tone": "bad", "fields": [["filter", "{ email: 'sara@shop.com' }"], ["shards", "ALL + Merge Sort"]] }
+                  ],
+                  "raw": "db.users.find({ userId: \"USR_9921\" }).explain()\n-> winningPlan: SINGLE_SHARD (rsShard2)",
+                  "note": "تضمين الـ Shard Key في الاستعلامات اليومية بيخلي التوسع الأفقي فعّال فعلاً."
+                }
+              },
+              {
+                "title": "توجيه مباشر إلى Shard 2 فقط",
+                "say": "الاستعلام بيروح لـ <bdi><code>Shard 2</code></bdi> وحده من غير ما يزعج باقي السيرفرات.",
+                "from": "router",
+                "to": "sh2",
+                "tone": "ok",
+                "packet": "USR_9921 -> Sh2",
+                "codeLine": [9, 13],
+                "facts": [["SHARDS HIT", "1 of N"], ["LATENCY", "Minimal"]]
+              },
+              {
+                "title": "فخ Scatter-Gather بدون Shard Key",
+                "say": "البحث بـ <bdi><code>email</code></bdi> من غير <bdi><code>userId</code></bdi> بيجبر <bdi><code>mongos</code></bdi> يضرب كل الـ Shards ويدمج النتائج.",
+                "from": "router",
+                "to": "sh1",
+                "tone": "bad",
+                "focus": "all",
+                "packet": "Broadcast All",
+                "codeLine": 7,
+                "facts": [["SHARDS HIT", "ALL"], ["COST", "High CPU/Net"]]
+              }
+            ]
+          }
         }
       ],
       "stages": [
@@ -595,7 +730,7 @@
           "type": "explore",
           "prompt": "افحص أوامر بناء الـ Sharded Cluster واضغط على كل جزء عشان تعرف وظيفته.",
           "coach": "كل الأوامر دي بتتنفذ وأنت متصل بـ mongos Router مش بـ mongod منفرد.",
-          "code": "[[0|sh.addShard]](\"rs1/s1a:27017,s1b:27017,s1c:27017\");\n[[1|sh.enableSharding]](\"ordersDB\");\n[[2|sh.shardCollection]](\"ordersDB.invoices\", { tenantId: 1, invoiceId: 1 });",
+          "code": "[[0|sh.addShard]](\"rs1/s1a:27017,s1b:27017,s1c:27017\");\n[[1|sh.enableSharding]](\"ordersDB\");\n[[2|sh.shardCollection]](\n  \"ordersDB.invoices\", { tenantId: 1, invoiceId: 1 }\n);",
           "spots": [
             {
               "title": "ضم Shard جديد",
@@ -650,6 +785,33 @@
               "why": "في الإنتاج كل Shard لازم يكون Replica Set كاملة (3 عقد)، مش سيرفر Standalone، وإلا سقوطه يضيع جزء من بياناتك!"
             }
           ]
+        },
+        {
+          "id": "s3-4",
+          "type": "trace",
+          "prompt": "التطبيق بعت استعلام find({ userId: \"U-44\" }) على Collection مجزّأة بـ userId، وخريطة الـ CSRS بتقول إن الـ Chunk بتاعه على Shard 2. موجه mongos هيبعت الطلب لفين؟ اضغط على الـ Node الصح!",
+          "from": "router",
+          "answer": "sh2",
+          "packet": "Targeted Query",
+          "tone": "ok",
+          "history": [
+            { "from": "app", "to": "router", "packet": "find({ userId })", "tone": "accent" }
+          ],
+          "nodes": [
+            { "id": "app", "icon": "client", "label": "App Client", "why": "التطبيق بعت الاستعلام ووصل لـ mongos خلاص." },
+            { "id": "router", "icon": "router", "label": "mongos Router", "why": "الموجه قرأ خريطة الـ Chunks وعارف مكان U-44؛ اختار السيرفر المستهدف!" },
+            { "id": "csrs", "icon": "cache", "label": "Config CSRS", "why": "الـ CSRS شايلة Metadata بس؛ مفيش عليها بيانات المستخدمين!" },
+            { "id": "sh1", "icon": "db", "label": "Shard 1", "why": "ده Scatter-Gather لو بعتله! U-44 مش في الـ Chunk بتاع Shard 1." },
+            { "id": "sh2", "icon": "db", "label": "Shard 2", "why": "عاش! ده Targeted Query بيروح مباشرة للـ Shard اللي شايل الـ Chunk بس." }
+          ],
+          "links": [
+            { "from": "app", "to": "router" },
+            { "from": "router", "to": "csrs" },
+            { "from": "router", "to": "sh1" },
+            { "from": "router", "to": "sh2" }
+          ],
+          "hint": "الاستعلام معاه الـ Shard Key وخريطة الـ CSRS حددت Shard 2.",
+          "why": "وجود الـ Shard Key بيسمح لـ mongos بتوجيه Targeted Query لـ Shard واحد فقط من غير إزعاج الباقي."
         }
       ]
     },
@@ -1013,7 +1175,7 @@
           "type": "bughunt",
           "prompt": "فريق البنية التحتية جهّز إعدادات Cluster عالمي بس فيها خطأين معماريين؛ اصطادهم قبل الـ Production Deploy!",
           "coach": "بص على نوع الـ Shard Key مع الـ Zone Sharding وعلى طريقة الـ Write Concern للعمليات المالية.",
-          "code": "// إعدادات نظام مدفوعات عالمي (EU + US)\n[[0|sh.shardCollection(\"pay.tx\", { region: \"hashed\" });]]\n[[ok|sh.addShardToZone(\"shard-eu\", \"EU\");]]\n[[ok|sh.updateZoneKeyRange(\"pay.tx\", { region: \"EU\" }, { region: \"EU\" }, \"EU\");]]\n// حفظ عملية دفع مالية حرجة\ndb.tx.insertOne(tx, { [[1|writeConcern: { w: 0 }]] });",
+          "code": "// إعدادات نظام مدفوعات عالمي (EU + US)\n[[0|sh.shardCollection(\"pay.tx\", { region: \"hashed\" });]]\n[[ok|sh.addShardToZone(\"shard-eu\", \"EU\");]]\nsh.updateZoneKeyRange(\n  \"pay.tx\", [[ok|{ region: \"EU\" }]], { region: \"EU\" }, \"EU\"\n);\n// حفظ عملية دفع مالية حرجة\ndb.tx.insertOne(tx, { [[1|writeConcern: { w: 0 }]] });",
           "bugs": [
             {
               "why": "Zone Sharding مينفعش يشتغل مع Hashed Sharding! لازم Ranged Key (ويفضّل Compound زي { region: 1, txId: 1 }) عشان النطاقات تشتغل."

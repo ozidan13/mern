@@ -70,7 +70,12 @@
           "console": [
             "Progress chunk: 4096 bytes",
             "FFmpeg finished with exit code: 0"
-          ]
+          ],
+          "callout": {
+            "type": "tip",
+            "title": "تشبيه المطعم والمطبخ الخارجي",
+            "text": "تخيّل السيرفر كـ «مضيف» في مطعم: لو جاله طلب شوي ضخم (زي تحويل فيديو بـ FFmpeg)، مينفعش يسيب الصالة ويروح يشوي بنفسه؛ بيبعته لمطبخ خارجي (<bdi>spawn</bdi>) ويفضل يرد على باقي الزباين، ويستلم الأكل طبق بطبق (<bdi>Streams</bdi>)."
+          }
         },
         {
           "tab": "التحصين ضد Command Injection",
@@ -202,7 +207,130 @@
           "console": [
             "Message sent via IPC: { taskId: 'PDF_101', pages: 50 }",
             "PDF ready without blocking HTTP: { status: 'completed' }"
-          ]
+          ],
+          "scene": {
+            "title": "التواصل بين العمليات عبر fork() وقناة IPC",
+            "nodes": [
+              {
+                "id": "http",
+                "icon": "client",
+                "label": "HTTP Request",
+                "sub": "POST /pdf"
+              },
+              {
+                "id": "main",
+                "icon": "server",
+                "label": "Main Process",
+                "sub": "fork()"
+              },
+              {
+                "id": "ipc",
+                "icon": "router",
+                "label": "IPC Channel",
+                "sub": "send / message"
+              },
+              {
+                "id": "child",
+                "icon": "worker",
+                "label": "pdf-worker.mjs",
+                "sub": "Separate V8"
+              }
+            ],
+            "steps": [
+              {
+                "title": "تفريغ مهمة PDF لعملية فرعية",
+                "say": "السيرفر الرئيسي بينشئ عملية Node مستقلة بـ <bdi>fork(\"./pdf-worker.mjs\")</bdi>.",
+                "from": "http",
+                "to": "main",
+                "tone": "amber",
+                "packet": "POST /pdf",
+                "codeLine": 3
+              },
+              {
+                "title": "إرسال البيانات عبر قناة IPC",
+                "say": "بنبعت بيانات المهمة للعملية الفرعية بأمر <bdi>child.send(...)</bdi>.",
+                "from": "main",
+                "to": "ipc",
+                "tone": "accent",
+                "packet": "taskId: PDF_101",
+                "codeLine": 9,
+                "inspect": {
+                  "summary": "Child Process IPC Message Framing",
+                  "segments": [
+                    {
+                      "name": "fork() Spawn",
+                      "bytes": 32,
+                      "tone": "accent"
+                    },
+                    {
+                      "name": "JSON IPC",
+                      "bytes": 48,
+                      "tone": "violet"
+                    },
+                    {
+                      "name": "Reply Event",
+                      "bytes": 32,
+                      "tone": "ok"
+                    }
+                  ],
+                  "layers": [
+                    {
+                      "name": "PROCESS",
+                      "tone": "accent",
+                      "fields": [
+                        [
+                          "isolation",
+                          "Separate V8 + Memory"
+                        ],
+                        [
+                          "channel",
+                          "Built-in OS Pipe (IPC)"
+                        ]
+                      ]
+                    },
+                    {
+                      "name": "MESSAGE",
+                      "tone": "violet",
+                      "fields": [
+                        [
+                          "send",
+                          "{ taskId: \"PDF_101\", pages: 50 }"
+                        ],
+                        [
+                          "on",
+                          "child.on(\"message\", cb)"
+                        ]
+                      ]
+                    }
+                  ],
+                  "raw": "const child = fork(\"./pdf-worker.mjs\");\nchild.send({ taskId: \"PDF_101\", pages: 50 });",
+                  "note": "ميزة fork() إنه بيفتح قناة IPC جاهزة بين عمليتين Node.js فتبعت وتستقبل كائنات JSON بسهولة."
+                }
+              },
+              {
+                "title": "معالجة الـ PDF في العملية الفرعية",
+                "say": "ملف <bdi>pdf-worker.mjs</bdi> بيشتغل في ذاكرة معزولة من غير ما يوقف طلبات HTTP.",
+                "from": "ipc",
+                "to": "child",
+                "tone": "violet",
+                "packet": "Render 50 pages",
+                "codeLine": 3
+              },
+              {
+                "title": "استقبال النتيجة في الـ Main Process",
+                "say": "لما الـ PDF يجهز، الحدث <bdi>child.on(\"message\")</bdi> بيستلم النتيجة فوراً.",
+                "from": "child",
+                "to": "main",
+                "tone": "ok",
+                "packet": "PDF Ready!",
+                "codeLine": [
+                  5,
+                  7
+                ],
+                "focus": "all"
+              }
+            ]
+          }
         },
         {
           "tab": "كود العملية الفرعية (Child)",
@@ -328,7 +456,126 @@
           "console": [
             "Main Thread serving HTTP while Worker calculates...",
             "Primes: 5133"
-          ]
+          ],
+          "scene": {
+            "title": "التوازي الحقيقي داخل نفس العملية بـ Worker Threads",
+            "nodes": [
+              {
+                "id": "main",
+                "icon": "server",
+                "label": "Main Thread",
+                "sub": "isMainThread: true"
+              },
+              {
+                "id": "data",
+                "icon": "cache",
+                "label": "workerData",
+                "sub": "limit: 50000"
+              },
+              {
+                "id": "wt",
+                "icon": "worker",
+                "label": "Worker Thread",
+                "sub": "countPrimes()"
+              },
+              {
+                "id": "port",
+                "icon": "router",
+                "label": "parentPort",
+                "sub": "postMessage()"
+              }
+            ],
+            "steps": [
+              {
+                "title": "التحقق من الخيط الرئيسي وإنشاء Worker",
+                "say": "لما <bdi>isMainThread</bdi> يكون <bdi>true</bdi>، بنشغّل <bdi>new Worker()</bdi> ونبعتله <bdi>workerData</bdi>.",
+                "from": "main",
+                "to": "data",
+                "tone": "accent",
+                "packet": "workerData",
+                "codeLine": [
+                  4,
+                  7
+                ]
+              },
+              {
+                "title": "تشغيل الحساب الثقيل في Worker معزول",
+                "say": "الـ <bdi>Worker Thread</bdi> بيحسب الأعداد الأولية على نواة معالج مستقلة.",
+                "from": "data",
+                "to": "wt",
+                "tone": "violet",
+                "packet": "countPrimes(50000)",
+                "codeLine": 10,
+                "inspect": {
+                  "summary": "Worker Threads Shared-Process Parallelism",
+                  "segments": [
+                    {
+                      "name": "workerData",
+                      "bytes": 24,
+                      "tone": "accent"
+                    },
+                    {
+                      "name": "CPU Compute",
+                      "bytes": 64,
+                      "tone": "violet"
+                    },
+                    {
+                      "name": "postMessage",
+                      "bytes": 20,
+                      "tone": "ok"
+                    }
+                  ],
+                  "layers": [
+                    {
+                      "name": "THREAD_VS_FORK",
+                      "tone": "violet",
+                      "fields": [
+                        [
+                          "ram_overhead",
+                          "Much lighter than fork()"
+                        ],
+                        [
+                          "memory",
+                          "Supports SharedArrayBuffer"
+                        ]
+                      ]
+                    },
+                    {
+                      "name": "RESULT",
+                      "tone": "ok",
+                      "fields": [
+                        [
+                          "call",
+                          "parentPort.postMessage(count)"
+                        ]
+                      ]
+                    }
+                  ],
+                  "raw": "parentPort.postMessage(count);",
+                  "note": "الـ Worker Threads أخف بكتير من fork() في الذاكرة وممتازة للحسابات الثقيلة (CPU-bound)."
+                }
+              },
+              {
+                "title": "إرسال النتيجة عبر parentPort",
+                "say": "بعد انتهاء الحساب، الـ <bdi>Worker</bdi> بيبعت النتيجة عبر <bdi>parentPort.postMessage(count)</bdi>.",
+                "from": "wt",
+                "to": "port",
+                "tone": "ok",
+                "packet": "postMessage(count)",
+                "codeLine": 11
+              },
+              {
+                "title": "استلام النتيجة في Main Thread",
+                "say": "حدث <bdi>w.on(\"message\")</bdi> في الخيط الرئيسي يطبع النتيجة من غير أي تجميد.",
+                "from": "port",
+                "to": "main",
+                "tone": "ok",
+                "packet": "Primes: 5133",
+                "codeLine": 8,
+                "focus": "all"
+              }
+            ]
+          }
         },
         {
           "tab": "ليه لازم تستخدم Worker Pool؟",
@@ -362,7 +609,7 @@
           "prompt": "افحص تشريح ملف Worker Thread واضغط على الـ 3 نقاط المظللة.",
           "coach": "لاحظ إزاي الخيط الرئيسي والخيط الفرعي بيتكلموا مع بعض.",
           "hint": "اضغط على isMainThread و workerData و parentPort.",
-          "code": "import { Worker, isMainThread, parentPort, workerData } from \"node:worker_threads\";\nif ([[0|isMainThread]]) {\n  const w = new Worker(file, { [[1|workerData]]: { n: 100 } });\n  w.on(\"message\", console.log);\n} else {\n  [[2|parentPort.postMessage]](heavyMath(workerData.n));\n}",
+          "code": "import {\n  Worker, isMainThread, parentPort, workerData\n} from \"node:worker_threads\";\nif ([[0|isMainThread]]) {\n  const w = new Worker(file, { [[1|workerData]]: { n: 100 } });\n  w.on(\"message\", console.log);\n} else {\n  [[2|parentPort.postMessage]](heavyMath(workerData.n));\n}",
           "spots": [
             {
               "title": "فحص الخيط الرئيسي",
@@ -737,6 +984,57 @@
             }
           ],
           "answer": 0
+        },
+        {
+          "id": "s-trace-concurrency",
+          "type": "trace",
+          "prompt": "عندنا مهمة معالجة صور ثقيلة (CPU-bound) بتتكرر 100 مرة في الثانية. أي أداة في Node.js هي الأنسب للتشغيل المتوازي بأقل استهلاك للذاكرة؟ اضغط على المحطة الصح!",
+          "from": "req",
+          "answer": "pool",
+          "packet": "Image Resize",
+          "tone": "violet",
+          "nodes": [
+            {
+              "id": "req",
+              "icon": "client",
+              "label": "100 req/s",
+              "why": "طلبات متكررة ومحتاجة معالجة CPU تقيلة."
+            },
+            {
+              "id": "loop",
+              "icon": "server",
+              "label": "Main Event Loop",
+              "why": "خطر! لو شغّلت معالجة الصور على الـ Main Thread السيرفر هيتجمد."
+            },
+            {
+              "id": "exec",
+              "icon": "router",
+              "label": "child_process.exec()",
+              "why": "بطيء ومكلف جداً في الذاكرة لو فتحت 100 عملية Shell في الثانية، وكمان خطر Injection."
+            },
+            {
+              "id": "pool",
+              "icon": "worker",
+              "label": "worker_threads Pool",
+              "why": "ممتاز! مجمع الـ Worker Threads بيعيد استخدام خيوط جاهزة بأقل RAM وبيوازي على أنوية المعالج."
+            }
+          ],
+          "links": [
+            {
+              "from": "req",
+              "to": "loop"
+            },
+            {
+              "from": "req",
+              "to": "exec"
+            },
+            {
+              "from": "req",
+              "to": "pool"
+            }
+          ],
+          "hint": "مين اللي بيوفر خيوط جاهزة (Pool) داخل نفس العملية بأقل استهلاك RAM؟",
+          "why": "للمهام الحسابية المتكررة (CPU-bound)، نستخدم Worker Pool من node:worker_threads بدل إنشاء عمليات جديدة كل مرة."
         }
       ]
     },

@@ -103,7 +103,7 @@
           "spots": [
             {
               "title": "Limit Clamping",
-              "say": "بيحصر الرقم بين 1 و MAX_LIMIT قبل ما يوصل للداتابيز."
+              "say": "بيحصر القيمة بين 1 و MAX_LIMIT قبل ما يوصل للداتابيز."
             },
             {
               "title": "Parameterized LIMIT",
@@ -179,14 +179,34 @@
               "زمن الاستجابة التقريبي"
             ],
             "rows": [
-              ["Page 1", "<code>0</code>", "20 صف", "~2 ms"],
-              ["Page 500", "<code>9,980</code>", "10,000 صف", "~35 ms"],
-              ["Page 5,000", "<code>99,980</code>", "100,000 صف", "~450 ms"],
-              ["Page 50,000", "<code>999,980</code>", "1,000,000 صف", "~4,800 ms 🔥"]
+              [
+                "Page 1",
+                "<code>0</code>",
+                "20 صف",
+                "~2 ms"
+              ],
+              [
+                "Page 500",
+                "<code>9,980</code>",
+                "10,000 صف",
+                "~35 ms"
+              ],
+              [
+                "Page 5,000",
+                "<code>99,980</code>",
+                "100,000 صف",
+                "~450 ms"
+              ],
+              [
+                "Page 50,000",
+                "<code>999,980</code>",
+                "1,000,000 صف",
+                "~4,800 ms 🔥"
+              ]
             ]
           },
           "filename": "offset-slow.js",
-          "code": "// ⚠️ بطيء جداً في الصفحات البعيدة (O(N) scan)\napp.get('/api/posts', async (req, res) => {\n  const page = Math.max(1, parseInt(req.query.page, 10) || 1);\n  const limit = parseLimit(req.query.limit);\n  [[0|const offset = (page - 1) * limit;]]\n\n  const { rows } = await pool.query(\n    'SELECT id, title FROM posts ORDER BY id DESC [[1|LIMIT $1 OFFSET $2]]',\n    [limit, offset]\n  );\n  res.json({ page, data: rows });\n});",
+          "code": "// ⚠️ بطيء جداً في الصفحات البعيدة (O(N) scan)\napp.get('/api/posts', async (req, res) => {\n  const page = Math.max(1, parseInt(req.query.page, 10) || 1);\n  const limit = parseLimit(req.query.limit);\n  [[0|const offset = (page - 1) * limit;]]\n\n  const { rows } = await pool.query(\n    'SELECT id, title FROM posts\n' +\n    'ORDER BY id DESC [[1|LIMIT $1 OFFSET $2]]',\n    [limit, offset]\n  );\n  res.json({ page, data: rows });\n});",
           "spots": [
             {
               "title": "Offset Calculation",
@@ -200,7 +220,142 @@
           "console": [
             "EXPLAIN ANALYZE ... LIMIT 20 OFFSET 100000",
             "Rows Removed by Offset: 100000 | Execution Time: 482.4 ms"
-          ]
+          ],
+          "scene": {
+            "title": "مشكلة Deep Offset O(N) Scan في قواعد البيانات",
+            "nodes": [
+              {
+                "id": "client",
+                "icon": "browser",
+                "label": "Client",
+                "sub": "?page=5000&limit=20"
+              },
+              {
+                "id": "api",
+                "icon": "api",
+                "label": "Express API",
+                "sub": "offset = 99980"
+              },
+              {
+                "id": "db",
+                "icon": "db",
+                "label": "PostgreSQL",
+                "sub": "Scan 100,000 rows"
+              },
+              {
+                "id": "trash",
+                "icon": "queue",
+                "label": "Discarded Rows",
+                "sub": "99,980 dropped"
+              }
+            ],
+            "links": [
+              {
+                "from": "client",
+                "to": "api",
+                "label": "page=5000"
+              },
+              {
+                "from": "api",
+                "to": "db",
+                "label": "OFFSET 99980"
+              },
+              {
+                "from": "db",
+                "to": "trash",
+                "label": "Discard 99,980"
+              },
+              {
+                "from": "db",
+                "to": "client",
+                "label": "20 rows"
+              }
+            ],
+            "steps": [
+              {
+                "title": "طلب صفحة بعيدة جداً",
+                "say": "العميل طلب الصفحة رقم 5000 بحد أقصى 20 عنصر.",
+                "from": "client",
+                "to": "api",
+                "tone": "amber",
+                "packet": "page=5000, limit=20",
+                "lock": true
+              },
+              {
+                "title": "حساب قيمة الـ Offset الضخمة",
+                "say": "السيرفر بيحسب <bdi>offset = (5000 - 1) * 20 = 99980</bdi>.",
+                "from": "api",
+                "to": "db",
+                "tone": "bad",
+                "packet": "LIMIT 20 OFFSET 99980",
+                "codeLine": [
+                  5,
+                  8
+                ]
+              },
+              {
+                "title": "إهدار قراءة 99,980 صف ورميهم",
+                "say": "قاعدة البيانات مضطرة تقرأ وتعدّي على 100 ألف صف عشان ترمي 99,980 وترجع 20 بس!",
+                "from": "db",
+                "to": "trash",
+                "tone": "bad",
+                "packet": "O(N) Full Scan",
+                "inspect": {
+                  "summary": "Deep Offset Performance Penalty",
+                  "segments": [
+                    {
+                      "name": "Scanned & Dropped",
+                      "bytes": 99980,
+                      "tone": "bad"
+                    },
+                    {
+                      "name": "Returned Rows",
+                      "bytes": 20,
+                      "tone": "ok"
+                    }
+                  ],
+                  "layers": [
+                    {
+                      "name": "QUERY PLAN",
+                      "tone": "bad",
+                      "fields": [
+                        [
+                          "Cost",
+                          "O(offset + limit)"
+                        ],
+                        [
+                          "Rows Discarded",
+                          "99,980"
+                        ]
+                      ]
+                    },
+                    {
+                      "name": "RESULT",
+                      "tone": "ok",
+                      "fields": [
+                        [
+                          "Returned",
+                          "20 rows"
+                        ]
+                      ]
+                    }
+                  ],
+                  "raw": "SELECT id, title FROM posts\nORDER BY id DESC LIMIT 20 OFFSET 99980;",
+                  "note": "كل ما الصفحة تبعد، الاستعلام بيبقى أبطأ وبيستهلك CPU و I/O على الفاضي."
+                }
+              },
+              {
+                "title": "إرجاع 20 صف بعد تأخير كبير",
+                "say": "الرد بيرجع في الآخر بس بعد استهلاك موارد عالية وبطء ملحوظ.",
+                "from": "db",
+                "to": "client",
+                "tone": "amber",
+                "packet": "Slow 20 rows",
+                "codeLine": 11,
+                "focus": "all"
+              }
+            ]
+          }
         },
         {
           "tab": "كارثة الـ Row Drift",
@@ -290,8 +445,14 @@
           "coach": "فكّر في حجم الجدول، سرعة الإضافات الجديدة، وهل اليوزر محتاج ينط لصفحة 5 بالرقم ولا لأ.",
           "hint": "الـ Admin Tables الصغيرة مقبول فيها Offset، إنما الـ Feeds والـ Logs الضخمة لأ.",
           "buckets": [
-            { "id": "ok", "label": "Offset مقبول ✅" },
-            { "id": "bad", "label": "Offset كارثي ❌" }
+            {
+              "id": "ok",
+              "label": "Offset مقبول ✅"
+            },
+            {
+              "id": "bad",
+              "label": "Offset كارثي ❌"
+            }
           ],
           "items": [
             {
@@ -343,9 +504,21 @@
               "Cursor / Keyset"
             ],
             "rows": [
-              ["سرعة صفحة 50,000", "بطيء جداً <code>O(N)</code>", "ثابت وسريع <code>O(log N)</code>"],
-              ["ثبات البيانات (Live Insert)", "تكرار / اختفاء صفوف", "ثابت 100% — صفر تكرار"],
-              ["القفز لصفحة رقم 17", "مدعوم بسهولة", "مش مدعوم (Next/Prev فقط)"]
+              [
+                "سرعة صفحة 50,000",
+                "بطيء جداً <code>O(N)</code>",
+                "ثابت وسريع <code>O(log N)</code>"
+              ],
+              [
+                "ثبات البيانات (Live Insert)",
+                "تكرار / اختفاء صفوف",
+                "ثابت 100% — صفر تكرار"
+              ],
+              [
+                "القفز لصفحة رقم 17",
+                "مدعوم بسهولة",
+                "مش مدعوم (Next/Prev فقط)"
+              ]
             ]
           },
           "filename": "keyset-query.js",
@@ -367,7 +540,147 @@
           "console": [
             "EXPLAIN ANALYZE ... WHERE id < 500000 ORDER BY id DESC LIMIT 21",
             "Index Scan Backward using posts_pkey | Execution Time: 0.42 ms"
-          ]
+          ],
+          "scene": {
+            "title": "سرعة Keyset Seek Pagination باستخدام Index O(log N)",
+            "nodes": [
+              {
+                "id": "client",
+                "icon": "browser",
+                "label": "Client",
+                "sub": "?cursor=eyJpZCI6NTB9"
+              },
+              {
+                "id": "api",
+                "icon": "api",
+                "label": "Express API",
+                "sub": "Decode cursorId=50"
+              },
+              {
+                "id": "idx",
+                "icon": "cache",
+                "label": "B-Tree Index",
+                "sub": "WHERE id < 50"
+              },
+              {
+                "id": "db",
+                "icon": "db",
+                "label": "PostgreSQL",
+                "sub": "Read 21 rows only"
+              }
+            ],
+            "links": [
+              {
+                "from": "client",
+                "to": "api",
+                "label": "cursor"
+              },
+              {
+                "from": "api",
+                "to": "idx",
+                "label": "Seek id < 50"
+              },
+              {
+                "from": "idx",
+                "to": "db",
+                "label": "Direct Jump"
+              },
+              {
+                "from": "db",
+                "to": "client",
+                "label": "20 + nextCursor"
+              }
+            ],
+            "steps": [
+              {
+                "title": "إرسال الـ Cursor المشفر بالـ Base64",
+                "say": "العميل بيبعت الـ <bdi>cursor</bdi> اللي استلمه من الصفحة اللي فاتت.",
+                "from": "client",
+                "to": "api",
+                "tone": "amber",
+                "packet": "cursor=eyJpZCI6NTB9",
+                "lock": true
+              },
+              {
+                "title": "القفز المباشر في الـ B-Tree Index",
+                "say": "بدل <bdi>OFFSET</bdi>، بنستخدم <bdi>WHERE id &lt; $1 ORDER BY id DESC</bdi> عشان ننط في الـ Index فوراً.",
+                "from": "api",
+                "to": "idx",
+                "tone": "ok",
+                "packet": "WHERE id < 50",
+                "codeLine": [
+                  5,
+                  6
+                ]
+              },
+              {
+                "title": "جلب N + 1 صف فقط بدون هدر",
+                "say": "الداتابيز بتجيب 21 صف بس (<bdi>limit + 1</bdi>) عشان نعرف هل فيه صفحة تانية ولا لأ.",
+                "from": "idx",
+                "to": "db",
+                "tone": "violet",
+                "packet": "LIMIT 21 (O(log N))",
+                "codeLine": 7,
+                "inspect": {
+                  "summary": "Keyset Seek Execution Plan",
+                  "segments": [
+                    {
+                      "name": "Index Seek",
+                      "bytes": 1,
+                      "tone": "ok"
+                    },
+                    {
+                      "name": "Rows Read",
+                      "bytes": 21,
+                      "tone": "accent"
+                    }
+                  ],
+                  "layers": [
+                    {
+                      "name": "INDEX",
+                      "tone": "ok",
+                      "fields": [
+                        [
+                          "Operation",
+                          "Index Scan Backward"
+                        ],
+                        [
+                          "Condition",
+                          "id < 50"
+                        ]
+                      ]
+                    },
+                    {
+                      "name": "COMPLEXITY",
+                      "tone": "accent",
+                      "fields": [
+                        [
+                          "Time",
+                          "O(log N) constant"
+                        ],
+                        [
+                          "Wasted Rows",
+                          "0"
+                        ]
+                      ]
+                    }
+                  ],
+                  "raw": "WHERE ($1::bigint IS NULL OR id < $1)\nORDER BY id DESC LIMIT $2;",
+                  "note": "السرعة ثابتة سواء كنت في الصفحة الأولى أو الصفحة المليون!"
+                }
+              },
+              {
+                "title": "إرجاع البيانات والـ nextCursor",
+                "say": "بنرجع أول 20 صف ومعاهم <bdi>nextCursor</bdi> متشفر لو الصف رقم 21 موجود.",
+                "from": "db",
+                "to": "client",
+                "tone": "ok",
+                "packet": "20 items + nextCursor",
+                "codeLine": 9,
+                "focus": "all"
+              }
+            ]
+          }
         },
         {
           "tab": "خدعة LIMIT N + 1",
@@ -492,12 +805,12 @@
           "tab": "ليه Opaque Base64؟",
           "heading": "ما تفضحش شكل الداتابيز في الـ URL!",
           "body": [
-            "لو الـ API بتاعك بيرجّع <code>?cursor=10492</code> كرقم مكشوف، العميل هيفتكر إنه يقدر يعدّل الرقم بإيده أو يعمل <bdi>ID Enumeration</bdi>، ولو بكرة قررت تغيّر الترتيب من <code>id</code> لـ <code>(createdAt, id)</code>، هتكسّر كل تطبيقات الموبايل القديمة!",
+            "لو الـ API بتاعك بيرجّع <code>?cursor=10492</code> كرقم مكشوف، العميل هيفتكر إنه يقدر يعدّل الـ Cursor بإيده أو يعمل <bdi>ID Enumeration</bdi>، ولو بكرة قررت تغيّر الترتيب من <code>id</code> لـ <code>(createdAt, id)</code>، هتكسّر كل تطبيقات الموبايل القديمة!",
             "الحل القياسي في الشركات الكبيرة (<bdi>Stripe, GitHub, Slack</bdi>) هو <bdi>Opaque Cursor</bdi>: بنحط بيانات الكيرسور في JSON ونشفّره بـ <bdi>base64url</bdi>. العميل بيعامله كـ «كود سحري» يبعته زي ما استلمه بالظبط، والسيرفر هو الوحيد اللي بيفكّه ويتحقق من صلاحيته."
           ],
           "warning": "الـ <bdi>Base64URL</bdi> ده <strong>Encoding</strong> مش <strong>Encryption</strong>! متخزّنش فيه أسرار أو بيانات حساسة — ودائماً اعمل <code>try/catch</code> وتحقق من شكل الـ JSON بعد الفك عشان لو حد لعب فيه ترجّع <code>400 Bad Request</code>.",
           "filename": "opaque-cursor.js",
-          "code": "function encodeCursor(payload) {\n  const json = JSON.stringify(payload);\n  [[0|return Buffer.from(json, 'utf8').toString('base64url');]]\n}\n\nfunction decodeCursor(raw) {\n  if (!raw || typeof raw !== 'string') return null;\n  try {\n    const str = Buffer.from(raw, 'base64url').toString('utf8');\n    const data = JSON.parse(str);\n    [[1|if (!data.id || !data.createdAt) throw new Error('bad');]]\n    return data;\n  } catch {\n    [[2|throw Object.assign(new Error('Invalid cursor'), { status: 400 });]]\n  }\n}",
+          "code": "function encodeCursor(payload) {\n  const json = JSON.stringify(payload);\n  [[0|return Buffer.from(json, 'utf8').toString('base64url');]]\n}\n\nfunction decodeCursor(raw) {\n  if (!raw || typeof raw !== 'string') return null;\n  try {\n    const str = Buffer.from(raw, 'base64url').toString('utf8');\n    const data = JSON.parse(str);\n    [[1|if (!data.id || !data.createdAt) throw new Error('bad');]]\n    return data;\n  } catch {\n    [[2|throw Object.assign(\n      new Error('Invalid cursor'), { status: 400 });]]\n  }\n}",
           "spots": [
             {
               "title": "URL-Safe Base64",
@@ -552,10 +865,22 @@
           "coach": "اربط كل مصطلح إنجليزي بالمعنى الهندسي الصح بتاعه.",
           "hint": "Tie-Breaker بيفصل عند تساوي التواريخ، و base64url آمن للـ URL.",
           "pairs": [
-            ["Opaque Cursor", "تشفير شكل الكيرسور بـ base64url لعزل العميل عن الداتابيز"],
-            ["Tie-Breaker Column", "عمود فريد زي id بيفصل بين صفوف ليها نفس الـ created_at"],
-            ["LIMIT N + 1", "طلب صف زيادة لحساب hasMore من غير استعلام COUNT(*)"],
-            ["Composite Index", "فهرس مركّب على (created_at, id) لتسريع الـ Keyset Seek"]
+            [
+              "Opaque Cursor",
+              "تشفير شكل الكيرسور بـ base64url لعزل العميل عن الداتابيز"
+            ],
+            [
+              "Tie-Breaker Column",
+              "عمود فريد زي id بيفصل بين صفوف ليها نفس الـ created_at"
+            ],
+            [
+              "LIMIT N + 1",
+              "طلب صف زيادة لحساب hasMore من غير استعلام COUNT(*)"
+            ],
+            [
+              "Composite Index",
+              "فهرس مركّب على (created_at, id) لتسريع الـ Keyset Seek"
+            ]
           ]
         },
         {
@@ -700,9 +1025,18 @@
           "coach": "فكّر في طبيعة الاستعلام: هل هو تقليب خطي، ولا عدّاد ضخم، ولا بحث نصّي؟",
           "hint": "الـ Infinite Scroll عايز Cursor، والـ Total Count المليوني عايز Estimate/Cache.",
           "buckets": [
-            { "id": "cursor", "label": "Cursor / Keyset" },
-            { "id": "offset", "label": "Bounded Offset" },
-            { "id": "cache", "label": "Estimated / Cached Count" }
+            {
+              "id": "cursor",
+              "label": "Cursor / Keyset"
+            },
+            {
+              "id": "offset",
+              "label": "Bounded Offset"
+            },
+            {
+              "id": "cache",
+              "label": "Estimated / Cached Count"
+            }
           ],
           "items": [
             {
@@ -734,11 +1068,82 @@
           "coach": "اربط كل عرض جانبي في السيرفر بالعلاج المباشر بتاعه.",
           "hint": "OOM بيتعالج بـ Clamping، و SQLi في ORDER BY بيتعالج بـ Whitelist.",
           "pairs": [
-            ["سحب مليون صف بـ ?limit=9999999", "Max-Limit Clamping (1..100)"],
-            ["تكرار صفوف أثناء تصفّح Live Feed", "Cursor-Based Pagination"],
-            ["ثغرة SQL Injection في ORDER BY", "Sort Column & Direction Whitelist"],
-            ["اختفاء صفوف لها نفس created_at", "Composite Cursor مع Tie-Breaker id"]
+            [
+              "سحب مليون صف بـ ?limit=9999999",
+              "Max-Limit Clamping (1..100)"
+            ],
+            [
+              "تكرار صفوف أثناء تصفّح Live Feed",
+              "Cursor-Based Pagination"
+            ],
+            [
+              "ثغرة SQL Injection في ORDER BY",
+              "Sort Column & Direction Whitelist"
+            ],
+            [
+              "اختفاء صفوف لها نفس created_at",
+              "Composite Cursor مع Tie-Breaker id"
+            ]
           ]
+        },
+        {
+          "id": "s-trace-pagination",
+          "type": "trace",
+          "prompt": "في Keyset Pagination، العميل بعت ?cursor=eyJpZCI6NTB9 لـ Express — بعد فك التشفير (id = 50)، Express بيبعت الشرط WHERE id < 50 فين عشان ينط للصفوف المطلوبة بدون قراءة مليون صف؟ اضغط على الـ Node الصح!",
+          "from": "api",
+          "answer": "idx",
+          "packet": "Seek WHERE id < 50",
+          "tone": "ok",
+          "history": [
+            {
+              "from": "client",
+              "to": "api",
+              "packet": "GET /posts?cursor=...",
+              "tone": "amber"
+            }
+          ],
+          "nodes": [
+            {
+              "id": "client",
+              "icon": "browser",
+              "label": "Client",
+              "why": "العميل بعت الـ cursor وخلاص مستني النتيجة."
+            },
+            {
+              "id": "api",
+              "icon": "api",
+              "label": "Express API",
+              "why": "فكّينا التشفير لـ id = 50 — دلوقتي هننط إزاي في الداتابيز؟"
+            },
+            {
+              "id": "idx",
+              "icon": "cache",
+              "label": "B-Tree Index",
+              "why": "عاش! الـ Index Seek بينط مباشرة لـ id < 50 في زمن O(log N) من غير ما يقرأ الصفوف اللي فاتت."
+            },
+            {
+              "id": "trash",
+              "icon": "queue",
+              "label": "OFFSET Scan",
+              "why": "OFFSET بيعمل Full Scan ويرمي الصفوف وده بطيء جداً في الصفحات البعيدة."
+            }
+          ],
+          "links": [
+            {
+              "from": "client",
+              "to": "api"
+            },
+            {
+              "from": "api",
+              "to": "idx"
+            },
+            {
+              "from": "api",
+              "to": "trash"
+            }
+          ],
+          "hint": "إيه هيكل البيانات اللي بيسمحلك تنط لـ id < 50 مباشرة في O(log N)؟",
+          "why": "Keyset Pagination بيعتمد على B-Tree Index مع WHERE id < cursorId عشان ينط مباشرة في O(log N)."
         }
       ]
     },
@@ -868,6 +1273,10 @@
     {
       "q": "ليه لازم نستخدم Whitelist مع Dynamic Sorting؟",
       "a": "لأن أسماء الأعمدة واتجاه الترتيب مينفعش يبقوا SQL Parameters؛ الـ Whitelist بيقفل SQL Injection وبيمنع الفرز على أعمدة غير متفهرسة."
+    },
+    {
+      "q": "ليه بنطلب LIMIT (limit + 1) صف في Cursor Pagination؟",
+      "a": "عشان نعرف بكفاءة إذا كان فيه صفحة تانية (hasMore) من غير ما نعمل استعلام COUNT(*) مكلف."
     }
   ]
 }

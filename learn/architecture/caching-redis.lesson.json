@@ -29,27 +29,217 @@
             "القاعدة الذهبية: كل ما قرب الكاش من المستخدم كان أسرع، وكل ما قرب من الداتابيز كان أسهل في التحكم والإبطال (<bdi><code>Invalidation</code></bdi>)."
           ],
           "table": {
-            "headers": ["الطبقة", "الزمن التقريبي", "النطاق", "أفضل استخدام"],
+            "headers": [
+              "الطبقة",
+              "الزمن التقريبي",
+              "النطاق",
+              "أفضل استخدام"
+            ],
             "rows": [
-              ["<bdi><code>Browser / CDN</code></bdi>", "0 – 15ms", "جهاز المستخدم / الحافة", "صور، JS/CSS، صفحات عامة"],
-              ["<bdi><code>App L1 (LRU)</code></bdi>", "< 0.1ms", "سيرفر Node.js واحد", "إعدادات ثابتة / Feature Flags"],
-              ["<bdi><code>Redis L2</code></bdi>", "0.5 – 2ms", "مشترك لكل السيرفرات", "جلسات، منتجات، استعلامات ساخنة"],
-              ["<bdi><code>Database</code></bdi>", "15 – 200ms", "مصدر الحقيقة (SoT)", "البيانات الدائمة والمعاملات"]
+              [
+                "<bdi><code>Browser / CDN</code></bdi>",
+                "0 – 15ms",
+                "جهاز المستخدم / الحافة",
+                "صور، JS/CSS، صفحات عامة"
+              ],
+              [
+                "<bdi><code>App L1 (LRU)</code></bdi>",
+                "< 0.1ms",
+                "سيرفر Node.js واحد",
+                "إعدادات ثابتة / Feature Flags"
+              ],
+              [
+                "<bdi><code>Redis L2</code></bdi>",
+                "0.5 – 2ms",
+                "مشترك لكل السيرفرات",
+                "جلسات، منتجات، استعلامات ساخنة"
+              ],
+              [
+                "<bdi><code>Database</code></bdi>",
+                "15 – 200ms",
+                "مصدر الحقيقة (SoT)",
+                "البيانات الدائمة والمعاملات"
+              ]
             ]
           },
           "filename": "multi-tier.js",
-          "code": "export async function getProduct(id, l1, redis, db) {\n  const hit1 = l1.[[0|get]](id);\n  if (hit1) return hit1; // L1 In-Process (< 0.1ms)\n\n  const hit2 = await redis.[[1|get]](`prod:${id}`);\n  if (hit2) {\n    const data = JSON.parse(hit2);\n    l1.set(id, data, { ttl: [[2|5000]] }); // L1 short TTL\n    return data;\n  }\n  const row = await db.products.findUnique({ where: { id } });\n  if (row) await redis.[[3|set]](`prod:${id}`, JSON.stringify(row), 'EX', 300);\n  return row;\n}",
+          "code": "export async function getProduct(id, l1, redis, db) {\n  const hit1 = l1.[[0|get]](id);\n  if (hit1) return hit1; // L1 In-Process (< 0.1ms)\n\n  const hit2 = await redis.[[1|get]](`prod:${id}`);\n  if (hit2) {\n    const data = JSON.parse(hit2);\n    l1.set(id, data, { ttl: [[2|5000]] }); // L1 short TTL\n    return data;\n  }\n  const row = await db.products.findUnique({ where: { id } });\n  if (row) {\n    await redis.[[3|set]](`prod:${id}`, JSON.stringify(row), 'EX', 300);\n  }\n  return row;\n}",
           "spots": [
-            { "title": "L1 In-Process Hit", "say": "أسرع قراءة ممكنة (داخل RAM بتاعة نفس العملية) من غير أي Network hop." },
-            { "title": "L2 Redis Distributed Hit", "say": "كاش مشترك بين كل نسخ الباك إند عشان ما يبقاش فيه تضارب كبير." },
-            { "title": "Short L1 TTL", "say": "لازم عمر L1 يبقى قصير جداً (ثواني) عشان البيانات ما تفضلش قديمة على سيرفر واحد." },
-            { "title": "Populate L2", "say": "لما يحصل Cache Miss في الطبقتين، نجيب من الداتابيز ونملأ Redis." }
+            {
+              "title": "L1 In-Process Hit",
+              "say": "أسرع قراءة ممكنة (داخل RAM بتاعة نفس العملية) من غير أي Network hop."
+            },
+            {
+              "title": "L2 Redis Distributed Hit",
+              "say": "كاش مشترك بين كل نسخ الباك إند عشان ما يبقاش فيه تضارب كبير."
+            },
+            {
+              "title": "Short L1 TTL",
+              "say": "لازم عمر L1 يبقى قصير جداً (ثواني) عشان البيانات ما تفضلش قديمة على سيرفر واحد."
+            },
+            {
+              "title": "Populate L2",
+              "say": "لما يحصل Cache Miss في الطبقتين، نجيب من الداتابيز ونملأ Redis."
+            }
           ],
           "console": [
             "Req 1 -> MISS L1, MISS L2 -> DB (42ms)",
             "Req 2 -> HIT L2 Redis (1.1ms) -> Warmed L1",
             "Req 3 -> HIT L1 Memory (0.04ms)"
-          ]
+          ],
+          "callout": {
+            "kind": "analogy",
+            "title": "تشبيه المكتب السريع وأرشيف المخزن ⚡",
+            "text": "لما مدير يطلب ملف كل 10 ثواني، لو في كل مرة ينزل للأرشيف (<bdi>Database</bdi>) هيتعب! فيحط نسخة قريبة على مكتبه (<bdi>Redis RAM Cache</bdi>) تقرأ في جزء من مللي ثانية، مع مدة صلاحية (<bdi>TTL</bdi>) عشان النسخة ما تعفنش."
+          },
+          "scene": {
+            "title": "استراتيجية Cache-Aside: Redis RAM Cache قبل Database",
+            "nodes": [
+              {
+                "id": "client",
+                "icon": "browser",
+                "label": "API Client",
+                "sub": "GET /products/42"
+              },
+              {
+                "id": "api",
+                "icon": "api",
+                "label": "Express Handler",
+                "sub": "Cache-Aside Logic"
+              },
+              {
+                "id": "redis",
+                "icon": "cache",
+                "label": "Redis In-Memory",
+                "sub": "prod:42 (<1ms)"
+              },
+              {
+                "id": "db",
+                "icon": "db",
+                "label": "Database",
+                "sub": "Fallback on Miss"
+              }
+            ],
+            "links": [
+              {
+                "from": "client",
+                "to": "api",
+                "label": "GET /42"
+              },
+              {
+                "from": "api",
+                "to": "redis",
+                "label": "1. GET prod:42"
+              },
+              {
+                "from": "api",
+                "to": "db",
+                "label": "2. On Miss Query"
+              }
+            ],
+            "steps": [
+              {
+                "title": "سؤال Redis أولاً في جزء من المللي ثانية",
+                "say": "الـ API يفحص <bdi>redis.get(\"prod:42\")</bdi> قبل ما يفكر يلمس الداتابيز.",
+                "from": "api",
+                "to": "redis",
+                "tone": "accent",
+                "packet": "GET prod:42",
+                "codeLine": 4,
+                "facts": [
+                  [
+                    "CHECK",
+                    "Redis RAM"
+                  ],
+                  [
+                    "RTT",
+                    "0.4 ms"
+                  ]
+                ]
+              },
+              {
+                "title": "حالة Cache Miss: الاستعلام من الداتابيز",
+                "say": "أول مرة المفتاح مش موجود، فبيروح للداتابيز يجيب الصف الحقيقي.",
+                "from": "api",
+                "to": "db",
+                "tone": "amber",
+                "packet": "MISS -> SQL Query",
+                "codeLine": 9,
+                "facts": [
+                  [
+                    "CACHE",
+                    "MISS"
+                  ],
+                  [
+                    "DB QUERY",
+                    "Executed once"
+                  ]
+                ]
+              },
+              {
+                "title": "تعبئة الكاش بـ EX TTL لحماية الذاكرة",
+                "say": "نكتب النتيجة في <bdi>Redis</bdi> مع صلاحية <bdi>EX 300</bdi> (5 دقائق) فتصبح متاحة للآلاف التانيين.",
+                "from": "api",
+                "to": "redis",
+                "tone": "ok",
+                "packet": "SET EX 300",
+                "codeLine": 12,
+                "inspect": {
+                  "summary": "Cache-Aside Miss Fill + Subsequent Hit",
+                  "segments": [
+                    {
+                      "name": "Miss #1: DB + Redis Fill",
+                      "bytes": 64,
+                      "tone": "amber"
+                    },
+                    {
+                      "name": "Hits #2..#1000: Redis RAM",
+                      "bytes": 18,
+                      "tone": "ok"
+                    }
+                  ],
+                  "layers": [
+                    {
+                      "name": "CACHE HIT RATIO",
+                      "tone": "ok",
+                      "fields": [
+                        [
+                          "latencyHit",
+                          "0.4 ms"
+                        ],
+                        [
+                          "ttl",
+                          "300s + jitter"
+                        ]
+                      ]
+                    }
+                  ],
+                  "raw": "SET prod:42 \"{\"id\":42,\"price\":290}\" EX 300",
+                  "note": "إضافة Jitter عشوائي للـ TTL تمنع انتهاء ملايين المفاتيح في نفس اللحظة (Cache Avalanche)."
+                },
+                "facts": [
+                  [
+                    "TTL",
+                    "300s"
+                  ]
+                ]
+              },
+              {
+                "title": "الطلبات التالية تستلم الرد فوراً",
+                "say": "كل الطلبات اللاحقة تاخد الرد في <bdi>0.4ms</bdi> بصفر حمل على الداتابيز.",
+                "from": "api",
+                "to": "client",
+                "tone": "ok",
+                "packet": "200 Cache HIT",
+                "facts": [
+                  [
+                    "DB LOAD",
+                    "0"
+                  ]
+                ]
+              }
+            ]
+          }
         },
         {
           "tab": "ليه Redis سريع بجنون؟",
@@ -67,9 +257,18 @@
           "filename": "safe-scan.js",
           "code": "export async function deleteByPrefix(redis, pattern) {\n  let cursor = '0';\n  do {\n    const [next, keys] = await redis.[[0|scan]](\n      cursor, 'MATCH', pattern, 'COUNT', [[1|200]]\n    );\n    cursor = next;\n    if (keys.length) await redis.[[2|unlink]](...keys);\n  } while (cursor !== '0');\n}",
           "spots": [
-            { "title": "Non-Blocking SCAN", "say": "بيمشي على المفاتيح على دفعات صغيرة عشان Redis يكمّل خدمة باقي الطلبات." },
-            { "title": "Batch Hint (COUNT)", "say": "تلميح لحجم الدفعة في كل خطوة عشان ما تستهلكش وقت كبير من الـ Event Loop." },
-            { "title": "Async UNLINK", "say": "بيشيل المفاتيح من القاموس فوراً ويسيب تحرير الذاكرة التقيل لخيط خلفي." }
+            {
+              "title": "Non-Blocking SCAN",
+              "say": "بيمشي على المفاتيح على دفعات صغيرة عشان Redis يكمّل خدمة باقي الطلبات."
+            },
+            {
+              "title": "Batch Hint (COUNT)",
+              "say": "تلميح لحجم الدفعة في كل خطوة عشان ما تستهلكش وقت كبير من الـ Event Loop."
+            },
+            {
+              "title": "Async UNLINK",
+              "say": "بيشيل المفاتيح من القاموس فوراً ويسيب تحرير الذاكرة التقيل لخيط خلفي."
+            }
           ],
           "console": [
             "SCAN cursor=0 -> unlinked 184 keys (0.9ms)",
@@ -85,15 +284,40 @@
           "prompt": "وزّع كل نوع بيانات على أنسب طبقة كاش: CDN/Browser، App L1، ولا Redis L2؟",
           "coach": "فكّر في: هل البيانات عامة لكل الناس ولا مشتركة بين السيرفرات ولا خاصة بكل سيرفر؟",
           "buckets": [
-            { "id": "cdn", "label": "Browser / CDN Edge" },
-            { "id": "l1", "label": "App L1 (In-Process)" },
-            { "id": "l2", "label": "Redis L2 (Distributed)" }
+            {
+              "id": "cdn",
+              "label": "Browser / CDN Edge"
+            },
+            {
+              "id": "l1",
+              "label": "App L1 (In-Process)"
+            },
+            {
+              "id": "l2",
+              "label": "Redis L2 (Distributed)"
+            }
           ],
           "items": [
-            { "t": "ملفات الصور والـ JavaScript Bundles الثابتة بـ Hash", "b": "cdn", "why": "الأصول الثابتة تتحط على أقرب CDN Edge بـ Cache-Control: immutable." },
-            { "t": "جلسات المستخدمين النشطة وعدّادات الـ Rate Limiting الموزعة", "b": "l2", "why": "لازم تكون مشتركة ومتناسقة بين كل سيرفرات الـ Node.js في نفس اللحظة." },
-            { "t": "إعدادات Feature Flags بتتقري 5000 مرة في الثانية بـ TTL 5 ثواني", "b": "l1", "why": "كاش محلي صغير جوا الذاكرة بيوفر آلاف رحلات الشبكة لـ Redis." },
-            { "t": "نتائج استعلام الصفحة الرئيسية المشترك لكل الزوار مع إبطال فوري", "b": "l2", "why": "Redis L2 بيخدم كل السيرفرات ويسمحلك تعمل إبطال مركزي فوري." }
+            {
+              "t": "ملفات الصور والـ JavaScript Bundles الثابتة بـ Hash",
+              "b": "cdn",
+              "why": "الأصول الثابتة تتحط على أقرب CDN Edge بـ Cache-Control: immutable."
+            },
+            {
+              "t": "جلسات المستخدمين النشطة وعدّادات الـ Rate Limiting الموزعة",
+              "b": "l2",
+              "why": "لازم تكون مشتركة ومتناسقة بين كل سيرفرات الـ Node.js في نفس اللحظة."
+            },
+            {
+              "t": "إعدادات Feature Flags بتتقري 5000 مرة في الثانية بـ TTL 5 ثواني",
+              "b": "l1",
+              "why": "كاش محلي صغير جوا الذاكرة بيوفر آلاف رحلات الشبكة لـ Redis."
+            },
+            {
+              "t": "نتائج استعلام الصفحة الرئيسية المشترك لكل الزوار مع إبطال فوري",
+              "b": "l2",
+              "why": "Redis L2 بيخدم كل السيرفرات ويسمحلك تعمل إبطال مركزي فوري."
+            }
           ]
         },
         {
@@ -103,9 +327,18 @@
           "coach": "تابع رحلة الطلب من أسرع طبقة لأبطأ طبقة.",
           "code": "async function readConfig(key) {\n  const mem = l1Cache.[[0|get]](key);\n  if (mem) return mem;\n  const raw = await redis.[[1|get]](`cfg:${key}`);\n  if (raw) {\n    const val = JSON.parse(raw);\n    l1Cache.[[2|set]](key, val, 3000);\n    return val;\n  }\n  return loadFromDbAndWarm(key);\n}",
           "spots": [
-            { "title": "L1 Lookup", "say": "أول فحص في RAM السيرفر نفسه بدون أي اتصال شبكة." },
-            { "title": "L2 Redis Lookup", "say": "لو مش في L1، نسأل Redis المشترك بين كل السيرفرات." },
-            { "title": "L1 Short Warm-up", "say": "نخزّن القيمة في L1 لـ 3 ثواني بس عشان نكسب السرعة من غير ما نراكم بيانات قديمة." }
+            {
+              "title": "L1 Lookup",
+              "say": "أول فحص في RAM السيرفر نفسه بدون أي اتصال شبكة."
+            },
+            {
+              "title": "L2 Redis Lookup",
+              "say": "لو مش في L1، نسأل Redis المشترك بين كل السيرفرات."
+            },
+            {
+              "title": "L1 Short Warm-up",
+              "say": "نخزّن القيمة في L1 لـ 3 ثواني بس عشان نكسب السرعة من غير ما نراكم بيانات قديمة."
+            }
           ]
         },
         {
@@ -114,10 +347,22 @@
           "prompt": "ليه تنفيذ أمر KEYS * على سيرفر Redis في الإنتاج ممكن يوقع الموقع كله لمدة ثواني؟",
           "coach": "افتكر طبيعة الـ Event Loop بتاعة Redis.",
           "options": [
-            { "t": "لأن Redis بينفذ الأوامر في Single-Threaded Event Loop، وأمر KEYS * بيعمل مسح كامل O(N) فيجمّد كل الطلبات التانية", "why": "بالظبط! أي أمر O(N) ضخم بيحجز الخيط الوحيد. البديل هو SCAN التدريجي." },
-            { "t": "لأن KEYS * بيمسح كل البيانات المخزنة في Redis تلقائياً", "why": "لأ، KEYS * للقراءة بس، مش بيمسح حاجة (FLUSHALL هو اللي بيمسح)." },
-            { "t": "لأن Redis ما بيدعمش البحث بنمط wildcard أصلاً", "why": "بيدعمه، لكن KEYS * خطير للأداء فبنستخدم SCAN MATCH مكانه." },
-            { "t": "لأنه بيحوّل بيانات Redis من RAM إلى Hard Disk", "why": "مالوش علاقة بالقرص الصلب، المشكلة كلها في حجز الـ CPU Event Loop." }
+            {
+              "t": "لأن Redis بينفذ الأوامر في Single-Threaded Event Loop، وأمر KEYS * بيعمل مسح كامل O(N) فيجمّد كل الطلبات التانية",
+              "why": "بالظبط! أي أمر O(N) ضخم بيحجز الخيط الوحيد. البديل هو SCAN التدريجي."
+            },
+            {
+              "t": "لأن KEYS * بيمسح كل البيانات المخزنة في Redis تلقائياً",
+              "why": "لأ، KEYS * للقراءة بس، مش بيمسح حاجة (FLUSHALL هو اللي بيمسح)."
+            },
+            {
+              "t": "لأن Redis ما بيدعمش البحث بنمط wildcard أصلاً",
+              "why": "بيدعمه، لكن KEYS * خطير للأداء فبنستخدم SCAN MATCH مكانه."
+            },
+            {
+              "t": "لأنه بيحوّل بيانات Redis من RAM إلى Hard Disk",
+              "why": "مالوش علاقة بالقرص الصلب، المشكلة كلها في حجز الـ CPU Event Loop."
+            }
           ],
           "answer": 0
         }
@@ -139,17 +384,41 @@
             "وللطوابير الخفيفة (<bdi><code>FIFO Queues</code></bdi>) أو آخر 50 إشعار بنستخدم <bdi><strong>List</strong></bdi> (<bdi><code>LPUSH / LTRIM / BRPOP</code></bdi>)، وللعناصر الفريدة بدون تكرار زي المعجبين أو الجلسات النشطة بنستخدم <bdi><strong>Set</strong></bdi> (<bdi><code>SADD / SISMEMBER / SINTER</code></bdi>)."
           ],
           "cards": [
-            { "title": "String", "code": "SET / GET / INCR", "desc": "للعدّادات الذرية، الأقفال، والـ JSON اللي بيتقري بالكامل." },
-            { "title": "Hash", "code": "HSET / HGET / HINCRBY", "desc": "للكائنات اللي بتعدّل حقول فردية فيها بدون إعادة Serialization." },
-            { "title": "List & Set", "code": "LPUSH / SADD / SINTER", "desc": "List لآخر N عنصر وطوابير، و Set لعناصر فريدة وتقاطع المجموعات." }
+            {
+              "title": "String",
+              "code": "SET / GET / INCR",
+              "desc": "للعدّادات الذرية، الأقفال، والـ JSON اللي بيتقري بالكامل."
+            },
+            {
+              "title": "Hash",
+              "code": "HSET / HGET / HINCRBY",
+              "desc": "للكائنات اللي بتعدّل حقول فردية فيها بدون إعادة Serialization."
+            },
+            {
+              "title": "List & Set",
+              "code": "LPUSH / SADD / SINTER",
+              "desc": "List لآخر N عنصر وطوابير، و Set لعناصر فريدة وتقاطع المجموعات."
+            }
           ],
           "filename": "redis-structures.js",
           "code": "// 1. Atomic counter (String)\nawait redis.[[0|incr]]('views:post:42');\n\n// 2. Partial object update (Hash)\nawait redis.[[1|hSet]]('user:42', { name: 'Omar', plan: 'pro' });\nawait redis.hIncrBy('user:42', 'credits', 10);\n\n// 3. Unique online users (Set)\nawait redis.[[2|sAdd]]('room:101:users', 'usr_42');\nconst isOnline = await redis.[[3|sIsMember]]('room:101:users', 'usr_42');",
           "spots": [
-            { "title": "Atomic INCR", "say": "زيادة ذرية آمنة حتى مع آلاف الطلبات في نفس اللحظة بدون Race Condition." },
-            { "title": "Hash Field Update", "say": "تعديل حقل واحد جوا الكائن مباشرة في O(1) بدون جلب الكائن كله." },
-            { "title": "Set Uniqueness", "say": "إضافة عنصر لمجموعة بدون تكرار مهما اتكرر استدعاء SADD." },
-            { "title": "O(1) Membership", "say": "فحص وجود المستخدم في الغرفة بسرعة فائقة O(1)." }
+            {
+              "title": "Atomic INCR",
+              "say": "زيادة ذرية آمنة حتى مع آلاف الطلبات في نفس اللحظة بدون Race Condition."
+            },
+            {
+              "title": "Hash Field Update",
+              "say": "تعديل حقل واحد جوا الكائن مباشرة في O(1) بدون جلب الكائن كله."
+            },
+            {
+              "title": "Set Uniqueness",
+              "say": "إضافة عنصر لمجموعة بدون تكرار مهما اتكرر استدعاء SADD."
+            },
+            {
+              "title": "O(1) Membership",
+              "say": "فحص وجود المستخدم في الغرفة بسرعة فائقة O(1)."
+            }
           ],
           "console": [
             "INCR views:post:42 -> 1205",
@@ -171,10 +440,22 @@
           "filename": "zset-streams.js",
           "code": "// 1. Real-time Leaderboard (Sorted Set)\nawait redis.[[0|zAdd]]('lb:weekly', { score: 950, value: 'usr_7' });\nconst top3 = await redis.[[1|zRange]]('lb:weekly', 0, 2, { REV: true });\n\n// 2. Durable Event Log (Redis Stream)\nconst msgId = await redis.[[2|xAdd]]('orders:stream', '*', {\n  orderId: 'ord_99', total: '250'\n});\nawait redis.[[3|xAck]]('orders:stream', 'billing-grp', msgId);",
           "spots": [
-            { "title": "ZADD Score", "say": "يضيف أو يحدّث نقاط اللاعب ويعيد ترتيبه تلقائياً في O(log N)." },
-            { "title": "ZRANGE REV", "say": "يجيب أعلى 3 لاعبين فوراً بدون أي ORDER BY على الداتابيز." },
-            { "title": "XADD Stream", "say": "يسجل الحدث بـ ID زمني تلقائي (*) ويفضل محفوظ للمستهلكين." },
-            { "title": "XACK Acknowledge", "say": "يؤكد إن الـ Consumer Group خلّص معالجة الرسالة بنجاح." }
+            {
+              "title": "ZADD Score",
+              "say": "يضيف أو يحدّث نقاط اللاعب ويعيد ترتيبه تلقائياً في O(log N)."
+            },
+            {
+              "title": "ZRANGE REV",
+              "say": "يجيب أعلى 3 لاعبين فوراً بدون أي ORDER BY على الداتابيز."
+            },
+            {
+              "title": "XADD Stream",
+              "say": "يسجل الحدث بـ ID زمني تلقائي (*) ويفضل محفوظ للمستهلكين."
+            },
+            {
+              "title": "XACK Acknowledge",
+              "say": "يؤكد إن الـ Consumer Group خلّص معالجة الرسالة بنجاح."
+            }
           ],
           "console": [
             "Top 3 Leaderboard: ['usr_7', 'usr_2', 'usr_19']",
@@ -189,10 +470,22 @@
           "prompt": "وصّل كل هيكل بيانات في Redis بأقوى استخدام إنتاجي ليه.",
           "coach": "ركّز في طبيعة العمليات: ترتيب بالـ Score، تعديل حقل، عناصر فريدة، ولا أحداث دائمة؟",
           "pairs": [
-            ["Hash (HSET/HINCRBY)", "تخزين كائن بروفايل مستخدم وتعديل حقل واحد في O(1)"],
-            ["Sorted Set (ZSET)", "لوحة متصدرين حية أو Sliding Window Rate Limiter"],
-            ["Set (SADD/SISMEMBER)", "قائمة عناصر فريدة بدون تكرار مثل جلسات المستخدم النشطة"],
-            ["Streams (XADD/XACK)", "سجل أحداث دائم يدعم Consumer Groups بدون ضياع رسائل"]
+            [
+              "Hash (HSET/HINCRBY)",
+              "تخزين كائن بروفايل مستخدم وتعديل حقل واحد في O(1)"
+            ],
+            [
+              "Sorted Set (ZSET)",
+              "لوحة متصدرين حية أو Sliding Window Rate Limiter"
+            ],
+            [
+              "Set (SADD/SISMEMBER)",
+              "قائمة عناصر فريدة بدون تكرار مثل جلسات المستخدم النشطة"
+            ],
+            [
+              "Streams (XADD/XACK)",
+              "سجل أحداث دائم يدعم Consumer Groups بدون ضياع رسائل"
+            ]
           ]
         },
         {
@@ -201,8 +494,18 @@
           "prompt": "كمّل أوامر Redis عشان تضيف نقاط للاعب في لوحة المتصدرين، وتجيب أعلى 5 لاعبين، وتحدّث حقل واحد في بروفايله.",
           "coach": "استخدم أوامر ZSET للوحة المتصدرين و Hash للبروفايل.",
           "code": "await redis.[[0]]('lb:season1', { score: 1200, value: 'u_9' });\nconst top5 = await redis.[[1]]('lb:season1', 0, 4, { REV: true });\nawait redis.[[2]]('profile:u_9', 'rank', 'gold');",
-          "tokens": ["zAdd", "zRange", "hSet", "lPush", "keys"],
-          "answer": ["zAdd", "zRange", "hSet"],
+          "tokens": [
+            "zAdd",
+            "zRange",
+            "hSet",
+            "lPush",
+            "keys"
+          ],
+          "answer": [
+            "zAdd",
+            "zRange",
+            "hSet"
+          ],
           "hint": "ZSET بتبدأ بـ z و Hash بتبدأ بـ h.",
           "why": "zAdd و zRange بيتعاملوا مع الترتيب التلقائي في O(log N)، و hSet بتعدل حقل واحد في الكائن من غير Serialization كامل."
         },
@@ -211,10 +514,14 @@
           "type": "bughunt",
           "prompt": "في الكود ده غلطتين معماريتين في استخدام Redis هيسببوا بطء شديد في الإنتاج. اصطادهم!",
           "coach": "بص على طريقة مسح المفاتيح وطريقة تحديث عدّاد جوا كائن كبير.",
-          "code": "export async function clearTempKeys(redis) {\n  const all = await redis.[[0|keys('temp:*')]];\n  if (all.length) await redis.[[ok|unlink(...all)]];\n}\n\nexport async function bumpScore(redis, uid) {\n  // [[1|GET whole 50KB JSON, parse, increment 1 field, stringify, SET back]]\n  const u = JSON.parse(await redis.get(`u:${uid}`));\n  u.points += 1;\n  await redis.set(`u:${uid}`, JSON.stringify(u));\n}",
+          "code": "export async function clearTempKeys(redis) {\n  const all = await redis.[[0|keys('temp:*')]];\n  if (all.length) await redis.[[ok|unlink(...all)]];\n}\n\nexport async function bumpScore(redis, uid) {\n  // [[1|GET 50KB JSON, parse, edit 1 field, SET back]]\n  const u = JSON.parse(await redis.get(`u:${uid}`));\n  u.points += 1;\n  await redis.set(`u:${uid}`, JSON.stringify(u));\n}",
           "bugs": [
-            { "why": "استخدام redis.keys() بيجمّد الـ Single-Threaded Event Loop في الإنتاج؛ استخدم SCAN بدلها." },
-            { "why": "قراءة JSON ضخم وتعديله وإعادة كتابته بتعمل Race Condition وتهدر الشبكة؛ استخدم Hash مع hIncrBy ذرياً!" }
+            {
+              "why": "استخدام redis.keys() بيجمّد الـ Single-Threaded Event Loop في الإنتاج؛ استخدم SCAN بدلها."
+            },
+            {
+              "why": "قراءة JSON ضخم وتعديله وإعادة كتابته بتعمل Race Condition وتهدر الشبكة؛ استخدم Hash مع hIncrBy ذرياً!"
+            }
           ]
         }
       ]
@@ -242,10 +549,22 @@
           "filename": "cache-aside.js",
           "code": "export async function getOrderSummary(id, redis, db) {\n  const key = `order:sum:${id}`;\n  const cached = await redis.[[0|get]](key);\n  if (cached) return JSON.parse(cached); // Cache Hit\n\n  const fresh = await db.orders.[[1|findUnique]]({ where: { id } });\n  if (fresh) {\n    await redis.[[2|set]](key, JSON.stringify(fresh), '[[3|EX]]', 300);\n  }\n  return fresh;\n}",
           "spots": [
-            { "title": "Check Cache First", "say": "السؤال الأول دايماً لـ Redis — لو Hit بنوفر استعلام الداتابيز تماماً." },
-            { "title": "Fallback to DB", "say": "عند الـ Cache Miss فقط بنضرب قاعدة البيانات." },
-            { "title": "Lazy Populate", "say": "بنحفظ النتيجة في Redis للطلبات الجاية." },
-            { "title": "Mandatory TTL (EX)", "say": "لازم تحط TTL عشان البيانات ما تفضلش محجوزة في الذاكرة للأبد." }
+            {
+              "title": "Check Cache First",
+              "say": "السؤال الأول دايماً لـ Redis — لو Hit بنوفر استعلام الداتابيز تماماً."
+            },
+            {
+              "title": "Fallback to DB",
+              "say": "عند الـ Cache Miss فقط بنضرب قاعدة البيانات."
+            },
+            {
+              "title": "Lazy Populate",
+              "say": "بنحفظ النتيجة في Redis للطلبات الجاية."
+            },
+            {
+              "title": "Mandatory TTL (EX)",
+              "say": "لازم تحط TTL عشان البيانات ما تفضلش محجوزة في الذاكرة للأبد."
+            }
           ],
           "console": [
             "Cache Miss -> DB query 38ms -> Cached in Redis (TTL 300s)",
@@ -261,19 +580,52 @@
             "وهناك <bdi><strong>Refresh-Ahead</strong></bdi>: الكاش بيتوقع إن مفتاح ساخن قرب ينتهي فيحدّثه في الخلفية قبل ما الـ TTL يخلص."
           ],
           "table": {
-            "headers": ["النمط", "سرعة القراءة", "سرعة الكتابة", "خطر ضياع البيانات", "الاستخدام المثالي"],
+            "headers": [
+              "النمط",
+              "سرعة القراءة",
+              "سرعة الكتابة",
+              "خطر ضياع البيانات",
+              "الاستخدام المثالي"
+            ],
             "rows": [
-              ["<bdi><code>Cache-Aside</code></bdi>", "عالية (بعد Warm-up)", "سريعة (DB + DEL)", "مفيش", "أغلب تطبيقات الويب (Read-heavy)"],
-              ["<bdi><code>Write-Through</code></bdi>", "عالية جداً (دائماً دافئ)", "أبطأ (كتابتين)", "مفيش", "بيانات تحتاج تناسق عالي وقراءة فورية"],
-              ["<bdi><code>Write-Behind</code></bdi>", "عالية جداً", "خارقة (<1ms)", "موجود لو Redis وقع", "عدّادات المشاهدات، Analytics، GPS"]
+              [
+                "<bdi><code>Cache-Aside</code></bdi>",
+                "عالية (بعد Warm-up)",
+                "سريعة (DB + DEL)",
+                "مفيش",
+                "أغلب تطبيقات الويب (Read-heavy)"
+              ],
+              [
+                "<bdi><code>Write-Through</code></bdi>",
+                "عالية جداً (دائماً دافئ)",
+                "أبطأ (كتابتين)",
+                "مفيش",
+                "بيانات تحتاج تناسق عالي وقراءة فورية"
+              ],
+              [
+                "<bdi><code>Write-Behind</code></bdi>",
+                "عالية جداً",
+                "خارقة (<1ms)",
+                "موجود لو Redis وقع",
+                "عدّادات المشاهدات، Analytics، GPS"
+              ]
             ]
           },
           "filename": "write-patterns.js",
-          "code": "// Write-Through: consistent but higher write latency\nexport async function updatePriceWT(id, price, redis, db) {\n  const updated = await db.products.[[0|update]]({ where: { id }, data: { price } });\n  await redis.[[1|set]](`prod:${id}`, JSON.stringify(updated), 'EX', 600);\n  return updated;\n}\n\n// Write-Behind: ultra-fast writes, batched to DB async\nexport async function recordViewWB(postId, redis) {\n  await redis.[[2|hIncrBy]]('dirty:views', postId, 1);\n  // Background worker flushes dirty:views to SQL every 5s\n}",
+          "code": "// Write-Through: consistent but higher write latency\nexport async function updatePriceWT(id, price, redis, db) {\n  const updated = await db.products.[[0|update]](\n    { where: { id }, data: { price } }\n  );\n  await redis.[[1|set]](`prod:${id}`, JSON.stringify(updated), 'EX', 600);\n  return updated;\n}\n\n// Write-Behind: ultra-fast writes, batched to DB async\nexport async function recordViewWB(postId, redis) {\n  await redis.[[2|hIncrBy]]('dirty:views', postId, 1);\n  // Background worker flushes dirty:views to SQL every 5s\n}",
           "spots": [
-            { "title": "Sync DB Write", "say": "الحفظ الدائم في الداتابيز بيتم الأول قبل الرد على المستخدم." },
-            { "title": "Sync Cache Update", "say": "تحديث الكاش مباشرة عشان القراءات الجاية تلاقي السعر الجديد فوراً." },
-            { "title": "Async Batched Buffer", "say": "تجميع آلاف المشاهدات في Redis وكتابتها في SQL في استعلام واحد كل 5 ثواني." }
+            {
+              "title": "Sync DB Write",
+              "say": "الحفظ الدائم في الداتابيز بيتم الأول قبل الرد على المستخدم."
+            },
+            {
+              "title": "Sync Cache Update",
+              "say": "تحديث الكاش مباشرة عشان القراءات الجاية تلاقي السعر الجديد فوراً."
+            },
+            {
+              "title": "Async Batched Buffer",
+              "say": "تجميع آلاف المشاهدات في Redis وكتابتها في SQL في استعلام واحد كل 5 ثواني."
+            }
           ],
           "console": [
             "Write-Through -> DB + Redis updated in 24ms",
@@ -303,15 +655,40 @@
           "prompt": "اختار النمط المعماري الأنسب لكل سيناريو إنتاجي: Cache-Aside، Write-Through، ولا Write-Behind؟",
           "coach": "بص على نسبة القراءة للكتابة وهل مسموح بفقدان بيانات لحظي ولا لأ.",
           "buckets": [
-            { "id": "aside", "label": "Cache-Aside" },
-            { "id": "wt", "label": "Write-Through" },
-            { "id": "wb", "label": "Write-Behind" }
+            {
+              "id": "aside",
+              "label": "Cache-Aside"
+            },
+            {
+              "id": "wt",
+              "label": "Write-Through"
+            },
+            {
+              "id": "wb",
+              "label": "Write-Behind"
+            }
           ],
           "items": [
-            { "t": "كتالوج منتجات 95% قراءة و 5% تعديل ومحتاج بس الكاش للبيانات المطلوبة", "b": "aside", "why": "Cache-Aside مثالي لأحمال القراءة الكثيفة وبيوفر الذاكرة بتحميل البيانات المطلوبة فقط." },
-            { "t": "تجميع 50 ألف مشاهدة فيديو في الثانية وكتابتها في Postgres على دفعات", "b": "wb", "why": "Write-Behind بيحمي الداتابيز من طوفان الكتابة بـ Batching في الخلفية." },
-            { "t": "إعدادات أسعار فورية لازم تتحدث في الداتابيز والكاش سوا قبل الرد على التاجر", "b": "wt", "why": "Write-Through بيضمن إن الكاش دايماً دافئ ومطابق للداتابيز لحظة التحديث." },
-            { "t": "تسجيل إحداثيات GPS لسائقي توصيل كل ثانية لتخفيف الضغط على SQL", "b": "wb", "why": "فقدان نقطة GPS واحدة مش كارثة، لكن كتابة كل نقطة مباشرة في SQL هتخنقها." }
+            {
+              "t": "كتالوج منتجات 95% قراءة و 5% تعديل ومحتاج بس الكاش للبيانات المطلوبة",
+              "b": "aside",
+              "why": "Cache-Aside مثالي لأحمال القراءة الكثيفة وبيوفر الذاكرة بتحميل البيانات المطلوبة فقط."
+            },
+            {
+              "t": "تجميع 50 ألف مشاهدة فيديو في الثانية وكتابتها في Postgres على دفعات",
+              "b": "wb",
+              "why": "Write-Behind بيحمي الداتابيز من طوفان الكتابة بـ Batching في الخلفية."
+            },
+            {
+              "t": "إعدادات أسعار فورية لازم تتحدث في الداتابيز والكاش سوا قبل الرد على التاجر",
+              "b": "wt",
+              "why": "Write-Through بيضمن إن الكاش دايماً دافئ ومطابق للداتابيز لحظة التحديث."
+            },
+            {
+              "t": "تسجيل إحداثيات GPS لسائقي توصيل كل ثانية لتخفيف الضغط على SQL",
+              "b": "wb",
+              "why": "فقدان نقطة GPS واحدة مش كارثة، لكن كتابة كل نقطة مباشرة في SQL هتخنقها."
+            }
           ]
         },
         {
@@ -320,10 +697,22 @@
           "prompt": "ليه ممنوع استخدام نمط Write-Behind (Write-Back) في تسجيل التحويلات البنكية أو أرصدة المحافظ؟",
           "coach": "فكّر إيه اللي بيحصل لو سيرفر Redis فصل كهرباء قبل ما الـ Worker يفرّغ البيانات للداتابيز.",
           "options": [
-            { "t": "لأن البيانات بتتكتب في Redis مؤقتاً قبل الداتابيز، فلو Redis وقع قبل الترحيل هتضيع معاملات مالية مؤكدة للعميل", "why": "صح 100%! Write-Behind بيضحي بالـ Durability مقابل سرعة الكتابة، فما ينفعش أبداً للبيانات المالية." },
-            { "t": "لأن Write-Behind أبطأ من الكتابة المباشرة في PostgreSQL", "why": "العكس، Write-Behind أسرع بكتير في الكتابة لأنه بيكتب في الرام بس." },
-            { "t": "لأن Redis ما بيدعمش تخزين الأرقام العشرية أو المبالغ", "why": "Redis بيدعم الأرقام والنصوص عادي؛ المشكلة معمارية تتعلق بالـ Durability." },
-            { "t": "لأن Write-Behind ما بيشتغلش مع Node.js", "why": "بيشتغل مع أي لغة، لكنه غير مناسب للمعاملات اللي تتطلب ACID Durability." }
+            {
+              "t": "لأن البيانات بتتكتب في Redis مؤقتاً قبل الداتابيز، فلو Redis وقع قبل الترحيل هتضيع معاملات مالية مؤكدة للعميل",
+              "why": "صح 100%! Write-Behind بيضحي بالـ Durability مقابل سرعة الكتابة، فما ينفعش أبداً للبيانات المالية."
+            },
+            {
+              "t": "لأن Write-Behind أبطأ من الكتابة المباشرة في PostgreSQL",
+              "why": "العكس، Write-Behind أسرع بكتير في الكتابة لأنه بيكتب في الرام بس."
+            },
+            {
+              "t": "لأن Redis ما بيدعمش تخزين الأرقام العشرية أو المبالغ",
+              "why": "Redis بيدعم الأرقام والنصوص عادي؛ المشكلة معمارية تتعلق بالـ Durability."
+            },
+            {
+              "t": "لأن Write-Behind ما بيشتغلش مع Node.js",
+              "why": "بيشتغل مع أي لغة، لكنه غير مناسب للمعاملات اللي تتطلب ACID Durability."
+            }
           ],
           "answer": 0
         }
@@ -349,12 +738,24 @@
             "text": "تعديل الداتابيز الأول ثم مسح المفتاح من Redis بيقلل نافذة التضارب لأجزاء من الميلي ثانية، ولو مسح الكاش فشل بسبب شبكة لحظية فالـ <code>TTL</code> بيفضل شبكة الأمان الأخيرة."
           },
           "filename": "invalidation.js",
-          "code": "// 1. Active Invalidation (Update DB -> DEL Cache)\nexport async function updateProduct(id, patch, db, redis) {\n  const row = await db.products.[[0|update]]({ where: { id }, data: patch });\n  await redis.[[1|del]](`prod:${id}`);\n  return row;\n}\n\n// 2. O(1) Bulk Invalidation via Versioned Keys\nexport async function getCatalogPage(page, redis) {\n  const ver = (await redis.get('[[2|catalog:ver]]')) || '1';\n  return redis.get(`catalog:v${ver}:page:${page}`);\n}\nexport const bustCatalog = (redis) => redis.[[3|incr]]('catalog:ver');",
+          "code": "// 1. Active Invalidation (Update DB -> DEL Cache)\nexport async function updateProduct(id, patch, db, redis) {\n  const row = await db.products.[[0|update]](\n    { where: { id }, data: patch }\n  );\n  await redis.[[1|del]](`prod:${id}`);\n  return row;\n}\n\n// 2. O(1) Bulk Invalidation via Versioned Keys\nexport async function getCatalogPage(page, redis) {\n  const ver = (await redis.get('[[2|catalog:ver]]')) || '1';\n  return redis.get(`catalog:v${ver}:page:${page}`);\n}\nexport const bustCatalog = (redis) => redis.[[3|incr]]('catalog:ver');",
           "spots": [
-            { "title": "Update DB First", "say": "مصدر الحقيقة (Database) يتعدل الأول عشان ما نكيشش بيانات قديمة." },
-            { "title": "Delete Not Overwrite", "say": "DEL بيمنع تداخل التحديثات المتوازية (Out-of-order writes) اللي بتسبب Stale Data." },
-            { "title": "Version Counter Key", "say": "رقم نسخة بسيط بيشتغل كبادئة لكل مفاتيح القوائم." },
-            { "title": "O(1) Instant Bust", "say": "زيادة النسخة بـ INCR بتبطل آلاف المفاتيح في 0.2ms بدون أي SCAN." }
+            {
+              "title": "Update DB First",
+              "say": "مصدر الحقيقة (Database) يتعدل الأول عشان ما نكيشش بيانات قديمة."
+            },
+            {
+              "title": "Delete Not Overwrite",
+              "say": "DEL بيمنع تداخل التحديثات المتوازية (Out-of-order writes) اللي بتسبب Stale Data."
+            },
+            {
+              "title": "Version Counter Key",
+              "say": "رقم نسخة بسيط بيشتغل كبادئة لكل مفاتيح القوائم."
+            },
+            {
+              "title": "O(1) Instant Bust",
+              "say": "زيادة النسخة بـ INCR بتبطل آلاف المفاتيح في 0.2ms بدون أي SCAN."
+            }
           ],
           "console": [
             "updateProduct(42) -> DB updated -> DEL prod:42",
@@ -370,21 +771,50 @@
             "نصيحة معمارية ذهبية: <bdi><strong>افصل Redis بتاع الكاش عن Redis بتاع الطوابير (BullMQ) والجلسات</strong></bdi>! لأن الكاش محتاج <bdi><code>allkeys-lru</code></bdi> بينما الطوابير محتاجة <bdi><code>noeviction</code></bdi> عشان مفيش مهام تتحذف فجأة."
           ],
           "table": {
-            "headers": ["السياسة (maxmemory-policy)", "السلوك عند امتلاء الرام", "متى تستخدمها؟"],
+            "headers": [
+              "السياسة (maxmemory-policy)",
+              "السلوك عند امتلاء الرام",
+              "متى تستخدمها؟"
+            ],
             "rows": [
-              ["<bdi><code>allkeys-lru</code></bdi>", "يُخلي الأقل استخداماً مؤخراً من كل المفاتيح", "سيرفر كاش صافي (Pure Cache)"],
-              ["<bdi><code>volatile-lru</code></bdi>", "يُخلي فقط من المفاتيح اللي ليها TTL", "خليط كاش + بيانات بدون TTL"],
-              ["<bdi><code>allkeys-lfu</code></bdi>", "يُخلي الأقل تكراراً (Frequency)", "أحمال فيها مفاتيح ساخنة ثابتة"],
-              ["<bdi><code>noeviction</code></bdi>", "يرجع خطأ OOM على أوامر الكتابة", "طوابير BullMQ / Locks / Primary Store"]
+              [
+                "<bdi><code>allkeys-lru</code></bdi>",
+                "يُخلي الأقل استخداماً مؤخراً من كل المفاتيح",
+                "سيرفر كاش صافي (Pure Cache)"
+              ],
+              [
+                "<bdi><code>volatile-lru</code></bdi>",
+                "يُخلي فقط من المفاتيح اللي ليها TTL",
+                "خليط كاش + بيانات بدون TTL"
+              ],
+              [
+                "<bdi><code>allkeys-lfu</code></bdi>",
+                "يُخلي الأقل تكراراً (Frequency)",
+                "أحمال فيها مفاتيح ساخنة ثابتة"
+              ],
+              [
+                "<bdi><code>noeviction</code></bdi>",
+                "يرجع خطأ OOM على أوامر الكتابة",
+                "طوابير BullMQ / Locks / Primary Store"
+              ]
             ]
           },
           "warning": "لو شغّلت BullMQ على نفس Redis اللي عليه <bdi><code>allkeys-lru</code></bdi>، لما الرام تتملي Redis هيمسح مهام العملاء وفواتيرهم من الطابور بصمت!",
           "filename": "redis-eviction.conf",
           "code": "# Dedicated Cache Instance (Safe to evict)\n[[0|maxmemory]] 4gb\n[[1|maxmemory-policy]] allkeys-lfu\n\n# Dedicated Queue / Session Instance (Never drop jobs!)\n# maxmemory 2gb\n# maxmemory-policy [[2|noeviction]]",
           "spots": [
-            { "title": "maxmemory Cap", "say": "دايماً حدد سقف للرام (مثلاً 75% من رام السيرفر) عشان نظام التشغيل ما يقتلش Redis بـ OOM Killer." },
-            { "title": "LFU for Hot Caches", "say": "allkeys-lfu بيحافظ على المفاتيح اللي بتتطلب كتير ويطرد المفاتيح النادرة." },
-            { "title": "noeviction for Queues", "say": "بيمنع Redis يمسح مهام BullMQ أو أقفال موزعة لما الذاكرة تتملي." }
+            {
+              "title": "maxmemory Cap",
+              "say": "دايماً حدد سقف للرام (مثلاً 75% من رام السيرفر) عشان نظام التشغيل ما يقتلش Redis بـ OOM Killer."
+            },
+            {
+              "title": "LFU for Hot Caches",
+              "say": "allkeys-lfu بيحافظ على المفاتيح اللي بتتطلب كتير ويطرد المفاتيح النادرة."
+            },
+            {
+              "title": "noeviction for Queues",
+              "say": "بيمنع Redis يمسح مهام BullMQ أو أقفال موزعة لما الذاكرة تتملي."
+            }
           ],
           "console": [
             "Cache Redis : maxmemory-policy=allkeys-lfu (evicted_keys=412)",
@@ -400,9 +830,18 @@
           "coach": "شوف إزاي بنبطل ألف صفحة في خطوة O(1) بدون SCAN أو KEYS.",
           "code": "export async function listArticles(page, redis, db) {\n  const v = (await redis.[[0|get]]('articles:v')) || '1';\n  const key = `articles:v${v}:p:${page}`;\n  const hit = await redis.get(key);\n  if (hit) return JSON.parse(hit);\n  const data = await db.articles.findPage(page);\n  await redis.[[1|set]](key, JSON.stringify(data), 'EX', 600);\n  return data;\n}\nexport const publishArticle = async (dto, db, redis) => {\n  await db.articles.create(dto);\n  await redis.[[2|incr]]('articles:v');\n};",
           "spots": [
-            { "title": "Read Version Tag", "say": "قراءة رقم النسخة الحالي عشان نبني بيه اسم مفتاح الصفحة." },
-            { "title": "Cache with TTL", "say": "المفاتيح بتاعة النسخ القديمة بتموت لوحدها لما الـ TTL بتاعها يخلص." },
-            { "title": "Atomic Version Bump", "say": "أمر INCR واحد يبطل كل صفحات القوائم فوراً في O(1)." }
+            {
+              "title": "Read Version Tag",
+              "say": "قراءة رقم النسخة الحالي عشان نبني بيه اسم مفتاح الصفحة."
+            },
+            {
+              "title": "Cache with TTL",
+              "say": "المفاتيح بتاعة النسخ القديمة بتموت لوحدها لما الـ TTL بتاعها يخلص."
+            },
+            {
+              "title": "Atomic Version Bump",
+              "say": "أمر INCR واحد يبطل كل صفحات القوائم فوراً في O(1)."
+            }
           ]
         },
         {
@@ -411,10 +850,22 @@
           "prompt": "عند تعديل سعر منتج في الداتابيز، ليه مسح المفتاح (DEL) بعد تحديث الداتابيز أأمن من تحديث الكاش بـ SET في نفس اللحظة؟",
           "coach": "تخيل إن طلبين تعديل (A ثم B) شغالين بالتوازي على سيرفرين مختلفين.",
           "options": [
-            { "t": "لأن المسح يمنع Race Condition لو طلب قديم كتب في الكاش بعد طلب أحدث؛ والطلب الجاي هيجيب أحدث نسخة من الداتابيز", "why": "ممتاز! مع التحديث الموازي ممكن A يكتب في Redis بعد B ويسيب السعر القديم، بينما DEL بيجبر إعادة القراءة النظيفة." },
-            { "t": "لأن أمر SET ممنوع استخدامه بعد استعلامات SQL", "why": "مفيش منع تقني، لكنها مشكلة تزامن (Race Condition) في النظم الموزعة." },
-            { "t": "لأن أمر DEL بيحدث قاعدة البيانات تلقائياً هو كمان", "why": "Redis مالوش علاقة مباشرة بقاعدة البيانات؛ تطبيقك اللي بيدير الاتنين." },
-            { "t": "لأن أمر DEL بيزود عمر الـ TTL تلقائياً", "why": "DEL بيمسح المفتاح نهائياً مش بيزود عمره." }
+            {
+              "t": "لأن المسح يمنع Race Condition لو طلب قديم كتب في الكاش بعد طلب أحدث؛ والطلب الجاي هيجيب أحدث نسخة من الداتابيز",
+              "why": "ممتاز! مع التحديث الموازي ممكن A يكتب في Redis بعد B ويسيب السعر القديم، بينما DEL بيجبر إعادة القراءة النظيفة."
+            },
+            {
+              "t": "لأن أمر SET ممنوع استخدامه بعد استعلامات SQL",
+              "why": "مفيش منع تقني، لكنها مشكلة تزامن (Race Condition) في النظم الموزعة."
+            },
+            {
+              "t": "لأن أمر DEL بيحدث قاعدة البيانات تلقائياً هو كمان",
+              "why": "Redis مالوش علاقة مباشرة بقاعدة البيانات؛ تطبيقك اللي بيدير الاتنين."
+            },
+            {
+              "t": "لأن أمر DEL بيزود عمر الـ TTL تلقائياً",
+              "why": "DEL بيمسح المفتاح نهائياً مش بيزود عمره."
+            }
           ],
           "answer": 0
         },
@@ -424,10 +875,22 @@
           "prompt": "وصّل كل سياسة إخلاء (maxmemory-policy) في Redis بالسلوك والاستخدام الصح بتاعها.",
           "coach": "فرّق كويس بين allkeys و volatile وبين LRU و LFU و noeviction.",
           "pairs": [
-            ["allkeys-lru", "يمسح أقدم مفاتيح لم تُستخدم مؤخراً من كل الكاش (سيرفر كاش صافي)"],
-            ["volatile-lru", "يمسح فقط من المفاتيح التي لها TTL ويحمي المفاتيح الدائمة"],
-            ["allkeys-lfu", "يمسح المفاتيح الأقل تكراراً في الطلب ليحافظ على الـ Hotspots"],
-            ["noeviction", "يرفض الكتابة بخطأ OOM لحماية طوابير BullMQ والأقفال الموزعة"]
+            [
+              "allkeys-lru",
+              "يمسح أقدم مفاتيح لم تُستخدم مؤخراً من كل الكاش (سيرفر كاش صافي)"
+            ],
+            [
+              "volatile-lru",
+              "يمسح فقط من المفاتيح التي لها TTL ويحمي المفاتيح الدائمة"
+            ],
+            [
+              "allkeys-lfu",
+              "يمسح المفاتيح الأقل تكراراً في الطلب ليحافظ على الـ Hotspots"
+            ],
+            [
+              "noeviction",
+              "يرفض الكتابة بخطأ OOM لحماية طوابير BullMQ والأقفال الموزعة"
+            ]
           ]
         }
       ]
@@ -455,15 +918,169 @@
           "filename": "stampede-lock.js",
           "code": "const UNLOCK_LUA = `if redis.call('get',KEYS[1])==ARGV[1] then\n  return redis.call('del',KEYS[1]) else return 0 end`;\n\nexport async function getWithLock(key, fetcher, redis) {\n  const hit = await redis.get(key);\n  if (hit) return JSON.parse(hit);\n  const lockKey = `lock:${key}`, tok = crypto.randomUUID();\n  const locked = await redis.[[0|set]](lockKey, tok, '[[1|NX]]', '[[2|PX]]', 5000);\n  if (!locked) {\n    await new Promise((r) => setTimeout(r, 50));\n    return getWithLock(key, fetcher, redis);\n  }\n  try {\n    const data = await fetcher();\n    await redis.set(key, JSON.stringify(data), 'EX', 300);\n    return data;\n  } finally { await redis.[[3|eval]](UNLOCK_LUA, 1, lockKey, tok); }\n}",
           "spots": [
-            { "title": "Atomic Lock Acquire", "say": "أمر SET واحد ذري بيجمع الفحص والكتابة والـ TTL مع بعض بدون Race Condition." },
-            { "title": "NX (Not Exists)", "say": "يضمن إن Worker واحد فقط هو اللي ينجح يحجز القفل." },
-            { "title": "PX 5000ms", "say": "مهلة أمان تلقائية عشان لو السيرفر وقع ما يفضلش القفل مقفول للأبد (Deadlock)." },
-            { "title": "Lua Owner-Safe Unlock", "say": "يمسح القفل فقط لو القيمة تطابق tok بتاعنا عشان ما يمسحش قفل Worker تاني." }
+            {
+              "title": "Atomic Lock Acquire",
+              "say": "أمر SET واحد ذري بيجمع الفحص والكتابة والـ TTL مع بعض بدون Race Condition."
+            },
+            {
+              "title": "NX (Not Exists)",
+              "say": "يضمن إن Worker واحد فقط هو اللي ينجح يحجز القفل."
+            },
+            {
+              "title": "PX 5000ms",
+              "say": "مهلة أمان تلقائية عشان لو السيرفر وقع ما يفضلش القفل مقفول للأبد (Deadlock)."
+            },
+            {
+              "title": "Lua Owner-Safe Unlock",
+              "say": "يمسح القفل فقط لو القيمة تطابق tok بتاعنا عشان ما يمسحش قفل Worker تاني."
+            }
           ],
           "console": [
             "1000 concurrent requests for 'home_feed':",
             "1 acquired lock -> 1 DB query | 999 served from refreshed cache"
-          ]
+          ],
+          "scene": {
+            "title": "إيقاف Cache Stampede (تدافع الطلبات) عبر Singleflight Mutex Lock",
+            "nodes": [
+              {
+                "id": "herd",
+                "icon": "browser",
+                "label": "500 Requests Burst",
+                "sub": "Hot Key Expired!"
+              },
+              {
+                "id": "lock",
+                "icon": "shield",
+                "label": "Redis SET NX EX Lock",
+                "sub": "Singleflight Gate"
+              },
+              {
+                "id": "db",
+                "icon": "db",
+                "label": "Database",
+                "sub": "1 Query Instead of 500!"
+              },
+              {
+                "id": "cache",
+                "icon": "cache",
+                "label": "Warm Redis Key",
+                "sub": "Serves Remaining 499"
+              }
+            ],
+            "links": [
+              {
+                "from": "herd",
+                "to": "lock",
+                "label": "All Hit Cold Key"
+              },
+              {
+                "from": "lock",
+                "to": "db",
+                "label": "Winner Only (1x)"
+              },
+              {
+                "from": "lock",
+                "to": "cache",
+                "label": "Fill & Unlock"
+              }
+            ],
+            "steps": [
+              {
+                "title": "انتهاء صلاحية مفتاح ساخن (Hot Key) وسط 500 طلب",
+                "say": "لو مفتاح رئيسي خلص الـ TTL بتاعه وجتله 500 طلبية مع بعض، كلهم هيضربوا الداتابيز (<bdi>Thundering Herd</bdi>)!",
+                "from": "herd",
+                "to": "lock",
+                "tone": "bad",
+                "packet": "500 Concurrent Misses",
+                "facts": [
+                  [
+                    "RISK",
+                    "DB Crash"
+                  ],
+                  [
+                    "PATTERN",
+                    "Stampede"
+                  ]
+                ]
+              },
+              {
+                "title": "السباق الذري على القفل: فائز واحد عبر SET NX EX",
+                "say": "طلب واحد بس يكسب <bdi>redis.set(\"lock:hot\", 1, \"NX\", \"EX\", 5)</bdi>، والباقيين يستنوا لحظة أو يقروا القيمة القديمة.",
+                "from": "lock",
+                "to": "db",
+                "tone": "amber",
+                "packet": "1 Winner Queries DB",
+                "codeLine": 5,
+                "facts": [
+                  [
+                    "DB QUERIES",
+                    "1 (not 500!)"
+                  ]
+                ]
+              },
+              {
+                "title": "إعادة تعبئة الكاش وفك القفل للجميع",
+                "say": "الفائز يحدّث المفتاح في <bdi>Redis</bdi> فتخدم الـ 499 طلب التانيين مباشرة من الكاش!",
+                "from": "db",
+                "to": "cache",
+                "tone": "ok",
+                "packet": "Fill Key + Release Lock",
+                "inspect": {
+                  "summary": "Redis Distributed Lock Defeating Cache Stampede",
+                  "segments": [
+                    {
+                      "name": "499 Requests Wait / Stale Read",
+                      "bytes": 32,
+                      "tone": "accent"
+                    },
+                    {
+                      "name": "1 Singleflight DB Rebuild",
+                      "bytes": 48,
+                      "tone": "ok"
+                    }
+                  ],
+                  "layers": [
+                    {
+                      "name": "STAMPEDE DEFENSE",
+                      "tone": "ok",
+                      "fields": [
+                        [
+                          "primitive",
+                          "SET lock:key 1 NX EX 5"
+                        ],
+                        [
+                          "dbSaved",
+                          "499 queries prevented"
+                        ]
+                      ]
+                    }
+                  ],
+                  "raw": "const won = await redis.set(`lock:${k}`, \"1\", \"NX\", \"EX\", 5);\nif (won) { const d = await db.get(k); await redis.set(k, d, \"EX\", 300); }",
+                  "note": "القفل الموزع مع TTL أمان (EX 5) يمنع توقف القفل للأبد لو السيرفر الفائز اتعطل فجأة."
+                },
+                "facts": [
+                  [
+                    "REMAINING 499",
+                    "Served from RAM"
+                  ]
+                ]
+              },
+              {
+                "title": "استقرار الداتابيز تحت أقصى ضغط",
+                "say": "نجت قاعدة البيانات من الاختناق وعادت الاستجابة طبيعية في لحظة.",
+                "from": "cache",
+                "to": "herd",
+                "tone": "ok",
+                "packet": "500x 200 OK",
+                "facts": [
+                  [
+                    "DB CPU",
+                    "Stable"
+                  ]
+                ]
+              }
+            ]
+          }
         },
         {
           "tab": "Penetration و Avalanche",
@@ -473,17 +1090,41 @@
             "الكارثة التالتة هي <bdi><strong>Cache Avalanche (انهيار الكاش)</strong></bdi>: إنك تحط نفس الـ TTL الثابت (مثلاً 3600 ثانية) لمليون منتج مع بعض وقت تشغيل السيرفر، فبعد ساعة بالظبط المليون مفتاح يموتوا في نفس الثانية! الحل البسيط والعبقري هو <bdi><strong>TTL Jitter</strong></bdi>: تزوّد رقم عشوائي (<bdi><code>baseTtl + Math.floor(Math.random() * jitter)</code></bdi>) عشان انتهاء المفاتيح يتوزع على مدى زمني واسع بسلاسة."
           ],
           "cards": [
-            { "title": "Cache Penetration", "code": "Null Cache + Bloom Filter", "desc": "يوقف هجمات المعرفات الوهمية قبل ما توصل لقاعدة البيانات." },
-            { "title": "Cache Avalanche", "code": "TTL + Random Jitter", "desc": "يوزّع أوقات انتهاء آلاف المفاتيح بدل ما تموت كلها في ثانية واحدة." },
-            { "title": "Cache Stampede", "code": "SET NX PX / XFetch / SWR", "desc": "يمنع آلاف الطلبات المتزامنة من إعادة حساب مفتاح ساخن واحد سوا." }
+            {
+              "title": "Cache Penetration",
+              "code": "Null Cache + Bloom Filter",
+              "desc": "يوقف هجمات المعرفات الوهمية قبل ما توصل لقاعدة البيانات."
+            },
+            {
+              "title": "Cache Avalanche",
+              "code": "TTL + Random Jitter",
+              "desc": "يوزّع أوقات انتهاء آلاف المفاتيح بدل ما تموت كلها في ثانية واحدة."
+            },
+            {
+              "title": "Cache Stampede",
+              "code": "SET NX PX / XFetch / SWR",
+              "desc": "يمنع آلاف الطلبات المتزامنة من إعادة حساب مفتاح ساخن واحد سوا."
+            }
           ],
           "filename": "penetration-avalanche.js",
-          "code": "const NULL_VAL = '__NULL__';\n\nexport async function getUserSafe(id, bloom, redis, db) {\n  if (!bloom.[[0|has]](id)) return null; // O(1) definite reject\n  const raw = await redis.get(`u:${id}`);\n  if (raw === [[1|NULL_VAL]]) return null;\n  if (raw) return JSON.parse(raw);\n\n  const user = await db.users.findUnique({ where: { id } });\n  const [[2|jitter]] = Math.floor(Math.random() * 60);\n  if (!user) {\n    await redis.set(`u:${id}`, NULL_VAL, 'EX', [[3|45]]);\n    return null;\n  }\n  await redis.set(`u:${id}`, JSON.stringify(user), 'EX', 300 + jitter);\n  return user;\n}",
+          "code": "const NULL_VAL = '__NULL__';\n\nexport async function getUserSafe(id, bloom, redis, db) {\n  if (!bloom.[[0|has]](id)) return null; // O(1) definite reject\n  const raw = await redis.get(`u:${id}`);\n  if (raw === [[1|NULL_VAL]]) return null;\n  if (raw) return JSON.parse(raw);\n\n  const user = await db.users.findUnique({ where: { id } });\n  const [[2|jitter]] = Math.floor(Math.random() * 60);\n  if (!user) {\n    await redis.set(`u:${id}`, NULL_VAL, 'EX', [[3|45]]);\n    return null;\n  }\n  const ttl = 300 + jitter;\n  await redis.set(`u:${id}`, JSON.stringify(user), 'EX', ttl);\n  return user;\n}",
           "spots": [
-            { "title": "Bloom Filter Gate", "say": "لو الـ Bloom Filter قال لأ، المعرف غير موجود بنسبة 100% فمش بنلمس الداتابيز." },
-            { "title": "Null Sentinel Hit", "say": "لو القيمة المخزنة هي __NULL__ بنرجع null من الكاش فوراً." },
-            { "title": "Randomized Jitter", "say": "تباين عشوائي (0–60 ثانية) يمنع انتهاء آلاف المفاتيح في نفس اللحظة." },
-            { "title": "Short Null TTL", "say": "عمر قصير للـ null عشان لو المعرف ده اتضاف فعلاً بعد شوية يظهر بسرعة." }
+            {
+              "title": "Bloom Filter Gate",
+              "say": "لو الـ Bloom Filter قال لأ، المعرف غير موجود بنسبة 100% فمش بنلمس الداتابيز."
+            },
+            {
+              "title": "Null Sentinel Hit",
+              "say": "لو القيمة المخزنة هي __NULL__ بنرجع null من الكاش فوراً."
+            },
+            {
+              "title": "Randomized Jitter",
+              "say": "تباين عشوائي (0–60 ثانية) يمنع انتهاء آلاف المفاتيح في نفس اللحظة."
+            },
+            {
+              "title": "Short Null TTL",
+              "say": "عمر قصير للـ null عشان لو المعرف ده اتضاف فعلاً بعد شوية يظهر بسرعة."
+            }
           ],
           "console": [
             "GET /users/fake_999 -> Bloom rejected in 0.02ms (0 DB hits)",
@@ -499,16 +1140,45 @@
           "prompt": "صنّف كل مشكلة أو حل حسب الكارثة اللي بيتعامل معاها: Stampede، Penetration، ولا Avalanche؟",
           "coach": "فرّق بين: مفتاح ساخن واحد انتهى، معرفات وهمية مش موجودة، وآلاف المفاتيح انتهت مع بعض.",
           "buckets": [
-            { "id": "stampede", "label": "Cache Stampede" },
-            { "id": "penetration", "label": "Cache Penetration" },
-            { "id": "avalanche", "label": "Cache Avalanche" }
+            {
+              "id": "stampede",
+              "label": "Cache Stampede"
+            },
+            {
+              "id": "penetration",
+              "label": "Cache Penetration"
+            },
+            {
+              "id": "avalanche",
+              "label": "Cache Avalanche"
+            }
           ],
           "items": [
-            { "t": "10,000 طلب في نفس الثانية لمفتاح الصفحة الرئيسية لحظة انتهاء صلاحيته", "b": "stampede", "why": "مفتاح واحد ساخن خلص فكل الطلبات اتدافعت على الداتابيز سوا." },
-            { "t": "استخدام Bloom Filter وتخزين قيمة __NULL__ بـ TTL قصير", "b": "penetration", "why": "ده الدفاع القياسي ضد طلبات المعرفات الوهمية غير الموجودة." },
-            { "t": "إضافة تباين زمني عشوائي (TTL Jitter) لـ 500 ألف مفتاح منتج", "b": "avalanche", "why": "الـ Jitter بيمنع انتهاء صلاحية آلاف المفاتيح في نفس الثانية." },
-            { "t": "خوارزمية XFetch للتجديد الاستباقي أو قفل SET NX PX", "b": "stampede", "why": "بتضمن إن عملية واحدة بس تعيد حساب المفتاح الساخن." },
-            { "t": "مهاجم يطلب /products/nonexistent_1 لحد /products/nonexistent_99999", "b": "penetration", "why": "الطلبات كلها بتخترق الكاش وتضرب الداتابيز لأن المعرفات غير موجودة." }
+            {
+              "t": "10,000 طلب في نفس الثانية لمفتاح الصفحة الرئيسية لحظة انتهاء صلاحيته",
+              "b": "stampede",
+              "why": "مفتاح واحد ساخن خلص فكل الطلبات اتدافعت على الداتابيز سوا."
+            },
+            {
+              "t": "استخدام Bloom Filter وتخزين قيمة __NULL__ بـ TTL قصير",
+              "b": "penetration",
+              "why": "ده الدفاع القياسي ضد طلبات المعرفات الوهمية غير الموجودة."
+            },
+            {
+              "t": "إضافة تباين زمني عشوائي (TTL Jitter) لـ 500 ألف مفتاح منتج",
+              "b": "avalanche",
+              "why": "الـ Jitter بيمنع انتهاء صلاحية آلاف المفاتيح في نفس الثانية."
+            },
+            {
+              "t": "خوارزمية XFetch للتجديد الاستباقي أو قفل SET NX PX",
+              "b": "stampede",
+              "why": "بتضمن إن عملية واحدة بس تعيد حساب المفتاح الساخن."
+            },
+            {
+              "t": "مهاجم يطلب /products/nonexistent_1 لحد /products/nonexistent_99999",
+              "b": "penetration",
+              "why": "الطلبات كلها بتخترق الكاش وتضرب الداتابيز لأن المعرفات غير موجودة."
+            }
           ]
         },
         {
@@ -523,9 +1193,18 @@
             "300 + jitter"
           ],
           "checks": [
-            { "regex": "redis\\.set\\([^)]*['\"]__NULL__['\"][^)]*60", "fail": "لازم تخزن '__NULL__' في Redis بـ TTL قصير (60 ثانية) لما العنصر ما يكونش موجود." },
-            { "regex": "Math\\.random\\(\\)", "fail": "لازم تستخدم Math.random() لإضافة تباين عشوائي (Jitter) للـ TTL." },
-            { "regex": "300\\s*\\+", "fail": "اجمع الـ jitter العشوائي على الـ TTL الأساسي (300 + jitter)." }
+            {
+              "regex": "redis\\.set\\([^)]*['\"]__NULL__['\"][^)]*60",
+              "fail": "لازم تخزن '__NULL__' في Redis بـ TTL قصير (60 ثانية) لما العنصر ما يكونش موجود."
+            },
+            {
+              "regex": "Math\\.random\\(\\)",
+              "fail": "لازم تستخدم Math.random() لإضافة تباين عشوائي (Jitter) للـ TTL."
+            },
+            {
+              "regex": "300\\s*\\+",
+              "fail": "اجمع الـ jitter العشوائي على الـ TTL الأساسي (300 + jitter)."
+            }
           ],
           "solution": "export async function getItem(id, redis, db) {\n  const cached = await redis.get(`item:${id}`);\n  if (cached === '__NULL__') return null;\n  if (cached) return JSON.parse(cached);\n  const item = await db.items.findById(id);\n  if (!item) {\n    await redis.set(`item:${id}`, '__NULL__', 'EX', 60);\n    return null;\n  }\n  const jitter = Math.floor(Math.random() * 60);\n  const ttl = 300 + jitter;\n  await redis.set(`item:${id}`, JSON.stringify(item), 'EX', ttl);\n  return item;\n}"
         },
@@ -536,9 +1215,69 @@
           "coach": "بص على طريقة حجز القفل وعلى طريقة فك القفل في finally.",
           "code": "export async function runWithLock(redis, key, work) {\n  const token = [[ok|crypto.randomUUID()]];\n  // [[0|Missing NX and PX expiration on SET lock]]\n  await redis.set(key, token);\n  try {\n    return await [[ok|work()]];\n  } finally {\n    // [[1|Blind DEL without verifying lock owner token]]\n    await redis.del(key);\n  }\n}",
           "bugs": [
-            { "why": "حجز القفل بدون NX يسمح لأكتر من Worker يدخلوا سوا، وبدون PX يسبب Deadlock لو العملية ماتت." },
-            { "why": "مسح القفل بـ DEL مباشرة ممكن يمسح قفل Worker تاني لو قفلك انتهى؛ لازم Lua Script يتحقق من token أولاً." }
+            {
+              "why": "حجز القفل بدون NX يسمح لأكتر من Worker يدخلوا سوا، وبدون PX يسبب Deadlock لو العملية ماتت."
+            },
+            {
+              "why": "مسح القفل بـ DEL مباشرة ممكن يمسح قفل Worker تاني لو قفلك انتهى؛ لازم Lua Script يتحقق من token أولاً."
+            }
           ]
+        },
+        {
+          "id": "s5-4",
+          "type": "trace",
+          "prompt": "مفتاح الصفحة الرئيسية في Redis انتهت صلاحيته وتدفقت 400 طلبية معاً. لمنع تدافع الـ 400 طلب على الداتابيز، أي خطوة تحجز الفائز الوحيد قبل SQL؟",
+          "from": "herd",
+          "answer": "lock",
+          "packet": "SET lock NX EX",
+          "tone": "amber",
+          "history": [],
+          "nodes": [
+            {
+              "id": "herd",
+              "icon": "browser",
+              "label": "400 Concurrent Misses",
+              "why": "الـ 400 طلب وصلوا — وجههم لبوابة القفل الذري مش للداتابيز مباشرة!"
+            },
+            {
+              "id": "lock",
+              "icon": "shield",
+              "label": "Redis SET NX EX Lock",
+              "why": "صح 100%! بوابة Singleflight Lock بتسمح لطلب واحد فقط يعيد بناء الكاش وتنتظر الباقيين."
+            },
+            {
+              "id": "db",
+              "icon": "db",
+              "label": "Database",
+              "why": "كارثة Cache Stampede! لو الـ 400 دخلوا الداتابيز بدون Lock هينهار السيرفر."
+            },
+            {
+              "id": "cache",
+              "icon": "cache",
+              "label": "Warmed Redis Key",
+              "why": "الكاش لسه فاضي؛ لازم واحد بس يكسب الـ Lock ويعبّيه الأول!"
+            }
+          ],
+          "links": [
+            {
+              "from": "herd",
+              "to": "lock"
+            },
+            {
+              "from": "lock",
+              "to": "db"
+            },
+            {
+              "from": "herd",
+              "to": "db"
+            },
+            {
+              "from": "db",
+              "to": "cache"
+            }
+          ],
+          "hint": "نستخدم قفل Redis ذري بـ NX + EX عشان طلب واحد فقط يعيد تعبئة الكاش.",
+          "why": "Singleflight Locking مع Jitter TTL يقضي على Cache Stampede ويحافظ على ثبات قاعدة البيانات."
         }
       ]
     },
@@ -555,10 +1294,22 @@
           "prompt": "إزاي خوارزمية XFetch (Probabilistic Early Expiration) بتمنع الـ Cache Stampede من غير ما تستخدم Distributed Locks؟",
           "coach": "افتكر دور زمن حساب الاستعلام (delta) واحتمالية التحديث الاستباقي قبل انتهاء الـ TTL.",
           "options": [
-            { "t": "كل ما الـ TTL يقرب يخلص، تزداد احتمالية إن طلب عابر يعيد حساب القيمة ويحدّث الكاش استباقياً في الخلفية قبل الانتهاء الفعلي", "why": "إجابة مهندس كبير! بالمعادلة delta * beta * ln(random) الكاش بيتجدد قبل ما يموت، فتحقق 0% Stampede." },
-            { "t": "بتخلي الـ TTL لا نهائي عشان المفتاح ما ينتهيش أبداً", "why": "الـ TTL اللانهائي بيسبب Stale Data للأبد ويملى الرام." },
-            { "t": "بتمسح كل المفاتيح مرة واحدة كل دقيقة", "why": "ده هيصنع Cache Avalanche مش هيمنع Stampede!" },
-            { "t": "بتقفل موقعك لمدة 5 ثواني لحد ما الداتابيز ترد", "why": "إيقاف الموقع مش حل؛ الهدف هو استجابة فورية بدون انقطاع." }
+            {
+              "t": "كل ما الـ TTL يقرب يخلص، تزداد احتمالية إن طلب عابر يعيد حساب القيمة ويحدّث الكاش استباقياً في الخلفية قبل الانتهاء الفعلي",
+              "why": "إجابة مهندس كبير! بالمعادلة delta * beta * ln(random) الكاش بيتجدد قبل ما يموت، فتحقق 0% Stampede."
+            },
+            {
+              "t": "بتخلي الـ TTL لا نهائي عشان المفتاح ما ينتهيش أبداً",
+              "why": "الـ TTL اللانهائي بيسبب Stale Data للأبد ويملى الرام."
+            },
+            {
+              "t": "بتمسح كل المفاتيح مرة واحدة كل دقيقة",
+              "why": "ده هيصنع Cache Avalanche مش هيمنع Stampede!"
+            },
+            {
+              "t": "بتقفل موقعك لمدة 5 ثواني لحد ما الداتابيز ترد",
+              "why": "إيقاف الموقع مش حل؛ الهدف هو استجابة فورية بدون انقطاع."
+            }
           ],
           "answer": 0
         },
@@ -583,8 +1334,12 @@
           "coach": "بص على دالة إبطال الكاش وعلى طريقة تعيين الـ TTL لكل المنتجات.",
           "code": "export async function warmCatalog(products, redis) {\n  for (const p of products) {\n    // [[0|Identical fixed 3600s TTL for 100k products]]\n    await redis.set(`p:${p.id}`, JSON.stringify(p), 'EX', 3600);\n  }\n}\nexport async function purgeOld(redis) {\n  const old = await redis.[[1|keys('p:*')]];\n  if (old.length) await redis.[[ok|unlink(...old)]];\n}",
           "bugs": [
-            { "why": "تعيين نفس الـ TTL الثابت (3600) لكل المنتجات هيخليهم ينتهوا كلهم في نفس الثانية ويسبب Cache Avalanche؛ أضف Jitter عشوائي." },
-            { "why": "أمر keys('p:*') بيجمّد خيط Redis الوحيد؛ استخدم Versioned Keys أو SCAN بدلها." }
+            {
+              "why": "تعيين نفس الـ TTL الثابت (3600) لكل المنتجات هيخليهم ينتهوا كلهم في نفس الثانية ويسبب Cache Avalanche؛ أضف Jitter عشوائي."
+            },
+            {
+              "why": "أمر keys('p:*') بيجمّد خيط Redis الوحيد؛ استخدم Versioned Keys أو SCAN بدلها."
+            }
           ]
         },
         {
@@ -593,8 +1348,18 @@
           "prompt": "كمّل أمر حجز القفل الموزع الذري في Redis واختار سياسة الإخلاء الآمنة لسيرفر طوابير BullMQ.",
           "coach": "محتاجين شرط عدم الوجود والمهلة بالمللي ثانية وسياسة تمنع مسح المهام.",
           "code": "const ok = await redis.set(lockKey, ownerToken, '[[0]]', '[[1]]', 5000);\n// BullMQ Redis config:\nconst queuePolicy = '[[2]]';",
-          "tokens": ["NX", "PX", "noeviction", "XX", "allkeys-lru"],
-          "answer": ["NX", "PX", "noeviction"],
+          "tokens": [
+            "NX",
+            "PX",
+            "noeviction",
+            "XX",
+            "allkeys-lru"
+          ],
+          "answer": [
+            "NX",
+            "PX",
+            "noeviction"
+          ],
           "hint": "NX لعدم الوجود، PX للمدة بالمللي ثانية، و noeviction لحماية الطوابير.",
           "why": "SET NX PX هو المعيار الذري للأقفال في Redis، و noeviction إلزامية عشان طوابير المهام ما تضيعش عند امتلاء الذاكرة."
         },
@@ -609,8 +1374,14 @@
             "await redis.incr('catalog:ver');"
           ],
           "checks": [
-            { "regex": "redis\\.del\\(", "fail": "لازم تمسح مفتاح المنتج بـ redis.del بعد تحديث الداتابيز." },
-            { "regex": "redis\\.incr\\(\\s*['\"]catalog:ver['\"]\\s*\\)", "fail": "لازم تزوّد نسخة الكتالوج بـ redis.incr('catalog:ver') لإبطال صفحات القوائم في O(1)." }
+            {
+              "regex": "redis\\.del\\(",
+              "fail": "لازم تمسح مفتاح المنتج بـ redis.del بعد تحديث الداتابيز."
+            },
+            {
+              "regex": "redis\\.incr\\(\\s*['\"]catalog:ver['\"]\\s*\\)",
+              "fail": "لازم تزوّد نسخة الكتالوج بـ redis.incr('catalog:ver') لإبطال صفحات القوائم في O(1)."
+            }
           ],
           "solution": "export async function updateProductSafe(id, data, db, redis) {\n  const row = await db.products.update({ where: { id }, data });\n  await redis.del(`prod:${id}`);\n  await redis.incr('catalog:ver');\n  return row;\n}"
         }
@@ -618,13 +1389,37 @@
     }
   ],
   "recall": [
-    { "q": "ليه Redis سريع جداً رغم إنه بينفذ الأوامر في Single-Threaded Event Loop؟", "a": "لأن البيانات في RAM مباشرة، وهياكل البيانات محسّنة بلغة C، ومفيش Lock Contention ولا Context Switching؛ لكن لازم تتجنب الأوامر البطيئة زي KEYS * وتستخدم SCAN." },
-    { "q": "إمتى تستخدم Redis Hash وإمتى تستخدم Sorted Set (ZSET) و Streams؟", "a": "Hash لتعديل حقل واحد جوا كائن في O(1)، و ZSET للترتيب بالـ Score (Leaderboards و Sliding Window Rate Limiter)، و Streams لسجل أحداث دائم يدعم Consumer Groups و XACK." },
-    { "q": "إيه الفرق بين Cache-Aside و Write-Through و Write-Behind؟", "a": "Cache-Aside بيحمّل عند القراءة (Miss)، Write-Through بيكتب في الداتابيز والكاش متزامناً، و Write-Behind بيكتب في الكاش فقط ويرحّل للداتابيز في الخلفية (سريع جداً لكن فيه خطر ضياع بيانات)." },
-    { "q": "ليه مسح المفتاح (DEL) بعد تحديث الداتابيز أأمن من تحديث الكاش بـ SET؟", "a": "عشان يمنع Race Condition لما طلبين تعديل متوازيين يخلصوا بترتيب معكوس ويسيبوا بيانات قديمة في Redis." },
-    { "q": "إزاي بتعمل Bulk Invalidation لآلاف الصفحات المتكيشة في O(1) بدون KEYS *؟", "a": "باستخدام Versioned Keys: نحط رقم نسخة في المفتاح (catalog:v12:page:1) ولما يحصل تعديل ننفذ INCR catalog:ver، فكل المفاتيح القديمة تتساب تموت بالـ TTL." },
-    { "q": "إيه الفرق بين Cache Stampede و Cache Penetration و Cache Avalanche؟", "a": "Stampede: انتهاء مفتاح ساخن واحد وهجوم آلاف الطلبات عليه. Penetration: طلبات لمعرفات وهمية غير موجودة. Avalanche: انتهاء صلاحية آلاف المفاتيح في نفس الثانية." },
-    { "q": "إزاي نمنع كل واحدة من كوارث الكاش التلاتة؟", "a": "Stampede: قفل SET NX PX أو XFetch أو SWR. Penetration: تخزين __NULL__ بـ TTL قصير + Bloom Filter. Avalanche: إضافة TTL Jitter عشوائي." },
-    { "q": "ليه لازم نفصل Redis الكاش عن Redis طوابير BullMQ في سياسة الإخلاء؟", "a": "لأن الكاش بيحتاج allkeys-lru/lfu عشان يطرد القديم لما الرام تتملي، أما الطوابير والأقفال فمحتاجة noeviction عشان مفيش مهام تتحذف بصمت." }
+    {
+      "q": "ليه Redis سريع جداً رغم إنه بينفذ الأوامر في Single-Threaded Event Loop؟",
+      "a": "لأن البيانات في RAM مباشرة، وهياكل البيانات محسّنة بلغة C، ومفيش Lock Contention ولا Context Switching؛ لكن لازم تتجنب الأوامر البطيئة زي KEYS * وتستخدم SCAN."
+    },
+    {
+      "q": "إمتى تستخدم Redis Hash وإمتى تستخدم Sorted Set (ZSET) و Streams؟",
+      "a": "Hash لتعديل حقل واحد جوا كائن في O(1)، و ZSET للترتيب بالـ Score (Leaderboards و Sliding Window Rate Limiter)، و Streams لسجل أحداث دائم يدعم Consumer Groups و XACK."
+    },
+    {
+      "q": "إيه الفرق بين Cache-Aside و Write-Through و Write-Behind؟",
+      "a": "Cache-Aside بيحمّل عند القراءة (Miss)، Write-Through بيكتب في الداتابيز والكاش متزامناً، و Write-Behind بيكتب في الكاش فقط ويرحّل للداتابيز في الخلفية (سريع جداً لكن فيه خطر ضياع بيانات)."
+    },
+    {
+      "q": "ليه مسح المفتاح (DEL) بعد تحديث الداتابيز أأمن من تحديث الكاش بـ SET؟",
+      "a": "عشان يمنع Race Condition لما طلبين تعديل متوازيين يخلصوا بترتيب معكوس ويسيبوا بيانات قديمة في Redis."
+    },
+    {
+      "q": "إزاي بتعمل Bulk Invalidation لآلاف الصفحات المتكيشة في O(1) بدون KEYS *؟",
+      "a": "باستخدام Versioned Keys: نحط رقم نسخة في المفتاح (catalog:v12:page:1) ولما يحصل تعديل ننفذ INCR catalog:ver، فكل المفاتيح القديمة تتساب تموت بالـ TTL."
+    },
+    {
+      "q": "إيه الفرق بين Cache Stampede و Cache Penetration و Cache Avalanche؟",
+      "a": "Stampede: انتهاء مفتاح ساخن واحد وهجوم آلاف الطلبات عليه. Penetration: طلبات لمعرفات وهمية غير موجودة. Avalanche: انتهاء صلاحية آلاف المفاتيح في نفس الثانية."
+    },
+    {
+      "q": "إزاي نمنع كل واحدة من كوارث الكاش التلاتة؟",
+      "a": "Stampede: قفل SET NX PX أو XFetch أو SWR. Penetration: تخزين __NULL__ بـ TTL قصير + Bloom Filter. Avalanche: إضافة TTL Jitter عشوائي."
+    },
+    {
+      "q": "ليه لازم نفصل Redis الكاش عن Redis طوابير BullMQ في سياسة الإخلاء؟",
+      "a": "لأن الكاش بيحتاج allkeys-lru/lfu عشان يطرد القديم لما الرام تتملي، أما الطوابير والأقفال فمحتاجة noeviction عشان مفيش مهام تتحذف بصمت."
+    }
   ]
 }

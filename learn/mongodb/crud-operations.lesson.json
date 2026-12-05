@@ -36,13 +36,187 @@
           "filename": "insert-ops.js",
           "code": "// 1) إدخال مستند واحد\nconst res = await db.collection(\"users\").[[0|insertOne]]({\n  name: \"Salma\", email: \"salma@hub.eg\", createdAt: new Date()\n});\n\n// 2) إدخال دفعة مع الاستمرار رغم أخطاء التكرار\nawait db.collection(\"users\").[[1|insertMany]](\n  [\n    { email: \"a@hub.eg\" },\n    { email: \"salma@hub.eg\" }, // Duplicate Key E11000!\n    { email: \"b@hub.eg\" }      // هيدخل بنجاح عشان ordered: false\n  ],\n  { [[2|ordered: false]] }\n);",
           "spots": [
-            { "title": "insertOne(doc)", "say": "بتدخل مستند واحد وترجع insertedId؛ مناسبة لطلبات التسجيل الفردية." },
-            { "title": "insertMany(docs, opts)", "say": "بتدخل مصفوفة مستندات في رحلة شبكية واحدة لتوفير وقت الـ Network." },
-            { "title": "ordered: false", "say": "بيسمح للسيرفر بتخطي المستند الفاشل وإكمال إدخال باقي المستندات السليمة، وممكن كمان ينفذهم بالتوازي أسرع." }
+            {
+              "title": "insertOne(doc)",
+              "say": "بتدخل مستند واحد وترجع insertedId؛ مناسبة لطلبات التسجيل الفردية."
+            },
+            {
+              "title": "insertMany(docs, opts)",
+              "say": "بتدخل مصفوفة مستندات في رحلة شبكية واحدة لتوفير وقت الـ Network."
+            },
+            {
+              "title": "ordered: false",
+              "say": "بيسمح للسيرفر بتخطي المستند الفاشل وإكمال إدخال باقي المستندات السليمة، وممكن كمان ينفذهم بالتوازي أسرع."
+            }
           ],
           "console": [
             "Inserted a@hub.eg & b@hub.eg | 1 writeError (E11000 on salma@hub.eg)"
-          ]
+          ],
+          "scene": {
+            "title": "مسار الكتابة: insertOne و insertMany",
+            "nodes": [
+              {
+                "id": "client",
+                "icon": "client",
+                "label": "Node.js App",
+                "sub": "insert()"
+              },
+              {
+                "id": "mongod",
+                "icon": "server",
+                "label": "mongod Primary",
+                "sub": "Write Gate"
+              },
+              {
+                "id": "wt",
+                "icon": "db",
+                "label": "WiredTiger",
+                "sub": "Journal + Data"
+              },
+              {
+                "id": "rep",
+                "icon": "cache",
+                "label": "Replica Oplog",
+                "sub": "w: majority"
+              }
+            ],
+            "steps": [
+              {
+                "title": "إرسال مستند واحد insertOne",
+                "say": "التطبيق بيبعت <bdi>insertOne</bdi> والـ <bdi>Driver</bdi> بيولّد <bdi>_id</bdi> محلياً قبل الإرسال.",
+                "from": "client",
+                "to": "mongod",
+                "tone": "amber",
+                "packet": "insertOne()",
+                "codeLine": [
+                  2,
+                  4
+                ],
+                "facts": [
+                  [
+                    "_ID",
+                    "Client Generated"
+                  ],
+                  [
+                    "OP",
+                    "OP_MSG"
+                  ]
+                ]
+              },
+              {
+                "title": "حفظ في WiredTiger + Journal",
+                "say": "<bdi>mongod</bdi> بيفحص الـ <bdi>Unique Indexes</bdi> ويكتب في <bdi>WiredTiger</bdi> والـ <bdi>Journal</bdi>.",
+                "from": "mongod",
+                "to": "wt",
+                "tone": "violet",
+                "packet": "Write + WAL",
+                "codeLine": 2,
+                "facts": [
+                  [
+                    "DURABLE",
+                    "Journaled"
+                  ],
+                  [
+                    "INDEX",
+                    "_id_ updated"
+                  ]
+                ]
+              },
+              {
+                "title": "تأكيد النسخ (Write Concern)",
+                "say": "عملية الكتابة بتتسجل في الـ <bdi>Oplog</bdi> عشان ترجع للعميل <bdi>acknowledged: true</bdi>.",
+                "from": "wt",
+                "to": "rep",
+                "tone": "ok",
+                "packet": "w: majority ACK",
+                "facts": [
+                  [
+                    "ACK",
+                    "insertedId"
+                  ],
+                  [
+                    "SAFE",
+                    "Durable"
+                  ]
+                ]
+              },
+              {
+                "title": "دفعة insertMany مع ordered: false",
+                "say": "في الدفعات الكبيرة، <bdi>ordered: false</bdi> بتخلي السيرفر يكمل باقي المستندات لو واحد ضرب <bdi>E11000</bdi>.",
+                "from": "client",
+                "to": "mongod",
+                "tone": "amber",
+                "packet": "Batch (ordered:false)",
+                "codeLine": [
+                  7,
+                  13
+                ],
+                "focus": "all",
+                "facts": [
+                  [
+                    "BATCH",
+                    "3 docs"
+                  ],
+                  [
+                    "ON ERR",
+                    "Continue"
+                  ]
+                ],
+                "inspect": {
+                  "summary": "Unordered Batch Write Result",
+                  "segments": [
+                    {
+                      "name": "Doc 1 (a@hub)",
+                      "bytes": 42,
+                      "tone": "ok"
+                    },
+                    {
+                      "name": "Doc 2 (E11000)",
+                      "bytes": 46,
+                      "tone": "bad"
+                    },
+                    {
+                      "name": "Doc 3 (b@hub)",
+                      "bytes": 42,
+                      "tone": "ok"
+                    }
+                  ],
+                  "layers": [
+                    {
+                      "name": "OPTIONS",
+                      "tone": "amber",
+                      "fields": [
+                        [
+                          "ordered",
+                          "false"
+                        ],
+                        [
+                          "writeConcern",
+                          "majority"
+                        ]
+                      ]
+                    },
+                    {
+                      "name": "RESULT",
+                      "tone": "ok",
+                      "fields": [
+                        [
+                          "insertedCount",
+                          "2"
+                        ],
+                        [
+                          "writeErrors",
+                          "1 (E11000)"
+                        ]
+                      ]
+                    }
+                  ],
+                  "raw": "insertMany([...], { ordered: false }) -> inserted: 2, err: E11000",
+                  "note": "لو سبتها ordered: true (الافتراضي)، المستند التالت مكانش هيدخل أبداً!"
+                }
+              }
+            ]
+          }
         },
         {
           "tab": "التعامل مع E11000",
@@ -53,11 +227,20 @@
           ],
           "tip": "في استيراد ملفات CSV أو مزامنة بيانات من API خارجي، دايماً فعّل <bdi><code>{ ordered: false }</code></bdi> عشان سجل واحد مكرر ميوقفش استيراد 10,000 سجل سليم.",
           "filename": "handle-bulk-err.js",
-          "code": "try {\n  await db.collection(\"leads\").insertMany(batch, { ordered: false });\n} catch (err) {\n  if ([[0|err.code === 11000]] || err.writeErrors) {\n    console.log(\"Saved:\", [[1|err.insertedCount]]);\n    console.log(\"Failed:\", [[2|err.writeErrors.length]]);\n  }\n}",
+          "code": "try {\n  await db.collection(\"leads\")\n    .insertMany(batch, { ordered: false });\n} catch (err) {\n  if ([[0|err.code === 11000]] || err.writeErrors) {\n    console.log(\"Saved:\", [[1|err.insertedCount]]);\n    console.log(\"Failed:\", [[2|err.writeErrors.length]]);\n  }\n}",
           "spots": [
-            { "title": "كود خطأ التكرار 11000", "say": "E11000 هو كود MongoDB القياسي لما قيمة تخالف Unique Index (زي _id أو email)." },
-            { "title": "err.insertedCount", "say": "بيديك عدد المستندات السليمة اللي دخلت الداتابيز فعلاً رغم وجود أخطاء في غيرها." },
-            { "title": "err.writeErrors", "say": "مصفوفة فيها تفاصيل كل مستند فشل (الـ index بتاعه وسبب الخطأ)." }
+            {
+              "title": "كود خطأ التكرار 11000",
+              "say": "E11000 هو كود MongoDB القياسي لما قيمة تخالف Unique Index (زي _id أو email)."
+            },
+            {
+              "title": "err.insertedCount",
+              "say": "بيديك عدد المستندات السليمة اللي دخلت الداتابيز فعلاً رغم وجود أخطاء في غيرها."
+            },
+            {
+              "title": "err.writeErrors",
+              "say": "مصفوفة فيها تفاصيل كل مستند فشل (الـ index بتاعه وسبب الخطأ)."
+            }
           ],
           "console": [
             "Saved: 498 | Failed: 2"
@@ -72,9 +255,18 @@
           "coach": "ركّز على الفرق بين الإدخال الفردي والجماعي وتأثير ordered: false.",
           "code": "const result = await db.collection(\"products\").[[0|insertMany]](\n  [\n    { [[1|_id: \"SKU-1\"]], title: \"Mouse\" },\n    { _id: \"SKU-2\", title: \"Pad\" }\n  ],\n  { [[2|ordered: false]] }\n);",
           "spots": [
-            { "title": "insertMany()", "say": "بتبعت الدفعة كلها في طلب شبكي واحد بدل رحلة لكل مستند." },
-            { "title": "معرّف مخصص _id", "say": "لو SKU-1 موجود قبل كده هيطلع خطأ E11000 Duplicate Key." },
-            { "title": "ordered: false", "say": "بيضمن إن SKU-2 هيدخل بنجاح حتى لو SKU-1 فشل بسبب التكرار." }
+            {
+              "title": "insertMany()",
+              "say": "بتبعت الدفعة كلها في طلب شبكي واحد بدل رحلة لكل مستند."
+            },
+            {
+              "title": "معرّف مخصص _id",
+              "say": "لو SKU-1 موجود قبل كده هيطلع خطأ E11000 Duplicate Key."
+            },
+            {
+              "title": "ordered: false",
+              "say": "بيضمن إن SKU-2 هيدخل بنجاح حتى لو SKU-1 فشل بسبب التكرار."
+            }
           ]
         },
         {
@@ -83,10 +275,22 @@
           "prompt": "عندك 100 مستند في insertMany والـ 10 رقم 10 مكرر (E11000). إيه اللي هيحصل لو مكتبتش ordered: false؟",
           "coach": "افتكر السلوك الافتراضي لـ insertMany في MongoDB.",
           "options": [
-            { "t": "أول 9 مستندات هتدخل، وهيقف عند رقم 10 ومش هيدخل باقي الـ 90 مستند", "why": "بالظبط! الوضع الافتراضي ordered: true بيوقف الدفعة عند أول خطأ ويسيّب الباقي." },
-            { "t": "هيلغي أول 9 مستندات كمان ويعمل Rollback تلقائي للكل", "why": "لأ، insertMany بدون Transaction مش بتعمل Rollback للي دخل قبل الخطأ." },
-            { "t": "هيكمل إدخال الـ 90 مستند الباقيين تلقائياً", "why": "ده بيحصل بس لو مررت { ordered: false } صراحة." },
-            { "t": "هيستبدل المستند القديم بالجديد تلقائياً", "why": "insertMany مش بتعمل Upsert ولا Replace؛ بتضرب خطأ E11000." }
+            {
+              "t": "أول 9 مستندات هتدخل، وهيقف عند رقم 10 ومش هيدخل باقي الـ 90 مستند",
+              "why": "بالظبط! الوضع الافتراضي ordered: true بيوقف الدفعة عند أول خطأ ويسيّب الباقي."
+            },
+            {
+              "t": "هيلغي أول 9 مستندات كمان ويعمل Rollback تلقائي للكل",
+              "why": "لأ، insertMany بدون Transaction مش بتعمل Rollback للي دخل قبل الخطأ."
+            },
+            {
+              "t": "هيكمل إدخال الـ 90 مستند الباقيين تلقائياً",
+              "why": "ده بيحصل بس لو مررت { ordered: false } صراحة."
+            },
+            {
+              "t": "هيستبدل المستند القديم بالجديد تلقائياً",
+              "why": "insertMany مش بتعمل Upsert ولا Replace؛ بتضرب خطأ E11000."
+            }
           ],
           "answer": 0
         },
@@ -96,8 +300,18 @@
           "prompt": "كمّل كود استيراد العملاء عشان يدخل كل السجلات السليمة حتى لو فيها إيميلات مكررة",
           "coach": "اختار الدالة الصح والخيار اللي بيمنع التوقف عند أول خطأ.",
           "code": "await db.collection(\"leads\").[[0]](\n  leadsArray,\n  { [[1]]: [[2]] }\n);",
-          "tokens": ["insertMany", "ordered", "false", "insertOne", "true"],
-          "answer": ["insertMany", "ordered", "false"],
+          "tokens": [
+            "insertMany",
+            "ordered",
+            "false",
+            "insertOne",
+            "true"
+          ],
+          "answer": [
+            "insertMany",
+            "ordered",
+            "false"
+          ],
           "hint": "نستخدم insertMany مع الخيار ordered قيمته false.",
           "why": "insertMany مع ordered: false بيكمل إدخال كل المستندات السليمة في الدفعة ويدي أداء أعلى."
         }
@@ -119,16 +333,193 @@
             "أما <bdi><code>findOne(filter)</code></bdi> فبترجع أول مستند مطابق مباشرة (أو <bdi><code>null</code></bdi> لو ملقتش) ومفيش معاها Cursor."
           ],
           "filename": "cursor-read.js",
-          "code": "// سحب صفحة محددة بـ Cursor modifiers:\nconst page = await db.collection(\"products\")\n  .find({ category: \"books\" }, { [[0|projection: { title: 1, price: 1, _id: 0 }]] })\n  .[[1|sort({ price: -1 })]]\n  .[[2|skip(20)]]\n  .[[3|limit(10)]]\n  .toArray();",
+          "code": "// سحب صفحة محددة بـ Cursor modifiers:\nconst page = await db.collection(\"products\")\n  .find(\n    { category: \"books\" },\n    { [[0|projection: { title: 1, price: 1, _id: 0 }]] }\n  )\n  .[[1|sort({ price: -1 })]]\n  .[[2|skip(20)]]\n  .[[3|limit(10)]]\n  .toArray();",
           "spots": [
-            { "title": "Projection (تحديد الحقول)", "say": "بنرجّع title و price بس ونخفي _id عشان نوفر حجم الشبكة ومنبعتش بيانات ملهاش لازمة." },
-            { "title": "sort({ price: -1 })", "say": "1 يعني تصاعدي (Ascending) و -1 يعني تنازلي (Descending)." },
-            { "title": "skip(20)", "say": "يتخطى أول 20 نتيجة (مثلاً الصفحة التالتة لو الصفحة 10 عناصر)." },
-            { "title": "limit(10)", "say": "يحدد الحد الأقصى للنتائج بـ 10 مستندات بس لحماية الذاكرة." }
+            {
+              "title": "Projection (تحديد الحقول)",
+              "say": "بنرجّع title و price بس ونخفي _id عشان نوفر حجم الشبكة ومنبعتش بيانات ملهاش لازمة."
+            },
+            {
+              "title": "sort({ price: -1 })",
+              "say": "1 يعني تصاعدي (Ascending) و -1 يعني تنازلي (Descending)."
+            },
+            {
+              "title": "skip(20)",
+              "say": "يتخطى أول 20 نتيجة (مثلاً الصفحة التالتة لو الصفحة 10 عناصر)."
+            },
+            {
+              "title": "limit(10)",
+              "say": "يحدد الحد الأقصى للنتائج بـ 10 مستندات بس لحماية الذاكرة."
+            }
           ],
           "console": [
             "Returned 10 docs (only title & price fields, sorted DESC)"
-          ]
+          ],
+          "scene": {
+            "title": "رحلة الـ Cursor والـ Projection في find()",
+            "nodes": [
+              {
+                "id": "app",
+                "icon": "client",
+                "label": "Node.js App",
+                "sub": "toArray()"
+              },
+              {
+                "id": "planner",
+                "icon": "api",
+                "label": "Query Planner",
+                "sub": "Filter+Sort"
+              },
+              {
+                "id": "cursor",
+                "icon": "queue",
+                "label": "Server Cursor",
+                "sub": "Batch 101"
+              },
+              {
+                "id": "db",
+                "icon": "db",
+                "label": "Collection",
+                "sub": "products"
+              }
+            ],
+            "steps": [
+              {
+                "title": "بناء الاستعلام والـ Projection",
+                "say": "الـ <bdi>find()</bdi> مش بيسحب الداتا فوراً — هو بيبعت الفلتر والـ <bdi>projection</bdi> بس.",
+                "from": "app",
+                "to": "planner",
+                "tone": "amber",
+                "packet": "find(books)",
+                "codeLine": [
+                  2,
+                  5
+                ],
+                "facts": [
+                  [
+                    "LAZY",
+                    "Cursor Created"
+                  ],
+                  [
+                    "PROJ",
+                    "title, price"
+                  ]
+                ]
+              },
+              {
+                "title": "تطبيق sort و skip و limit",
+                "say": "السيرفر يرتب بـ <bdi>sort</bdi> وينط <bdi>skip(20)</bdi> وياخد <bdi>limit(10)</bdi> قبل الإرسال.",
+                "from": "planner",
+                "to": "db",
+                "tone": "violet",
+                "packet": "Scan + Slice",
+                "codeLine": [
+                  6,
+                  8
+                ],
+                "facts": [
+                  [
+                    "ORDER",
+                    "sort → skip → limit"
+                  ],
+                  [
+                    "DOCS",
+                    "10 max"
+                  ]
+                ]
+              },
+              {
+                "title": "تعبئة دفعة الـ Cursor",
+                "say": "النتيجة تتجهز في <bdi>Cursor</bdi> بحقول <bdi>title</bdi> و<bdi>price</bdi> فقط لتوفير الشبكة.",
+                "from": "db",
+                "to": "cursor",
+                "tone": "accent",
+                "packet": "Batch (10 docs)",
+                "codeLine": 4,
+                "facts": [
+                  [
+                    "EXCLUDED",
+                    "_id: 0"
+                  ],
+                  [
+                    "BANDWIDTH",
+                    "Minimal"
+                  ]
+                ],
+                "inspect": {
+                  "summary": "Cursor Batch Wire Response",
+                  "segments": [
+                    {
+                      "name": "Cursor ID",
+                      "bytes": 8,
+                      "tone": "accent"
+                    },
+                    {
+                      "name": "Projected Docs (10)",
+                      "bytes": 420,
+                      "tone": "ok"
+                    }
+                  ],
+                  "layers": [
+                    {
+                      "name": "CURSOR",
+                      "tone": "accent",
+                      "fields": [
+                        [
+                          "id",
+                          "0 (exhausted)"
+                        ],
+                        [
+                          "ns",
+                          "shop.products"
+                        ]
+                      ]
+                    },
+                    {
+                      "name": "PROJECTION",
+                      "tone": "ok",
+                      "fields": [
+                        [
+                          "title",
+                          "1"
+                        ],
+                        [
+                          "price",
+                          "1"
+                        ],
+                        [
+                          "_id",
+                          "0"
+                        ]
+                      ]
+                    }
+                  ],
+                  "raw": "{ cursor: { id: 0, firstBatch: [{ title: \"Mongo 8\", price: 450 }] } }",
+                  "note": "استخدام Projection بيمنع إرسال حقول ضخمة ملهاش لازمة عبر الشبكة."
+                }
+              },
+              {
+                "title": "استلام المصفوفة بـ toArray()",
+                "say": "دالة <bdi>toArray()</bdi> تسحب الدفعة للـ <bdi>Node.js</bdi> وتقفل الـ <bdi>Cursor</bdi> تلقائياً.",
+                "from": "cursor",
+                "to": "app",
+                "tone": "ok",
+                "packet": "10 Products",
+                "codeLine": 9,
+                "focus": "all",
+                "facts": [
+                  [
+                    "CLOSED",
+                    "Cursor Freed"
+                  ],
+                  [
+                    "RAM",
+                    "Safe"
+                  ]
+                ]
+              }
+            ]
+          }
         },
         {
           "tab": "قواعد Projection",
@@ -140,10 +531,16 @@
           "warning": "الـ <bdi><code>find().sort().skip().limit()</code></bdi> مهما غيرت ترتيبهم في الكود، MongoDB دايماً بتنفذهم بالترتيب الثابت: <strong><bdi><code>sort</code></bdi> ثم <bdi><code>skip</code></bdi> ثم <bdi><code>limit</code></bdi></strong>!",
           "tip": "لو عندك آلاف الصفحات، <bdi><code>skip(100000)</code></bdi> بطيء جداً لأن المحرك بيعدّي على 100 ألف مستند ويرميهم! استخدم <strong>Keyset / Cursor Pagination</strong> بفلتر <bdi><code>{ _id: { $gt: lastSeenId } }</code></bdi> مع <bdi><code>limit(20)</code></bdi> عشان يقفز فوراً على الفهرس في 1ms.",
           "filename": "projection-pagination.js",
-          "code": "// غلط: خلط 1 و 0 لغير _id يرمي خطأ!\n// find({}, { projection: { name: 1, password: 0 } }) -> ERROR\n\n// صح: Keyset Pagination سريعة بدل skip(100000)\nconst next = await db.collection(\"logs\")\n  .find({ [[0|_id: { $gt: lastId }]] }, { projection: { [[1|msg: 1, _id: 0]] } })\n  .sort({ _id: 1 })\n  .limit(20)\n  .toArray();",
+          "code": "// غلط: خلط 1 و 0 لغير _id يرمي خطأ!\n// find({}, { projection: { name: 1, password: 0 } }) -> ERROR\n\n// صح: Keyset Pagination سريعة بدل skip(100000)\nconst next = await db.collection(\"logs\")\n  .find(\n    { [[0|_id: { $gt: lastId }]] },\n    { projection: { [[1|msg: 1, _id: 0]] } }\n  )\n  .sort({ _id: 1 })\n  .limit(20)\n  .toArray();",
           "spots": [
-            { "title": "Keyset Pagination بـ $gt", "say": "بدل ما تعدي على 100 ألف صف بـ skip()، بتقفز فوراً لأول سجل بعد آخر _id شفته باستخدام الفهرس." },
-            { "title": "الاستثناء الوحيد في Projection", "say": "تقدر تجمع 1 مع _id: 0 عشان تخفي _id وترجّع الحقول اللي حددتها بس." }
+            {
+              "title": "Keyset Pagination بـ $gt",
+              "say": "بدل ما تعدي على 100 ألف صف بـ skip()، بتقفز فوراً لأول سجل بعد آخر _id شفته باستخدام الفهرس."
+            },
+            {
+              "title": "الاستثناء الوحيد في Projection",
+              "say": "تقدر تجمع 1 مع _id: 0 عشان تخفي _id وترجّع الحقول اللي حددتها بس."
+            }
           ],
           "console": [
             "Page fetched in 0.8ms using IXSCAN (0 skipped docs)"
@@ -158,15 +555,41 @@
           "prompt": "فرّز كل تعبير Projection: صحيح ومقبول في MongoDB ولا هيرمي خطأ؟",
           "coach": "افتكر قاعدة خلط 1 و 0 والاستثناء الوحيد بتاع _id.",
           "buckets": [
-            { "id": "ok", "label": "Projection صحيحة ✅" },
-            { "id": "err", "label": "هترمي خطأ ❌" }
+            {
+              "id": "ok",
+              "label": "Projection صحيحة ✅"
+            },
+            {
+              "id": "err",
+              "label": "هترمي خطأ ❌"
+            }
           ],
           "items": [
-            { "t": "{ name: 1, email: 1, _id: 0 }", "b": "ok", "why": "إخفاء _id: 0 مع حقول inclusion (1) هو الاستثناء الوحيد المسموح." },
-            { "t": "{ passwordHash: 0, refreshToken: 0 }", "b": "ok", "why": "Exclusion كامل (كله 0) لإخفاء الحقول الحساسة فقط — صحيح 100%." },
-            { "t": "{ name: 1, passwordHash: 0 }", "b": "err", "why": "ممنوع تخلط 1 و 0 على حقول عادية في نفس الـ Projection." },
-            { "t": "{ title: 1, price: 1 }", "b": "ok", "why": "Inclusion صريح للحقول المطلوبة (مع إرجاع _id تلقائياً) — صحيح." },
-            { "t": "{ email: 0, role: 1, _id: 0 }", "b": "err", "why": "هنا خلطت email: 0 مع role: 1 وده ممنوع حتى لو _id: 0 موجود." }
+            {
+              "t": "{ name: 1, email: 1, _id: 0 }",
+              "b": "ok",
+              "why": "إخفاء _id: 0 مع حقول inclusion (1) هو الاستثناء الوحيد المسموح."
+            },
+            {
+              "t": "{ passwordHash: 0, refreshToken: 0 }",
+              "b": "ok",
+              "why": "Exclusion كامل (كله 0) لإخفاء الحقول الحساسة فقط — صحيح 100%."
+            },
+            {
+              "t": "{ name: 1, passwordHash: 0 }",
+              "b": "err",
+              "why": "ممنوع تخلط 1 و 0 على حقول عادية في نفس الـ Projection."
+            },
+            {
+              "t": "{ title: 1, price: 1 }",
+              "b": "ok",
+              "why": "Inclusion صريح للحقول المطلوبة (مع إرجاع _id تلقائياً) — صحيح."
+            },
+            {
+              "t": "{ email: 0, role: 1, _id: 0 }",
+              "b": "err",
+              "why": "هنا خلطت email: 0 مع role: 1 وده ممنوع حتى لو _id: 0 موجود."
+            }
           ]
         },
         {
@@ -176,8 +599,12 @@
           "coach": "بص على الـ Projection وكمان على طريقة استرجاع النتايج من find().",
           "code": "const list = await db.collection(\"users\")\n  .find(\n    { [[ok|active: true]] },\n    { projection: { [[0|name: 1, password: 0]] } }\n  )\n  .[[ok|sort({ createdAt: -1 })]]\n  .[[1|skip(500000)]]\n  .limit(10).toArray();",
           "bugs": [
-            { "why": "خلط 1 و 0 لغير _id في الـ Projection بيرمي خطأ! اكتفي بـ { name: 1 } أو { password: 0 }." },
-            { "why": "skip(500000) في Deep Pagination كارثة أداء لأن المحرك بيفحص ويرمي نص مليون مستند؛ استخدم Keyset Pagination بـ $lt/$gt على الفهرس." }
+            {
+              "why": "خلط 1 و 0 لغير _id في الـ Projection بيرمي خطأ! اكتفي بـ { name: 1 } أو { password: 0 }."
+            },
+            {
+              "why": "skip(500000) في Deep Pagination كارثة أداء لأن المحرك بيفحص ويرمي نص مليون مستند؛ استخدم Keyset Pagination بـ $lt/$gt على الفهرس."
+            }
           ]
         },
         {
@@ -211,21 +638,53 @@
             "2) <strong>المنطق (<bdi><code>Logical</code></bdi>)</strong>: كتابة حقلين جنب بعض تعتبر <bdi><code>Implicit AND</code></bdi>، أما <bdi><code>$or</code></bdi> و <bdi><code>$nor</code></bdi> و <bdi><code>$and</code></bdi> الصريحة فبتاخد مصفوفة شروط. 3) <strong>العناصر (<bdi><code>Element</code></bdi>)</strong>: <bdi><code>$exists</code></bdi> (هل الحقل موجود أصلاً؟) و <bdi><code>$type</code></bdi> (فحص نوع BSON زي <bdi><code>\"decimal\"</code></bdi> أو <bdi><code>\"date\"</code></bdi>)."
           ],
           "table": {
-            "headers": ["المشغل", "المعنى", "مثال سريع"],
+            "headers": [
+              "المشغل",
+              "المعنى",
+              "مثال سريع"
+            ],
             "rows": [
-              ["<code>$gt / $lte</code>", "أكبر من / أصغر من أو يساوي", "<code>{ price: { $gt: 100, $lte: 500 } }</code>"],
-              ["<code>$in / $nin</code>", "ضمن القائمة / خارج القائمة", "<code>{ role: { $in: [\"admin\", \"mod\"] } }</code>"],
-              ["<code>$or</code>", "واحد على الأقل من الشروط يتحقق", "<code>{ $or: [{ stock: 0 }, { archived: true }] }</code>"],
-              ["<code>$exists / $type</code>", "فحص وجود الحقل ونوعه في BSON", "<code>{ phone: { $exists: true, $type: \"string\" } }</code>"]
+              [
+                "<code>$gt / $lte</code>",
+                "أكبر من / أصغر من أو يساوي",
+                "<code>{ price: { $gt: 100, $lte: 500 } }</code>"
+              ],
+              [
+                "<code>$in / $nin</code>",
+                "ضمن القائمة / خارج القائمة",
+                "<code>{ role: { $in: [\"admin\", \"mod\"] } }</code>"
+              ],
+              [
+                "<code>$or</code>",
+                "واحد على الأقل من الشروط يتحقق",
+                "<code>{ $or: [{ stock: 0 }, { archived: true }] }</code>"
+              ],
+              [
+                "<code>$exists / $type</code>",
+                "فحص وجود الحقل ونوعه في BSON",
+                "<code>{ phone: { $exists: true, $type: \"string\" } }</code>"
+              ]
             ]
           },
           "filename": "query-selectors.js",
           "code": "const results = await db.collection(\"products\").find({\n  [[0|price: { $gte: 200, $lte: 1000 }]],\n  category: { [[1|$in]]: [\"laptop\", \"tablet\"] },\n  [[2|$or]]: [{ inStock: true }, { preOrder: true }],\n  [[3|discount: { $exists: true, $ne: 0 }]]\n}).toArray();",
           "spots": [
-            { "title": "نطاق سعري ($gte و $lte)", "say": "تقدر تحط أكتر من مشغل مقارنة على نفس الحقل جوا نفس الـ Object." },
-            { "title": "الانتماء لقائمة ($in)", "say": "بديل أنضف وأسرع من عمل $or على نفس الحقل لقيم متعددة." },
-            { "title": "المنطق ($or)", "say": "بيرجّع المستند لو أي شرط من المصفوفة تحقق." },
-            { "title": "فحص الوجود ($exists)", "say": "بيفرق بين مستند مفيهوش حقل discount أصلاً وبين مستند قيمته 0." }
+            {
+              "title": "نطاق سعري ($gte و $lte)",
+              "say": "تقدر تحط أكتر من مشغل مقارنة على نفس الحقل جوا نفس الـ Object."
+            },
+            {
+              "title": "الانتماء لقائمة ($in)",
+              "say": "بديل أنضف وأسرع من عمل $or على نفس الحقل لقيم متعددة."
+            },
+            {
+              "title": "المنطق ($or)",
+              "say": "بيرجّع المستند لو أي شرط من المصفوفة تحقق."
+            },
+            {
+              "title": "فحص الوجود ($exists)",
+              "say": "بيفرق بين مستند مفيهوش حقل discount أصلاً وبين مستند قيمته 0."
+            }
           ],
           "console": [
             "Matched 14 products matching range, category, and stock OR preOrder"
@@ -241,11 +700,20 @@
           ],
           "warning": "إوعى تعتمد على <bdi><code>\"arr.fieldA\"</code></bdi> مع <bdi><code>\"arr.fieldB\"</code></bdi> لما تكون محتاج الشرطين يتجمعوا في نفس الـ Sub-document — استخدم <bdi><code>$elemMatch</code></bdi> دايماً!",
           "filename": "elemmatch.js",
-          "code": "// غلط: ممكن يطابق js من عنصر و score>=90 من عنصر تاني!\n// db.students.find({ \"grades.subject\": \"js\", \"grades.score\": { $gte: 90 } })\n\n// صح: الشرطين لازم يتحققوا جوا نفس العنصر بالظبط\nconst topJs = await db.collection(\"students\").find({\n  grades: {\n    [[0|$elemMatch]]: {\n      [[1|subject: \"js\"]],\n      [[2|score: { $gte: 90 }]]\n    }\n  }\n}).toArray();",
+          "code": "// غلط: ممكن يطابق js من عنصر و score>=90 من عنصر تاني!\n// ❌ بدون $elemMatch: يطابق عنصرين مختلفين في المصفوفة!\n\n// صح: الشرطين لازم يتحققوا جوا نفس العنصر بالظبط\nconst topJs = await db.collection(\"students\").find({\n  grades: {\n    [[0|$elemMatch]]: {\n      [[1|subject: \"js\"]],\n      [[2|score: { $gte: 90 }]]\n    }\n  }\n}).toArray();",
           "spots": [
-            { "title": "مشغل $elemMatch", "say": "يضمن إن عنصر واحد في مصفوفة grades يحقق كل الشروط اللي جواه مع بعض." },
-            { "title": "الشرط الأول داخل نفس العنصر", "say": "لازم العنصر نفسه يكون subject بتاعه \"js\"." },
-            { "title": "الشرط التاني داخل نفس العنصر", "say": "ولازم نفس العنصر ده يكون score بتاعه أكبر من أو يساوي 90." }
+            {
+              "title": "مشغل $elemMatch",
+              "say": "يضمن إن عنصر واحد في مصفوفة grades يحقق كل الشروط اللي جواه مع بعض."
+            },
+            {
+              "title": "الشرط الأول داخل نفس العنصر",
+              "say": "لازم العنصر نفسه يكون subject بتاعه \"js\"."
+            },
+            {
+              "title": "الشرط التاني داخل نفس العنصر",
+              "say": "ولازم نفس العنصر ده يكون score بتاعه أكبر من أو يساوي 90."
+            }
           ],
           "console": [
             "Matched only students with score >= 90 specifically in 'js'"
@@ -259,10 +727,22 @@
           "prompt": "وصّل كل مشغل استعلام بالوظيفة الدقيقة بتاعته",
           "coach": "دي المشغلات اللي هتكتبها كل يوم في Express و MongoDB.",
           "pairs": [
-            ["$in", "مطابقة الحقل لأي قيمة داخل قائمة قيم محددة"],
-            ["$exists", "التحقق هل الحقل موجود في المستند أم لا"],
-            ["$type", "تصفية المستندات حسب نوع BSON الفعلي للحقل"],
-            ["$elemMatch", "مطابقة عدة شروط معاً داخل نفس العنصر في المصفوفة"]
+            [
+              "$in",
+              "مطابقة الحقل لأي قيمة داخل قائمة قيم محددة"
+            ],
+            [
+              "$exists",
+              "التحقق هل الحقل موجود في المستند أم لا"
+            ],
+            [
+              "$type",
+              "تصفية المستندات حسب نوع BSON الفعلي للحقل"
+            ],
+            [
+              "$elemMatch",
+              "مطابقة عدة شروط معاً داخل نفس العنصر في المصفوفة"
+            ]
           ]
         },
         {
@@ -271,10 +751,22 @@
           "prompt": "طالب عنده tags: [{ name: 'react', lvl: 1 }, { name: 'node', lvl: 3 }]. لو بحثت بـ { 'tags.name': 'react', 'tags.lvl': { $gte: 3 } } إيه اللي هيحصل؟",
           "coach": "فكّر في طريقة تقييم MongoDB لشروط المصفوفات بدون $elemMatch.",
           "options": [
-            { "t": "المستند هيطابق بالغلط لأن react موجودة في عنصر و lvl: 3 موجودة في عنصر تاني", "why": "برافو! ده Cross-Element False Positive؛ عشان تمنعه لازم تستخدم { tags: { $elemMatch: { name: 'react', lvl: { $gte: 3 } } } }." },
-            { "t": "المستند مش هيطابق لأن MongoDB بتشغل $elemMatch تلقائياً", "why": "لأ، MongoDB مش بتشغل $elemMatch تلقائياً؛ لازم تكتبه صراحة." },
-            { "t": "الاستعلام هيرمي Syntax Error", "why": "الاستعلام صحيح نحوياً لكنه هيرجع نتيجة غلط منطقياً." },
-            { "t": "هيرجع بس العنصر التاني من المصفوفة", "why": "find() بترجع المستند بالكامل لو تطابق." }
+            {
+              "t": "المستند هيطابق بالغلط لأن react موجودة في عنصر و lvl: 3 موجودة في عنصر تاني",
+              "why": "برافو! ده Cross-Element False Positive؛ عشان تمنعه لازم تستخدم { tags: { $elemMatch: { name: 'react', lvl: { $gte: 3 } } } }."
+            },
+            {
+              "t": "المستند مش هيطابق لأن MongoDB بتشغل $elemMatch تلقائياً",
+              "why": "لأ، MongoDB مش بتشغل $elemMatch تلقائياً؛ لازم تكتبه صراحة."
+            },
+            {
+              "t": "الاستعلام هيرمي Syntax Error",
+              "why": "الاستعلام صحيح نحوياً لكنه هيرجع نتيجة غلط منطقياً."
+            },
+            {
+              "t": "هيرجع بس العنصر التاني من المصفوفة",
+              "why": "find() بترجع المستند بالكامل لو تطابق."
+            }
           ],
           "answer": 0
         },
@@ -284,11 +776,25 @@
           "prompt": "صلّح الاستعلام ده باستخدام $elemMatch عشان يجيب الطلبات اللي فيها منتج واحد بسعر >= 500 وكمية >= 2 معاً",
           "coach": "لف الشرطين جوا items: { $elemMatch: { ... } }.",
           "start": "db.orders.find({\n  \"items.price\": { $gte: 500 },\n  \"items.qty\": { $gte: 2 }\n});",
-          "chips": ["items: { $elemMatch: {", "price: { $gte: 500 },", "qty: { $gte: 2 }", "} }"],
+          "chips": [
+            "items: { $elemMatch: {",
+            "price: { $gte: 500 },",
+            "qty: { $gte: 2 }",
+            "} }"
+          ],
           "checks": [
-            { "regex": "items\\s*:\\s*\\{\\s*\\$elemMatch\\s*:", "fail": "استخدم items: { $elemMatch: { ... } } لضمان تطابق الشرطين في نفس العنصر." },
-            { "regex": "price\\s*:\\s*\\{\\s*\\$gte\\s*:\\s*500\\s*\\}", "fail": "حط شرط price: { $gte: 500 } جوا $elemMatch." },
-            { "regex": "qty\\s*:\\s*\\{\\s*\\$gte\\s*:\\s*2\\s*\\}", "fail": "حط شرط qty: { $gte: 2 } جوا $elemMatch." }
+            {
+              "regex": "items\\s*:\\s*\\{\\s*\\$elemMatch\\s*:",
+              "fail": "استخدم items: { $elemMatch: { ... } } لضمان تطابق الشرطين في نفس العنصر."
+            },
+            {
+              "regex": "price\\s*:\\s*\\{\\s*\\$gte\\s*:\\s*500\\s*\\}",
+              "fail": "حط شرط price: { $gte: 500 } جوا $elemMatch."
+            },
+            {
+              "regex": "qty\\s*:\\s*\\{\\s*\\$gte\\s*:\\s*2\\s*\\}",
+              "fail": "حط شرط qty: { $gte: 2 } جوا $elemMatch."
+            }
           ],
           "solution": "db.orders.find({\n  items: { $elemMatch: { price: { $gte: 500 }, qty: { $gte: 2 } } }\n});"
         }
@@ -317,10 +823,22 @@
           "filename": "atomic-updates.js",
           "code": "// تعديل ذري آمن ضد Race Conditions:\nawait db.collection(\"wallets\").updateOne(\n  { _id: userId, [[0|balance: { $gte: 100 }]] },\n  {\n    [[1|$inc: { balance: -100 }]],\n    [[2|$set: { updatedAt: new Date() }]],\n    [[3|$unset: { tempHold: \"\" }]]\n  }\n);",
           "spots": [
-            { "title": "شرط كفاية الرصيد الذري", "say": "التحقق من الرصيد والخصم بيحصلوا في نفس العملية الذرية، فمستحيل الرصيد ينزل بالسالب!" },
-            { "title": "الخصم الذري بـ $inc", "say": "يزود أو ينقص الرقم مباشرة على السيرفر بدون Read-Modify-Write." },
-            { "title": "التعديل الموضعي بـ $set", "say": "يعدّل أو ينشئ الحقل المحدد بس بدون المساس بباقي حقول المستند." },
-            { "title": "حذف حقل بـ $unset", "say": "بيشيل الحقل tempHold نهائياً من المستند." }
+            {
+              "title": "شرط كفاية الرصيد الذري",
+              "say": "التحقق من الرصيد والخصم بيحصلوا في نفس العملية الذرية، فمستحيل الرصيد ينزل بالسالب!"
+            },
+            {
+              "title": "الخصم الذري بـ $inc",
+              "say": "يزود أو ينقص الرقم مباشرة على السيرفر بدون Read-Modify-Write."
+            },
+            {
+              "title": "التعديل الموضعي بـ $set",
+              "say": "يعدّل أو ينشئ الحقل المحدد بس بدون المساس بباقي حقول المستند."
+            },
+            {
+              "title": "حذف حقل بـ $unset",
+              "say": "بيشيل الحقل tempHold نهائياً من المستند."
+            }
           ],
           "console": [
             "{ matchedCount: 1, modifiedCount: 1 } — balance decremented atomically"
@@ -337,10 +855,22 @@
           "filename": "array-updates.js",
           "code": "// 1) إضافة أحدث سجل والاحتفاظ بآخر 5 سجلات فقط ($each + $slice)\nawait db.collection(\"users\").updateOne({ _id: uid }, {\n  [[0|$addToSet: { roles: \"instructor\" }]],\n  $push: { recentLogins: { $each: [new Date()], [[1|$slice: -5]] } }\n});\n\n// 2) تعديل كل المواد اللي درجتها >= 60 بـ arrayFilters\nawait db.collection(\"students\").updateMany({}, {\n  [[2|$set]]: { \"grades.$[g].passed\": true }\n}, { [[3|arrayFilters]]: [{ \"g.score\": { $gte: 60 } }] });",
           "spots": [
-            { "title": "$addToSet لمنع التكرار", "say": "لو 'instructor' موجودة أصلاً في roles مش هيضيفها تاني." },
-            { "title": "$each + $slice: -5", "say": "بيقص المصفوفة تلقائياً ويسيّب آخر 5 عناصر بس عشان المستند يفضل خفيف." },
-            { "title": "المشغل المفلتر $[g]", "say": "يربط كل عنصر في مصفوفة grades بالمتغير g اللي متعرف في arrayFilters." },
-            { "title": "خيار arrayFilters", "say": "يحدد الشرط اللي لازم يتحقق في العنصر g عشان يتعدل (هنا score >= 60)." }
+            {
+              "title": "$addToSet لمنع التكرار",
+              "say": "لو 'instructor' موجودة أصلاً في roles مش هيضيفها تاني."
+            },
+            {
+              "title": "$each + $slice: -5",
+              "say": "بيقص المصفوفة تلقائياً ويسيّب آخر 5 عناصر بس عشان المستند يفضل خفيف."
+            },
+            {
+              "title": "المشغل المفلتر $[g]",
+              "say": "يربط كل عنصر في مصفوفة grades بالمتغير g اللي متعرف في arrayFilters."
+            },
+            {
+              "title": "خيار arrayFilters",
+              "say": "يحدد الشرط اللي لازم يتحقق في العنصر g عشان يتعدل (هنا score >= 60)."
+            }
           ],
           "console": [
             "Updated all passing grade entries across matching students"
@@ -355,9 +885,18 @@
           "coach": "اضغط على الـ 3 نقاط عشان تشوف إزاي كل مشغل بيشتغل على المستند.",
           "code": "await db.collection(\"users\").updateOne({ _id: uid }, {\n  [[0|$inc: { points: 50 }]],\n  [[1|$addToSet: { badges: \"fast-learner\" }]],\n  [[2|$pull: { alerts: { seen: true } }]]\n});",
           "spots": [
-            { "title": "$inc (زيادة ذرية)", "say": "يزود 50 نقطة مباشرة في WiredTiger بدون خطر Race Condition." },
-            { "title": "$addToSet (إضافة بدون تكرار)", "say": "يضيف الوسام مرة واحدة فقط حتى لو الكود اتنادى مرتين." },
-            { "title": "$pull (حذف مشروط)", "say": "يمسح كل الإشعارات المقروءة (seen: true) من مصفوفة alerts." }
+            {
+              "title": "$inc (زيادة ذرية)",
+              "say": "يزود 50 نقطة مباشرة في WiredTiger بدون خطر Race Condition."
+            },
+            {
+              "title": "$addToSet (إضافة بدون تكرار)",
+              "say": "يضيف الوسام مرة واحدة فقط حتى لو الكود اتنادى مرتين."
+            },
+            {
+              "title": "$pull (حذف مشروط)",
+              "say": "يمسح كل الإشعارات المقروءة (seen: true) من مصفوفة alerts."
+            }
           ]
         },
         {
@@ -365,10 +904,14 @@
           "type": "bughunt",
           "prompt": "اقنص الكارثتين في كود تعديل الرصيد والملف الشخصي ده",
           "coach": "واحدة بتعمل Race Condition والتانية بتمسح بيانات المستخدم كلها!",
-          "code": "const u = await db.collection(\"users\").findOne({ [[ok|_id: uid]] });\n[[0|await db.collection(\"users\").updateOne({ _id: uid }, { $set: { balance: u.balance - 50 } });]]\n[[1|await db.collection(\"users\").replaceOne({ _id: uid }, { nickname: \"Captain\" });]]",
+          "code": "const u = await db.collection(\"users\").findOne({ [[ok|_id: uid]] });\n[[0|await db.collection(\"users\").updateOne(\n  { _id: uid },\n  { $set: { balance: u.balance - 50 } }\n);]]\n[[1|await db.collection(\"users\").replaceOne(\n  { _id: uid },\n  { nickname: \"Captain\" }\n);]]",
           "bugs": [
-            { "why": "Read-Modify-Write بالـ $set بعد القراءة للـ RAM يعرض الرصيد لـ Lost Update Race Condition؛ استخدم { $inc: { balance: -50 } } مع شرط { balance: { $gte: 50 } }." },
-            { "why": "replaceOne بتستبدل المستند بالكامل وتمسح الاسم والرصيد والإيميل وتسيب _id و nickname بس! استخدم updateOne مع $set." }
+            {
+              "why": "Read-Modify-Write بالـ $set بعد القراءة للـ RAM يعرض الرصيد لـ Lost Update Race Condition؛ استخدم { $inc: { balance: -50 } } مع شرط { balance: { $gte: 50 } }."
+            },
+            {
+              "why": "replaceOne بتستبدل المستند بالكامل وتمسح الاسم والرصيد والإيميل وتسيب _id و nickname بس! استخدم updateOne مع $set."
+            }
           ]
         },
         {
@@ -377,8 +920,18 @@
           "prompt": "كمّل التعديل الذري عشان يضيف آخر زيارة ويحتفظ بآخر 10 زيارات فقط بدون تكرار الوسم",
           "coach": "اختار مشغلات المصفوفات الصح من تحت.",
           "code": "await db.collection(\"users\").updateOne({ _id: uid }, {\n  [[0]]: { tags: \"pro\" },\n  [[1]]: { visits: { $each: [new Date()], [[2]]: -10 } }\n});",
-          "tokens": ["$addToSet", "$push", "$slice", "$pull", "$set"],
-          "answer": ["$addToSet", "$push", "$slice"],
+          "tokens": [
+            "$addToSet",
+            "$push",
+            "$slice",
+            "$pull",
+            "$set"
+          ],
+          "answer": [
+            "$addToSet",
+            "$push",
+            "$slice"
+          ],
           "hint": "منع التكرار بـ $addToSet، والإضافة المقصوصة بـ $push و $slice: -10.",
           "why": "$addToSet يمنع تكرار الوسم، و $push مع $each و $slice: -10 يحافظ على حجم المصفوفة محدوداً بآخر 10 عناصر."
         }
@@ -402,10 +955,22 @@
           "filename": "find-and-upsert.js",
           "code": "// إحصاء زيارات يومية بـ Upsert ذري + إرجاع المستند بعد التعديل:\nconst stat = await db.collection(\"dailyStats\").[[0|findOneAndUpdate]](\n  { date: \"2026-11-28\" },\n  {\n    $inc: { visits: 1 },\n    [[1|$setOnInsert: { createdAt: new Date() }]]\n  },\n  { [[2|upsert: true]], [[3|returnDocument: \"after\"]] }\n);",
           "spots": [
-            { "title": "findOneAndUpdate", "say": "تبحث وتعدّل وترجع المستند في عملية ذرية واحدة ورحلة شبكية واحدة." },
-            { "title": "$setOnInsert", "say": "بيتنفذ بس لو الـ Upsert أنشأ مستند جديد، وبيتجاهل تماماً لو المستند موجود قبل كده." },
-            { "title": "upsert: true", "say": "لو مفيش سجل لتاريخ اليوم، بينشئه تلقائياً ويحط visits: 1." },
-            { "title": "returnDocument: 'after'", "say": "يضمن رجوع المستند بعد تطبيق الزيادة مش قبلها." }
+            {
+              "title": "findOneAndUpdate",
+              "say": "تبحث وتعدّل وترجع المستند في عملية ذرية واحدة ورحلة شبكية واحدة."
+            },
+            {
+              "title": "$setOnInsert",
+              "say": "بيتنفذ بس لو الـ Upsert أنشأ مستند جديد، وبيتجاهل تماماً لو المستند موجود قبل كده."
+            },
+            {
+              "title": "upsert: true",
+              "say": "لو مفيش سجل لتاريخ اليوم، بينشئه تلقائياً ويحط visits: 1."
+            },
+            {
+              "title": "returnDocument: 'after'",
+              "say": "يضمن رجوع المستند بعد تطبيق الزيادة مش قبلها."
+            }
           ],
           "console": [
             "Returned: { date: '2026-11-28', visits: 1, createdAt: 2026-11-28T... }"
@@ -422,10 +987,22 @@
           "filename": "bulk-write.js",
           "code": "await db.collection(\"inventory\").[[0|bulkWrite]](\n  [\n    { [[1|insertOne]]: { document: { sku: \"A9\", qty: 50 } } },\n    { [[2|updateOne]]: {\n      filter: { sku: \"A1\" },\n      update: { $inc: { qty: -2 } }\n    } },\n    { [[3|deleteOne]]: { filter: { sku: \"OLD-0\" } } }\n  ],\n  { ordered: false }\n);",
           "spots": [
-            { "title": "bulkWrite()", "say": "تجمع عمليات Insert و Update و Delete مع بعض في طلب شبكي واحد." },
-            { "title": "insertOne داخل bulkWrite", "say": "المستند بيتمرر جوا مفتاح document." },
-            { "title": "updateOne داخل bulkWrite", "say": "بياخد filter و update (وممكن upsert: true)." },
-            { "title": "deleteOne داخل bulkWrite", "say": "بيمسح أول مستند يطابق الـ filter داخل نفس الدفعة." }
+            {
+              "title": "bulkWrite()",
+              "say": "تجمع عمليات Insert و Update و Delete مع بعض في طلب شبكي واحد."
+            },
+            {
+              "title": "insertOne داخل bulkWrite",
+              "say": "المستند بيتمرر جوا مفتاح document."
+            },
+            {
+              "title": "updateOne داخل bulkWrite",
+              "say": "بياخد filter و update (وممكن upsert: true)."
+            },
+            {
+              "title": "deleteOne داخل bulkWrite",
+              "say": "بيمسح أول مستند يطابق الـ filter داخل نفس الدفعة."
+            }
           ],
           "console": [
             "{ insertedCount: 1, modifiedCount: 1, deletedCount: 1 }"
@@ -440,14 +1017,36 @@
           "prompt": "اختار الأداة الأنسب لكل سيناريو إنتاج من دول",
           "coach": "اربط كل حالة بالـ Method اللي صُممت مخصوص عشانها.",
           "buckets": [
-            { "id": "fau", "label": "findOneAndUpdate" },
-            { "id": "bulk", "label": "bulkWrite" }
+            {
+              "id": "fau",
+              "label": "findOneAndUpdate"
+            },
+            {
+              "id": "bulk",
+              "label": "bulkWrite"
+            }
           ],
           "items": [
-            { "t": "تحويل طلب من pending لـ paid واسترجاع الفاتورة المحدثة فوراً", "b": "fau", "why": "findOneAndUpdate مع returnDocument: 'after' تنفذ القفل والتعديل والإرجاع في رحلة واحدة." },
-            { "t": "مزامنة مخزون فيها 200 إضافة و 500 تعديل سعر و 30 حذف مرة واحدة", "b": "bulk", "why": "bulkWrite بتجمع كل أنواع عمليات الكتابة المتنوعة في طلب شبكي واحد." },
-            { "t": "زيادة عداد زيارات اليوم أو إنشاؤه لو مش موجود وإرجاع الرقم الجديد", "b": "fau", "why": "findOneAndUpdate مع upsert: true و $inc و returnDocument: 'after' مثالية هنا." },
-            { "t": "تحديث أرصدة 1000 محفظة مع حذف السجلات المنتهية في دفعة واحدة", "b": "bulk", "why": "دمج updateOne و deleteOne في دفعة واحدة هو دور bulkWrite الأساسي." }
+            {
+              "t": "تحويل طلب من pending لـ paid واسترجاع الفاتورة المحدثة فوراً",
+              "b": "fau",
+              "why": "findOneAndUpdate مع returnDocument: 'after' تنفذ القفل والتعديل والإرجاع في رحلة واحدة."
+            },
+            {
+              "t": "مزامنة مخزون فيها 200 إضافة و 500 تعديل سعر و 30 حذف مرة واحدة",
+              "b": "bulk",
+              "why": "bulkWrite بتجمع كل أنواع عمليات الكتابة المتنوعة في طلب شبكي واحد."
+            },
+            {
+              "t": "زيادة عداد زيارات اليوم أو إنشاؤه لو مش موجود وإرجاع الرقم الجديد",
+              "b": "fau",
+              "why": "findOneAndUpdate مع upsert: true و $inc و returnDocument: 'after' مثالية هنا."
+            },
+            {
+              "t": "تحديث أرصدة 1000 محفظة مع حذف السجلات المنتهية في دفعة واحدة",
+              "b": "bulk",
+              "why": "دمج updateOne و deleteOne في دفعة واحدة هو دور bulkWrite الأساسي."
+            }
           ]
         },
         {
@@ -456,10 +1055,22 @@
           "prompt": "لما بتستخدم upsert: true مع updateOne، إيه فايدة مشغل $setOnInsert؟",
           "coach": "فكّر في حقل زي createdAt: عايزه يتكتب إمتى؟",
           "options": [
-            { "t": "بيطبق الحقول المحددة فقط لو العملية أنشأت مستند جديد، وبيتجاهلها لو المستند موجود", "why": "صح 100%! ده بيحمي createdAt من إنه يتغيّر مع كل تحديث مستقبلي." },
-            { "t": "بيمنع إنشاء أي مستند جديد حتى لو upsert: true", "why": "لأ، الـ upsert شغال عادي، لكن $setOnInsert بيشتغل بس لحظة الإنشاء." },
-            { "t": "بيمسح المستند القديم ويعيد إنشاءه كل مرة", "why": "لأ خالص؛ ده مش replace ولا delete." },
-            { "t": "بيرجّع المستند بعد التعديل زي returnDocument: 'after'", "why": "إرجاع المستند بيتحكم فيه returnDocument مش $setOnInsert." }
+            {
+              "t": "بيطبق الحقول المحددة فقط لو العملية أنشأت مستند جديد، وبيتجاهلها لو المستند موجود",
+              "why": "صح 100%! ده بيحمي createdAt من إنه يتغيّر مع كل تحديث مستقبلي."
+            },
+            {
+              "t": "بيمنع إنشاء أي مستند جديد حتى لو upsert: true",
+              "why": "لأ، الـ upsert شغال عادي، لكن $setOnInsert بيشتغل بس لحظة الإنشاء."
+            },
+            {
+              "t": "بيمسح المستند القديم ويعيد إنشاءه كل مرة",
+              "why": "لأ خالص؛ ده مش replace ولا delete."
+            },
+            {
+              "t": "بيرجّع المستند بعد التعديل زي returnDocument: 'after'",
+              "why": "إرجاع المستند بيتحكم فيه returnDocument مش $setOnInsert."
+            }
           ],
           "answer": 0
         },
@@ -469,11 +1080,24 @@
           "prompt": "عدّل استعلام findOneAndUpdate عشان يفعّل upsert، ويحط createdAt بـ $setOnInsert، ويرجع المستند بعد التعديل",
           "coach": "ضيف $setOnInsert وخيارات upsert و returnDocument.",
           "start": "await db.collection(\"views\").findOneAndUpdate(\n  { slug: \"mongo-crud\" },\n  { $inc: { count: 1 } },\n  {}\n);",
-          "chips": ["$setOnInsert: { createdAt: new Date() }", "upsert: true", "returnDocument: \"after\""],
+          "chips": [
+            "$setOnInsert: { createdAt: new Date() }",
+            "upsert: true",
+            "returnDocument: \"after\""
+          ],
           "checks": [
-            { "regex": "\\$setOnInsert\\s*:\\s*\\{", "fail": "ضيف $setOnInsert: { createdAt: new Date() } داخل كائن التحديث." },
-            { "regex": "upsert\\s*:\\s*true", "fail": "فعّل upsert: true داخل كائن الخيارات." },
-            { "regex": "returnDocument\\s*:\\s*[\"']after[\"']", "fail": "ضيف returnDocument: \"after\" لإرجاع المستند بعد التحديث." }
+            {
+              "regex": "\\$setOnInsert\\s*:\\s*\\{",
+              "fail": "ضيف $setOnInsert: { createdAt: new Date() } داخل كائن التحديث."
+            },
+            {
+              "regex": "upsert\\s*:\\s*true",
+              "fail": "فعّل upsert: true داخل كائن الخيارات."
+            },
+            {
+              "regex": "returnDocument\\s*:\\s*[\"']after[\"']",
+              "fail": "ضيف returnDocument: \"after\" لإرجاع المستند بعد التحديث."
+            }
           ],
           "solution": "await db.collection(\"views\").findOneAndUpdate(\n  { slug: \"mongo-crud\" },\n  { $inc: { count: 1 }, $setOnInsert: { createdAt: new Date() } },\n  { upsert: true, returnDocument: \"after\" }\n);"
         }
@@ -492,10 +1116,22 @@
           "prompt": "سؤال إنترفيو: إيه الفرق بين تعديل مصفوفة بـ \"grades.$\" وبين \"grades.$[g]\" مع arrayFilters؟",
           "coach": "ركز على عدد العناصر اللي بتتعدل جوا المصفوفة في كل طريقة.",
           "options": [
-            { "t": "المشغل $ يعدّل أول عنصر مطابق فقط، أما $[g] مع arrayFilters فيعدّل كل العناصر المطابقة للشرط ذرياً", "why": "إجابة سينيور 10/10! الـ $ لأول تطابق بس، و $[identifier] + arrayFilters لكل العناصر المطابقة." },
-            { "t": "المشغل $ بيحذف المصفوفة، أما $[g] بيضيف عنصر جديد", "why": "الاتنين مشغلات موضعية للتعديل داخل المصفوفة، مش حذف ولا إضافة." },
-            { "t": "مفيش فرق بينهم غير إن $[g] أبطأ", "why": "في فرق جوهري: $ بيقف عند أول عنصر مطابق، أما $[g] فيغطي كل العناصر المطابقة." },
-            { "t": "المشغل $ بيشتغل مع deleteOne بس", "why": "لأ، $ بيشتغل مع عمليات التحديث زي updateOne و updateMany." }
+            {
+              "t": "المشغل $ يعدّل أول عنصر مطابق فقط، أما $[g] مع arrayFilters فيعدّل كل العناصر المطابقة للشرط ذرياً",
+              "why": "إجابة سينيور 10/10! الـ $ لأول تطابق بس، و $[identifier] + arrayFilters لكل العناصر المطابقة."
+            },
+            {
+              "t": "المشغل $ بيحذف المصفوفة، أما $[g] بيضيف عنصر جديد",
+              "why": "الاتنين مشغلات موضعية للتعديل داخل المصفوفة، مش حذف ولا إضافة."
+            },
+            {
+              "t": "مفيش فرق بينهم غير إن $[g] أبطأ",
+              "why": "في فرق جوهري: $ بيقف عند أول عنصر مطابق، أما $[g] فيغطي كل العناصر المطابقة."
+            },
+            {
+              "t": "المشغل $ بيشتغل مع deleteOne بس",
+              "why": "لأ، $ بيشتغل مع عمليات التحديث زي updateOne و updateMany."
+            }
           ],
           "answer": 0
         },
@@ -504,10 +1140,14 @@
           "type": "bughunt",
           "prompt": "اقنص الغلطتين في كود سحب بيانات المستخدمين وتحديث رصيدهم ده",
           "coach": "راجع الـ Projection وراجع طريقة تعديل الرصيد.",
-          "code": "const user = await db.collection(\"users\").findOne(\n  { [[ok|_id: uid]] },\n  { projection: { [[0|balance: 1, secret: 0]] } }\n);\n[[1|await db.collection(\"users\").updateOne({ _id: uid }, { balance: user.balance + 100 });]]",
+          "code": "const user = await db.collection(\"users\").findOne(\n  { [[ok|_id: uid]] },\n  { projection: { [[0|balance: 1, secret: 0]] } }\n);\n[[1|await db.collection(\"users\").updateOne(\n  { _id: uid },\n  { balance: user.balance + 100 }\n);]]",
           "bugs": [
-            { "why": "ممنوع خلط 1 و 0 لغير _id في الـ Projection؛ اكتفي بـ { balance: 1 } أو { secret: 0 }." },
-            { "why": "غلطتين في سطر واحد: نسيان مشغل التحديث الذري (مفيش $inc) والاعتماد على Read-Modify-Write المعرض لـ Race Condition! استخدم { $inc: { balance: 100 } }." }
+            {
+              "why": "ممنوع خلط 1 و 0 لغير _id في الـ Projection؛ اكتفي بـ { balance: 1 } أو { secret: 0 }."
+            },
+            {
+              "why": "غلطتين في سطر واحد: نسيان مشغل التحديث الذري (مفيش $inc) والاعتماد على Read-Modify-Write المعرض لـ Race Condition! استخدم { $inc: { balance: 100 } }."
+            }
           ]
         },
         {
@@ -516,8 +1156,18 @@
           "prompt": "كمّل استعلام arrayFilters لتفعيل شارة verified لكل مراجعة تقييمها >= 4 في مصفوفة reviews",
           "coach": "اربط اسم المتغير r في المسار مع شرط arrayFilters.",
           "code": "await db.collection(\"courses\").updateMany(\n  {},\n  { [[0]]: { \"reviews.[[1]].verified\": true } },\n  { [[2]]: [{ \"r.rating\": { $gte: 4 } }] }\n);",
-          "tokens": ["$set", "$[r]", "arrayFilters", "$elemMatch", "$push"],
-          "answer": ["$set", "$[r]", "arrayFilters"],
+          "tokens": [
+            "$set",
+            "$[r]",
+            "arrayFilters",
+            "$elemMatch",
+            "$push"
+          ],
+          "answer": [
+            "$set",
+            "$[r]",
+            "arrayFilters"
+          ],
           "hint": "التعديل بـ $set، والمشغل المفلتر $[r]، وخيار الفلترة arrayFilters.",
           "why": "ربط $[r] مع arrayFilters: [{ 'r.rating': { $gte: 4 } }] بيحدث كل المراجعات المطابقة في عملية ذرية واحدة."
         },
@@ -527,25 +1177,121 @@
           "prompt": "اكتب findOneAndUpdate ذرية تقفل طلب status: 'pending' وتحوله لـ 'paid' وتزود version بـ 1 وترجّع المستند بعد التعديل",
           "coach": "استخدم $set و $inc مع returnDocument: 'after'.",
           "start": "const order = await db.collection(\"orders\").findOneAndUpdate(\n  { _id: orderId, status: \"pending\" },\n  {},\n  {}\n);",
-          "chips": ["$set: { status: \"paid\" },", "$inc: { version: 1 }", "returnDocument: \"after\""],
+          "chips": [
+            "$set: { status: \"paid\" },",
+            "$inc: { version: 1 }",
+            "returnDocument: \"after\""
+          ],
           "checks": [
-            { "regex": "\\$set\\s*:\\s*\\{\\s*status\\s*:\\s*[\"']paid[\"']", "fail": "عدّل الحالة بـ $set: { status: \"paid\" }." },
-            { "regex": "\\$inc\\s*:\\s*\\{\\s*version\\s*:\\s*1\\s*\\}", "fail": "زود رقم الإصدار ذرياً بـ $inc: { version: 1 }." },
-            { "regex": "returnDocument\\s*:\\s*[\"']after[\"']", "fail": "ضيف returnDocument: \"after\" في الخيارات لإرجاع الطلب المحدث." }
+            {
+              "regex": "\\$set\\s*:\\s*\\{\\s*status\\s*:\\s*[\"']paid[\"']",
+              "fail": "عدّل الحالة بـ $set: { status: \"paid\" }."
+            },
+            {
+              "regex": "\\$inc\\s*:\\s*\\{\\s*version\\s*:\\s*1\\s*\\}",
+              "fail": "زود رقم الإصدار ذرياً بـ $inc: { version: 1 }."
+            },
+            {
+              "regex": "returnDocument\\s*:\\s*[\"']after[\"']",
+              "fail": "ضيف returnDocument: \"after\" في الخيارات لإرجاع الطلب المحدث."
+            }
           ],
           "solution": "const order = await db.collection(\"orders\").findOneAndUpdate(\n  { _id: orderId, status: \"pending\" },\n  { $set: { status: \"paid\" }, $inc: { version: 1 } },\n  { returnDocument: \"after\" }\n);"
+        },
+        {
+          "id": "b6-5",
+          "type": "trace",
+          "prompt": "نفذت insertOne() على Replica Set مع w: \"majority\". بعد ما mongod Primary يستلم الطلب، فين لازم تتكتب العملية قبل ما يرد على العميل؟ اضغط على الـ Node الصح!",
+          "from": "mongod",
+          "answer": "wt",
+          "packet": "Write + Journal",
+          "tone": "violet",
+          "history": [
+            {
+              "from": "client",
+              "to": "mongod",
+              "packet": "insertOne()",
+              "tone": "amber"
+            }
+          ],
+          "nodes": [
+            {
+              "id": "client",
+              "icon": "client",
+              "label": "Node.js App",
+              "why": "الطلب لسه طالع من التطبيق ومستني التأكيد."
+            },
+            {
+              "id": "mongod",
+              "icon": "server",
+              "label": "mongod Primary",
+              "why": "الطلب واقف هنا — فين هيتخزن فعلياً الأول؟"
+            },
+            {
+              "id": "wt",
+              "icon": "db",
+              "label": "WiredTiger + Journal",
+              "why": "مظبوط! لازم يتكتب في WiredTiger والـ Journal الأول وبعدين يتنسخ للـ Oplog."
+            },
+            {
+              "id": "cdn",
+              "icon": "cloud",
+              "label": "CDN Edge",
+              "why": "الـ CDN للكاش الاستاتيكي مش لعمليات كتابة الداتابيز!"
+            }
+          ],
+          "links": [
+            {
+              "from": "client",
+              "to": "mongod"
+            },
+            {
+              "from": "mongod",
+              "to": "wt"
+            },
+            {
+              "from": "mongod",
+              "to": "cdn"
+            }
+          ],
+          "hint": "مين محرك التخزين المسؤول عن حفظ المستند والـ Journal؟",
+          "why": "mongod بيكتب في محرك WiredTiger والـ Journal الأول، وبعدها الـ Oplog ينقل التغيير للـ Secondaries."
         }
       ]
     }
   ],
   "recall": [
-    { "q": "إيه الفرق بين ordered: true و ordered: false في insertMany؟", "a": "ordered: true (الافتراضي) بيوقف الإدخال عند أول خطأ ويسيّب باقي الدفعة؛ أما ordered: false فبيتخطى المستند الفاشل ويكمل إدخال كل المستندات السليمة." },
-    { "q": "ليه ممنوع تخلط 1 و 0 في الـ Projection وإيه الاستثناء الوحيد؟", "a": "MongoDB بترفض خلط Inclusion (1) و Exclusion (0) على الحقول العادية؛ الاستثناء الوحيد هو إخفاء _id: 0 مع حقول Inclusion زي { name: 1, _id: 0 }." },
-    { "q": "بأي ترتيب MongoDB بتنفذ sort و skip و limit داخلياً؟", "a": "دايماً بالترتيب الثابت: sort أولاً، ثم skip، وأخيراً limit — مهما كان ترتيبهم في كودك." },
-    { "q": "ليه $elemMatch ضروري عند البحث بأكتر من شرط جوا مصفوفة مستندات؟", "a": "بدونه ممكن شرط يتحقق في عنصر وشرط تاني في عنصر مختلف (Cross-Element False Positive)؛ $elemMatch يضمن تحقق كل الشروط في نفس العنصر الواحد." },
-    { "q": "إيه الفرق بين updateOne مع $set وبين replaceOne؟", "a": "updateOne مع $set بتعدّل الحقول المحددة بس، أما replaceOne فبتستبدل المستند بالكامل وتحذف أي حقل مش موجود في الكائن الجديد." },
-    { "q": "إيه الفرق بين $push و $addToSet في تعديل المصفوفات؟", "a": "$push بيضيف العنصر دايماً حتى لو متكرر، أما $addToSet فبيضيف العنصر بس لو مش موجود مسبقاً (زي المجموعة الرياضية)." },
-    { "q": "إزاي نمنع مصفوفة داخل مستند من النمو بلا حدود أثناء الـ $push؟", "a": "نستخدم $push مع $each و $slice (مثلاً $slice: -5) للاحتفاظ بآخر 5 عناصر فقط تلقائياً." },
-    { "q": "إيه فايدة $setOnInsert و returnDocument: 'after' في findOneAndUpdate؟", "a": "$setOnInsert يكتب حقول الإنشاء (زي createdAt) فقط لو الـ upsert أنشأ مستند جديد، و returnDocument: 'after' يرجع المستند بعد التعديل مش قبله." }
+    {
+      "q": "إيه الفرق بين ordered: true و ordered: false في insertMany؟",
+      "a": "ordered: true (الافتراضي) بيوقف الإدخال عند أول خطأ ويسيّب باقي الدفعة؛ أما ordered: false فبيتخطى المستند الفاشل ويكمل إدخال كل المستندات السليمة."
+    },
+    {
+      "q": "ليه ممنوع تخلط 1 و 0 في الـ Projection وإيه الاستثناء الوحيد؟",
+      "a": "MongoDB بترفض خلط Inclusion (1) و Exclusion (0) على الحقول العادية؛ الاستثناء الوحيد هو إخفاء _id: 0 مع حقول Inclusion زي { name: 1, _id: 0 }."
+    },
+    {
+      "q": "بأي ترتيب MongoDB بتنفذ sort و skip و limit داخلياً؟",
+      "a": "دايماً بالترتيب الثابت: sort أولاً، ثم skip، وأخيراً limit — مهما كان ترتيبهم في كودك."
+    },
+    {
+      "q": "ليه $elemMatch ضروري عند البحث بأكتر من شرط جوا مصفوفة مستندات؟",
+      "a": "بدونه ممكن شرط يتحقق في عنصر وشرط تاني في عنصر مختلف (Cross-Element False Positive)؛ $elemMatch يضمن تحقق كل الشروط في نفس العنصر الواحد."
+    },
+    {
+      "q": "إيه الفرق بين updateOne مع $set وبين replaceOne؟",
+      "a": "updateOne مع $set بتعدّل الحقول المحددة بس، أما replaceOne فبتستبدل المستند بالكامل وتحذف أي حقل مش موجود في الكائن الجديد."
+    },
+    {
+      "q": "إيه الفرق بين $push و $addToSet في تعديل المصفوفات؟",
+      "a": "$push بيضيف العنصر دايماً حتى لو متكرر، أما $addToSet فبيضيف العنصر بس لو مش موجود مسبقاً (زي المجموعة الرياضية)."
+    },
+    {
+      "q": "إزاي نمنع مصفوفة داخل مستند من النمو بلا حدود أثناء الـ $push؟",
+      "a": "نستخدم $push مع $each و $slice (مثلاً $slice: -5) للاحتفاظ بآخر 5 عناصر فقط تلقائياً."
+    },
+    {
+      "q": "إيه فايدة $setOnInsert و returnDocument: 'after' في findOneAndUpdate؟",
+      "a": "$setOnInsert يكتب حقول الإنشاء (زي createdAt) فقط لو الـ upsert أنشأ مستند جديد، و returnDocument: 'after' يرجع المستند بعد التعديل مش قبله."
+    }
   ]
 }

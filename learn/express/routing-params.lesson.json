@@ -88,7 +88,134 @@
           "console": [
             "Mounted: /api/v1/users -> userRouter",
             "Mounted: /api/v1/products -> productRouter"
-          ]
+          ],
+          "scene": {
+            "title": "تركيب الموجهات المعزولة (Modular Routers) في server.js",
+            "nodes": [
+              {
+                "id": "client",
+                "icon": "browser",
+                "label": "Client",
+                "sub": "GET /api/v1/users/5"
+              },
+              {
+                "id": "app",
+                "icon": "server",
+                "label": "server.js (app)",
+                "sub": "Mount Prefix"
+              },
+              {
+                "id": "users",
+                "icon": "router",
+                "label": "userRouter",
+                "sub": "/api/v1/users"
+              },
+              {
+                "id": "products",
+                "icon": "router",
+                "label": "productRouter",
+                "sub": "/api/v1/products"
+              }
+            ],
+            "links": [
+              {
+                "from": "client",
+                "to": "app",
+                "label": "HTTP"
+              },
+              {
+                "from": "app",
+                "to": "users",
+                "label": "/users"
+              },
+              {
+                "from": "app",
+                "to": "products",
+                "label": "/products"
+              }
+            ],
+            "steps": [
+              {
+                "title": "وصول الطلب للتطبيق الرئيسي",
+                "say": "العميل بيبعت طلب على <bdi>/api/v1/users/5</bdi> والتطبيق الرئيسي بيستقبله.",
+                "from": "client",
+                "to": "app",
+                "tone": "amber",
+                "packet": "GET /api/v1/users/5",
+                "lock": true
+              },
+              {
+                "title": "توجيه البادئة إلى userRouter",
+                "say": "<bdi>app.use(\"/api/v1/users\", userRouter)</bdi> بيقص البادئة ويبعت الباقي (<bdi>/5</bdi>) للموجه المختص.",
+                "from": "app",
+                "to": "users",
+                "tone": "ok",
+                "packet": "Strip prefix -> /5",
+                "codeLine": 6,
+                "inspect": {
+                  "summary": "Router Prefix Stripping",
+                  "segments": [
+                    {
+                      "name": "Mount Prefix",
+                      "bytes": 13,
+                      "tone": "accent"
+                    },
+                    {
+                      "name": "Relative Path",
+                      "bytes": 2,
+                      "tone": "ok"
+                    }
+                  ],
+                  "layers": [
+                    {
+                      "name": "ORIGINAL URL",
+                      "tone": "amber",
+                      "fields": [
+                        [
+                          "req.originalUrl",
+                          "/api/v1/users/5"
+                        ]
+                      ]
+                    },
+                    {
+                      "name": "INSIDE ROUTER",
+                      "tone": "ok",
+                      "fields": [
+                        [
+                          "req.baseUrl",
+                          "/api/v1/users"
+                        ],
+                        [
+                          "req.url",
+                          "/5"
+                        ]
+                      ]
+                    }
+                  ],
+                  "raw": "app.use(\"/api/v1/users\", userRouter);\n// Inside userRouter: req.url === \"/5\"",
+                  "note": "عزل المسارات بيخلي كل ملف مسؤول عن مورد واحد بس بدون زحمة."
+                }
+              },
+              {
+                "title": "تجاهل productRouter تماماً",
+                "say": "موجه المنتجات مش بيتأثر بالطلب ده ومفيش أي تداخل بين الملفين.",
+                "from": "app",
+                "to": "products",
+                "tone": "violet",
+                "packet": "Skipped",
+                "codeLine": 7
+              },
+              {
+                "title": "إرجاع استجابة المستخدمين",
+                "say": "<bdi>userRouter</bdi> بينفذ الهاندلر ويرجع بيانات المستخدم رقم 5.",
+                "from": "users",
+                "to": "client",
+                "tone": "ok",
+                "packet": "200 User #5",
+                "focus": "all"
+              }
+            ]
+          }
         }
       ],
       "stages": [
@@ -636,7 +763,131 @@
           "console": [
             "GET /api/v1/users/101/posts -> 200 OK",
             "{ \"owner\": \"101\", \"posts\": [] }"
-          ]
+          ],
+          "scene": {
+            "title": "الموجهات المتداخلة ووراثة المعاملات (mergeParams)",
+            "nodes": [
+              {
+                "id": "client",
+                "icon": "browser",
+                "label": "Client",
+                "sub": "/users/42/posts"
+              },
+              {
+                "id": "parent",
+                "icon": "router",
+                "label": "userRouter",
+                "sub": ":userId = 42"
+              },
+              {
+                "id": "child",
+                "icon": "api",
+                "label": "postRouter",
+                "sub": "mergeParams: true"
+              },
+              {
+                "id": "db",
+                "icon": "db",
+                "label": "Posts Query",
+                "sub": "owner: 42"
+              }
+            ],
+            "links": [
+              {
+                "from": "client",
+                "to": "parent",
+                "label": "/users/42/posts"
+              },
+              {
+                "from": "parent",
+                "to": "child",
+                "label": "Forward"
+              },
+              {
+                "from": "child",
+                "to": "db",
+                "label": "Filter"
+              }
+            ],
+            "steps": [
+              {
+                "title": "استخراج userId في الموجه الأب",
+                "say": "الطلب بيدخل موجه المستخدمين اللي بيقرا <bdi>:userId = 42</bdi>.",
+                "from": "client",
+                "to": "parent",
+                "tone": "amber",
+                "packet": "/users/42/posts",
+                "lock": true
+              },
+              {
+                "title": "تمرير الطلب للموجه الابن",
+                "say": "<bdi>userRouter</bdi> بيمرر الطلب لـ <bdi>postRouter</bdi> اللي متفعل فيه <bdi>mergeParams: true</bdi>.",
+                "from": "parent",
+                "to": "child",
+                "tone": "violet",
+                "packet": "mergeParams: true",
+                "codeLine": 3
+              },
+              {
+                "title": "قراءة req.params.userId بنجاح",
+                "say": "جوه <bdi>postRouter</bdi> نقدر نقرا <bdi>req.params.userId</bdi> بدل ما يطلع <bdi>undefined</bdi>.",
+                "from": "child",
+                "to": "child",
+                "tone": "ok",
+                "packet": "userId === \"42\"",
+                "codeLine": 6,
+                "inspect": {
+                  "summary": "mergeParams: true vs false",
+                  "segments": [
+                    {
+                      "name": "Parent Params",
+                      "bytes": 18,
+                      "tone": "ok"
+                    },
+                    {
+                      "name": "Child Params",
+                      "bytes": 12,
+                      "tone": "accent"
+                    }
+                  ],
+                  "layers": [
+                    {
+                      "name": "WITHOUT MERGE",
+                      "tone": "bad",
+                      "fields": [
+                        [
+                          "req.params",
+                          "{} (userId is undefined!)"
+                        ]
+                      ]
+                    },
+                    {
+                      "name": "WITH MERGE",
+                      "tone": "ok",
+                      "fields": [
+                        [
+                          "req.params",
+                          "{ userId: \"42\" }"
+                        ]
+                      ]
+                    }
+                  ],
+                  "raw": "const postRouter = express.Router({ mergeParams: true });",
+                  "note": "بدون mergeParams: true، الموجه الابن مبيشوفش أي باراميترز من الأب."
+                }
+              },
+              {
+                "title": "استرجاع منشورات المستخدم 42",
+                "say": "بنستخدم <bdi>userId</bdi> عشان نجيب بوستات المستخدم ده بس من الداتابيز.",
+                "from": "child",
+                "to": "db",
+                "tone": "ok",
+                "packet": "owner = 42",
+                "codeLine": 7,
+                "focus": "all"
+              }
+            ]
+          }
         },
         {
           "tab": "ربط الأب بالابن",
@@ -726,6 +977,65 @@
               "يوحّد جلب وفحص المورد قبل وصول الطلب للمسار"
             ]
           ]
+        },
+        {
+          "id": "s-trace-routing",
+          "type": "trace",
+          "prompt": "عندنا طلب GET /api/v1/users/42/posts — بعد ما userRouter استلم الطلب وقرأ userId، مين الموجه اللي هيكمل معالجة /posts بشرط تفعيل mergeParams: true؟ اضغط على الـ Node الصح!",
+          "from": "parent",
+          "answer": "child",
+          "packet": "/posts + userId=42",
+          "tone": "violet",
+          "history": [
+            {
+              "from": "client",
+              "to": "parent",
+              "packet": "GET /users/42/posts",
+              "tone": "amber"
+            }
+          ],
+          "nodes": [
+            {
+              "id": "client",
+              "icon": "browser",
+              "label": "Client",
+              "why": "الطلب وصل خلاص لموجه المستخدمين."
+            },
+            {
+              "id": "parent",
+              "icon": "router",
+              "label": "userRouter",
+              "why": "موجه الأب هنا — فين الموجه الابن المسؤول عن المنشورات؟"
+            },
+            {
+              "id": "child",
+              "icon": "api",
+              "label": "postRouter (mergeParams)",
+              "why": "ممتاز! postRouter يستلم الباقي (/posts) ويورث userId=42 بفضل mergeParams: true."
+            },
+            {
+              "id": "products",
+              "icon": "router",
+              "label": "productRouter",
+              "why": "ده موجه المنتجات ومالوش علاقة بمسار /users/:userId/posts."
+            }
+          ],
+          "links": [
+            {
+              "from": "client",
+              "to": "parent"
+            },
+            {
+              "from": "parent",
+              "to": "child"
+            },
+            {
+              "from": "parent",
+              "to": "products"
+            }
+          ],
+          "hint": "الموجه الابن الخاص بالمنشورات اللي ربطناه جوه userRouter.",
+          "why": "الموجه الأب userRouter بيفوّض مسار /:userId/posts إلى postRouter اللي بيورث userId عبر mergeParams: true."
         }
       ]
     },
@@ -893,6 +1203,14 @@
     {
       "q": "إمتى بتحتاج { mergeParams: true }؟",
       "a": "في أي Sub-Router متداخل (زي posts جوا users/:userId/posts) عشان يقدر يقرأ معاملات الموجه الأب في req.params."
+    },
+    {
+      "q": "إيه فايدة الخيار { mergeParams: true } في express.Router()؟",
+      "a": "بيخلي الموجه الابن يورث معاملات المسار (زي :userId) من الموجه الأب بدل ما تطلع undefined."
+    },
+    {
+      "q": "ليه بنحط المسارات الثابتة زي /users/me قبل /users/:id؟",
+      "a": "لأن Express شغّال بقاعدة First-Match-Wins؛ لو /:id جت الأول هتبلع كلمة me كأنها id."
     }
   ]
 }

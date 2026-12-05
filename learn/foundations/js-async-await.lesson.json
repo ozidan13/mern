@@ -32,9 +32,21 @@
             "text": "لما تطلب أكل وتاخد بيجر (<code>await</code>)، إنت مش بتوقف الطابور كله وراك! بتقف على جنب (تعليق الدالة الحالية) والكاشير (الـ <strong>Event Loop</strong>) يخدم باقي الزباين، ولما طلبك يجهز البيجر يرن فتستأنف فوراً في الـ <strong>Microtask Queue</strong>."
           },
           "cards": [
-            { "title": "async function", "code": "Promise<T>", "desc": "ترجع Promise دايماً مهما كانت نوع القيمة المرجعة." },
-            { "title": "await expr", "code": "Microtask", "desc": "تعلّق الدالة الحالية بس من غير ما تجمّد خيط التنفيذ." },
-            { "title": "Zero-Cost Traces", "code": "V8 Engine", "desc": "يحفظ مسار تتبع الأخطاء عبر await بدون استهلاك ذاكرة إضافي وقت النجاح." }
+            {
+              "title": "async function",
+              "code": "Promise<T>",
+              "desc": "ترجع Promise دايماً مهما كانت نوع القيمة المرجعة."
+            },
+            {
+              "title": "await expr",
+              "code": "Microtask",
+              "desc": "تعلّق الدالة الحالية بس من غير ما تجمّد خيط التنفيذ."
+            },
+            {
+              "title": "Zero-Cost Traces",
+              "code": "V8 Engine",
+              "desc": "يحفظ مسار تتبع الأخطاء عبر await بدون استهلاك ذاكرة إضافي وقت النجاح."
+            }
           ]
         },
         {
@@ -48,16 +60,212 @@
           "lang": "js",
           "code": "[[0|async function getAnswer()]] {\n  console.log('1: start');\n  const val = [[1|await Promise.resolve(42)]];\n  console.log('3: resumed ->', val);\n  [[2|return val]];\n}\n\nconst p = getAnswer();\nconsole.log('2: sync outside');\np.then((n) => console.log('4: promise ->', n));",
           "spots": [
-            { "title": "async function", "say": "تضمن إن الدالة هترجع Promise حتى لو رجّعت رقم عادي." },
-            { "title": "نقطة التعليق (await)", "say": "تعلّق الدالة وترجع التحكم لبره؛ الاستئناف بيتحط في Microtask Queue." },
-            { "title": "تغليف القيمة", "say": "return 42 بتخلي الوعد p يتحقق بقيمة 42 (Promise<number>)." }
+            {
+              "title": "async function",
+              "say": "تضمن إن الدالة هترجع Promise حتى لو رجّعت رقم عادي."
+            },
+            {
+              "title": "نقطة التعليق (await)",
+              "say": "تعلّق الدالة وترجع التحكم لبره؛ الاستئناف بيتحط في Microtask Queue."
+            },
+            {
+              "title": "تغليف القيمة",
+              "say": "return 42 بتخلي الوعد p يتحقق بقيمة 42 (Promise<number>)."
+            }
           ],
           "console": [
             "1: start",
             "2: sync outside",
             "3: resumed -> 42",
             "4: promise -> 42"
-          ]
+          ],
+          "scene": {
+            "title": "إزاي await بتوقّف الدالة وترجّع السيطرة للـ Call Stack",
+            "nodes": [
+              {
+                "id": "caller",
+                "icon": "client",
+                "label": "Global Stack",
+                "sub": "getAnswer() -> p"
+              },
+              {
+                "id": "asyncfn",
+                "icon": "worker",
+                "label": "getAnswer()",
+                "sub": "Pauses at await"
+              },
+              {
+                "id": "micro",
+                "icon": "queue",
+                "label": "Microtask Queue",
+                "sub": "Resume line 4"
+              },
+              {
+                "id": "console",
+                "icon": "browser",
+                "label": "Console",
+                "sub": "1 -> 2 -> 3 -> 4"
+              }
+            ],
+            "links": [
+              {
+                "from": "caller",
+                "to": "asyncfn",
+                "label": "Call"
+              },
+              {
+                "from": "asyncfn",
+                "to": "caller",
+                "label": "Yield Promise p"
+              },
+              {
+                "from": "asyncfn",
+                "to": "micro",
+                "label": "Queue rest"
+              },
+              {
+                "from": "micro",
+                "to": "console",
+                "label": "Resume"
+              }
+            ],
+            "steps": [
+              {
+                "title": "بدء getAnswer() وطباعة 1: start ثم التعليق عند await",
+                "say": "لما ننادي <bdi>getAnswer()</bdi>، بتطبع <bdi>1: start</bdi> فوراً، وأول ما تقابل <bdi>await Promise.resolve(42)</bdi> بتعلّق الدالة وترجع وعد <bdi>p</bdi>!",
+                "from": "caller",
+                "to": "asyncfn",
+                "tone": "amber",
+                "packet": "1: start -> await",
+                "codeLine": [
+                  1,
+                  3
+                ],
+                "facts": [
+                  [
+                    "LOG #1",
+                    "1: start"
+                  ],
+                  [
+                    "STATUS",
+                    "Suspended"
+                  ]
+                ]
+              },
+              {
+                "title": "استمرار الكود الخارجي وطباعة 2: sync outside",
+                "say": "بما إن <bdi>getAnswer</bdi> اتعلّقت ومابلكتش الـ Thread، الكود الخارجي بيكمل ويطبع <bdi>2: sync outside</bdi> قبل <bdi>3</bdi>!",
+                "from": "asyncfn",
+                "to": "caller",
+                "tone": "accent",
+                "packet": "2: sync outside",
+                "codeLine": [
+                  8,
+                  9
+                ],
+                "facts": [
+                  [
+                    "LOG #2",
+                    "2: sync outside"
+                  ],
+                  [
+                    "THREAD",
+                    "Non-blocking"
+                  ]
+                ]
+              },
+              {
+                "title": "استكمال الدالة من طابور الـ Microtasks (3: resumed)",
+                "say": "بعد ما الـ Sync يخلص، الـ <bdi>Event Loop</bdi> بيسحب تكملة <bdi>getAnswer</bdi> من الـ <bdi>Microtask Queue</bdi> ويطبع <bdi>3: resumed -> 42</bdi>.",
+                "from": "micro",
+                "to": "asyncfn",
+                "tone": "violet",
+                "packet": "Resume val=42",
+                "codeLine": [
+                  4,
+                  5
+                ],
+                "facts": [
+                  [
+                    "LOG #3",
+                    "3: resumed -> 42"
+                  ],
+                  [
+                    "RETURN",
+                    "42"
+                  ]
+                ],
+                "inspect": {
+                  "summary": "Async/Await Suspension & Microtask Trace",
+                  "segments": [
+                    {
+                      "name": "Sync: 1 & 2",
+                      "bytes": 40,
+                      "tone": "accent"
+                    },
+                    {
+                      "name": "Microtask #1 (3: resumed)",
+                      "bytes": 35,
+                      "tone": "violet"
+                    },
+                    {
+                      "name": "Microtask #2 (4: p.then)",
+                      "bytes": 25,
+                      "tone": "ok"
+                    }
+                  ],
+                  "layers": [
+                    {
+                      "name": "SYNC PHASE",
+                      "tone": "accent",
+                      "fields": [
+                        [
+                          "Line 2",
+                          "1: start"
+                        ],
+                        [
+                          "Line 9",
+                          "2: sync outside"
+                        ]
+                      ]
+                    },
+                    {
+                      "name": "MICROTASK PHASE",
+                      "tone": "violet",
+                      "fields": [
+                        [
+                          "Line 4",
+                          "3: resumed -> 42"
+                        ],
+                        [
+                          "Line 10",
+                          "4: promise -> 42"
+                        ]
+                      ]
+                    }
+                  ],
+                  "raw": "1: start\n2: sync outside\n3: resumed -> 42\n4: promise -> 42",
+                  "note": "حتى لو القيمة بعد await جاهزة (Promise.resolve)، كلمة await دايماً بتجدول السطر اللي بعدها كـ Microtask!"
+                }
+              },
+              {
+                "title": "تشغيل p.then() وطباعة 4: promise -> 42",
+                "say": "وبعد ما <bdi>return 42</bdi> تحسم الوعد <bdi>p</bdi>، بيتشغّل <bdi>p.then</bdi> ويطبع <bdi>4: promise -> 42</bdi>.",
+                "from": "asyncfn",
+                "to": "console",
+                "tone": "ok",
+                "packet": "4: promise -> 42",
+                "codeLine": 10,
+                "focus": "all",
+                "facts": [
+                  [
+                    "LOG #4",
+                    "4: promise -> 42"
+                  ]
+                ]
+              }
+            ]
+          }
         }
       ],
       "stages": [
@@ -68,10 +276,22 @@
           "prompt": "اضغط على الأجزاء المظللة في الكود عشان تفهم دورة حياة async/await:",
           "code": "[[0|async]] function loadScore() {\n  const base = [[1|await Promise.resolve(40)]];\n  [[2|return base + 2]];\n}\n[[3|loadScore().then(v => console.log(v))]];",
           "spots": [
-            { "title": "كلمة async", "say": "تسمح باستخدام await جوا الدالة وتجبرها ترجع Promise دايماً." },
-            { "title": "await", "say": "تفك قيمة الـ Promise وتستأنف الدالة كـ Microtask." },
-            { "title": "return base + 2", "say": "بتتغلف تلقائياً في Promise.resolve(42)." },
-            { "title": ".then()", "say": "بما إن loadScore() رجّعت Promise، نقدر نستقبل 42 بـ .then أو await." }
+            {
+              "title": "كلمة async",
+              "say": "تسمح باستخدام await جوا الدالة وتجبرها ترجع Promise دايماً."
+            },
+            {
+              "title": "await",
+              "say": "تفك قيمة الـ Promise وتستأنف الدالة كـ Microtask."
+            },
+            {
+              "title": "return base + 2",
+              "say": "بتتغلف تلقائياً في Promise.resolve(42)."
+            },
+            {
+              "title": ".then()",
+              "say": "بما إن loadScore() رجّعت Promise، نقدر نستقبل 42 بـ .then أو await."
+            }
           ],
           "hint": "اضغط على الأجزاء الأربعة عشان تكمل الفحص."
         },
@@ -94,13 +314,84 @@
           "lang": "js",
           "prompt": "إيه نوع القيمة اللي هترجعها الدالة async function getNum() { return 42; }؟",
           "options": [
-            { "t": "Promise يتحقق (Resolves) بالقيمة 42", "why": "برافو! أي دالة async بتغلف القيمة المرجعة جوا Promise تلقائياً." },
-            { "t": "الرقم 42 مباشرة كقيمة تزامنية", "why": "لأ — كلمة async بتخلي الدالة ترجع Promise دايماً حتى لو مفيش await جواها." },
-            { "t": "undefined لأن مفيش await جوا الدالة", "why": "الدالة فيها return 42 فهترجع Promise قيمته 42 مش undefined." },
-            { "t": "Generator Object", "why": "الـ async functions بترجع Promises مش Generators." }
+            {
+              "t": "Promise يتحقق (Resolves) بالقيمة 42",
+              "why": "برافو! أي دالة async بتغلف القيمة المرجعة جوا Promise تلقائياً."
+            },
+            {
+              "t": "الرقم 42 مباشرة كقيمة تزامنية",
+              "why": "لأ — كلمة async بتخلي الدالة ترجع Promise دايماً حتى لو مفيش await جواها."
+            },
+            {
+              "t": "undefined لأن مفيش await جوا الدالة",
+              "why": "الدالة فيها return 42 فهترجع Promise قيمته 42 مش undefined."
+            },
+            {
+              "t": "Generator Object",
+              "why": "الـ async functions بترجع Promises مش Generators."
+            }
           ],
           "answer": 0,
           "hint": "افتكر القاعدة الذهبية لـ Async Return Contract."
+        },
+        {
+          "id": "l0-trace-await",
+          "type": "trace",
+          "prompt": "دالة getAnswer() طبعت \"1: start\" وقابلت await Promise.resolve(42). السطر اللي بعد await هيتجدول فين عشان يتنفذ بعد ما الكود المتزامن الخارجي يخلص؟ اضغط على الـ Node الصح!",
+          "from": "asyncfn",
+          "answer": "micro",
+          "packet": "Schedule line 4",
+          "tone": "violet",
+          "history": [
+            {
+              "from": "caller",
+              "to": "asyncfn",
+              "packet": "getAnswer()",
+              "tone": "amber"
+            }
+          ],
+          "nodes": [
+            {
+              "id": "caller",
+              "icon": "client",
+              "label": "Global Stack",
+              "why": "الـ Global Stack بيكمل تنفيذ السطور المتزامنة اللي بره الدالة الأول."
+            },
+            {
+              "id": "asyncfn",
+              "icon": "worker",
+              "label": "getAnswer() (Paused)",
+              "why": "الدالة اتوقفت عند await ومستنية دورها في الطابور."
+            },
+            {
+              "id": "micro",
+              "icon": "queue",
+              "label": "Microtask Queue",
+              "why": "عاش! تكملة أي دالة async بعد await بتتجدول في الـ Microtask Queue فوراً."
+            },
+            {
+              "id": "macro",
+              "icon": "cache",
+              "label": "Macrotask Queue",
+              "why": "لأ، دي خاصة بـ setTimeout و setInterval مش بـ async/await."
+            }
+          ],
+          "links": [
+            {
+              "from": "caller",
+              "to": "asyncfn"
+            },
+            {
+              "from": "asyncfn",
+              "to": "micro"
+            },
+            {
+              "from": "asyncfn",
+              "to": "macro"
+            }
+          ],
+          "hint": "await مبنية فوق Promises، والـ Promises بتستخدم طابور الـ VIP.",
+          "why": "كلمة await بتعلّق الدالة وبتحط باقي سطورها في الـ Microtask Queue لحد ما الـ Call Stack يفضى."
         }
       ]
     },
@@ -126,12 +417,196 @@
           "lang": "js",
           "code": "// بطيء (Waterfall: 900ms)\n// const p = await fetchProfile(id);\n// const f = await fetchFriends(id);\n// const s = await fetchSettings(id);\n\n// سريع (Parallel: 300ms للكل!)\nasync function loadUserData(id) {\n  const [profile, friends, settings] = [[0|await]] [[1|Promise.all]]([ \n    fetchProfile(id),\n    fetchFriends(id),\n    fetchSettings(id)\n  ]);\n  return { profile, friends, settings };\n}",
           "spots": [
-            { "title": "await + Destructuring", "say": "يستقبل النتائج بالترتيب نفسه مهما اختلف وقت استجابة كل سيرفر." },
-            { "title": "Promise.all([...])", "say": "يطلق الـ ٣ طلبات في نفس اللحظة وينتظر أبطأ واحد بس (300ms بدل 900ms)." }
+            {
+              "title": "await + Destructuring",
+              "say": "يستقبل النتائج بالترتيب نفسه مهما اختلف وقت استجابة كل سيرفر."
+            },
+            {
+              "title": "Promise.all([...])",
+              "say": "يطلق الـ ٣ طلبات في نفس اللحظة وينتظر أبطأ واحد بس (300ms بدل 900ms)."
+            }
           ],
           "console": [
             "Parallel load finished in ~300ms (3x faster!)"
-          ]
+          ],
+          "scene": {
+            "title": "كسر شلال الـ Waterfall: 900ms مقابل 300ms بـ Promise.all",
+            "nodes": [
+              {
+                "id": "app",
+                "icon": "browser",
+                "label": "loadUserData(id)",
+                "sub": "Promise.all([...])"
+              },
+              {
+                "id": "prof",
+                "icon": "api",
+                "label": "fetchProfile()",
+                "sub": "300ms"
+              },
+              {
+                "id": "frnd",
+                "icon": "server",
+                "label": "fetchFriends()",
+                "sub": "300ms"
+              },
+              {
+                "id": "sett",
+                "icon": "db",
+                "label": "fetchSettings()",
+                "sub": "300ms"
+              }
+            ],
+            "links": [
+              {
+                "from": "app",
+                "to": "prof",
+                "label": "Parallel #1"
+              },
+              {
+                "from": "app",
+                "to": "frnd",
+                "label": "Parallel #2"
+              },
+              {
+                "from": "app",
+                "to": "sett",
+                "label": "Parallel #3"
+              }
+            ],
+            "steps": [
+              {
+                "title": "مشكلة الـ Waterfall المتسلسل (900ms)",
+                "say": "لو حطيت 3 <bdi>await</bdi> ورا بعض، كل طلب بيستنى اللي قبله يخلص: <bdi>300 + 300 + 300 = 900ms</bdi> تضييع وقت!",
+                "from": "app",
+                "to": "prof",
+                "tone": "bad",
+                "packet": "Sequential: 900ms",
+                "codeLine": [
+                  1,
+                  4
+                ],
+                "facts": [
+                  [
+                    "MODE",
+                    "Waterfall"
+                  ],
+                  [
+                    "TOTAL TIME",
+                    "900ms"
+                  ]
+                ]
+              },
+              {
+                "title": "إطلاق الطلبات التلاتة معاً في نفس اللحظة",
+                "say": "بما إن <bdi>fetchProfile</bdi> و <bdi>fetchFriends</bdi> و <bdi>fetchSettings</bdi> مستقلين، بنبعتهم التلاتة سوا جوا <bdi>Promise.all([...])</bdi>!",
+                "from": "app",
+                "to": "frnd",
+                "tone": "amber",
+                "packet": "Fire 3 Requests",
+                "codeLine": [
+                  8,
+                  12
+                ],
+                "facts": [
+                  [
+                    "CONCURRENT",
+                    "3 Requests"
+                  ],
+                  [
+                    "WAIT",
+                    "All"
+                  ]
+                ]
+              },
+              {
+                "title": "انتظار أبطأ طلب فقط (300ms بس!)",
+                "say": "التلات طلبات شغالين على الشبكة بالتوازي، والوقت الكلي بيكون وقت أبطأ واحد فيهم بس: <bdi>300ms</bdi> بدل 900ms!",
+                "from": "app",
+                "to": "sett",
+                "tone": "ok",
+                "packet": "Total: 300ms!",
+                "codeLine": [
+                  7,
+                  13
+                ],
+                "facts": [
+                  [
+                    "SPEEDUP",
+                    "3x Faster"
+                  ],
+                  [
+                    "TIME",
+                    "300ms"
+                  ]
+                ],
+                "inspect": {
+                  "summary": "Waterfall (900ms) vs Promise.all (300ms)",
+                  "segments": [
+                    {
+                      "name": "Profile (300ms)",
+                      "bytes": 33,
+                      "tone": "accent"
+                    },
+                    {
+                      "name": "Friends (300ms)",
+                      "bytes": 33,
+                      "tone": "violet"
+                    },
+                    {
+                      "name": "Settings (300ms)",
+                      "bytes": 34,
+                      "tone": "ok"
+                    }
+                  ],
+                  "layers": [
+                    {
+                      "name": "WATERFALL (BAD)",
+                      "tone": "bad",
+                      "fields": [
+                        [
+                          "Timeline",
+                          "0..300ms (Profile) -> 300..600ms (Friends) -> 600..900ms (Settings)"
+                        ]
+                      ]
+                    },
+                    {
+                      "name": "PROMISE.ALL (GOOD)",
+                      "tone": "ok",
+                      "fields": [
+                        [
+                          "Timeline",
+                          "0..300ms (All 3 overlap simultaneously!)"
+                        ],
+                        [
+                          "Saved",
+                          "600ms"
+                        ]
+                      ]
+                    }
+                  ],
+                  "raw": "const [profile, friends, settings] = await Promise.all([\n  fetchProfile(id), fetchFriends(id), fetchSettings(id)\n]);",
+                  "note": "خد بالك: Promise.all بتعمل Fail-Fast (لو طلب واحد فشل بترمي خطأ)؛ لو عايز نتايج الباقي استخدم Promise.allSettled."
+                }
+              },
+              {
+                "title": "تجميع النتايج التلاتة بالـ Destructuring",
+                "say": "<bdi>await Promise.all</bdi> بترجع مصفوفة فيها التلات نتايج بنفس ترتيبهم في المصفوفة.",
+                "from": "prof",
+                "to": "app",
+                "tone": "ok",
+                "packet": "{profile, friends, settings}",
+                "codeLine": 13,
+                "focus": "all",
+                "facts": [
+                  [
+                    "RETURN",
+                    "Combined Object"
+                  ]
+                ]
+              }
+            ]
+          }
         },
         {
           "tab": "فخ forEach مع await",
@@ -152,8 +627,12 @@
           "coach": "دور على الانتظار المتسلسل لطلبات مستقلة، وعلى حلقة مش بتستنى await.",
           "code": "async function syncAll(id, ids) {\n  [[ok|const user = await fetchUser(id);]]\n  [[0|const notifs = await fetchNotifs(id); // مستقل عن user!]]\n  [[1|ids.forEach(async (x) => { await ping(x); });]]\n  [[ok|return { user, notifs };]]\n}",
           "bugs": [
-            { "why": "fetchNotifs(id) مستقل عن user، فانتظاره بعد fetchUser بيعمل Waterfall بطيء؛ المفروض يتطلقوا سوا في Promise.all." },
-            { "why": "forEach لا تنتظر الـ Promises! لازم تستخدم for..of للتسلسل أو Promise.all(ids.map(ping)) للتوازي." }
+            {
+              "why": "fetchNotifs(id) مستقل عن user، فانتظاره بعد fetchUser بيعمل Waterfall بطيء؛ المفروض يتطلقوا سوا في Promise.all."
+            },
+            {
+              "why": "forEach لا تنتظر الـ Promises! لازم تستخدم for..of للتسلسل أو Promise.all(ids.map(ping)) للتوازي."
+            }
           ],
           "hint": "السطر الأول والأخير سليمين؛ المشكلة في السطر اللي عمل Waterfall وفي forEach."
         },
@@ -163,14 +642,36 @@
           "layout": "columns",
           "prompt": "صنّف كل سيناريو: يحتاج تنفيذ متسلسل (Sequential) ولا متوازي (Parallel)؟",
           "buckets": [
-            { "id": "seq", "label": "متسلسل (await ورا بعض / for..of)" },
-            { "id": "par", "label": "متوازي (Promise.all)" }
+            {
+              "id": "seq",
+              "label": "متسلسل (await ورا بعض / for..of)"
+            },
+            {
+              "id": "par",
+              "label": "متوازي (Promise.all)"
+            }
           ],
           "items": [
-            { "t": "جلب بيانات المستخدم + الإشعارات + الإعدادات بنفس userId", "b": "par", "why": "التلات طلبات مستقلين عن بعض، فيتطلقوا بالتوازي بـ Promise.all." },
-            { "t": "تسجيل الدخول للحصول على token ثم استخدام الـ token لجلب البروفايل", "b": "seq", "why": "الطلب التاني معتمد على ناتج الطلب الأول (token)، فلازم يتنفذ بعده." },
-            { "t": "جلب أسعار العملات من 3 APIs مستقلة لعرضها في لوحة واحدة", "b": "par", "why": "مفيش اعتمادية بينهم، فالتوازي بيوفر وقت كبير." },
-            { "t": "تنفيذ خطوات دفع بنكي بالترتيب: خصم الرصيد ثم إصدار الفاتورة", "b": "seq", "why": "إصدار الفاتورة لازم يستنى تأكيد خصم الرصيد أولاً." }
+            {
+              "t": "جلب بيانات المستخدم + الإشعارات + الإعدادات بنفس userId",
+              "b": "par",
+              "why": "التلات طلبات مستقلين عن بعض، فيتطلقوا بالتوازي بـ Promise.all."
+            },
+            {
+              "t": "تسجيل الدخول للحصول على token ثم استخدام الـ token لجلب البروفايل",
+              "b": "seq",
+              "why": "الطلب التاني معتمد على ناتج الطلب الأول (token)، فلازم يتنفذ بعده."
+            },
+            {
+              "t": "جلب أسعار العملات من 3 APIs مستقلة لعرضها في لوحة واحدة",
+              "b": "par",
+              "why": "مفيش اعتمادية بينهم، فالتوازي بيوفر وقت كبير."
+            },
+            {
+              "t": "تنفيذ خطوات دفع بنكي بالترتيب: خصم الرصيد ثم إصدار الفاتورة",
+              "b": "seq",
+              "why": "إصدار الفاتورة لازم يستنى تأكيد خصم الرصيد أولاً."
+            }
           ],
           "hint": "اسأل نفسك: هل الخطوة التانية محتاجة نتيجة الخطوة الأولى عشان تبدأ؟"
         },
@@ -227,10 +728,22 @@
             "text": "لو طيارة بتفحص الموتور والرادار والوقود، أي عطل واحد لازم يوقف الإقلاع فوراً (<strong>Promise.all</strong>). لكن لو داشبورد بتحمل البروفايل والطقس والتحليلات، لو التحليلات وقعت باقي الداشبورد لازم تفتح عادي (<strong>Promise.allSettled</strong>)!"
           },
           "table": {
-            "headers": ["المجمّع", "لو وعد واحد فشل", "شكل القيمة المرجعة"],
+            "headers": [
+              "المجمّع",
+              "لو وعد واحد فشل",
+              "شكل القيمة المرجعة"
+            ],
             "rows": [
-              ["<code>Promise.all</code>", "يرفض الكل فوراً (Fail-Fast)", "مصفوفة القيم <code>[v1, v2]</code>"],
-              ["<code>Promise.allSettled</code>", "يكمّل الباقي عادي ولا يرفض أبداً", "مصفوفة <code>{ status, value / reason }</code>"]
+              [
+                "<code>Promise.all</code>",
+                "يرفض الكل فوراً (Fail-Fast)",
+                "مصفوفة القيم <code>[v1, v2]</code>"
+              ],
+              [
+                "<code>Promise.allSettled</code>",
+                "يكمّل الباقي عادي ولا يرفض أبداً",
+                "مصفوفة <code>{ status, value / reason }</code>"
+              ]
             ]
           }
         },
@@ -245,10 +758,22 @@
           "lang": "js",
           "code": "const results = await [[0|Promise.allSettled]]([ \n  fetchProfile(),\n  fetchNotifications(),\n  fetchAnalytics() // فشل عمداً\n]);\n\nresults.forEach((res, i) => {\n  if ([[1|res.status === 'fulfilled']]) {\n    console.log(`Task ${i + 1} OK:`, [[2|res.value]]);\n  } else {\n    console.warn(`Task ${i + 1} Fail:`, [[3|res.reason.message]]);\n  }\n});",
           "spots": [
-            { "title": "Promise.allSettled()", "say": "ينتظر كل المهام تخلص بدون ما يفشل الكل لو واحدة وقعت." },
-            { "title": "فحص الحالة (status)", "say": "القيمة إما 'fulfilled' عند النجاح أو 'rejected' عند الفشل." },
-            { "title": "res.value", "say": "موجودة فقط لما يكون status === 'fulfilled'." },
-            { "title": "res.reason", "say": "كائن الخطأ وموجود فقط لما يكون status === 'rejected'." }
+            {
+              "title": "Promise.allSettled()",
+              "say": "ينتظر كل المهام تخلص بدون ما يفشل الكل لو واحدة وقعت."
+            },
+            {
+              "title": "فحص الحالة (status)",
+              "say": "القيمة إما 'fulfilled' عند النجاح أو 'rejected' عند الفشل."
+            },
+            {
+              "title": "res.value",
+              "say": "موجودة فقط لما يكون status === 'fulfilled'."
+            },
+            {
+              "title": "res.reason",
+              "say": "كائن الخطأ وموجود فقط لما يكون status === 'rejected'."
+            }
           ],
           "console": [
             "Task 1 OK: ProfileData",
@@ -264,10 +789,22 @@
           "lang": "js",
           "prompt": "إيه اللي هيحصل لو واحد من الـ ٣ وعود جوا Promise.all([p1, p2, p3]) عمل Reject بعد 50ms؟",
           "options": [
-            { "t": "Promise.all كلها ترفض فوراً بالخطأ ده (Fail-Fast) من غير ما تستنى الباقي", "why": "بالظبط! ده سلوك Fail-Fast في Promise.all." },
-            { "t": "تتجاهل الفاشل وترجّع نتايج p1 و p3 بس", "why": "ده مش سلوك Promise.all؛ لو عايز نتايج الناجح رغم فشل جزء استخدم Promise.allSettled." },
-            { "t": "تعيد محاولة الطلب الفاشل ٣ مرات تلقائياً", "why": "مفيش Retry تلقائي في Promise.all." },
-            { "t": "ترجّع [val1, undefined, val3]", "why": "Promise.all مش بتستبدل الفاشل بـ undefined؛ بترفض فوراً." }
+            {
+              "t": "Promise.all كلها ترفض فوراً بالخطأ ده (Fail-Fast) من غير ما تستنى الباقي",
+              "why": "بالظبط! ده سلوك Fail-Fast في Promise.all."
+            },
+            {
+              "t": "تتجاهل الفاشل وترجّع نتايج p1 و p3 بس",
+              "why": "ده مش سلوك Promise.all؛ لو عايز نتايج الناجح رغم فشل جزء استخدم Promise.allSettled."
+            },
+            {
+              "t": "تعيد محاولة الطلب الفاشل ٣ مرات تلقائياً",
+              "why": "مفيش Retry تلقائي في Promise.all."
+            },
+            {
+              "t": "ترجّع [val1, undefined, val3]",
+              "why": "Promise.all مش بتستبدل الفاشل بـ undefined؛ بترفض فوراً."
+            }
           ],
           "answer": 0,
           "hint": "افتكر مبدأ Fail-Fast!"
@@ -278,8 +815,18 @@
           "lang": "js",
           "prompt": "كمّل معالجة نتائج Promise.allSettled عشان تطبع القيمة عند النجاح والسبب عند الفشل:",
           "code": "const res = await Promise.[[0]]([p1, p2]);\nfor (const r of res) {\n  if (r.status === '[[1]]') console.log(r.value);\n  else console.warn(r.[[2]]);\n}",
-          "tokens": ["allSettled", "fulfilled", "reason", "all", "error"],
-          "answer": ["allSettled", "fulfilled", "reason"],
+          "tokens": [
+            "allSettled",
+            "fulfilled",
+            "reason",
+            "all",
+            "error"
+          ],
+          "answer": [
+            "allSettled",
+            "fulfilled",
+            "reason"
+          ],
           "why": "Promise.allSettled ترجع كائنات فيها status ('fulfilled' أو 'rejected') و value للناجح و reason للفاشل.",
           "hint": "اسم الحالة الناجحة 'fulfilled'، واسم خاصية سبب الفشل 'reason'."
         },
@@ -288,11 +835,20 @@
           "type": "explore",
           "lang": "js",
           "prompt": "اضغط على الأجزاء المظللة عشان تشوف الفرق بين Promise.all و Promise.allSettled:",
-          "code": "const pOk = Promise.resolve('Data');\nconst pErr = Promise.reject(new Error('500'));\nconst tasks = [pOk, pErr];\n[[0|Promise.all(tasks)]].catch(e => console.log('All:', e.message));\n[[1|Promise.allSettled(tasks)]].then(r => console.log('Settled:', [[2|r.length]]));",
+          "code": "const pOk = Promise.resolve('Data');\nconst pErr = Promise.reject(new Error('500'));\nconst tasks = [pOk, pErr];\n[[0|Promise.all(tasks)]].catch(e => console.log('All:', e.message));\n[[1|Promise.allSettled(tasks)]]\n  .then(r => console.log('Settled:', [[2|r.length]]));",
           "spots": [
-            { "title": "Promise.all (Fail-Fast)", "say": "فشلت فوراً ودخلت .catch() بسبب pErr حتى لو pOk نجح." },
-            { "title": "Promise.allSettled", "say": "دخلت .then() عادي ورجعت تقرير مفصل للوعدين." },
-            { "title": "r.length === 2", "say": "المصفوفة فيها عنصرين: واحد fulfilled والتاني rejected." }
+            {
+              "title": "Promise.all (Fail-Fast)",
+              "say": "فشلت فوراً ودخلت .catch() بسبب pErr حتى لو pOk نجح."
+            },
+            {
+              "title": "Promise.allSettled",
+              "say": "دخلت .then() عادي ورجعت تقرير مفصل للوعدين."
+            },
+            {
+              "title": "r.length === 2",
+              "say": "المصفوفة فيها عنصرين: واحد fulfilled والتاني rejected."
+            }
           ],
           "hint": "اضغط على الـ ٣ أجزاء المظللة للمقارنة."
         }
@@ -315,9 +871,18 @@
           "lang": "js",
           "code": "const [[0|timeout]] = (ms) => new Promise((_, reject) =>\n  setTimeout(() => reject(new Error('Timeout!')), ms)\n);\n\nasync function fetchWithTimeout(url, ms) {\n  return [[1|Promise.race]]([ \n    fetch(url),\n    [[2|timeout(ms)]]\n  ]);\n}\n// لو fetch اتأخر أكتر من 2000ms -> المؤقت يكسب ويرمي Timeout!",
           "spots": [
-            { "title": "دالة المؤقت timeout(ms)", "say": "بتنشئ Promise يعمل Reject تلقائياً بعد ms ملي ثانية." },
-            { "title": "Promise.race([...])", "say": "أول وعد يخلص (نجاح أو فشل) هو اللي بيحسم النتيجة." },
-            { "title": "سباق ضد الوقت", "say": "لو fetch رد في 400ms يكسب؛ لو عدى 2000ms المؤقت يكسب ويلغي الانتظار." }
+            {
+              "title": "دالة المؤقت timeout(ms)",
+              "say": "بتنشئ Promise يعمل Reject تلقائياً بعد ms ملي ثانية."
+            },
+            {
+              "title": "Promise.race([...])",
+              "say": "أول وعد يخلص (نجاح أو فشل) هو اللي بيحسم النتيجة."
+            },
+            {
+              "title": "سباق ضد الوقت",
+              "say": "لو fetch رد في 400ms يكسب؛ لو عدى 2000ms المؤقت يكسب ويلغي الانتظار."
+            }
           ],
           "console": [
             "Error: Timeout! (if server > 2000ms)"
@@ -343,10 +908,22 @@
           "type": "match",
           "prompt": "وصّل كل Promise Combinator بالسيناريو الإنتاجي الأنسب ليه:",
           "pairs": [
-            ["Promise.all()", "عمليات متوازية لازم كلها تنجح مع بعض (Fail-Fast)"],
-            ["Promise.allSettled()", "تقرير كامل بكل النتائج حتى لو بعض الطلبات فشلت"],
-            ["Promise.race()", "نمط المهلة الزمنية (Request Timeout) بسباق ضد مؤقت"],
-            ["Promise.any()", "أسرع سيرفر CDN ينجح مع تجاهل السيرفرات الواقعة"]
+            [
+              "Promise.all()",
+              "عمليات متوازية لازم كلها تنجح مع بعض (Fail-Fast)"
+            ],
+            [
+              "Promise.allSettled()",
+              "تقرير كامل بكل النتائج حتى لو بعض الطلبات فشلت"
+            ],
+            [
+              "Promise.race()",
+              "نمط المهلة الزمنية (Request Timeout) بسباق ضد مؤقت"
+            ],
+            [
+              "Promise.any()",
+              "أسرع سيرفر CDN ينجح مع تجاهل السيرفرات الواقعة"
+            ]
           ],
           "hint": "اربط كل مجمّع بسلوكه المميز: Fail-Fast، تقرير كامل، سباق، أو أول نجاح."
         },
@@ -355,10 +932,22 @@
           "type": "choice",
           "prompt": "إيه اللي بترميه Promise.any([p1, p2, p3]) لو كل الوعود التلاتة فشلت (Rejected)؟",
           "options": [
-            { "t": "AggregateError بيحتوي على مصفوفة بكل الأخطاء (errors)", "why": "برافو! AggregateError هو الخطأ القياسي اللي بيجمع أسباب فشل كل الوعود." },
-            { "t": "ترجّع null بدون رمي أي خطأ", "why": "لو كل الوعود فشلت، Promise.any بترفض وبترمي AggregateError مش null." },
-            { "t": "ترمي خطأ أول وعد فشل بس", "why": "ده سلوك Promise.race أو Promise.all، أما Promise.any فبتجمعهم في AggregateError." },
-            { "t": "ترجّع مصفوفة فاضية []", "why": "بتعمل Reject بـ AggregateError." }
+            {
+              "t": "AggregateError بيحتوي على مصفوفة بكل الأخطاء (errors)",
+              "why": "برافو! AggregateError هو الخطأ القياسي اللي بيجمع أسباب فشل كل الوعود."
+            },
+            {
+              "t": "ترجّع null بدون رمي أي خطأ",
+              "why": "لو كل الوعود فشلت، Promise.any بترفض وبترمي AggregateError مش null."
+            },
+            {
+              "t": "ترمي خطأ أول وعد فشل بس",
+              "why": "ده سلوك Promise.race أو Promise.all، أما Promise.any فبتجمعهم في AggregateError."
+            },
+            {
+              "t": "ترجّع مصفوفة فاضية []",
+              "why": "بتعمل Reject بـ AggregateError."
+            }
           ],
           "answer": 0,
           "hint": "اسمه بالإنجليزي معناه «خطأ مجمّع»."
@@ -413,10 +1002,22 @@
           "lang": "js",
           "code": "async function fetchDashboard(userId) {\n  let loading = true;\n  [[0|try]] {\n    const [user, stats] = await Promise.all([\n      fetchUser(userId),\n      fetchStats(userId)\n    ]);\n    return { user, stats };\n  } [[1|catch (error)]] {\n    console.error('Dashboard failed:', error.message);\n    [[2|throw error]]; // إعادة رمي للطبقة الأعلى\n  } [[3|finally]] {\n    loading = false; // بتتنفذ دايماً نجاح أو فشل\n  }\n}",
           "spots": [
-            { "title": "كتلة try", "say": "تحمي كل عمليات await اللي جواها وتمسك أي Rejection." },
-            { "title": "كتلة catch (error)", "say": "تلتقط الخطأ وتسجّله في الـ Logger بدل ما يوقع التطبيق." },
-            { "title": "Re-throw (throw error)", "say": "تسجّل الخطأ وتبلّغ الطبقة الأعلى (UI أو Express handler) إنه حصل فشل." },
-            { "title": "كتلة finally", "say": "مثالية لإغلاق الـ Spinner أو اتصال الداتابيز لأنها بتشتغل في كل الأحوال." }
+            {
+              "title": "كتلة try",
+              "say": "تحمي كل عمليات await اللي جواها وتمسك أي Rejection."
+            },
+            {
+              "title": "كتلة catch (error)",
+              "say": "تلتقط الخطأ وتسجّله في الـ Logger بدل ما يوقع التطبيق."
+            },
+            {
+              "title": "Re-throw (throw error)",
+              "say": "تسجّل الخطأ وتبلّغ الطبقة الأعلى (UI أو Express handler) إنه حصل فشل."
+            },
+            {
+              "title": "كتلة finally",
+              "say": "مثالية لإغلاق الـ Spinner أو اتصال الداتابيز لأنها بتشتغل في كل الأحوال."
+            }
           ],
           "console": [
             "finally -> loading = false (always runs!)"
@@ -441,7 +1042,9 @@
           "coach": "ركّز في سطر الـ return جوا try!",
           "code": "async function safeGetUser(id) {\n  [[ok|try {]]\n    [[0|return fetchUser(id);]]\n  } [[ok|catch (err) {]]\n    console.error('Caught:', err.message);\n    return null;\n  }\n}",
           "bugs": [
-            { "why": "رجوع fetchUser(id) بدون await بيخلّي الدالة تخرج من كتلة try فوراً قبل ما الوعد يرفض! لازم تكتب return await fetchUser(id)." }
+            {
+              "why": "رجوع fetchUser(id) بدون await بيخلّي الدالة تخرج من كتلة try فوراً قبل ما الوعد يرفض! لازم تكتب return await fetchUser(id)."
+            }
           ],
           "hint": "عشان try/catch تمسك خطأ الـ Promise لازم تستناه بـ await جوا الـ try."
         },
@@ -451,8 +1054,18 @@
           "lang": "js",
           "prompt": "كمّل حدود الأخطاء في الدالة عشان تمسك الخطأ وتقفل الـ spinner في كل الأحوال:",
           "code": "async function run() {\n  try {\n    return [[0]] fetchData();\n  } [[1]] (err) {\n    logError(err);\n    throw err;\n  } [[2]] {\n    hideSpinner();\n  }\n}",
-          "tokens": ["await", "catch", "finally", "then", "else"],
-          "answer": ["await", "catch", "finally"],
+          "tokens": [
+            "await",
+            "catch",
+            "finally",
+            "then",
+            "else"
+          ],
+          "answer": [
+            "await",
+            "catch",
+            "finally"
+          ],
           "why": "return await عشان catch يمسك الرفض، catch للتسجيل وإعادة الرمي، و finally لقفل الـ Spinner دايماً.",
           "hint": "الـ ٣ كلمات بالترتيب: await ثم catch ثم finally."
         },
@@ -461,10 +1074,22 @@
           "type": "choice",
           "prompt": "إيه فايدة كتلة finally في دالة async فيها try/catch؟",
           "options": [
-            { "t": "بتتنفذ دايماً سواء العملية نجحت أو فشلت — مثالية لقفل الـ Loading Spinner أو تنظيف الموارد", "why": "برافو! finally بتضمن إن التنظيف يحصل في كل المسارات بدون تكرار كود." },
-            { "t": "بتتنفذ بس لو كتلة try نجحت بدون أخطاء", "why": "لأ — finally بتشتغل سواء try نجحت أو catch اشتغلت." },
-            { "t": "بتمسك الأخطاء اللي كتلة catch فشلت في مسكها", "why": "مسك الأخطاء دور catch بس، أما finally فلتنظيف الموارد دايماً." },
-            { "t": "بتلغي الـ Promise وتوقفه قبل ما يخلص", "why": "finally مش بتلغي الـ Promise." }
+            {
+              "t": "بتتنفذ دايماً سواء العملية نجحت أو فشلت — مثالية لقفل الـ Loading Spinner أو تنظيف الموارد",
+              "why": "برافو! finally بتضمن إن التنظيف يحصل في كل المسارات بدون تكرار كود."
+            },
+            {
+              "t": "بتتنفذ بس لو كتلة try نجحت بدون أخطاء",
+              "why": "لأ — finally بتشتغل سواء try نجحت أو catch اشتغلت."
+            },
+            {
+              "t": "بتمسك الأخطاء اللي كتلة catch فشلت في مسكها",
+              "why": "مسك الأخطاء دور catch بس، أما finally فلتنظيف الموارد دايماً."
+            },
+            {
+              "t": "بتلغي الـ Promise وتوقفه قبل ما يخلص",
+              "why": "finally مش بتلغي الـ Promise."
+            }
           ],
           "answer": 0,
           "hint": "بتشتغل في حالة النجاح بس، ولا الفشل بس، ولا الاتنين؟"
@@ -483,10 +1108,22 @@
           "type": "choice",
           "prompt": "أنهي Promise Combinator تختاره لو محتاج نتائج كل الطلبات حتى لو بعضها فشل؟",
           "options": [
-            { "t": "Promise.allSettled()", "why": "ممتاز! بترجع تقرير بحالة كل وعد سواء fulfilled أو rejected." },
-            { "t": "Promise.all()", "why": "Promise.all بتفشل كلها فوراً لو وعد واحد رفض (Fail-Fast)." },
-            { "t": "Promise.race()", "why": "Promise.race بترجع أول وعد يخلص بس وتتجاهل الباقي." },
-            { "t": "Promise.any()", "why": "Promise.any بترجع أول وعد ينجح بس مش كل النتائج." }
+            {
+              "t": "Promise.allSettled()",
+              "why": "ممتاز! بترجع تقرير بحالة كل وعد سواء fulfilled أو rejected."
+            },
+            {
+              "t": "Promise.all()",
+              "why": "Promise.all بتفشل كلها فوراً لو وعد واحد رفض (Fail-Fast)."
+            },
+            {
+              "t": "Promise.race()",
+              "why": "Promise.race بترجع أول وعد يخلص بس وتتجاهل الباقي."
+            },
+            {
+              "t": "Promise.any()",
+              "why": "Promise.any بترجع أول وعد ينجح بس مش كل النتائج."
+            }
           ],
           "answer": 0,
           "hint": "اسمه فيه كلمة Settled (يعني الكل استقر سواء نجاح أو فشل)."
@@ -496,10 +1133,22 @@
           "type": "choice",
           "prompt": "إيه اللي بيحصل لو وعد واحد بس (Rejected) فشل جوا مصفوفة Promise.all()؟",
           "options": [
-            { "t": "Promise.all بالكامل بترفض فوراً بالخطأ ده (Fail-Fast)", "why": "صح ١٠٠٪! ده سلوك Fail-Fast." },
-            { "t": "بتتجاهل الخطأ وترجّع النتائج الناجحة بس", "why": "لأ — Promise.all مش بتتجاهل أي خطأ." },
-            { "t": "بتعيد المحاولة ٣ مرات", "why": "مفيش إعادة محاولة تلقائية." },
-            { "t": "بترجع undefined", "why": "بترفض الوعد المجمع بالخطأ نفسه." }
+            {
+              "t": "Promise.all بالكامل بترفض فوراً بالخطأ ده (Fail-Fast)",
+              "why": "صح ١٠٠٪! ده سلوك Fail-Fast."
+            },
+            {
+              "t": "بتتجاهل الخطأ وترجّع النتائج الناجحة بس",
+              "why": "لأ — Promise.all مش بتتجاهل أي خطأ."
+            },
+            {
+              "t": "بتعيد المحاولة ٣ مرات",
+              "why": "مفيش إعادة محاولة تلقائية."
+            },
+            {
+              "t": "بترجع undefined",
+              "why": "بترفض الوعد المجمع بالخطأ نفسه."
+            }
           ],
           "answer": 0,
           "hint": "افتكر مصطلح Fail-Fast."
@@ -509,10 +1158,22 @@
           "type": "choice",
           "prompt": "إيه اللي بترجعه دالة معلنة بكلمة async لو عملت return 42؟",
           "options": [
-            { "t": "Promise يتحقق بالقيمة 42 (Promise<number>)", "why": "برافو! الدوال اللاتزامنية بتغلف أي قيمة مرجعة في Promise." },
-            { "t": "الرقم 42 مباشرة", "why": "الدالة الـ async عمرها ما بترجع قيمة غير Promise." },
-            { "t": "undefined", "why": "بترجع Promise قيمته 42 مش undefined." },
-            { "t": "Synchronous Generator", "why": "بترجع Promise مش Generator." }
+            {
+              "t": "Promise يتحقق بالقيمة 42 (Promise<number>)",
+              "why": "برافو! الدوال اللاتزامنية بتغلف أي قيمة مرجعة في Promise."
+            },
+            {
+              "t": "الرقم 42 مباشرة",
+              "why": "الدالة الـ async عمرها ما بترجع قيمة غير Promise."
+            },
+            {
+              "t": "undefined",
+              "why": "بترجع Promise قيمته 42 مش undefined."
+            },
+            {
+              "t": "Synchronous Generator",
+              "why": "بترجع Promise مش Generator."
+            }
           ],
           "answer": 0,
           "hint": "عقد الـ async: دايماً Promise!"
@@ -522,10 +1183,22 @@
           "type": "choice",
           "prompt": "إزاي تطبق نمط المهلة الزمنية (Request Timeout) باستخدام Promise.race؟",
           "options": [
-            { "t": "تعمل سباق بين طلب الـ fetch و Promise مؤقت يعمل Reject بعد X ملي ثانية", "why": "بالظبط! أول واحد يخلص بيكسب السباق." },
-            { "t": "تمرر المهلة كباراميتر تاني: Promise.race(fetch(), 2000)", "why": "Promise.race بتاخد مصفوفة وعود واحدة بس، مفيهاش باراميتر للوقت." },
-            { "t": "تستخدم setInterval جوا دالة fetch", "why": "ده مش نمط Timeout ولا ليه علاقة بـ Promise.race." },
-            { "t": "تستخدم Promise.any مع setTimeout", "why": "Promise.any بتتجاهل الفشل، فمش هتنفع للمؤقت اللي بيرمي خطأ!" }
+            {
+              "t": "تعمل سباق بين طلب الـ fetch و Promise مؤقت يعمل Reject بعد X ملي ثانية",
+              "why": "بالظبط! أول واحد يخلص بيكسب السباق."
+            },
+            {
+              "t": "تمرر المهلة كباراميتر تاني: Promise.race(fetch(), 2000)",
+              "why": "Promise.race بتاخد مصفوفة وعود واحدة بس، مفيهاش باراميتر للوقت."
+            },
+            {
+              "t": "تستخدم setInterval جوا دالة fetch",
+              "why": "ده مش نمط Timeout ولا ليه علاقة بـ Promise.race."
+            },
+            {
+              "t": "تستخدم Promise.any مع setTimeout",
+              "why": "Promise.any بتتجاهل الفشل، فمش هتنفع للمؤقت اللي بيرمي خطأ!"
+            }
           ],
           "answer": 0,
           "hint": "سباق بين وعد الشبكة ووعد مؤقت بيرفض بعد مدة محددة."
@@ -535,10 +1208,22 @@
           "type": "choice",
           "prompt": "سؤال إنترفيو: إزاي محرك V8 بينفّذ await على مستوى الـ Microtask Queue وإيه فايدة Zero-Cost Async Stack Traces؟",
           "options": [
-            { "t": "يعلّق الدالة ويرجّع التحكم للـ Event Loop ثم يستأنفها كـ Microtask، مع حفظ Stack Trace عند الخطأ بدون تكلفة ذاكرة وقت التشغيل العادي", "why": "إجابة مهندس سينيور! ده بيحافظ على الأداء العالي وسهولة تتبع الأخطاء اللاتزامنية." },
-            { "t": "بيوقف الـ Main Thread بالكامل لحد ما الـ Promise يخلص", "why": "await مش بتجمّد الـ Main Thread؛ دي بتعلّق الدالة الحالية بس." },
-            { "t": "بيحط استئناف الدالة في الـ Macrotask Queue بعد setTimeout", "why": "استئناف await بيروح للـ Microtask Queue (أولوية أعلى من setTimeout)." },
-            { "t": "بيلغي الـ Stack Trace تماماً في الدوال الـ async لتوفير الذاكرة", "why": "العكس! V8 الحديث بيحتفظ بالـ Stack Trace عبر await بدون تكلفة إضافية وقت النجاح." }
+            {
+              "t": "يعلّق الدالة ويرجّع التحكم للـ Event Loop ثم يستأنفها كـ Microtask، مع حفظ Stack Trace عند الخطأ بدون تكلفة ذاكرة وقت التشغيل العادي",
+              "why": "إجابة مهندس سينيور! ده بيحافظ على الأداء العالي وسهولة تتبع الأخطاء اللاتزامنية."
+            },
+            {
+              "t": "بيوقف الـ Main Thread بالكامل لحد ما الـ Promise يخلص",
+              "why": "await مش بتجمّد الـ Main Thread؛ دي بتعلّق الدالة الحالية بس."
+            },
+            {
+              "t": "بيحط استئناف الدالة في الـ Macrotask Queue بعد setTimeout",
+              "why": "استئناف await بيروح للـ Microtask Queue (أولوية أعلى من setTimeout)."
+            },
+            {
+              "t": "بيلغي الـ Stack Trace تماماً في الدوال الـ async لتوفير الذاكرة",
+              "why": "العكس! V8 الحديث بيحتفظ بالـ Stack Trace عبر await بدون تكلفة إضافية وقت النجاح."
+            }
           ],
           "answer": 0,
           "hint": "افتكر: تعليق ← Event Loop ← Microtask Queue ← تتبع أخطاء بدون تكلفة وقت النجاح."
@@ -574,6 +1259,10 @@
     {
       "q": "يعني إيه Zero-Cost Async Stack Traces في محرك V8؟",
       "a": "آلية تحفظ سلسلة تتبع الأخطاء عبر عمليات await المتعددة بدون أي استهلاك إضافي للذاكرة أثناء التشغيل العادي الخالي من الأخطاء."
+    },
+    {
+      "q": "إيه الفرق بين Promise.all و Promise.allSettled؟",
+      "a": "Promise.all بتفشل فوراً (Fail-Fast) لو أي وعد واحد اترفض، بينما Promise.allSettled بتستنى كل الوعود تخلص وترجع حالة كل واحد (fulfilled أو rejected)."
     }
   ]
 }

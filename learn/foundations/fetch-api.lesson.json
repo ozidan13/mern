@@ -49,7 +49,187 @@
           ],
           "console": [
             "الحالة: 200"
-          ]
+          ],
+          "scene": {
+            "title": "رحلة Fetch على مرحلتين: Headers ثم Body",
+            "nodes": [
+              {
+                "id": "app",
+                "icon": "browser",
+                "label": "JS App",
+                "sub": "loadPosts()"
+              },
+              {
+                "id": "api",
+                "icon": "api",
+                "label": "API Server",
+                "sub": "/api/posts"
+              },
+              {
+                "id": "hdr",
+                "icon": "shield",
+                "label": "Stage 1: Headers",
+                "sub": "res.status / ok"
+              },
+              {
+                "id": "body",
+                "icon": "queue",
+                "label": "Stage 2: Stream",
+                "sub": "res.json()"
+              }
+            ],
+            "links": [
+              {
+                "from": "app",
+                "to": "api",
+                "label": "GET /api/posts"
+              },
+              {
+                "from": "api",
+                "to": "hdr",
+                "label": "1st await"
+              },
+              {
+                "from": "hdr",
+                "to": "body",
+                "label": "2nd await"
+              },
+              {
+                "from": "body",
+                "to": "app",
+                "label": "JSON Data"
+              }
+            ],
+            "steps": [
+              {
+                "title": "إرسال طلب GET لـ /api/posts",
+                "say": "أول ما تنادي <bdi>fetch('/api/posts')</bdi>، المتصفح بيبعت الطلب للسيرفر وبيرجع <bdi>Promise</bdi>.",
+                "from": "app",
+                "to": "api",
+                "tone": "amber",
+                "packet": "GET /api/posts",
+                "codeLine": 2,
+                "facts": [
+                  [
+                    "METHOD",
+                    "GET"
+                  ],
+                  [
+                    "AWAIT #1",
+                    "Pending"
+                  ]
+                ]
+              },
+              {
+                "title": "المرحلة الأولى: استلام الـ Headers بس!",
+                "say": "أول <bdi>await fetch()</bdi> بيخلص بمجرد ما الـ <bdi>Headers</bdi> وكود الحالة (<bdi>res.status = 200</bdi>) يوصلوا — الـ Body نفسه لسه على الشبكة!",
+                "from": "api",
+                "to": "hdr",
+                "tone": "accent",
+                "packet": "200 OK Headers",
+                "codeLine": [
+                  2,
+                  3
+                ],
+                "facts": [
+                  [
+                    "STATUS",
+                    "200"
+                  ],
+                  [
+                    "BODY",
+                    "Not parsed yet"
+                  ]
+                ]
+              },
+              {
+                "title": "المرحلة الثانية: قراءة وتحويل الـ Stream",
+                "say": "لما تكتب <bdi>await res.json()</bdi>، المتصفح بيسحب باقي الطرد (<bdi>ReadableStream</bdi>) ويفك تشفيره لـ JavaScript Object.",
+                "from": "hdr",
+                "to": "body",
+                "tone": "violet",
+                "packet": "Read Stream -> JSON",
+                "codeLine": 4,
+                "facts": [
+                  [
+                    "AWAIT #2",
+                    "res.json()"
+                  ],
+                  [
+                    "STREAM",
+                    "Consumed"
+                  ]
+                ],
+                "inspect": {
+                  "summary": "Two-Phase Fetch Response",
+                  "segments": [
+                    {
+                      "name": "Phase 1: HTTP Headers",
+                      "bytes": 140,
+                      "tone": "accent"
+                    },
+                    {
+                      "name": "Phase 2: Body Stream",
+                      "bytes": 420,
+                      "tone": "violet"
+                    }
+                  ],
+                  "layers": [
+                    {
+                      "name": "PHASE 1 (await fetch)",
+                      "tone": "accent",
+                      "fields": [
+                        [
+                          "res.status",
+                          "200"
+                        ],
+                        [
+                          "res.ok",
+                          "true"
+                        ],
+                        [
+                          "Content-Type",
+                          "application/json"
+                        ]
+                      ]
+                    },
+                    {
+                      "name": "PHASE 2 (await res.json())",
+                      "tone": "ok",
+                      "fields": [
+                        [
+                          "res.bodyUsed",
+                          "true (single-use stream)"
+                        ],
+                        [
+                          "Result",
+                          "Array of post objects"
+                        ]
+                      ]
+                    }
+                  ],
+                  "raw": "HTTP/1.1 200 OK\nContent-Type: application/json\n\n[{\"id\":1,\"title\":\"Hello Fetch\"}]",
+                  "note": "لو نسيت await قبل res.json() هيرجعلك Promise{<pending>} بدل البيانات نفسها!"
+                }
+              },
+              {
+                "title": "إرجاع البيانات جاهزة للتطبيق",
+                "say": "أخيراً <bdi>posts</bdi> بترجع جاهزة للدالة تقدر تعرضها في الواجهة فوراً.",
+                "from": "body",
+                "to": "app",
+                "tone": "ok",
+                "packet": "posts[]",
+                "codeLine": 5,
+                "focus": "all",
+                "facts": [
+                  [
+                    "RETURN",
+                    "posts[]"
+                  ]
+                ]
+              }
+            ]
+          }
         },
         {
           "tab": "طرق قراءة الـ Body المختلفة",
@@ -151,6 +331,75 @@
               "يقرأ البيانات الثنائية مثل الصور وملفات PDF"
             ]
           ]
+        },
+        {
+          "id": "l0-trace-fetch",
+          "type": "trace",
+          "prompt": "نفذت const res = await fetch('/api/posts') والـ Headers وصلت بسلامة (200 OK). إيه المحطة الجاية اللي لازم تعدّي عليها عشان تطلع الـ Array بتاع البوستات؟ اضغط على الـ Node الصح!",
+          "from": "hdr",
+          "answer": "body",
+          "packet": "await res.json()",
+          "tone": "violet",
+          "history": [
+            {
+              "from": "app",
+              "to": "api",
+              "packet": "GET /api/posts",
+              "tone": "amber"
+            },
+            {
+              "from": "api",
+              "to": "hdr",
+              "packet": "200 OK Headers",
+              "tone": "accent"
+            }
+          ],
+          "nodes": [
+            {
+              "id": "app",
+              "icon": "browser",
+              "label": "JS App",
+              "why": "التطبيق لسه مستني البيانات تتقري من الـ Stream قبل ما يقدر يعرضها."
+            },
+            {
+              "id": "api",
+              "icon": "api",
+              "label": "API Server",
+              "why": "السيرفر بعت الرد خلاص ومش محتاجين نكلمه تاني."
+            },
+            {
+              "id": "hdr",
+              "icon": "shield",
+              "label": "Stage 1: Headers",
+              "why": "إحنا واقفين هنا دلوقتي — معانا res.status و res.ok بس."
+            },
+            {
+              "id": "body",
+              "icon": "queue",
+              "label": "Stage 2: res.json()",
+              "why": "عاش! الـ fetch بيشتغل على مرحلتين: بعد الـ Headers لازم نعمل await res.json() لقراءة الـ Body Stream."
+            }
+          ],
+          "links": [
+            {
+              "from": "app",
+              "to": "api"
+            },
+            {
+              "from": "api",
+              "to": "hdr"
+            },
+            {
+              "from": "hdr",
+              "to": "body"
+            },
+            {
+              "from": "body",
+              "to": "app"
+            }
+          ],
+          "hint": "الـ fetch بيرجع Headers الأول — لسه فاضل قراءة الـ Body Stream.",
+          "why": "عملية fetch بتم على مرحلتين: await fetch() بيستلم الـ Headers، و await res.json() بيقرأ الـ Body Stream."
         }
       ]
     },
@@ -536,7 +785,193 @@
               "title": "تنظيف التايمر في finally",
               "say": "سواء الطلب نجح أو فشل، clearTimeout بتمسح التايمر وتمنع تسريب الذاكرة."
             }
-          ]
+          ],
+          "scene": {
+            "title": "إلغاء الطلبات المنتهية بـ AbortController",
+            "nodes": [
+              {
+                "id": "ctrl",
+                "icon": "worker",
+                "label": "AbortController",
+                "sub": "signal + timer"
+              },
+              {
+                "id": "fetch",
+                "icon": "browser",
+                "label": "fetch(url, signal)",
+                "sub": "Browser Request"
+              },
+              {
+                "id": "api",
+                "icon": "api",
+                "label": "Slow API",
+                "sub": "> 5000ms"
+              },
+              {
+                "id": "cleanup",
+                "icon": "shield",
+                "label": "finally Cleanup",
+                "sub": "clearTimeout()"
+              }
+            ],
+            "links": [
+              {
+                "from": "ctrl",
+                "to": "fetch",
+                "label": "signal"
+              },
+              {
+                "from": "fetch",
+                "to": "api",
+                "label": "HTTP"
+              },
+              {
+                "from": "ctrl",
+                "to": "cleanup",
+                "label": "clearTimeout"
+              }
+            ],
+            "steps": [
+              {
+                "title": "تجهيز الـ AbortController والمؤقت",
+                "say": "بنعمل <bdi>new AbortController()</bdi> وبنربط <bdi>setTimeout</bdi> ينادي <bdi>controller.abort()</bdi> لو عدّى 5 ثواني.",
+                "from": "ctrl",
+                "to": "ctrl",
+                "tone": "accent",
+                "packet": "signal + 5000ms",
+                "codeLine": [
+                  2,
+                  3
+                ],
+                "facts": [
+                  [
+                    "TIMEOUT",
+                    "5000ms"
+                  ],
+                  [
+                    "ABORTED",
+                    "false"
+                  ]
+                ]
+              },
+              {
+                "title": "تمرير signal جوا fetch",
+                "say": "بنمرر <bdi>{ signal: controller.signal }</bdi> لـ <bdi>fetch</bdi> عشان المتصفح يفضل مراقب الإشارة طول ما الطلب شغال.",
+                "from": "ctrl",
+                "to": "fetch",
+                "tone": "amber",
+                "packet": "attach signal",
+                "codeLine": 5,
+                "facts": [
+                  [
+                    "OPTION",
+                    "signal"
+                  ],
+                  [
+                    "STATE",
+                    "In-Flight"
+                  ]
+                ]
+              },
+              {
+                "title": "السيرفر اتأخر -> قطع الاتصال بـ AbortError",
+                "say": "لو السيرفر بطيء وعدّى 5 ثواني، التايمر بينادي <bdi>abort()</bdi>، فـ <bdi>fetch</bdi> بتقطع الاتصال فوراً وترمي <bdi>AbortError</bdi>!",
+                "from": "fetch",
+                "to": "api",
+                "tone": "bad",
+                "packet": "AbortError!",
+                "codeLine": [
+                  3,
+                  6
+                ],
+                "facts": [
+                  [
+                    "ERROR",
+                    "AbortError"
+                  ],
+                  [
+                    "NETWORK",
+                    "Cancelled"
+                  ]
+                ],
+                "inspect": {
+                  "summary": "AbortController Signal & Cleanup",
+                  "segments": [
+                    {
+                      "name": "Timer Armed",
+                      "bytes": 20,
+                      "tone": "accent"
+                    },
+                    {
+                      "name": "Abort Signal Fired",
+                      "bytes": 32,
+                      "tone": "bad"
+                    },
+                    {
+                      "name": "finally clearTimeout",
+                      "bytes": 24,
+                      "tone": "ok"
+                    }
+                  ],
+                  "layers": [
+                    {
+                      "name": "SIGNAL STATE",
+                      "tone": "bad",
+                      "fields": [
+                        [
+                          "signal.aborted",
+                          "true"
+                        ],
+                        [
+                          "error.name",
+                          "AbortError"
+                        ]
+                      ]
+                    },
+                    {
+                      "name": "MEMORY SAFETY",
+                      "tone": "ok",
+                      "fields": [
+                        [
+                          "finally block",
+                          "clearTimeout(timer)"
+                        ],
+                        [
+                          "Leak Risk",
+                          "Zero dangling timers"
+                        ]
+                      ]
+                    }
+                  ],
+                  "raw": "DOMException [AbortError]: The operation was aborted.\n// finally { clearTimeout(timer); }",
+                  "note": "كتلة finally بتشتغل سواء الطلب نجح أو فشل أو اتلغى — وده بيمنع Memory Leak من التايمر."
+                }
+              },
+              {
+                "title": "تنظيف التايمر في finally دايماً",
+                "say": "سواء الطلب رجع بـ 200 OK أو وقع، <bdi>finally</bdi> بتشيل التايمر بـ <bdi>clearTimeout(timer)</bdi> عشان ميفضلش شغال في الذاكرة.",
+                "from": "fetch",
+                "to": "cleanup",
+                "tone": "ok",
+                "packet": "clearTimeout()",
+                "codeLine": [
+                  8,
+                  10
+                ],
+                "focus": "all",
+                "facts": [
+                  [
+                    "CLEANUP",
+                    "finally"
+                  ],
+                  [
+                    "MEMORY",
+                    "Clean"
+                  ]
+                ]
+              }
+            ]
+          }
         },
         {
           "tab": "منع الـ Race Conditions و React useEffect",
@@ -755,6 +1190,10 @@
     {
       "q": "إزاي بنستخدم AbortController داخل React useEffect؟",
       "a": "بنمرر controller.signal لـ fetch ونرجّع دالة تنظيف return () => controller.abort() لمنع الـ Race Conditions وتسريب الذاكرة."
+    },
+    {
+      "q": "ليه بنحط clearTimeout(timer) جوا بلوك finally في دالة safeFetch؟",
+      "a": "عشان نضمن إن التايمر يتلغي ويتنضف من الذاكرة في كل الحالات — سواء الطلب نجح بسرعة أو رمى خطأ."
     }
   ]
 }

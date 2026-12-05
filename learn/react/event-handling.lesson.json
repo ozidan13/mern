@@ -44,7 +44,183 @@
               "title": "معالج JSX مش DOM Listener مباشر",
               "say": "React ما بتحطش listener مباشر على الزرار ده في الـ DOM؛ بتلتقط الضغطة لما تصعد لـ #root."
             }
-          ]
+          ],
+          "scene": {
+            "title": "تفويض الأحداث (Event Delegation) على #root في React 19",
+            "nodes": [
+              {
+                "id": "btn",
+                "icon": "browser",
+                "label": "<button> Target",
+                "sub": "e.target"
+              },
+              {
+                "id": "bubble",
+                "icon": "queue",
+                "label": "DOM Bubble",
+                "sub": "Native Path"
+              },
+              {
+                "id": "root",
+                "icon": "shield",
+                "label": "#root Listener",
+                "sub": "React 17+"
+              },
+              {
+                "id": "fiber",
+                "icon": "worker",
+                "label": "SyntheticEvent",
+                "sub": "onClick Handler"
+              }
+            ],
+            "links": [
+              {
+                "from": "btn",
+                "to": "bubble",
+                "label": "click"
+              },
+              {
+                "from": "bubble",
+                "to": "root",
+                "label": "bubbles up"
+              },
+              {
+                "from": "root",
+                "to": "fiber",
+                "label": "dispatch"
+              }
+            ],
+            "steps": [
+              {
+                "title": "ضغطة المستخدم على الزرار",
+                "say": "المستخدم ضغط على زرار <bdi>button</bdi>. ريآكت مش حاطة <bdi>addEventListener</bdi> على الزرار نفسه!",
+                "from": "btn",
+                "to": "bubble",
+                "tone": "accent",
+                "packet": "Native PointerEvent",
+                "codeLine": 2,
+                "facts": [
+                  [
+                    "TARGET",
+                    "<button>"
+                  ],
+                  [
+                    "LISTENERS_ON_BTN",
+                    "0"
+                  ]
+                ]
+              },
+              {
+                "title": "صعود الحدث (Bubbling) إلى #root",
+                "say": "الحدث بيطلع لفوق في شجرة الـ <bdi>DOM</bdi> لحد ما يوصل للمستمع المركزي اللي ريآكت زرعته على <bdi>#root</bdi>.",
+                "from": "bubble",
+                "to": "root",
+                "tone": "amber",
+                "packet": "Bubble to #root",
+                "codeLine": 5,
+                "facts": [
+                  [
+                    "ROOT",
+                    "#root (React 17+)"
+                  ],
+                  [
+                    "OLD",
+                    "document (React 16)"
+                  ]
+                ]
+              },
+              {
+                "title": "تغليف الحدث في SyntheticEvent",
+                "say": "ريآكت بتغلف الحدث الأصلي في <bdi>SyntheticEvent</bdi> موحد وتلاقي الـ <bdi>Fiber</bdi> المطابق للزرار.",
+                "from": "root",
+                "to": "fiber",
+                "tone": "violet",
+                "packet": "new SyntheticEvent(e)",
+                "codeLine": 7,
+                "facts": [
+                  [
+                    "WRAPPER",
+                    "SyntheticEvent"
+                  ],
+                  [
+                    "NATIVE",
+                    "e.nativeEvent"
+                  ]
+                ],
+                "inspect": {
+                  "summary": "React Event Delegation & Fiber Dispatch",
+                  "segments": [
+                    {
+                      "name": "Native DOM Event",
+                      "bytes": 30,
+                      "tone": "accent"
+                    },
+                    {
+                      "name": "#root Capture/Bubble",
+                      "bytes": 24,
+                      "tone": "amber"
+                    },
+                    {
+                      "name": "SyntheticEvent",
+                      "bytes": 36,
+                      "tone": "violet"
+                    }
+                  ],
+                  "layers": [
+                    {
+                      "name": "DELEGATION ROOT",
+                      "tone": "amber",
+                      "fields": [
+                        [
+                          "React 17-19",
+                          "Attached to #root container"
+                        ],
+                        [
+                          "Memory",
+                          "1 listener per event type"
+                        ]
+                      ]
+                    },
+                    {
+                      "name": "EVENT OBJECT",
+                      "tone": "violet",
+                      "fields": [
+                        [
+                          "e.target",
+                          "<button> (actual click)"
+                        ],
+                        [
+                          "e.currentTarget",
+                          "element with onClick"
+                        ]
+                      ]
+                    }
+                  ],
+                  "raw": "// 1000 buttons = 1 delegated listener on #root\nroot.addEventListener(\"click\", dispatchEvent);",
+                  "note": "نقل التفويض من document إلى #root في React 17+ خلّى استضافة تطبيقين React في نفس الصفحة آمنة بدون تعارض stopPropagation."
+                }
+              },
+              {
+                "title": "تشغيل دالة onClick الخاصة بالمكون",
+                "say": "في النهاية ريآكت بتشغل <bdi>onClick</bdi> بتاعة المكون وبتجمع أي <bdi>setState</bdi> جواها في <bdi>Batch</bdi> واحد.",
+                "from": "fiber",
+                "to": "btn",
+                "tone": "ok",
+                "packet": "handleClick(synthEvent)",
+                "codeLine": 9,
+                "facts": [
+                  [
+                    "BATCHING",
+                    "Automatic"
+                  ],
+                  [
+                    "STATUS",
+                    "Handled"
+                  ]
+                ]
+              }
+            ]
+          }
         },
         {
           "tab": "يعني إيه SyntheticEvent؟",
@@ -131,10 +307,22 @@
           "coach": "راجع الفرق بين التفويض والغلاف المركب والحدث الأصلي.",
           "hint": "SyntheticEvent بيوحّد المتصفحات، و e.nativeEvent بيجيب الحدث الأصلي.",
           "pairs": [
-            ["Event Delegation", "تسجيل مستمع واحد لكل حدث على حاوية #root"],
-            ["SyntheticEvent", "كائن موحّد يغلّف حدث المتصفح ويضمن سلوك متطابق"],
-            ["e.nativeEvent", "خاصية للوصول لحدث المتصفح الأصلي عند الحاجة"],
-            ["createRoot(#root)", "الحاوية اللي بتستضيف مستمعي الأحداث في React 19"]
+            [
+              "Event Delegation",
+              "تسجيل مستمع واحد لكل حدث على حاوية #root"
+            ],
+            [
+              "SyntheticEvent",
+              "كائن موحّد يغلّف حدث المتصفح ويضمن سلوك متطابق"
+            ],
+            [
+              "e.nativeEvent",
+              "خاصية للوصول لحدث المتصفح الأصلي عند الحاجة"
+            ],
+            [
+              "createRoot(#root)",
+              "الحاوية اللي بتستضيف مستمعي الأحداث في React 19"
+            ]
           ]
         }
       ]
@@ -177,10 +365,22 @@
             "<bdi>e.target</bdi> بيشير للعنصر الدقيق اللي المستخدم ضغط عليه فعلياً (الأيقونة)، بينما <bdi>e.currentTarget</bdi> بيشير دايماً للعنصر اللي مربوط عليه المعالج في <bdi>JSX</bdi> (الزرار نفسه)."
           ],
           "table": {
-            "headers": ["الخاصية", "بتشير لإيه؟", "مثال: ضغطة على span جوا button"],
+            "headers": [
+              "الخاصية",
+              "بتشير لإيه؟",
+              "مثال: ضغطة على span جوا button"
+            ],
             "rows": [
-              ["<code>e.target</code>", "العنصر الفعلي اللي وقع عليه الحدث", "عنصر الـ <code>&lt;span&gt;</code> الداخلي"],
-              ["<code>e.currentTarget</code>", "العنصر اللي مربوط بيه الـ handler", "عنصر الـ <code>&lt;button&gt;</code> نفسه"]
+              [
+                "<code>e.target</code>",
+                "العنصر الفعلي اللي وقع عليه الحدث",
+                "عنصر الـ <code>&lt;span&gt;</code> الداخلي"
+              ],
+              [
+                "<code>e.currentTarget</code>",
+                "العنصر اللي مربوط بيه الـ handler",
+                "عنصر الـ <code>&lt;button&gt;</code> نفسه"
+              ]
             ]
           },
           "filename": "target-diff.js",
@@ -206,8 +406,14 @@
           "coach": "افتكر: target هو مكان الصباع بالظبط، currentTarget هو صاحب الـ onClick.",
           "hint": "الزرار اللي عليه onClick هو currentTarget، والأيقونة اللي اتضغطت هي target.",
           "buckets": [
-            { "id": "target", "label": "e.target" },
-            { "id": "current", "label": "e.currentTarget" }
+            {
+              "id": "target",
+              "label": "e.target"
+            },
+            {
+              "id": "current",
+              "label": "e.currentTarget"
+            }
           ],
           "items": [
             {
@@ -261,8 +467,16 @@
           "coach": "استخدم الخاصية المضمونة للزرار واقرأ النص جوا setTimeout.",
           "hint": "e.currentTarget للزرار، و e.target.textContent جوا setTimeout.",
           "code": "function handleClick(e) {\n  const id = e.[[0]].dataset.id;\n  setTimeout(() => {\n    console.log(id, e.[[1]].textContent);\n  }, 100);\n}",
-          "tokens": ["currentTarget", "target", "persist", "nativeEvent"],
-          "answer": ["currentTarget", "target"],
+          "tokens": [
+            "currentTarget",
+            "target",
+            "persist",
+            "nativeEvent"
+          ],
+          "answer": [
+            "currentTarget",
+            "target"
+          ],
           "why": "e.currentTarget بيضمن الوصول للزرار صاحب data-id، وبفضل إلغاء Event Pooling بنقرأ e.target بأمان جوا setTimeout."
         }
       ]
@@ -297,7 +511,183 @@
             "1. Parent Capture",
             "2. Button Target",
             "3. Parent Bubble"
-          ]
+          ],
+          "scene": {
+            "title": "رحلة الحدث: مرحلة Capture ثم Target ثم Bubble",
+            "nodes": [
+              {
+                "id": "root",
+                "icon": "shield",
+                "label": "#root",
+                "sub": "Top Container"
+              },
+              {
+                "id": "parent",
+                "icon": "dom",
+                "label": "Parent <div>",
+                "sub": "onClickCapture"
+              },
+              {
+                "id": "child",
+                "icon": "browser",
+                "label": "Child <button>",
+                "sub": "Target"
+              },
+              {
+                "id": "handler",
+                "icon": "worker",
+                "label": "Bubble Phase",
+                "sub": "onClick"
+              }
+            ],
+            "links": [
+              {
+                "from": "root",
+                "to": "parent",
+                "label": "1. Capture ↓"
+              },
+              {
+                "from": "parent",
+                "to": "child",
+                "label": "2. Target"
+              },
+              {
+                "from": "child",
+                "to": "handler",
+                "label": "3. Bubble ↑"
+              }
+            ],
+            "steps": [
+              {
+                "title": "بداية مرحلة Capture من فوق لتحت",
+                "say": "أي حدث بيبدأ بالنزول من <bdi>#root</bdi> للأبناء؛ لو الأب عنده <bdi>onClickCapture</bdi> بيتنفذ الأول!",
+                "from": "root",
+                "to": "parent",
+                "tone": "accent",
+                "packet": "onClickCapture (↓)",
+                "codeLine": 2,
+                "facts": [
+                  [
+                    "PHASE",
+                    "1. Capturing"
+                  ],
+                  [
+                    "DIRECTION",
+                    "Top -> Down"
+                  ]
+                ]
+              },
+              {
+                "title": "وصول الحدث للعنصر الهدف (Target)",
+                "say": "الحدث بيوصل للعنصر اللي اتضغط عليه فعلاً (<bdi>e.target</bdi>).",
+                "from": "parent",
+                "to": "child",
+                "tone": "amber",
+                "packet": "At Target",
+                "codeLine": 4,
+                "facts": [
+                  [
+                    "PHASE",
+                    "2. Target"
+                  ],
+                  [
+                    "ELEMENT",
+                    "<button>"
+                  ]
+                ]
+              },
+              {
+                "title": "صعود الحدث في مرحلة Bubble",
+                "say": "بعدها الحدث بيطلع من الابن للأب، وده المكان اللي دوال <bdi>onClick</bdi> العادية بتشتغل فيه.",
+                "from": "child",
+                "to": "handler",
+                "tone": "violet",
+                "packet": "onClick (↑)",
+                "codeLine": 6,
+                "facts": [
+                  [
+                    "PHASE",
+                    "3. Bubbling"
+                  ],
+                  [
+                    "DIRECTION",
+                    "Bottom -> Up"
+                  ]
+                ],
+                "inspect": {
+                  "summary": "Event Propagation Phases (Capture -> Target -> Bubble)",
+                  "segments": [
+                    {
+                      "name": "Capture (↓)",
+                      "bytes": 24,
+                      "tone": "accent"
+                    },
+                    {
+                      "name": "Target",
+                      "bytes": 18,
+                      "tone": "amber"
+                    },
+                    {
+                      "name": "Bubble (↑)",
+                      "bytes": 28,
+                      "tone": "violet"
+                    }
+                  ],
+                  "layers": [
+                    {
+                      "name": "EXECUTION ORDER",
+                      "tone": "accent",
+                      "fields": [
+                        [
+                          "1st",
+                          "Parent onClickCapture"
+                        ],
+                        [
+                          "2nd",
+                          "Child onClick"
+                        ],
+                        [
+                          "3rd",
+                          "Parent onClick"
+                        ]
+                      ]
+                    },
+                    {
+                      "name": "STOPPING",
+                      "tone": "bad",
+                      "fields": [
+                        [
+                          "e.stopPropagation()",
+                          "Halts further travel"
+                        ]
+                      ]
+                    }
+                  ],
+                  "raw": "<div onClickCapture={log1} onClick={log3}>\n  <button onClick={log2}>اضغط</button>\n</div> // Output: 1 -> 2 -> 3",
+                  "note": "استخدم e.stopPropagation() بحذر لما يكون عندك كارت قابل للضغط وجواه زرار حذف عشان ضغطة الحذف متفتحش الكارت."
+                }
+              },
+              {
+                "title": "إيقاف الصعود عند الحاجة",
+                "say": "لو نادينا <bdi>e.stopPropagation()</bdi> جوا الابن، الحدث بيقف ومبيوصلش لـ <bdi>onClick</bdi> بتاعة الأب.",
+                "from": "child",
+                "to": "parent",
+                "tone": "ok",
+                "packet": "stopPropagation()",
+                "codeLine": 8,
+                "facts": [
+                  [
+                    "BUBBLE",
+                    "Halted"
+                  ],
+                  [
+                    "PARENT_ONCLICK",
+                    "Skipped"
+                  ]
+                ]
+              }
+            ]
+          }
         },
         {
           "tab": "الـ Bubbling مع Portals",
@@ -413,10 +803,22 @@
             "أما <bdi>e.stopPropagation()</bdi> فبتوقف صعود الحدث للعناصر الأب، لكنها <strong>مش بتوقف سلوك المتصفح الافتراضي</strong>. تقدر تستخدم واحدة منهم أو الاتنين سوا حسب الحاجة."
           ],
           "table": {
-            "headers": ["الدالة", "بتوقف إيه؟", "مثال عملي"],
+            "headers": [
+              "الدالة",
+              "بتوقف إيه؟",
+              "مثال عملي"
+            ],
             "rows": [
-              ["<code>e.preventDefault()</code>", "سلوك المتصفح الافتراضي", "منع الـ form من عمل Refresh للصفحة"],
-              ["<code>e.stopPropagation()</code>", "صعود الحدث للعناصر الأب", "منع ضغطة زرار جوا Card من فتح الـ Card"]
+              [
+                "<code>e.preventDefault()</code>",
+                "سلوك المتصفح الافتراضي",
+                "منع الـ form من عمل Refresh للصفحة"
+              ],
+              [
+                "<code>e.stopPropagation()</code>",
+                "صعود الحدث للعناصر الأب",
+                "منع ضغطة زرار جوا Card من فتح الـ Card"
+              ]
             ]
           },
           "filename": "link-guard.js",
@@ -437,8 +839,16 @@
           "coach": "استدعِ الدالتين القياسيتين على كائن الحدث e.",
           "hint": "preventDefault لمنع الـ Refresh و stopPropagation لمنع الصعود.",
           "code": "const handleSubmit = (e) => {\n  e.[[0]]();\n  e.[[1]]();\n  onSearch(e.target.query.value);\n};",
-          "tokens": ["preventDefault", "stopPropagation", "persist", "returnFalse"],
-          "answer": ["preventDefault", "stopPropagation"],
+          "tokens": [
+            "preventDefault",
+            "stopPropagation",
+            "persist",
+            "returnFalse"
+          ],
+          "answer": [
+            "preventDefault",
+            "stopPropagation"
+          ],
           "why": "e.preventDefault() بتمنع إعادة تحميل الصفحة، و e.stopPropagation() بتمنع صعود الحدث للعناصر الأب."
         },
         {
@@ -449,7 +859,9 @@
           "coach": "شيل return false وحط استدعاء e.preventDefault() في أول المعالج.",
           "hint": "استبدل return false; بـ e.preventDefault();.",
           "start": "function LoginForm({ onLogin }) {\n  const handleSubmit = (e) => {\n    return false;\n    onLogin();\n  };\n  return <form onSubmit={handleSubmit}>...</form>;\n}",
-          "chips": ["e.preventDefault();"],
+          "chips": [
+            "e.preventDefault();"
+          ],
           "checks": [
             {
               "label": "استدعاء e.preventDefault()",
@@ -473,8 +885,14 @@
           "coach": "اسأل نفسك: هل بتوقف سلوك المتصفح الافتراضي ولا بتوقف وصول الحدث لعنصر أب؟",
           "hint": "الـ form والروابط محتاجين preventDefault، والزرار جوا Card محتاج stopPropagation.",
           "buckets": [
-            { "id": "prevent", "label": "e.preventDefault()" },
-            { "id": "stop", "label": "e.stopPropagation()" }
+            {
+              "id": "prevent",
+              "label": "e.preventDefault()"
+            },
+            {
+              "id": "stop",
+              "label": "e.stopPropagation()"
+            }
           ],
           "items": [
             {
@@ -587,7 +1005,10 @@
           "coach": "لف الاستدعاء جوا دالة سهمية () => ...",
           "hint": "غيّر onClick={deleteUser(user.id)} إلى onClick={() => deleteUser(user.id)}.",
           "start": "<button onClick={deleteUser(user.id)}>\n  حذف المستخدم\n</button>",
-          "chips": ["() => ", "() => deleteUser(user.id)"],
+          "chips": [
+            "() => ",
+            "() => deleteUser(user.id)"
+          ],
           "checks": [
             {
               "label": "استخدام دالة سهمية في onClick",
@@ -605,11 +1026,82 @@
           "coach": "فرّق بين المرجع المباشر، الدالة السهمية، والاستدعاء المباشر الغلط.",
           "hint": "الاستدعاء بأقواس بدون سهمية بيشتغل فوراً وقت الـ Render.",
           "pairs": [
-            ["onClick={handleSave}", "مرجع مباشر؛ يشتغل فقط عند ضغط المستخدم"],
-            ["onClick={() => remove(id)}", "دالة سهمية؛ تمرر id وتشتغل عند الضغط فقط"],
-            ["onClick={remove(id)}", "خطأ فادح؛ ينفّذ remove فوراً أثناء الـ Render"],
-            ["onClickCapture={log}", "يعترض الضغطة في مرحلة الالتقاط الهابطة (Capture)"]
+            [
+              "onClick={handleSave}",
+              "مرجع مباشر؛ يشتغل فقط عند ضغط المستخدم"
+            ],
+            [
+              "onClick={() => remove(id)}",
+              "دالة سهمية؛ تمرر id وتشتغل عند الضغط فقط"
+            ],
+            [
+              "onClick={remove(id)}",
+              "خطأ فادح؛ ينفّذ remove فوراً أثناء الـ Render"
+            ],
+            [
+              "onClickCapture={log}",
+              "يعترض الضغطة في مرحلة الالتقاط الهابطة (Capture)"
+            ]
           ]
+        },
+        {
+          "id": "eh-trace",
+          "type": "trace",
+          "prompt": "المستخدم ضغط على زرار button جوا React 19 — الحدث هيطلع لفوق لحد ما يلاقي المستمع المركزي بتاع ريآكت فين؟ اضغط على الـ Node الصح!",
+          "from": "btn",
+          "answer": "root",
+          "packet": "click event bubbles",
+          "tone": "amber",
+          "history": [
+            {
+              "from": "user",
+              "to": "btn",
+              "packet": "Click!",
+              "tone": "accent"
+            }
+          ],
+          "nodes": [
+            {
+              "id": "user",
+              "icon": "client",
+              "label": "المستخدم",
+              "why": "الضغطة بدأت من الماوس."
+            },
+            {
+              "id": "btn",
+              "icon": "browser",
+              "label": "<button> DOM",
+              "why": "الزرار مفيهوش listener شخصي — الحدث هيطلع لفين؟"
+            },
+            {
+              "id": "root",
+              "icon": "shield",
+              "label": "#root Container",
+              "why": "بالظبط! من React 17+، المستمع المركزي موجود على #root مش document."
+            },
+            {
+              "id": "doc",
+              "icon": "cloud",
+              "label": "window / document",
+              "why": "ده كان في React 16 زمان؛ دلوقتي التفويض بيقف عند #root."
+            }
+          ],
+          "links": [
+            {
+              "from": "user",
+              "to": "btn"
+            },
+            {
+              "from": "btn",
+              "to": "root"
+            },
+            {
+              "from": "btn",
+              "to": "doc"
+            }
+          ],
+          "hint": "من أول React 17 لحد React 19، مكان الـ Event Delegation اتغير من document لـ...",
+          "why": "React بتربط مستمعي الأحداث بـ #root (مكان createRoot) لتسهيل دمج أكتر من تطبيق React في نفس الصفحة."
         }
       ]
     },
@@ -733,6 +1225,10 @@
     {
       "q": "ليه onClick={deleteUser(id)} خطأ فادح؟",
       "a": "لأن الأقواس () بتنفّذ الدالة فوراً أثناء الـ Render؛ الصح تمرر دالة سهمية onClick={() => deleteUser(id)}."
+    },
+    {
+      "q": "ليه كتابة onClick={handleClick()} بالأقواس بتعمل Bug خطير في React؟",
+      "a": "لأن الأقواس () بتنفذ الدالة فوراً أثناء الـ Render بدل ما تمرر مرجعها كـ Callback، ولو الدالة بتحدث State هيحصل Infinite Re-render Loop!"
     }
   ]
 }

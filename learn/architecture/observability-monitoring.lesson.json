@@ -127,7 +127,7 @@
             "لما إنذار <bdi><code>Prometheus</code></bdi> يضرب إن الـ <bdi><code>P99 Latency</code></bdi> طلع لـ 3 ثواني في خدمة الدفع، بتدوس على نقطة الارتفاع في <bdi><code>Grafana</code></bdi> فتفتحلك الـ <bdi><code>Trace</code></bdi> البطيء في <bdi><code>Tempo</code></bdi>، ومن نفس الـ <bdi><code>traceId</code></bdi> بتجيب الـ <bdi><code>JSON Logs</code></bdi> المرتبطة بالطلب ده بس وتكتشف إن في Deadlock في جدول الفواتير!"
           ],
           "filename": "telemetry-correlation.js",
-          "code": "// ربط المقاييس والسجلات والتتبع بنفس الـ traceId\nasync function handleCheckout(req, res) {\n  const [[0|traceId]] = getActiveTraceId();\n  const start = process.hrtime.bigint();\n  try {\n    await chargeCard(req.body.orderId);\n    [[1|httpDuration.observe]]({ route: '/checkout', code: 200 }, ms(start));\n  } catch (err) {\n    [[2|logger.error]]({ traceId, err: err.message, route: '/checkout' });\n    httpDuration.observe({ route: '/checkout', code: 500 }, ms(start));\n    res.status(500).json({ error: 'Payment failed', traceId });\n  }\n}",
+          "code": "// ربط المقاييس والسجلات والتتبع بنفس الـ traceId\nasync function handleCheckout(req, res) {\n  const [[0|traceId]] = getActiveTraceId();\n  const start = process.hrtime.bigint();\n  try {\n    await chargeCard(req.body.orderId);\n    const okLabels = { route: '/checkout', code: 200 };\n    [[1|httpDuration.observe]](okLabels, ms(start));\n  } catch (err) {\n    [[2|logger.error]]({ traceId, err: err.message, route: '/checkout' });\n    const errLabels = { route: '/checkout', code: 500 };\n    httpDuration.observe(errLabels, ms(start));\n    res.status(500).json({ error: 'Payment failed', traceId });\n  }\n}",
           "spots": [
             {
               "title": "Trace ID الموحد",
@@ -142,7 +142,166 @@
               "say": "بدل ما تدور في مليون سطر Log، بتفلتر بالـ traceId فتلاقي تفاصيل الخطأ في ثانية واحدة."
             }
           ],
-          "tip": "دايماً رجّع <bdi><code>traceId</code></bdi> أو <bdi><code>requestId</code></bdi> في ردود الأخطاء <bdi><code>5xx</code></bdi> للعميل عشان أي بلاغ من الدعم الفني تقدر تجيب الـ Trace بتاعه بضغطة زر."
+          "tip": "دايماً رجّع <bdi><code>traceId</code></bdi> أو <bdi><code>requestId</code></bdi> في ردود الأخطاء <bdi><code>5xx</code></bdi> للعميل عشان أي بلاغ من الدعم الفني تقدر تجيب الـ Trace بتاعه بضغطة زر.",
+          "scene": {
+            "title": "ربط الركائز الثلاث (Logs + Metrics + Traces) بـ TraceID واحد",
+            "nodes": [
+              {
+                "id": "req",
+                "icon": "browser",
+                "label": "Failing Request",
+                "sub": "traceparent: 00-abc..."
+              },
+              {
+                "id": "metrics",
+                "icon": "router",
+                "label": "Prometheus Metrics",
+                "sub": "P99 & 5xx Spike Alert"
+              },
+              {
+                "id": "traces",
+                "icon": "worker",
+                "label": "OTel Traces (Tempo)",
+                "sub": "Exact Slow Span: DB"
+              },
+              {
+                "id": "logs",
+                "icon": "queue",
+                "label": "Pino Logs (Loki)",
+                "sub": "Filter traceId=abc"
+              }
+            ],
+            "links": [
+              {
+                "from": "req",
+                "to": "metrics",
+                "label": "1. Notice Anomaly"
+              },
+              {
+                "from": "metrics",
+                "to": "traces",
+                "label": "2. Jump Exemplar"
+              },
+              {
+                "from": "traces",
+                "to": "logs",
+                "label": "3. Correlate traceId"
+              }
+            ],
+            "steps": [
+              {
+                "title": "1. رصد الارتفاع المفاجئ في أخطاء أو بطء P99 (Metrics)",
+                "say": "لوحة <bdi>Prometheus / Grafana</bdi> تنبّه إن نسبة <bdi>5xx</bdi> أو <bdi>P99</bdi> نطت في مسار <bdi>/checkout</bdi>.",
+                "from": "req",
+                "to": "metrics",
+                "tone": "bad",
+                "packet": "5xx Rate Spike!",
+                "codeLine": 10,
+                "facts": [
+                  [
+                    "PILLAR 1",
+                    "Metrics (What?)"
+                  ],
+                  [
+                    "CARDINALITY",
+                    "Low (route, code)"
+                  ]
+                ]
+              },
+              {
+                "title": "2. القفز عبر Exemplar إلى شلال الـ Trace",
+                "say": "نفتح <bdi>Trace</bdi> العينة فنلاقي إن الطلب اتأخر تحديداً في Span الاتصال ببوابة الدفع!",
+                "from": "metrics",
+                "to": "traces",
+                "tone": "amber",
+                "packet": "Trace ID: abc123",
+                "facts": [
+                  [
+                    "PILLAR 2",
+                    "Traces (Where?)"
+                  ],
+                  [
+                    "SPAN",
+                    "Payment Timeout"
+                  ]
+                ]
+              },
+              {
+                "title": "3. سحب سجلات Pino لنفس الـ traceId فوراً",
+                "say": "بفلترة <bdi>traceId: \"abc123\"</bdi> (المحقون عبر <bdi>AsyncLocalStorage</bdi>) نشوف سبب الخطأ الدقيق في ثواني بدون تخمين!",
+                "from": "traces",
+                "to": "logs",
+                "tone": "ok",
+                "packet": "JSON Log (traceId=abc)",
+                "inspect": {
+                  "summary": "Three Pillars Correlation via W3C TraceContext",
+                  "segments": [
+                    {
+                      "name": "Metrics (LOW-Card Alert)",
+                      "bytes": 32,
+                      "tone": "bad"
+                    },
+                    {
+                      "name": "OTel Trace (Slow Span)",
+                      "bytes": 48,
+                      "tone": "amber"
+                    },
+                    {
+                      "name": "Structured Pino Log",
+                      "bytes": 48,
+                      "tone": "ok"
+                    }
+                  ],
+                  "layers": [
+                    {
+                      "name": "OBSERVABILITY LOOP",
+                      "tone": "ok",
+                      "fields": [
+                        [
+                          "1_Metrics",
+                          "Tells WHAT is broken (5xx/P99)"
+                        ],
+                        [
+                          "2_Traces",
+                          "Tells WHERE time went"
+                        ],
+                        [
+                          "3_Logs",
+                          "Tells WHY it failed (Redacted PII)"
+                        ]
+                      ]
+                    }
+                  ],
+                  "raw": "{\"level\":\"error\",\"traceId\":\"abc123\",\"route\":\"/checkout\",\"err\":\"ECONNREFUSED payment\"}",
+                  "note": "انتبه: أوعى تحط userId أو email جوه Metrics Labels لأنها بتعمل High-Cardinality وتفجر رام Prometheus! مكانه Logs & Traces فقط."
+                },
+                "facts": [
+                  [
+                    "PILLAR 3",
+                    "Logs (Why?)"
+                  ],
+                  [
+                    "ROOT CAUSE",
+                    "Found in 10s"
+                  ]
+                ]
+              },
+              {
+                "title": "إصلاح السبب وحساب الـ Error Budget",
+                "say": "نصلّح السبب ونراقب استهلاك الـ <bdi>Error Budget</bdi> للحفاظ على هدف الـ <bdi>SLO</bdi>.",
+                "from": "logs",
+                "to": "req",
+                "tone": "accent",
+                "packet": "SLO Protected",
+                "facts": [
+                  [
+                    "SLO",
+                    "99.9% Healthy"
+                  ]
+                ]
+              }
+            ]
+          }
         }
       ],
       "stages": [
@@ -308,6 +467,150 @@
             "kind": "tip",
             "title": "قاعدة ذهبية في Microservices",
             "text": "لما خدمة A تكلم خدمة B بالـ HTTP، ابعت نفس الـ <bdi><code>x-request-id</code></bdi> في الهيدرز عشان الـ Logs في كل الخدمات تتربط ببعض بخيط واحد."
+          },
+          "scene": {
+            "title": "حقن correlationId / traceId تلقائياً عبر AsyncLocalStorage",
+            "nodes": [
+              {
+                "id": "mw",
+                "icon": "router",
+                "label": "Trace Middleware",
+                "sub": "als.run({ reqId })"
+              },
+              {
+                "id": "als",
+                "icon": "cache",
+                "label": "AsyncLocalStorage",
+                "sub": "Async Context Store"
+              },
+              {
+                "id": "svc",
+                "icon": "server",
+                "label": "Deep Service Fn",
+                "sub": "No req Param Passed!"
+              },
+              {
+                "id": "pino",
+                "icon": "queue",
+                "label": "Pino Mixin Logger",
+                "sub": "Auto Reads reqId + Redact"
+              }
+            ],
+            "links": [
+              {
+                "from": "mw",
+                "to": "als",
+                "label": "Enter Async Scope"
+              },
+              {
+                "from": "als",
+                "to": "svc",
+                "label": "Persists Across await"
+              },
+              {
+                "from": "svc",
+                "to": "pino",
+                "label": "Reads Context Automatically"
+              }
+            ],
+            "steps": [
+              {
+                "title": "بدء سياق AsyncLocalStorage عند مدخل الطلب",
+                "say": "ميدلوير البداية يقرأ <bdi>traceparent</bdi> أو يولد <bdi>reqId</bdi> ويشغّل الطلب جوا <bdi>als.run(store, next)</bdi>.",
+                "from": "mw",
+                "to": "als",
+                "tone": "accent",
+                "packet": "als.run({ traceId })",
+                "codeLine": 3,
+                "facts": [
+                  [
+                    "NODE API",
+                    "node:async_hooks"
+                  ],
+                  [
+                    "SAFE",
+                    "Per-Request Isolated"
+                  ]
+                ]
+              },
+              {
+                "title": "بقاء السياق عبر كل await و Promises بدون تمرير req",
+                "say": "مهما نزلت 5 طبقات جوا Services و Repositories، السياق محفوظ من غير ما تمرّر <bdi>reqId</bdi> كباراميتر في كل دالة!",
+                "from": "als",
+                "to": "svc",
+                "tone": "ok",
+                "packet": "Deep Calls Keep Scope",
+                "codeLine": 7,
+                "facts": [
+                  [
+                    "PROP BLESSING",
+                    "Clean Fn Signatures"
+                  ]
+                ]
+              },
+              {
+                "title": "Pino Mixin يسحب traceId ويطمس الأسرار تلقائياً",
+                "say": "أي <bdi>logger.info()</bdi> بينادي <bdi>als.getStore()</bdi> يضيف <bdi>traceId</bdi> ويطبق <bdi>redact</bdi> على كلمات المرور أوتوماتيكياً!",
+                "from": "svc",
+                "to": "pino",
+                "tone": "violet",
+                "packet": "+ traceId + redact",
+                "codeLine": 11,
+                "inspect": {
+                  "summary": "AsyncLocalStorage + Pino Auto-Correlation + PII Redact",
+                  "segments": [
+                    {
+                      "name": "ALS TraceContext Auto-Mix",
+                      "bytes": 44,
+                      "tone": "accent"
+                    },
+                    {
+                      "name": "PII Secrets Redacted",
+                      "bytes": 40,
+                      "tone": "ok"
+                    }
+                  ],
+                  "layers": [
+                    {
+                      "name": "LOG LINE EMITTED",
+                      "tone": "ok",
+                      "fields": [
+                        [
+                          "traceId",
+                          "0af76519 (auto-attached)"
+                        ],
+                        [
+                          "authorization",
+                          "[Redacted]"
+                        ]
+                      ]
+                    }
+                  ],
+                  "raw": "{\"level\":\"info\",\"traceId\":\"0af76519\",\"msg\":\"Order paid\",\"auth\":\"[Redacted]\"}",
+                  "note": "استخدم AsyncLocalStorage بدل تمرير req جوا طبقات الدومين، وحط دايماً redact لقفل تسريب التوكنات!"
+                },
+                "facts": [
+                  [
+                    "PII LEAK",
+                    "0"
+                  ]
+                ]
+              },
+              {
+                "title": "سجلات نظيفة متصلة في Loki / Datadog",
+                "say": "تتجمع كل سطور الطلب الواحد ببحث واحد.",
+                "from": "pino",
+                "to": "mw",
+                "tone": "ok",
+                "packet": "Correlated Logs",
+                "facts": [
+                  [
+                    "SEARCH TIME",
+                    "Seconds"
+                  ]
+                ]
+              }
+            ]
           }
         },
         {
@@ -351,7 +654,7 @@
           "type": "bughunt",
           "prompt": "الـ Middleware ده فيه مشكلتين خطيرتين في الـ Logging والأمان — اصطادهم وسيب الأجزاء السليمة:",
           "coach": "دور على أي تسريب بيانات حساسة أو طباعة غير مهيكلة تضر الإنتاج.",
-          "code": "app.post('/login', (req, res) => {\n  const [[ok|reqId]] = req.headers['x-request-id'] || randomUUID();\n  [[0|console.log('Login attempt: ' + JSON.stringify(req.body))]];\n  const log = [[ok|logger.child({ reqId })]];\n  log.info({ [[1|authHeader: req.headers.authorization]], route: '/login' });\n  res.json({ ok: true });\n});",
+          "code": "app.post('/login', (req, res) => {\n  const [[ok|reqId]] = req.headers['x-request-id'] || randomUUID();\n  [[0|console.log('Login attempt: ' + JSON.stringify(req.body))]];\n  const log = [[ok|logger.child({ reqId })]];\n  const hdr = req.headers.authorization;\n  log.info({ [[1|authHeader: hdr]], route: '/login' });\n  res.json({ ok: true });\n});",
           "bugs": [
             {
               "why": "استخدام console.log نصي وطباعة req.body بالكامل بيسرب الباسورد في الـ Logs وبيكسر الـ Structured JSON!"
@@ -693,6 +996,65 @@
           ],
           "hint": "نبدأ بـ startActiveSpan، نضيف بيانات بـ setAttribute، نسجل الخطأ بـ recordException، ونقفل بـ end().",
           "why": "تطبيق النمط ده في try/catch/finally بيضمن إن كل Span بيتقفل ويتصدر للـ Collector حتى لو حصل Exception."
+        },
+        {
+          "id": "s4-4",
+          "type": "trace",
+          "prompt": "تريد استدعاء logger.info() جوه خدمة عميقة ويظهر معاها reqId تلقائياً من غير ما تمرّر req في كل الدوال. من أين بيسحب Pino Mixin معرّف الطلب المعزول؟",
+          "from": "svc",
+          "answer": "als",
+          "packet": "als.getStore()",
+          "tone": "accent",
+          "history": [
+            {
+              "from": "mw",
+              "to": "als",
+              "packet": "als.run({ reqId })",
+              "tone": "ok"
+            }
+          ],
+          "nodes": [
+            {
+              "id": "mw",
+              "icon": "router",
+              "label": "Entry Middleware",
+              "why": "الميدلوير بدأ السياق فعلاً وأعطى التحكم للدوال الداخلية."
+            },
+            {
+              "id": "als",
+              "icon": "cache",
+              "label": "AsyncLocalStorage Store",
+              "why": "صح 100%! Pino Mixin يقرأ als.getStore() فيحصل على traceId المعزول للطلب الحالي عبر كل await."
+            },
+            {
+              "id": "svc",
+              "icon": "server",
+              "label": "Deep Service",
+              "why": "الدالة دي عايزة تقرأ الهوية المعزولة دلوقتي — روح لـ AsyncLocalStorage!"
+            },
+            {
+              "id": "pino",
+              "icon": "queue",
+              "label": "Global Variable (Wrong)",
+              "why": "كارثة! المتغير العام بيخلط reqId بتاع المستخدمين مع بعض في العمليات غير المتزامنة."
+            }
+          ],
+          "links": [
+            {
+              "from": "mw",
+              "to": "als"
+            },
+            {
+              "from": "svc",
+              "to": "als"
+            },
+            {
+              "from": "svc",
+              "to": "pino"
+            }
+          ],
+          "hint": "المخزن المعزول في Node.js اللي بيحفظ بيانات الطلب عبر await اسمه إيه؟",
+          "why": "AsyncLocalStorage + Pino Mixin يربط كل سجلات الطلب الواحد آلياً بدون تلويث كود الدومين بـ req."
         }
       ]
     },

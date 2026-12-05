@@ -23,7 +23,8 @@
           "tab": "NODE_ENV=production",
           "heading": "إقلاع آمن وضبط trust proxy خلف Nginx",
           "body": [
-            "تشغيل Express مع <bdi><code>NODE_ENV=production</code></bdi> بيحسّن الأداء ويخفي تفاصيل الأخطاء. ودائماً تأكد من وجود الأسرار الحرجة عند الإقلاع (<bdi>Fail-Fast</bdi>) واضبط <bdi><code>app.set('trust proxy', 1)</code></bdi> خلف Nginx بدل <bdi><code>true</code></bdi> عشان تمنع تزوير <bdi><code>X-Forwarded-For</code></bdi>."
+            "تشغيل Express مع <bdi><code>NODE_ENV=production</code></bdi> بيحسّن الأداء ويخفي تفاصيل الأخطاء. ودائماً تأكد من وجود الأسرار الحرجة عند الإقلاع (<bdi>Fail-Fast</bdi>) واضبط <bdi><code>app.set('trust proxy', 1)</code></bdi> خلف Nginx بدل <bdi><code>true</code></bdi> عشان تمنع تزوير <bdi><code>X-Forwarded-For</code></bdi>.",
+            "لما تفعّل <bdi><code>NODE_ENV=production</code></bdi>، Express بيفعّل كاش القوالب تلقائياً ويخفي تتبّع الأخطاء، وضبط <bdi><code>trust proxy: 1</code></bdi> بيمنع <bdi>Rate Limiter</bdi> من قفل الموقع على كل الزوار بسبب IP البروكسي المشترك."
           ],
           "callout": {
             "kind": "analogy",
@@ -33,10 +34,197 @@
           "filename": "prod-boot.js",
           "code": "import express from 'express';\nconst app = express();\n\n[[0|app.disable('x-powered-by');]]\n[[1|app.set('trust proxy', 1);]]\n\nconst PORT = Number(process.env.PORT) || 3000;\n[[2|if (!process.env.DATABASE_URL) {]]\n  console.error('Missing DATABASE_URL');\n  process.exit(1);\n}",
           "spots": [
-            { "title": "إخفاء بصمة Express", "say": "بيمنع إرسال هيدر X-Powered-By: Express في كل رد." },
-            { "title": "الثقة في Reverse Proxy واحد", "say": "بيخلّي req.ip و req.protocol يقروا القيمة الحقيقية من البروكسي مش 127.0.0.1." },
-            { "title": "Fail-Fast عند الإقلاع", "say": "لو متغير بيئة حرج ناقص، السيرفر يوقف فوراً عند التشغيل بدل ما يضرب بعدين." }
-          ]
+            {
+              "title": "إخفاء بصمة Express",
+              "say": "بيمنع إرسال هيدر X-Powered-By: Express في كل رد."
+            },
+            {
+              "title": "الثقة في Reverse Proxy واحد",
+              "say": "بيخلّي req.ip و req.protocol يقروا القيمة الحقيقية من البروكسي مش 127.0.0.1."
+            },
+            {
+              "title": "Fail-Fast عند الإقلاع",
+              "say": "لو متغير بيئة حرج ناقص، السيرفر يوقف فوراً عند التشغيل بدل ما يضرب بعدين."
+            }
+          ],
+          "scene": {
+            "title": "مسار الطلب خلف Nginx Reverse Proxy و trust proxy",
+            "nodes": [
+              {
+                "id": "user",
+                "icon": "browser",
+                "label": "Client (203.0.113.5)",
+                "sub": "Public HTTPS"
+              },
+              {
+                "id": "nginx",
+                "icon": "router",
+                "label": "Nginx Reverse Proxy",
+                "sub": "TLS + Gzip :443"
+              },
+              {
+                "id": "express",
+                "icon": "api",
+                "label": "Express App",
+                "sub": "trust proxy: 1"
+              },
+              {
+                "id": "db",
+                "icon": "db",
+                "label": "Database / Redis",
+                "sub": "Rate Limit Key"
+              }
+            ],
+            "links": [
+              {
+                "from": "user",
+                "to": "nginx",
+                "label": "HTTPS TLS 1.3"
+              },
+              {
+                "from": "nginx",
+                "to": "express",
+                "label": "X-Forwarded-For"
+              },
+              {
+                "from": "express",
+                "to": "db",
+                "label": "IP Limit Check"
+              }
+            ],
+            "steps": [
+              {
+                "title": "وصول طلب HTTPS للـ Reverse Proxy",
+                "say": "المتصفح يتصل بـ <bdi>Nginx</bdi> على بورت 443. Nginx يفك تشفير <bdi>TLS</bdi> ويضغط الردود.",
+                "from": "user",
+                "to": "nginx",
+                "tone": "accent",
+                "packet": "HTTPS :443",
+                "facts": [
+                  [
+                    "REAL IP",
+                    "203.0.113.5"
+                  ],
+                  [
+                    "TLS",
+                    "Terminated at Nginx"
+                  ]
+                ]
+              },
+              {
+                "title": "إضافة هيدر X-Forwarded-For وتمرير الطلب",
+                "say": "Nginx يضيف <bdi>X-Forwarded-For: 203.0.113.5</bdi> و <bdi>X-Forwarded-Proto: https</bdi> ويبعت الطلب داخلياً لـ Express.",
+                "from": "nginx",
+                "to": "express",
+                "tone": "amber",
+                "packet": "XFF: 203.0.113.5",
+                "codeLine": 5,
+                "facts": [
+                  [
+                    "TRUST PROXY",
+                    "1 hop"
+                  ],
+                  [
+                    "SOURCE IP",
+                    "127.0.0.1"
+                  ]
+                ]
+              },
+              {
+                "title": "استخراج req.ip الحقيقي للعميل",
+                "say": "بسبب <bdi>app.set(\"trust proxy\", 1)</bdi>، Express بيثق في قفزة Nginx الواحدة فـ <bdi>req.ip</bdi> يطلع IP العميل الحقيقي!",
+                "from": "express",
+                "to": "db",
+                "tone": "ok",
+                "packet": "Limit Key: 203.0.113.5",
+                "inspect": {
+                  "summary": "Nginx Forwarded Headers + Express trust proxy=1",
+                  "segments": [
+                    {
+                      "name": "Client Socket IP (Ignored)",
+                      "bytes": 24,
+                      "tone": "bad"
+                    },
+                    {
+                      "name": "X-Forwarded-For Header",
+                      "bytes": 42,
+                      "tone": "ok"
+                    }
+                  ],
+                  "layers": [
+                    {
+                      "name": "PROXY HEADERS",
+                      "tone": "amber",
+                      "fields": [
+                        [
+                          "X-Forwarded-For",
+                          "203.0.113.5"
+                        ],
+                        [
+                          "X-Forwarded-Proto",
+                          "https"
+                        ]
+                      ]
+                    },
+                    {
+                      "name": "EXPRESS RESOLVED",
+                      "tone": "ok",
+                      "fields": [
+                        [
+                          "req.ip",
+                          "203.0.113.5"
+                        ],
+                        [
+                          "req.secure",
+                          "true"
+                        ]
+                      ]
+                    }
+                  ],
+                  "raw": "GET /api/v1/books HTTP/1.1\nX-Forwarded-For: 203.0.113.5\nX-Forwarded-Proto: https",
+                  "note": "لو خليت trust proxy بـ true المفتوحة، المهاجم يبعت X-Forwarded-For مزوّر ويعدّي Rate Limiter."
+                },
+                "facts": [
+                  [
+                    "req.ip",
+                    "203.0.113.5"
+                  ],
+                  [
+                    "SAFE",
+                    "Spoof Blocked"
+                  ]
+                ]
+              },
+              {
+                "title": "رد مضغوط سريع للعميل",
+                "say": "Nginx ياخد JSON من Express ويضغطه بـ Brotli/Gzip ويرجعه للمستخدم في مللي ثواني.",
+                "from": "nginx",
+                "to": "user",
+                "tone": "ok",
+                "packet": "200 OK (br)",
+                "facts": [
+                  [
+                    "STATUS",
+                    "200 OK"
+                  ],
+                  [
+                    "COMPRESSION",
+                    "Brotli"
+                  ]
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "tab": "دور Nginx أمام Express",
+          "heading": "ليه ما نحطش Node.js مباشرة على بورت 443؟",
+          "body": [
+            "خلي كل خدمة تتخصص في شغلتها: <bdi>Nginx</bdi> (أو <bdi>Cloudflare</bdi>) مكتوب بـ C ومصمم لفك <bdi>TLS/SSL</bdi>، وتقديم الملفات الثابتة، والضغط (<bdi>Gzip/Brotli</bdi>)، والحماية الأولية من الـ Slowloris.",
+            "بكده تفرّغ عمليات Node.js بالكامل لتنفيذ منطق تطبيق Express و Business Logic بأعلى سرعة."
+          ],
+          "filename": "nginx-proxy.conf",
+          "code": "location /api/ {\n  proxy_pass http://127.0.0.1:3000;\n  proxy_set_header X-Real-IP $remote_addr;\n  proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;\n  proxy_set_header X-Forwarded-Proto $scheme;\n}"
         }
       ],
       "stages": [
@@ -47,9 +235,18 @@
           "coach": "بص على trust proxy و x-powered-by و Fail-Fast.",
           "code": "const app = express();\n[[0|app.disable('x-powered-by');]]\n[[1|app.set('trust proxy', 1);]]\n[[2|if (!process.env.JWT_SECRET) process.exit(1);]]",
           "spots": [
-            { "title": "تقليل البصمة الأمنية", "say": "بيخفي اسم الإطار Express من هيدرز الاستجابة." },
-            { "title": "عدد قفزات البروكسي الدقيق", "say": "يقرأ IP العميل الحقيقي من أول بروكسي موثوق ويمنع تزوير الهيدر." },
-            { "title": "فحص الأسرار عند الإقلاع", "say": "الوقوف المبكر بيكشف أخطاء الـ Deploy فوراً قبل تحويل الترافيك للسيرفر." }
+            {
+              "title": "تقليل البصمة الأمنية",
+              "say": "بيخفي اسم الإطار Express من هيدرز الاستجابة."
+            },
+            {
+              "title": "عدد قفزات البروكسي الدقيق",
+              "say": "يقرأ IP العميل الحقيقي من أول بروكسي موثوق ويمنع تزوير الهيدر."
+            },
+            {
+              "title": "فحص الأسرار عند الإقلاع",
+              "say": "الوقوف المبكر بيكشف أخطاء الـ Deploy فوراً قبل تحويل الترافيك للسيرفر."
+            }
           ]
         },
         {
@@ -58,12 +255,83 @@
           "prompt": "رفعت تطبيق Express خلف Nginx وفعلت Rate Limiting، وفجأة لما مستخدم واحد عمل طلبات كتير، الموقع اتقفل بـ 429 على كل المستخدمين! إيه السبب؟",
           "coach": "كل الطلبات جاية لـ Express من مين؟ من Nginx (127.0.0.1)!",
           "options": [
-            { "t": "نسيت app.set('trust proxy', 1) فـ Express شايف كل الناس بـ IP واحد هو 127.0.0.1", "why": "صح! بدون trust proxy كل المستخدمين بيتسجلوا بنفس IP البروكسي فعدّاد الـ Rate Limit بيقفل على الكل." },
-            { "t": "Nginx بيكرر كل طلب 100 مرة تلقائياً", "why": "Nginx بيمرر الطلب مرة واحدة؛ المشكلة في قراءة req.ip." },
-            { "t": "نسيت تحط NODE_ENV=production", "why": "NODE_ENV ما بيغيّرش طريقة قراءة X-Forwarded-For." },
-            { "t": "Express 5 ما بيدعمش Rate Limiting مع Nginx", "why": "بيدعمه ممتاز بمجرد ضبط trust proxy بالعدد الصح." }
+            {
+              "t": "نسيت app.set('trust proxy', 1) فـ Express شايف كل الناس بـ IP واحد هو 127.0.0.1",
+              "why": "صح! بدون trust proxy كل المستخدمين بيتسجلوا بنفس IP البروكسي فعدّاد الـ Rate Limit بيقفل على الكل."
+            },
+            {
+              "t": "Nginx بيكرر كل طلب 100 مرة تلقائياً",
+              "why": "Nginx بيمرر الطلب مرة واحدة؛ المشكلة في قراءة req.ip."
+            },
+            {
+              "t": "نسيت تحط NODE_ENV=production",
+              "why": "NODE_ENV ما بيغيّرش طريقة قراءة X-Forwarded-For."
+            },
+            {
+              "t": "Express 5 ما بيدعمش Rate Limiting مع Nginx",
+              "why": "بيدعمه ممتاز بمجرد ضبط trust proxy بالعدد الصح."
+            }
           ],
           "answer": 0
+        },
+        {
+          "id": "s1-3",
+          "type": "trace",
+          "prompt": "المستخدم طلب صفحة من Nginx Reverse Proxy. بمجرد فك SSL وإضافة هيدر X-Forwarded-For، Nginx يوجّه الطلب فين؟",
+          "from": "nginx",
+          "answer": "express",
+          "packet": "XFF + Proxy HTTP",
+          "tone": "amber",
+          "history": [
+            {
+              "from": "user",
+              "to": "nginx",
+              "packet": "HTTPS :443",
+              "tone": "accent"
+            }
+          ],
+          "nodes": [
+            {
+              "id": "user",
+              "icon": "browser",
+              "label": "Client Browser",
+              "why": "الطلب لسه جاي من المتصفح، لازم يعدّي على Express الأول قبل الرد!"
+            },
+            {
+              "id": "nginx",
+              "icon": "router",
+              "label": "Nginx Proxy",
+              "why": "الطلب هنا دلوقتي بعد فك SSL — ابعته لخادم التطبيق!"
+            },
+            {
+              "id": "express",
+              "icon": "api",
+              "label": "Express App",
+              "why": "صح! Nginx بيمرر الطلب عبر شبكة داخلية إلى Express اللي بيقرا XFF بـ trust proxy: 1."
+            },
+            {
+              "id": "db",
+              "icon": "db",
+              "label": "Database",
+              "why": "Nginx مبيكلمش الداتابيز مباشرة؛ لازم يروح لتطبيق Express الأول."
+            }
+          ],
+          "links": [
+            {
+              "from": "user",
+              "to": "nginx"
+            },
+            {
+              "from": "nginx",
+              "to": "express"
+            },
+            {
+              "from": "express",
+              "to": "db"
+            }
+          ],
+          "hint": "Nginx Reverse Proxy بيفك التشفير ثم يمرّر الطلب لسيرفر Express.",
+          "why": "فصل Nginx أمام Express يسرّع TLS والضغط ويخلي app.set(\"trust proxy\", 1) يشتغل بأمان."
         }
       ]
     },
@@ -82,10 +350,29 @@
           "filename": "ecosystem.config.cjs",
           "code": "module.exports = {\n  apps: [{\n    name: 'codehub-api',\n    script: './src/server.js',\n    [[0|instances: 'max',]]\n    [[1|exec_mode: 'cluster',]]\n    [[2|max_memory_restart: '512M',]]\n    env_production: { NODE_ENV: 'production' }\n  }]\n};",
           "spots": [
-            { "title": "نسخة لكل نواة", "say": "'max' بتشغّل عدد عمليات يساوي عدد أنوية المعالج المتاحة." },
-            { "title": "وضع الكلاستر", "say": "بيفعّل مشاركة نفس المنفذ وتوزيع الحمل (Load Balancing) بين النسخ." },
-            { "title": "حماية ضد تسريب الذاكرة", "say": "لو نسخة وصلت لـ 512MB رام، PM2 بيعيد تشغيلها بهدوء قبل ما توقّع السيرفر." }
+            {
+              "title": "نسخة لكل نواة",
+              "say": "'max' بتشغّل عدد عمليات يساوي عدد أنوية المعالج المتاحة."
+            },
+            {
+              "title": "وضع الكلاستر",
+              "say": "بيفعّل مشاركة نفس المنفذ وتوزيع الحمل (Load Balancing) بين النسخ."
+            },
+            {
+              "title": "حماية ضد تسريب الذاكرة",
+              "say": "لو نسخة وصلت لـ 512MB رام، PM2 بيعيد تشغيلها بهدوء قبل ما توقّع السيرفر."
+            }
           ]
+        },
+        {
+          "tab": "PM2 Cluster ضد Docker Replicas",
+          "heading": "إزاي تختار استراتيجية التوسع في الإنتاج؟",
+          "body": [
+            "لو شغّال على سيرفر VPS واحد فيه 8 أنوية، استخدم <bdi><strong>PM2 Cluster Mode</strong></bdi> عشان تشغّل 8 نسخ مع <bdi><code>pm2 reload</code></bdi> بدون توقف.",
+            "أما في <bdi>Docker / Kubernetes</bdi>، الأفضل تشغيل <strong>عملية Node.js واحدة لكل حاوية (<bdi><code>instances: 1</code></bdi>)</strong> والاعتماد على Kubernetes أو ECS لنسخ الحاويات وتوزيع الحمل."
+          ],
+          "filename": "zero-downtime.txt",
+          "code": "# تحديث بدون انقطاع في PM2 Cluster\npm2 reload ecosystem.config.cjs --env production"
         }
       ],
       "stages": [
@@ -96,15 +383,41 @@
           "prompt": "صنّف كل تصميم: هل هيشتغل سليم مع 4 نسخ Express في Cluster/Docker ولا هيعمل مشاكل؟",
           "coach": "أي حالة محفوظة في ذاكرة العملية أو القرص المحلي بتضيع أو تتضارب بين النسخ!",
           "buckets": [
-            { "id": "ok", "label": "Stateless (آمن للتوسع)" },
-            { "id": "bad", "label": "Stateful (خطر في الـ Cluster)" }
+            {
+              "id": "ok",
+              "label": "Stateless (آمن للتوسع)"
+            },
+            {
+              "id": "bad",
+              "label": "Stateful (خطر في الـ Cluster)"
+            }
           ],
           "items": [
-            { "t": "تخزين عدّادات Rate Limiting في Redis", "b": "ok", "why": "Redis مشترك بين كل النسخ." },
-            { "t": "تخزين جلسات الدخول في Map() جوه server.js", "b": "bad", "why": "كل نسخة ليها ذاكرة مستقلة فالمستخدم هيتطرد لما يروح لنسخة تانية." },
-            { "t": "رفع صور المستخدمين على S3/R2", "b": "ok", "why": "التخزين السحابي مشترك بين كل الحاويات." },
-            { "t": "حفظ الصور في مجلد ./uploads المحلي", "b": "bad", "why": "ملف اترفع على نسخة 1 مش هيلاقيه نسخة 2." },
-            { "t": "استخدام JWT موقّع + Redis للـ Refresh Tokens", "b": "ok", "why": "معمارية Stateless مثالية للتوسع الأفقي." }
+            {
+              "t": "تخزين عدّادات Rate Limiting في Redis",
+              "b": "ok",
+              "why": "Redis مشترك بين كل النسخ."
+            },
+            {
+              "t": "تخزين جلسات الدخول في Map() جوه server.js",
+              "b": "bad",
+              "why": "كل نسخة ليها ذاكرة مستقلة فالمستخدم هيتطرد لما يروح لنسخة تانية."
+            },
+            {
+              "t": "رفع صور المستخدمين على S3/R2",
+              "b": "ok",
+              "why": "التخزين السحابي مشترك بين كل الحاويات."
+            },
+            {
+              "t": "حفظ الصور في مجلد ./uploads المحلي",
+              "b": "bad",
+              "why": "ملف اترفع على نسخة 1 مش هيلاقيه نسخة 2."
+            },
+            {
+              "t": "استخدام JWT موقّع + Redis للـ Refresh Tokens",
+              "b": "ok",
+              "why": "معمارية Stateless مثالية للتوسع الأفقي."
+            }
           ]
         },
         {
@@ -113,10 +426,44 @@
           "prompt": "كمّل ملف إعدادات PM2 عشان يشغّل نسخة على كل نواة في وضع الكلاستر.",
           "coach": "instances: 'max' و exec_mode: 'cluster'.",
           "code": "module.exports = {\n  apps: [{\n    name: 'api',\n    script: './server.js',\n    instances: '[[0]]',\n    exec_mode: '[[1]]'\n  }]\n};",
-          "tokens": ["max", "cluster", "fork", "single", "all"],
-          "answer": ["max", "cluster"],
+          "tokens": [
+            "max",
+            "cluster",
+            "fork",
+            "single",
+            "all"
+          ],
+          "answer": [
+            "max",
+            "cluster"
+          ],
           "hint": "نستخدم 'max' لعدد الأنوية و 'cluster' لوضع التوزيع.",
           "why": "وضع cluster مع instances: 'max' بيستفيد من كل أنوية المعالج ويدعم Zero-Downtime Reload."
+        },
+        {
+          "id": "s2-3",
+          "type": "choice",
+          "prompt": "تشغّل تطبيق Express داخل Kubernetes اللي بيوزّع الترافيك على 5 Pods منفصلة. إيه أفضل إعداد لـ PM2 جوا كل Docker Container؟",
+          "coach": "منسّق الحاويات (Kubernetes) هو اللي بيدير التوسع والتكرار مش PM2.",
+          "options": [
+            {
+              "t": "تشغيل node server.js مباشرة (عملية واحدة للـ Container) وترك التوسع لـ Kubernetes",
+              "why": "صح! عملية واحدة لكل حاوية بتخلي الـ Logs و SIGTERM والـ Health Probes نظيفة وسريعة."
+            },
+            {
+              "t": "تشغيل PM2 Cluster بـ 32 نسخة جوا كل Container",
+              "why": "هتضغط الذاكرة والـ CPU وتتعارض مع إشارات Kubernetes لإيقاف الحاوية."
+            },
+            {
+              "t": "استخدام متغيرات الـ RAM للجلسات عشان أسرع",
+              "why": "الجلسات لازم تبقى في Redis مشترك بين الـ 5 Pods."
+            },
+            {
+              "t": "تثبيت NGINX جوا كل Pod مع داتابيز SQLite محلية",
+              "why": "SQLite على القرص المحلي بتتعارض وتضيع بين الحاويات!"
+            }
+          ],
+          "answer": 0
         }
       ]
     },
@@ -135,10 +482,200 @@
           "filename": "graceful-shutdown.js",
           "code": "const server = app.listen(PORT);\n\nfunction shutdown(signal) {\n  logger.info({ signal }, 'Shutting down gracefully');\n  [[0|server.close(async () => {]]\n    [[1|await db.close();]]\n    await redis.quit();\n    process.exit(0);\n  });\n  [[2|setTimeout(() => process.exit(1), 10_000).unref();]]\n}\nprocess.on('SIGTERM', () => shutdown('SIGTERM'));",
           "spots": [
-            { "title": "إيقاف الطلبات الجديدة", "say": "server.close بيوقف استقبال أي اتصال جديد ويستنى الطلبات الجارية تخلص." },
-            { "title": "إغلاق الموارد بنظافة", "say": "بعد ما آخر طلب يخلص، بنقفل Pool الداتابيز و Redis." },
-            { "title": "مؤقّت أمان بـ .unref()", "say": "لو طلب علّق أكتر من 10 ثواني بنخرج إجبارياً؛ و .unref() تمنع المؤقّت إنه يأخّر الخروج." }
+            {
+              "title": "إيقاف الطلبات الجديدة",
+              "say": "server.close بيوقف استقبال أي اتصال جديد ويستنى الطلبات الجارية تخلص."
+            },
+            {
+              "title": "إغلاق الموارد بنظافة",
+              "say": "بعد ما آخر طلب يخلص، بنقفل Pool الداتابيز و Redis."
+            },
+            {
+              "title": "مؤقّت أمان بـ .unref()",
+              "say": "لو طلب علّق أكتر من 10 ثواني بنخرج إجبارياً؛ و .unref() تمنع المؤقّت إنه يأخّر الخروج."
+            }
           ]
+        },
+        {
+          "tab": "إغلاق Pool + مهلة الأمان",
+          "heading": "عدم انتظار الاتصالات المعلقة للأبد",
+          "body": [
+            "في Node.js 18+، طلبات <bdi>Keep-Alive</bdi> الخاملة ممكن تخلي <bdi><code>server.close()</code></bdi> يتأخر! نقدر نستدعي <bdi><code>server.closeIdleConnections()</code></bdi> لإغلاق الاتصالات الفاضية فوراً مع السماح للطلبات النشطة تخلص.",
+            "ونخلي إشارة <bdi><code>SIGINT</code></bdi> (Ctrl+C محلياً) و <bdi><code>SIGTERM</code></bdi> (من النظام في السيرفر) تنادي نفس دالة الـ Shutdown."
+          ],
+          "filename": "idle-drain.js",
+          "code": "function handleSignal(sig) {\n  server.close(async () => {\n    await Promise.allSettled([db.close(), redis.quit()]);\n    process.exit(0);\n  });\n  server.closeIdleConnections?.();\n}",
+          "scene": {
+            "title": "تسلسل الإغلاق الهادئ SIGTERM و Zero-Downtime Deploy",
+            "nodes": [
+              {
+                "id": "orch",
+                "icon": "router",
+                "label": "Docker / K8s",
+                "sub": "Stops New Traffic"
+              },
+              {
+                "id": "api",
+                "icon": "api",
+                "label": "Express Server",
+                "sub": "server.close()"
+              },
+              {
+                "id": "inflight",
+                "icon": "worker",
+                "label": "Active Requests",
+                "sub": "Finish Processing"
+              },
+              {
+                "id": "db",
+                "icon": "db",
+                "label": "DB & Redis Pool",
+                "sub": "Clean Disconnect"
+              }
+            ],
+            "links": [
+              {
+                "from": "orch",
+                "to": "api",
+                "label": "SIGTERM"
+              },
+              {
+                "from": "api",
+                "to": "inflight",
+                "label": "Drain Active"
+              },
+              {
+                "from": "api",
+                "to": "db",
+                "label": "close() Pools"
+              }
+            ],
+            "steps": [
+              {
+                "title": "إرسال إشارة SIGTERM وقطع الترافيك الجديد",
+                "say": "وقت التحديث، المنسّق يبعت <bdi>SIGTERM</bdi> ويحط <bdi>/readyz</bdi> في حالة 503 عشان ما يجيش طلب جديد للنسخة دي.",
+                "from": "orch",
+                "to": "api",
+                "tone": "amber",
+                "packet": "SIGTERM",
+                "codeLine": 1,
+                "facts": [
+                  [
+                    "SIGNAL",
+                    "SIGTERM"
+                  ],
+                  [
+                    "NEW REQS",
+                    "Stopped"
+                  ]
+                ]
+              },
+              {
+                "title": "منع الاتصالات الجديدة وإنهاء الحالية",
+                "say": "<bdi>server.close()</bdi> يقفل اتصالات الـ Keep-Alive الخاملة فوراً ويستنى الطلبات النشطة تكمل شغلها للآخر.",
+                "from": "api",
+                "to": "inflight",
+                "tone": "accent",
+                "packet": "Drain in-flight",
+                "codeLine": 2,
+                "facts": [
+                  [
+                    "ACTIVE REQS",
+                    "Completing"
+                  ],
+                  [
+                    "DROPPED REQS",
+                    "0"
+                  ]
+                ]
+              },
+              {
+                "title": "إغلاق اتصالات الداتابيز و Redis بنظافة",
+                "say": "بمجرد انتهاء آخر طلب، يتم إغلاق Pool الداتابيز و <bdi>Redis</bdi> عشان ما يتبقاش اتصالات يتيمة في الداتابيز.",
+                "from": "api",
+                "to": "db",
+                "tone": "violet",
+                "packet": "db.close() + redis.quit()",
+                "codeLine": 3,
+                "facts": [
+                  [
+                    "DB CONNECTIONS",
+                    "0 Leaked"
+                  ]
+                ]
+              },
+              {
+                "title": "خروج آمن بكود 0",
+                "say": "العملية تخرج بسلام عبر <bdi>process.exit(0)</bdi> بعد تأمين كل الطلبات.",
+                "from": "api",
+                "to": "orch",
+                "tone": "ok",
+                "packet": "exit(0) Clean",
+                "inspect": {
+                  "summary": "Zero-Downtime SIGTERM Shutdown Audit",
+                  "segments": [
+                    {
+                      "name": "Stop New Ingress",
+                      "bytes": 32,
+                      "tone": "amber"
+                    },
+                    {
+                      "name": "Drain In-Flight",
+                      "bytes": 48,
+                      "tone": "accent"
+                    },
+                    {
+                      "name": "DB Pool Close",
+                      "bytes": 36,
+                      "tone": "ok"
+                    }
+                  ],
+                  "layers": [
+                    {
+                      "name": "SHUTDOWN LOG",
+                      "tone": "accent",
+                      "fields": [
+                        [
+                          "signal",
+                          "SIGTERM"
+                        ],
+                        [
+                          "inflightDrained",
+                          "14 requests"
+                        ]
+                      ]
+                    },
+                    {
+                      "name": "EXIT RESULT",
+                      "tone": "ok",
+                      "fields": [
+                        [
+                          "dbClosed",
+                          "true"
+                        ],
+                        [
+                          "exitCode",
+                          "0"
+                        ]
+                      ]
+                    }
+                  ],
+                  "raw": "{\"level\":\"info\",\"signal\":\"SIGTERM\",\"msg\":\"Graceful shutdown complete, exit=0\"}",
+                  "note": "لو قفلت الداتابيز قبل server.close() الطلبات الشغالة هتضرب أخطاء 500 على المستخدمين!"
+                },
+                "facts": [
+                  [
+                    "EXIT CODE",
+                    "0"
+                  ],
+                  [
+                    "DOWNTIME",
+                    "0 ms"
+                  ]
+                ]
+              }
+            ]
+          }
         }
       ],
       "stages": [
@@ -162,7 +699,30 @@
           "coach": "بص على مكان await db.close() — هل استنى server.close() يخلص؟",
           "code": "process.on([[ok|'SIGTERM']], async () => {\n  [[ok|server.close();]]\n  [[0|await db.close();]]\n  process.exit(0);\n});",
           "bugs": [
-            { "why": "server.close() غير متزامن! قفل الداتابيز برا الـ callback بتاع server.close بيقطع كل الطلبات الجارية." }
+            {
+              "why": "server.close() غير متزامن! قفل الداتابيز برا الـ callback بتاع server.close بيقطع كل الطلبات الجارية."
+            }
+          ]
+        },
+        {
+          "id": "s3-3",
+          "type": "explore",
+          "prompt": "دوس على الأجزاء المتظللة في كود الإغلاق الهادئ عشان تعرف وظيفة كل سطر وقت الـ Deploy.",
+          "coach": "بص على server.close و closeAllPools و .unref().",
+          "code": "function shutdown() {\n  [[0|server.close(async () => {]]\n    [[1|await closeAllPools();]]\n    process.exit(0);\n  });\n  [[2|setTimeout(() => process.exit(1), 10_000).unref();]]\n}",
+          "spots": [
+            {
+              "title": "إيقاف استقبال طلبات جديدة",
+              "say": "ينتظر كل الطلبات الشغالة تخلص قبل ما ينفّذ دالة الـ callback."
+            },
+            {
+              "title": "إغلاق الداتابيز والكاش معاً",
+              "say": "نقفل كل الاتصالات في نفس الوقت بعد انتهاء الطلبات."
+            },
+            {
+              "title": "مؤقت طوارئ غير معطّل",
+              "say": "لو فيه اتصال علّق لأكثر من 10 ثواني يقفل إجبارياً؛ و .unref ما تعطلش الإغلاق لو خلص بدري."
+            }
           ]
         }
       ]
@@ -181,6 +741,16 @@
           ],
           "filename": "health-probes.js",
           "code": "app.get('/healthz', (req, res) => {\n  res.status(200).json({ status: 'alive' });\n});\n\napp.get('/readyz', async (req, res) => {\n  try {\n    await db.ping();\n    res.status(200).json({ status: 'ready' });\n  } catch {\n    res.status(503).json({ status: 'not_ready' });\n  }\n});"
+        },
+        {
+          "tab": "Pino Log Levels & Request Logger",
+          "heading": "استخدام pino-http لتتبع كل طلب بدون بطء",
+          "body": [
+            "<bdi><code>console.log</code></bdi> في Node.js ممكن يشتغل بشكل متزامن في الترافيك العالي ويبطّئ السيرفر، وكمان بيطبع نصوص صعبة البحث. مكتبة <bdi><strong>Pino</strong></bdi> بتطبع JSON سطر بسطر في سرعة خارقة.",
+            "تقدر تفلتر سجلات الإنتاج بالـ <bdi><code>requestId</code></bdi> أو <bdi><code>status >= 500</code></bdi> وتبعتها فوراً لـ Datadog أو Grafana Loki."
+          ],
+          "filename": "pino-setup.js",
+          "code": "import pino from 'pino';\n\nexport const logger = pino({\n  level: process.env.LOG_LEVEL || 'info',\n  redact: ['req.headers.authorization', 'req.body.password']\n});"
         }
       ],
       "stages": [
@@ -190,10 +760,22 @@
           "prompt": "وصّل كل عنصر في معمارية الإنتاج بدوره الأساسي.",
           "coach": "healthz للحياة، readyz للجاهزية، Pino للتسجيل، Nginx للـ Proxy.",
           "pairs": [
-            ["GET /healthz (Liveness)", "فحص إن العملية والـ Event Loop شغالين"],
-            ["GET /readyz (Readiness)", "فحص جاهزية الداتابيز و Redis لاستقبال ترافيك"],
-            ["Pino + redact", "تسجيل JSON منظم سريع مع إخفاء التوكنات السرية"],
-            ["Nginx Reverse Proxy", "إنهاء TLS/SSL والضغط وتوزيع الحمل أمام Express"]
+            [
+              "GET /healthz (Liveness)",
+              "فحص إن العملية والـ Event Loop شغالين"
+            ],
+            [
+              "GET /readyz (Readiness)",
+              "فحص جاهزية الداتابيز و Redis لاستقبال ترافيك"
+            ],
+            [
+              "Pino + redact",
+              "تسجيل JSON منظم سريع مع إخفاء التوكنات السرية"
+            ],
+            [
+              "Nginx Reverse Proxy",
+              "إنهاء TLS/SSL والضغط وتوزيع الحمل أمام Express"
+            ]
           ]
         },
         {
@@ -202,12 +784,40 @@
           "prompt": "عدّل مسار /readyz عشان يرجّع كود 503 لو db.ping() فشلت بدل ما يرجع 200.",
           "coach": "في بلوك catch غيّر res.status(200) إلى res.status(503).",
           "start": "app.get('/readyz', async (req, res) => {\n  try {\n    await db.ping();\n    res.status(200).json({ status: 'ready' });\n  } catch {\n    res.status(200).json({ status: 'down' });\n  }\n});",
-          "chips": ["res.status(503)"],
+          "chips": [
+            "res.status(503)"
+          ],
           "checks": [
-            { "regex": "res\\.status\\(\\s*503\\s*\\)", "fail": "رجّع 503 Service Unavailable لما الداتابيز تكون مش جاهزة." },
-            { "notRegex": "res\\.status\\(\\s*200\\s*\\)\\.json\\(\\s*\\{\\s*status:\\s*'down'", "fail": "لا ترجّع 200 لما الخدمة مش جاهزة!" }
+            {
+              "regex": "res\\.status\\(\\s*503\\s*\\)",
+              "fail": "رجّع 503 Service Unavailable لما الداتابيز تكون مش جاهزة."
+            },
+            {
+              "notRegex": "res\\.status\\(\\s*200\\s*\\)\\.json\\(\\s*\\{\\s*status:\\s*'down'",
+              "fail": "لا ترجّع 200 لما الخدمة مش جاهزة!"
+            }
           ],
           "solution": "app.get('/readyz', async (req, res) => {\n  try {\n    await db.ping();\n    res.status(200).json({ status: 'ready' });\n  } catch {\n    res.status(503).json({ status: 'down' });\n  }\n});"
+        },
+        {
+          "id": "s4-3",
+          "type": "slot",
+          "prompt": "كمّل إعداد Pino Logger عشان يضبط مستوى السجلات ويخفي التوكنات وكلمات المرور.",
+          "coach": "الأول level والتاني redact.",
+          "code": "const logger = pino({\n  [[0]]: process.env.LOG_LEVEL || 'info',\n  [[1]]: ['req.headers.authorization', 'req.body.password']\n});",
+          "tokens": [
+            "level",
+            "redact",
+            "hide",
+            "filter",
+            "severity"
+          ],
+          "answer": [
+            "level",
+            "redact"
+          ],
+          "hint": "مستوى السجلات level وخيار طمس الأسرار redact.",
+          "why": "Pino بيطمس أي كلمة سر أو توكن قبل ما يتكتب في الـ JSON Logs."
         }
       ]
     },
@@ -223,6 +833,16 @@
           "body": [
             "في Pino بنفعل <bdi><code>redact: ['req.headers.authorization', 'req.body.password']</code></bdi> فيستبدل القيم السرية تلقائياً بـ <bdi><code>[Redacted]</code></bdi> قبل كتابة السجل."
           ]
+        },
+        {
+          "tab": "تصلب الأمان و Helmet/Timeouts",
+          "heading": "ضبط server.requestTimeout و KeepAliveTimeout خلف Proxy",
+          "body": [
+            "أضف دايماً حزمة <bdi><strong>Helmet</strong></bdi> لضبط هيدرز الأمان الافتراضية، واضبط <bdi><code>server.keepAliveTimeout = 65_000</code></bdi> لو شغال خلف AWS ALB أو Nginx (اللي بيفصل على 60 ثانية) لمنع أخطاء <bdi>502 Bad Gateway</bdi> العشوائية!",
+            "ضبط الـ KeepAlive في Node أطول من البروكسي بثواني بيبقى قاعدة ذهبية يعرفها مهندسين الإنتاج."
+          ],
+          "filename": "timeouts.js",
+          "code": "import helmet from 'helmet';\napp.use(helmet());\nconst server = app.listen(PORT);\nserver.keepAliveTimeout = 65_000;\nserver.headersTimeout = 66_000;"
         }
       ],
       "stages": [
@@ -232,10 +852,67 @@
           "prompt": "إيه الخيار في مكتبة Pino اللي بيخفي الحقول الحساسة زي authorization و password تلقائياً من السجلات؟",
           "coach": "الكلمة بالإنجليزي معناها تنقيح/طمس البيانات السرية.",
           "options": [
-            { "t": "redact: ['req.headers.authorization', 'req.body.password']", "why": "صح! redact في Pino بتطمس القيم السرية تلقائياً بـ [Redacted]." },
-            { "t": "encryptAll: true", "why": "مفيش خيار بالاسم ده في Pino." },
-            { "t": "hideConsole: true", "why": "Pino ما بيعتمدش على console أصلاً ومفيش خيار بالاسم ده." },
-            { "t": "silent: true", "why": "silent بيوقف كل السجلات تماماً مش بيخفي الأسرار بس!" }
+            {
+              "t": "redact: ['req.headers.authorization', 'req.body.password']",
+              "why": "صح! redact في Pino بتطمس القيم السرية تلقائياً بـ [Redacted]."
+            },
+            {
+              "t": "encryptAll: true",
+              "why": "مفيش خيار بالاسم ده في Pino."
+            },
+            {
+              "t": "hideConsole: true",
+              "why": "Pino ما بيعتمدش على console أصلاً ومفيش خيار بالاسم ده."
+            },
+            {
+              "t": "silent: true",
+              "why": "silent بيوقف كل السجلات تماماً مش بيخفي الأسرار بس!"
+            }
+          ],
+          "answer": 0
+        },
+        {
+          "id": "s5-2",
+          "type": "slot",
+          "prompt": "كمّل كود تفعيل حماية الهيدرز وضبط keepAliveTimeout لـ 65 ثانية.",
+          "coach": "مكتبة helmet() وخاصية keepAliveTimeout.",
+          "code": "app.use([[0]]());\nconst server = app.listen(PORT);\nserver.[[1]] = 65_000;",
+          "tokens": [
+            "helmet",
+            "keepAliveTimeout",
+            "cors",
+            "shutdownMs",
+            "shield"
+          ],
+          "answer": [
+            "helmet",
+            "keepAliveTimeout"
+          ],
+          "hint": "نفعّل helmet() والخاصية اسمها keepAliveTimeout.",
+          "why": "Helmet يضيف هيدرز الحماية تلقائياً و keepAliveTimeout > 60s يمنع أخطاء 502."
+        },
+        {
+          "id": "s5-3",
+          "type": "choice",
+          "prompt": "ليه بنضبط server.keepAliveTimeout في Node/Express لـ 65 ثانية لو البروكسي (زي AWS ALB/Nginx) بيفصل عند 60 ثانية؟",
+          "coach": "ماذا يحدث لو Node قفل السوكيت في نفس اللحظة اللي البروكسي بيبعت فيها طلب جديد؟",
+          "options": [
+            {
+              "t": "عشان البروكسي ما يحاولش يعيد استخدام سوكيت مقفول من Node ويرجّع 502 Bad Gateway",
+              "why": "صح 100%! Node keepAliveTimeout لازم يكون أطول من مهلة البروكسي ببضع ثوانٍ."
+            },
+            {
+              "t": "عشان Express يسرّع الداتابيز 65 ضعف",
+              "why": "ملوش علاقة بسرعة الداتابيز؛ ده لتفادي سباق إغلاق الـ TCP Socket."
+            },
+            {
+              "t": "عشان ينفّذ Graceful Shutdown بدون SIGTERM",
+              "why": "الإغلاق الهادئ بيحتاج SIGTERM و server.close."
+            },
+            {
+              "t": "عشان المتصفح يوقف طلبات CORS",
+              "why": "ده بين البروكسي و Express على السيرفر."
+            }
           ],
           "answer": 0
         }
@@ -254,10 +931,22 @@
           "prompt": "لو حطيت فحص db.ping() جوه Liveness Probe (/healthz) في Kubernetes والداتابيز عملت إعادة تشغيل لمدة 5 ثواني، إيه الكارثة اللي هتحصل؟",
           "coach": "تذكر: فشل Liveness بيخلي Kubernetes يعمل Restart لكل الـ Pods!",
           "options": [
-            { "t": "Kubernetes هيعيد تشغيل كل حاويات Express في نفس اللحظة ويعمل انهيار متسلسل", "why": "ممتاز! فحص الداتابيز مكانه /readyz عشان يوقف الترافيك مؤقتاً بدون قتل الحاويات." },
-            { "t": "الداتابيز هتشتغل أسرع", "why": "بالعكس؛ إعادة تشغيل كل الحاويات هيعمل هجوم اتصالات على الداتابيز وهي لسه بتقوم!" },
-            { "t": "مش هيحصل أي فرق بين /healthz و /readyz", "why": "فيه فرق كبير: Liveness بيقتل الـ Pod، أما Readiness بيوقف الترافيك بس." },
-            { "t": "الـ Load Balancer هيرجّع 200 لكل المستخدمين", "why": "فشل الـ Probe مش بيرجّع 200." }
+            {
+              "t": "Kubernetes هيعيد تشغيل كل حاويات Express في نفس اللحظة ويعمل انهيار متسلسل",
+              "why": "ممتاز! فحص الداتابيز مكانه /readyz عشان يوقف الترافيك مؤقتاً بدون قتل الحاويات."
+            },
+            {
+              "t": "الداتابيز هتشتغل أسرع",
+              "why": "بالعكس؛ إعادة تشغيل كل الحاويات هيعمل هجوم اتصالات على الداتابيز وهي لسه بتقوم!"
+            },
+            {
+              "t": "مش هيحصل أي فرق بين /healthz و /readyz",
+              "why": "فيه فرق كبير: Liveness بيقتل الـ Pod، أما Readiness بيوقف الترافيك بس."
+            },
+            {
+              "t": "الـ Load Balancer هيرجّع 200 لكل المستخدمين",
+              "why": "فشل الـ Probe مش بيرجّع 200."
+            }
           ],
           "answer": 0
         },
@@ -267,8 +956,17 @@
           "prompt": "كمّل كود الإغلاق الهادئ عشان يستجيب لإشارة SIGTERM ويقفل السيرفر بنظافة.",
           "coach": "الإشارة اسمها SIGTERM والدالة server.close.",
           "code": "process.on('[[0]]', () => {\n  server.[[1]](async () => {\n    await db.close();\n    process.exit(0);\n  });\n});",
-          "tokens": ["SIGTERM", "close", "SIGKILL", "destroy", "exit"],
-          "answer": ["SIGTERM", "close"],
+          "tokens": [
+            "SIGTERM",
+            "close",
+            "SIGKILL",
+            "destroy",
+            "exit"
+          ],
+          "answer": [
+            "SIGTERM",
+            "close"
+          ],
           "hint": "الإشارة القياسية للإغلاق الهادئ هي SIGTERM والدالة هي server.close.",
           "why": "SIGTERM + server.close() بيسمحوا للطلبات الجارية تكمّل قبل إنهاء العملية."
         },
@@ -278,23 +976,75 @@
           "prompt": "تطبيقك شغال خلف Nginx واحد فقط. إيه القيمة الأأمن لإعداد trust proxy في Express؟",
           "coach": "اتجنب true المفتوحة وحدد عدد البروكسيات الفعلي.",
           "options": [
-            { "t": "app.set('trust proxy', 1)", "why": "صح! بيثق في قفزة Nginx الواحدة بس ويمنع تزوير X-Forwarded-For." },
-            { "t": "app.set('trust proxy', true)", "why": "خطر! بيثق في أي X-Forwarded-For مزوّر من المهاجم فيتجاوز Rate Limiting." },
-            { "t": "app.set('trust proxy', false)", "why": "هيشوف كل المستخدمين بـ IP واحد هو 127.0.0.1." },
-            { "t": "app.set('trust proxy', '*')", "why": "قيمة غير آمنة وبتفتح تزوير الهيدرز." }
+            {
+              "t": "app.set('trust proxy', 1)",
+              "why": "صح! بيثق في قفزة Nginx الواحدة بس ويمنع تزوير X-Forwarded-For."
+            },
+            {
+              "t": "app.set('trust proxy', true)",
+              "why": "خطر! بيثق في أي X-Forwarded-For مزوّر من المهاجم فيتجاوز Rate Limiting."
+            },
+            {
+              "t": "app.set('trust proxy', false)",
+              "why": "هيشوف كل المستخدمين بـ IP واحد هو 127.0.0.1."
+            },
+            {
+              "t": "app.set('trust proxy', '*')",
+              "why": "قيمة غير آمنة وبتفتح تزوير الهيدرز."
+            }
           ],
           "answer": 0
+        },
+        {
+          "id": "b6-4",
+          "type": "bughunt",
+          "prompt": "في إعداد السيرفر ده للإنتاج غلطتين خطيرتين (ثغرة تزوير IP وترك الأسرار في السجلات). دوس عليهما.",
+          "coach": "بص على trust proxy و غياب redact في Pino.",
+          "code": "const emptyRedact = [];\napp.set('trust proxy', [[0|true]]);\nconst log = pino({ [[1|redact: emptyRedact]] });\n[[ok|app.get('/healthz', (req, res) => res.json({ alive: true }));]]",
+          "bugs": [
+            {
+              "why": "trust proxy: true بتسمح للمهاجم يزوّر X-Forwarded-For ويتجاوز Rate Limiting! استخدم رقم البروكسيات زي 1."
+            },
+            {
+              "why": "مصفوفة redact فاضية! أضف ['req.headers.authorization', 'req.body.password'] لمنع تسريب الأسرار."
+            }
+          ]
         }
       ]
     }
   ],
   "recall": [
-    { "q": "ليه لازم نضبط app.set('trust proxy', 1) خلف Nginx بدل true أو false؟", "a": "false بتخلي كل الناس بـ IP واحد (127.0.0.1)، و true بتسمح للمهاجم يزوّر X-Forwarded-For؛ فـ 1 هو العدد الدقيق الآمن." },
-    { "q": "إيه فايدة PM2 Cluster Mode في سيرفر متعدد الأنوية؟", "a": "بيشغّل نسخة Node.js على كل نواة CPU ويوزّع الحمل بينهم ويدعم Zero-Downtime Reload." },
-    { "q": "ليه لازم التطبيق يكون Stateless قبل تشغيله في Cluster أو Docker؟", "a": "عشان الطلبات بتتوزع على نسخ مختلفة؛ فأي جلسة أو كاش أو ملف محلي مش هيلاقيه السيرفر التاني." },
-    { "q": "إيه وظيفة server.close() عند استلام إشارة SIGTERM؟", "a": "بيوقف استقبال طلبات جديدة ويستنى الطلبات الجارية تكمّل قبل إغلاق الداتابيز وإنهاء العملية." },
-    { "q": "إيه الفرق بين /healthz (Liveness) و /readyz (Readiness)؟", "a": "/healthz بيفحص إن العملية صاحية بس، أما /readyz فبيفحص جاهزية الداتابيز و Redis ويرجع 503 لو فيهم مشكلة." },
-    { "q": "ليه بنستخدم Pino بدل console.log في الإنتاج؟", "a": "أسرع بكتير، بيطلع JSON منظم سهل الفلترة والبحث، وبيدعم redact لإخفاء الأسرار تلقائياً." },
-    { "q": "إيه مبدأ Fail-Fast عند إقلاع السيرفر؟", "a": "التحقق من وجود متغيرات البيئة الحرجة (زي DATABASE_URL و JWT_SECRET) عند التشغيل والخروج فوراً لو ناقصة." }
+    {
+      "q": "ليه لازم نضبط app.set('trust proxy', 1) خلف Nginx بدل true أو false؟",
+      "a": "false بتخلي كل الناس بـ IP واحد (127.0.0.1)، و true بتسمح للمهاجم يزوّر X-Forwarded-For؛ فـ 1 هو العدد الدقيق الآمن."
+    },
+    {
+      "q": "إيه فايدة PM2 Cluster Mode في سيرفر متعدد الأنوية؟",
+      "a": "بيشغّل نسخة Node.js على كل نواة CPU ويوزّع الحمل بينهم ويدعم Zero-Downtime Reload."
+    },
+    {
+      "q": "ليه لازم التطبيق يكون Stateless قبل تشغيله في Cluster أو Docker؟",
+      "a": "عشان الطلبات بتتوزع على نسخ مختلفة؛ فأي جلسة أو كاش أو ملف محلي مش هيلاقيه السيرفر التاني."
+    },
+    {
+      "q": "إيه وظيفة server.close() عند استلام إشارة SIGTERM؟",
+      "a": "بيوقف استقبال طلبات جديدة ويستنى الطلبات الجارية تكمّل قبل إغلاق الداتابيز وإنهاء العملية."
+    },
+    {
+      "q": "إيه الفرق بين /healthz (Liveness) و /readyz (Readiness)؟",
+      "a": "/healthz بيفحص إن العملية صاحية بس، أما /readyz فبيفحص جاهزية الداتابيز و Redis ويرجع 503 لو فيهم مشكلة."
+    },
+    {
+      "q": "ليه بنستخدم Pino بدل console.log في الإنتاج؟",
+      "a": "أسرع بكتير، بيطلع JSON منظم سهل الفلترة والبحث، وبيدعم redact لإخفاء الأسرار تلقائياً."
+    },
+    {
+      "q": "إيه مبدأ Fail-Fast عند إقلاع السيرفر؟",
+      "a": "التحقق من وجود متغيرات البيئة الحرجة (زي DATABASE_URL و JWT_SECRET) عند التشغيل والخروج فوراً لو ناقصة."
+    },
+    {
+      "q": "ليه لازم server.keepAliveTimeout في Node.js يكون أطول من Idle Timeout بتاع Nginx/ALB؟",
+      "a": "عشان نتفادى حالة سباق (Race Condition) يرسل فيها البروكسي طلب على اتصال TCP قفله Node لتوّه فيرجع للعميل 502 Bad Gateway."
+    }
   ]
 }

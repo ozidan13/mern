@@ -108,7 +108,7 @@
             }
           ],
           "filename": "otel-prisma.js",
-          "code": "import { registerInstrumentations } from '@opentelemetry/instrumentation';\nimport { [[0|PrismaInstrumentation]] } from '@prisma/instrumentation';\n\nregisterInstrumentations({\n  instrumentations: [new PrismaInstrumentation()]\n});\n\n// نقطة مراقبة Prometheus لمجمع الاتصالات\napp.get('/metrics', async (_req, res) => {\n  const out = await [[1|prisma.$metrics.prometheus()]];\n  res.type('text/plain').send(out);\n});",
+          "code": "import {\n  registerInstrumentations\n} from '@opentelemetry/instrumentation';\nimport { [[0|PrismaInstrumentation]] } from '@prisma/instrumentation';\n\nregisterInstrumentations({\n  instrumentations: [new PrismaInstrumentation()]\n});\n\n// نقطة مراقبة Prometheus لمجمع الاتصالات\napp.get('/metrics', async (_req, res) => {\n  const out = await [[1|prisma.$metrics.prometheus()]];\n  res.type('text/plain').send(out);\n});",
           "spots": [
             {
               "title": "PrismaInstrumentation",
@@ -118,7 +118,167 @@
               "title": "$metrics.prometheus()",
               "say": "بيصدّر عدّادات حية للـ Connection Pool وزمن الاستعلامات عشان Prometheus و Grafana يراقبوها."
             }
-          ]
+          ],
+          "scene": {
+            "title": "رصد الاختناقات عبر OpenTelemetry Spans في Prisma",
+            "nodes": [
+              {
+                "id": "req",
+                "icon": "browser",
+                "label": "HTTP Request Span",
+                "sub": "Total: 140ms"
+              },
+              {
+                "id": "client",
+                "icon": "api",
+                "label": "prisma:client:operation",
+                "sub": "Serialize + Parse"
+              },
+              {
+                "id": "qe",
+                "icon": "worker",
+                "label": "prisma:engine:query",
+                "sub": "SQL Generation"
+              },
+              {
+                "id": "db",
+                "icon": "db",
+                "label": "prisma:engine:db_query",
+                "sub": "Actual DB Execution"
+              }
+            ],
+            "links": [
+              {
+                "from": "req",
+                "to": "client",
+                "label": "Trace Parent"
+              },
+              {
+                "from": "client",
+                "to": "qe",
+                "label": "Child Span"
+              },
+              {
+                "from": "qe",
+                "to": "db",
+                "label": "SQL Timing"
+              }
+            ],
+            "steps": [
+              {
+                "title": "بداية الـ Span الرئيسي لطلب HTTP",
+                "say": "<bdi>OpenTelemetry</bdi> يبدأ قياس الزمن الكلي للطلب عند دخوله <bdi>Express</bdi>.",
+                "from": "req",
+                "to": "client",
+                "tone": "accent",
+                "packet": "TraceID: 8f2a",
+                "codeLine": 1,
+                "facts": [
+                  [
+                    "OTEL",
+                    "Enabled"
+                  ],
+                  [
+                    "SPAN 1",
+                    "HTTP GET"
+                  ]
+                ]
+              },
+              {
+                "title": "قياس زمن Prisma Client JS & Serialize",
+                "say": "بنقيس الوقت اللي أخده كود <bdi>JS</bdi> نفسه قبل الدخول للمحرك — مهم لكشف بطء معالجة مئات الآلاف من الصفوف!",
+                "from": "client",
+                "to": "qe",
+                "tone": "amber",
+                "packet": "Client Span: 4ms",
+                "facts": [
+                  [
+                    "CLIENT TIME",
+                    "4 ms"
+                  ],
+                  [
+                    "SERIALIZE",
+                    "Clean"
+                  ]
+                ]
+              },
+              {
+                "title": "قياس زمن التنفيذ الفعلي داخل الداتابيز",
+                "say": "أعمق Span يكشف إن جملة SQL نفسها أخدت <bdi>128ms</bdi> بسبب نقص فهرس (<bdi>Seq Scan</bdi>).",
+                "from": "qe",
+                "to": "db",
+                "tone": "bad",
+                "packet": "DB Span: 128ms",
+                "inspect": {
+                  "summary": "OpenTelemetry Waterfall Breakdown for Prisma Query",
+                  "segments": [
+                    {
+                      "name": "Client + Engine Serialize",
+                      "bytes": 12,
+                      "tone": "ok"
+                    },
+                    {
+                      "name": "PostgreSQL DB Query Span (Slow)",
+                      "bytes": 128,
+                      "tone": "bad"
+                    }
+                  ],
+                  "layers": [
+                    {
+                      "name": "TRACE WATERFALL",
+                      "tone": "amber",
+                      "fields": [
+                        [
+                          "prisma:client:operation",
+                          "140 ms"
+                        ],
+                        [
+                          "prisma:engine:db_query",
+                          "128 ms (91%!)"
+                        ]
+                      ]
+                    },
+                    {
+                      "name": "DIAGNOSIS",
+                      "tone": "ok",
+                      "fields": [
+                        [
+                          "bottleneck",
+                          "Missing Index on Post.authorId"
+                        ],
+                        [
+                          "fix",
+                          "Add @@index([authorId])"
+                        ]
+                      ]
+                    }
+                  ],
+                  "raw": "Span[prisma:engine:db_query] duration=128ms sql=\"SELECT ... FROM Post WHERE authorId = $1\"",
+                  "note": "بدل التخمين، OpenTelemetry بيحددلك هل البطء في الداتابيز نفسها ولا في تسلسل N+1 ولا في شبكة الاتصال!"
+                },
+                "facts": [
+                  [
+                    "DB BOTTLENECK",
+                    "91% of time"
+                  ]
+                ]
+              },
+              {
+                "title": "عرض الـ Trace الكامل وتحديد الفهرس المطلوب",
+                "say": "تظهر شلالات الـ <bdi>Traces</bdi> بوضوح في Grafana أو Jaeger فتضيف الفهرس الصح فوراً.",
+                "from": "db",
+                "to": "req",
+                "tone": "violet",
+                "packet": "Waterfall Ready",
+                "facts": [
+                  [
+                    "VISIBILITY",
+                    "100%"
+                  ]
+                ]
+              }
+            ]
+          }
         }
       ],
       "stages": [
@@ -173,7 +333,7 @@
           "type": "bughunt",
           "prompt": "صيد الغلطتين في الكود ده: واحدة بتسبب كارثة N+1، والتانية بتغرق logs الإنتاج بكل استعلام.",
           "coach": "دور على الأسطر اللي هتتعب السيرفر تحت ضغط حقيقي، وسيب الأسطر السليمة.",
-          "code": "const prisma = new PrismaClient({\n  log: [ [[0|'query']] ]\n});\n\nconst orders = await [[ok|prisma.order.findMany({ take: 40 })]];\nfor (const o of orders) {\n  o.user = await [[1|prisma.user.findUnique({ where: { id: o.userId } })]];\n}\n[[ok|return orders;]]",
+          "code": "const prisma = new PrismaClient({\n  log: [ [[0|'query']] ]\n});\n\nconst orders = await [[ok|prisma.order.findMany({ take: 40 })]];\nfor (const o of orders) {\n  o.user = await [[1|prisma.user.findUnique]](\n    { where: { id: o.userId } }\n  );\n}\n[[ok|return orders;]]",
           "bugs": [
             {
               "why": "كتابة log: ['query'] في الإنتاج بتطبع كل استعلام على stdout وتخنق الـ I/O! الصح استخدام emit: 'event' وتسجيل الاستعلامات البطيئة فقط."
@@ -221,7 +381,162 @@
             "SQL #1: SELECT id, title, authorId FROM posts LIMIT 50",
             "SQL #2: SELECT id, name FROM users WHERE id IN ('u1','u2',...)",
             "Total: 2 queries | 6ms"
-          ]
+          ],
+          "scene": {
+            "title": "كارثة N+1 في Loop مقابل relationLoadStrategy: join",
+            "nodes": [
+              {
+                "id": "app",
+                "icon": "server",
+                "label": "Node Loop (N=50)",
+                "sub": "await in loop"
+              },
+              {
+                "id": "nplus1",
+                "icon": "queue",
+                "label": "N+1 Requests",
+                "sub": "51 Round-Trips!"
+              },
+              {
+                "id": "join",
+                "icon": "worker",
+                "label": "Lateral JOIN / IN",
+                "sub": "1 Single Query"
+              },
+              {
+                "id": "db",
+                "icon": "db",
+                "label": "PostgreSQL",
+                "sub": "Result Set"
+              }
+            ],
+            "links": [
+              {
+                "from": "app",
+                "to": "nplus1",
+                "label": "Anti-Pattern"
+              },
+              {
+                "from": "app",
+                "to": "join",
+                "label": "include / join"
+              },
+              {
+                "from": "join",
+                "to": "db",
+                "label": "1 Round-Trip"
+              }
+            ],
+            "steps": [
+              {
+                "title": "المسار البطيء: await جوه حلقة for",
+                "say": "جلب 50 طلب ثم عمل <bdi>await prisma.user.findUnique</bdi> لكل طلب بيفتح 51 رحلة شبكة (<bdi>N+1</bdi>).",
+                "from": "app",
+                "to": "nplus1",
+                "tone": "bad",
+                "packet": "51 Sequential Queries",
+                "facts": [
+                  [
+                    "QUERIES",
+                    "N + 1 (51)"
+                  ],
+                  [
+                    "LATENCY",
+                    "~260 ms"
+                  ]
+                ],
+                "codeLine": 2
+              },
+              {
+                "title": "الحل: include أو relationLoadStrategy: join",
+                "say": "في Prisma نستخدم <bdi>include</bdi> أو <bdi>relationLoadStrategy: \"join\"</bdi> (في Postgres) لإرسال <bdi>LATERAL JOIN</bdi> واحدة للداتابيز!",
+                "from": "app",
+                "to": "join",
+                "tone": "ok",
+                "packet": "relationLoadStrategy: join",
+                "facts": [
+                  [
+                    "QUERIES",
+                    "1 Total"
+                  ],
+                  [
+                    "METHOD",
+                    "LATERAL JOIN"
+                  ]
+                ],
+                "codeLine": 7
+              },
+              {
+                "title": "تنفيذ استعلام واحد وإرجاع كل العلاقات مجمعة",
+                "say": "الداتابيز تجهز الطلبات ومستخدميها في جملة SQL واحدة وترد دفعة واحدة.",
+                "from": "join",
+                "to": "db",
+                "tone": "accent",
+                "packet": "1x SQL JOIN",
+                "inspect": {
+                  "summary": "N+1 Queries (51) vs relationLoadStrategy: \"join\" (1)",
+                  "segments": [
+                    {
+                      "name": "N+1 Loop (51 Round-Trips)",
+                      "bytes": 150,
+                      "tone": "bad"
+                    },
+                    {
+                      "name": "Single LATERAL JOIN",
+                      "bytes": 24,
+                      "tone": "ok"
+                    }
+                  ],
+                  "layers": [
+                    {
+                      "name": "PERFORMANCE GAIN",
+                      "tone": "ok",
+                      "fields": [
+                        [
+                          "roundTripsBefore",
+                          "51"
+                        ],
+                        [
+                          "roundTripsAfter",
+                          "1"
+                        ],
+                        [
+                          "speedup",
+                          "~15x faster"
+                        ]
+                      ]
+                    }
+                  ],
+                  "raw": "SELECT ... FROM \"Order\" LEFT JOIN LATERAL (SELECT ... FROM \"User\" WHERE id = \"Order\".\"userId\") AS u ON true;",
+                  "note": "إلغاء الـ N+1 بالـ join أو include + select للحقول المطلوبة فقط يقلل الضغط على الداتابيز بنسبة >90%."
+                },
+                "facts": [
+                  [
+                    "ROUND-TRIPS",
+                    "1"
+                  ],
+                  [
+                    "SPEEDUP",
+                    "15x"
+                  ]
+                ]
+              },
+              {
+                "title": "زمن استجابة سريع وثابت",
+                "say": "البيانات توصل للعميل في أجزاء من الثانية من غير استهلاك الـ Pool.",
+                "from": "db",
+                "to": "app",
+                "tone": "ok",
+                "packet": "Joined JSON Ready",
+                "facts": [
+                  [
+                    "TIME",
+                    "~8 ms"
+                  ]
+                ]
+              }
+            ]
+          }
         },
         {
           "tab": "join مقابل query",
@@ -232,10 +547,22 @@
             "لكن وضع <bdi><code>'query'</code></bdi> لسه مهم جداً! لو عندك علاقات متداخلة عميقة أو <bdi><code>Many-to-Many</code></bdi> بترجع آلاف الصفوف، الـ JOIN ممكن يستهلك CPU و RAM عالي على سيرفر PostgreSQL نفسه، بينما <bdi><code>'query'</code></bdi> بيوزّع شغل الربط على سيرفرات Node.js اللي أسهل تعملها Horizontal Scaling."
           ],
           "table": {
-            "headers": ["الاستراتيجية", "عدد استعلامات SQL", "أفضل استخدام"],
+            "headers": [
+              "الاستراتيجية",
+              "عدد استعلامات SQL",
+              "أفضل استخدام"
+            ],
             "rows": [
-              ["<code>'join'</code>", "1 (LATERAL JOIN)", "معظم APIs العادية، Latency شبكة عالي، علاقات محدودة"],
-              ["<code>'query'</code>", "1 لكل علاقة (WHERE IN)", "جداول ضخمة جداً لتخفيف CPU على قاعدة البيانات"]
+              [
+                "<code>'join'</code>",
+                "1 (LATERAL JOIN)",
+                "معظم APIs العادية، Latency شبكة عالي، علاقات محدودة"
+              ],
+              [
+                "<code>'query'</code>",
+                "1 لكل علاقة (WHERE IN)",
+                "جداول ضخمة جداً لتخفيف CPU على قاعدة البيانات"
+              ]
             ]
           },
           "filename": "load-strategy.js",
@@ -314,9 +641,18 @@
           "prompt": "صنّف كل سيناريو حسب الحل الأنسب لمنع N+1 في Prisma.",
           "coach": "اسحب كل حالة للعمود الصح حسب نوع الـ API وضغط قاعدة البيانات.",
           "buckets": [
-            { "id": "join", "label": "relationLoadStrategy: 'join'" },
-            { "id": "query", "label": "relationLoadStrategy: 'query'" },
-            { "id": "fluent", "label": "Fluent API + Promise.all" }
+            {
+              "id": "join",
+              "label": "relationLoadStrategy: 'join'"
+            },
+            {
+              "id": "query",
+              "label": "relationLoadStrategy: 'query'"
+            },
+            {
+              "id": "fluent",
+              "label": "Fluent API + Promise.all"
+            }
           ],
           "items": [
             {
@@ -458,10 +794,22 @@
           "prompt": "اربط كل مصطلح من مصطلحات الـ Projection والأداء بالشرح المناسب ليه.",
           "coach": "وصل كل مفهوم على اليمين بالمعنى الصح على الشمال.",
           "pairs": [
-            ["Over-fetching", "سحب أعمدة وبيانات زيادة مش محتاجها الـ Endpoint"],
-            ["TOAST Storage", "جدول خارجي مضغوط في PostgreSQL للأعمدة الأكبر من 2KB"],
-            ["omit", "استبعاد أعمدة محددة زي passwordHash من النتيجة"],
-            ["Vertical Partitioning", "فصل الأعمدة الضخمة النادرة في جدول فرعي لتحسين سرعة القوائم"]
+            [
+              "Over-fetching",
+              "سحب أعمدة وبيانات زيادة مش محتاجها الـ Endpoint"
+            ],
+            [
+              "TOAST Storage",
+              "جدول خارجي مضغوط في PostgreSQL للأعمدة الأكبر من 2KB"
+            ],
+            [
+              "omit",
+              "استبعاد أعمدة محددة زي passwordHash من النتيجة"
+            ],
+            [
+              "Vertical Partitioning",
+              "فصل الأعمدة الضخمة النادرة في جدول فرعي لتحسين سرعة القوائم"
+            ]
           ]
         },
         {
@@ -488,6 +836,58 @@
             }
           ],
           "answer": 0
+        },
+        {
+          "id": "s3-4",
+          "type": "trace",
+          "prompt": "شغّلت طلب Orders فيه 50 مستخدماً. بدل إرسال 51 استعلاماً متفرقاً (N+1) عبر حلقة await، أي مسار في Prisma هيرسل استعلام واحد بس لقاعدة البيانات؟",
+          "from": "app",
+          "answer": "join",
+          "packet": "relationLoad: join",
+          "tone": "ok",
+          "history": [],
+          "nodes": [
+            {
+              "id": "app",
+              "icon": "server",
+              "label": "Orders Handler",
+              "why": "احنا هنا في الكود — اختار الاستراتيجية المجمّعة مش حلقة N+1!"
+            },
+            {
+              "id": "nplus1",
+              "icon": "queue",
+              "label": "for-loop await (51x)",
+              "why": "ده N+1 Anti-Pattern وهيرمي 51 استعلام متتالي ويبطّئ السيرفر."
+            },
+            {
+              "id": "join",
+              "icon": "worker",
+              "label": "LATERAL JOIN / include",
+              "why": "صح 100%! relationLoadStrategy: \"join\" أو include بيجمع البيانات في استعلام واحد بس!"
+            },
+            {
+              "id": "db",
+              "icon": "db",
+              "label": "PostgreSQL",
+              "why": "الداتابيز بترد على حسب طريقة الاستعلام اللي وصلهلها من Prisma."
+            }
+          ],
+          "links": [
+            {
+              "from": "app",
+              "to": "nplus1"
+            },
+            {
+              "from": "app",
+              "to": "join"
+            },
+            {
+              "from": "join",
+              "to": "db"
+            }
+          ],
+          "hint": "اختار المسار اللي بيستبدل 51 رحلة باستعلام LATERAL JOIN واحد.",
+          "why": "relationLoadStrategy: \"join\" (أو include) بتنهي مشكلة N+1 وتقلل رحلات الشبكة لاستعلام واحد."
         }
       ]
     },
@@ -507,11 +907,27 @@
             "الحل الاحترافي هو <strong>Cursor-based Pagination</strong> (أو Keyset Pagination): بتبعت <bdi><code>cursor: { id: lastSeenId }</code></bdi> مع <bdi><code>skip: 1</code></bdi> (عشان تتخطى عنصر المؤشر نفسه) و <bdi><code>take: 20</code></bdi>. كده PostgreSQL بيقفز مباشرة لنقطة البداية عبر الفهرس في زمن ثابت <bdi><code>O(log N)</code></bdi> حتى لو وصلت للصفحة رقم 50,000!"
           ],
           "table": {
-            "headers": ["المعيار", "Offset (skip/take)", "Cursor Pagination"],
+            "headers": [
+              "المعيار",
+              "Offset (skip/take)",
+              "Cursor Pagination"
+            ],
             "rows": [
-              ["سرعة الصفحات العميقة", "بطيئة جداً — O(N) Scan", "ثابتة وسريعة — O(log N) Index Seek"],
-              ["تكرار/فقدان صفوف (Drift)", "بيحصل مع الإضافة والحذف", "محمي لأن النقطة ثابتة بالمؤشر"],
-              ["القفز لصفحة رقم 47 مباشرة", "مدعوم", "غير مناسب (مصمم لـ Next/Prev و Infinite Scroll)"]
+              [
+                "سرعة الصفحات العميقة",
+                "بطيئة جداً — O(N) Scan",
+                "ثابتة وسريعة — O(log N) Index Seek"
+              ],
+              [
+                "تكرار/فقدان صفوف (Drift)",
+                "بيحصل مع الإضافة والحذف",
+                "محمي لأن النقطة ثابتة بالمؤشر"
+              ],
+              [
+                "القفز لصفحة رقم 47 مباشرة",
+                "مدعوم",
+                "غير مناسب (مصمم لـ Next/Prev و Infinite Scroll)"
+              ]
             ]
           },
           "filename": "cursor-pagination.js",
@@ -756,9 +1172,18 @@
           "prompt": "صنّف كل وصف لخطة تنفيذ PostgreSQL حسب نوع الـ Scan اللي هيحصل.",
           "coach": "اسحب كل حالة لنوع الـ Scan المطابق ليها.",
           "buckets": [
-            { "id": "seq", "label": "Seq Scan (بطيء)" },
-            { "id": "idx", "label": "Index Scan" },
-            { "id": "only", "label": "Index Only Scan (الأسرع)" }
+            {
+              "id": "seq",
+              "label": "Seq Scan (بطيء)"
+            },
+            {
+              "id": "idx",
+              "label": "Index Scan"
+            },
+            {
+              "id": "only",
+              "label": "Index Only Scan (الأسرع)"
+            }
           ],
           "items": [
             {
@@ -847,7 +1272,7 @@
           "type": "bughunt",
           "prompt": "اختبار Boss: صيد الغلطتين اللي مدمرين أداء الـ Endpoint ده (N+1 + Offset Scan).",
           "coach": "دوس على السطرين الخطر بس وسيب السطور السليمة.",
-          "code": "const rows = await prisma.post.findMany({\n  [[0|skip: 80000]],\n  take: 20,\n  [[ok|select: { id: true, title: true, authorId: true }]]\n});\nfor (const r of rows) {\n  r.author = await [[1|prisma.user.findUnique({ where: { id: r.authorId } })]];\n}\n[[ok|return rows;]]",
+          "code": "const rows = await prisma.post.findMany({\n  [[0|skip: 80000]],\n  take: 20,\n  [[ok|select: { id: true, title: true, authorId: true }]]\n});\nfor (const r of rows) {\n  r.author = await [[1|prisma.user.findUnique]](\n    { where: { id: r.authorId } }\n  );\n}\n[[ok|return rows;]]",
           "bugs": [
             {
               "why": "skip: 80000 بيجبر PostgreSQL يمسح 80 ألف صف ويرميهم! الصح استخدام cursor pagination."

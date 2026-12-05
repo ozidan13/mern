@@ -85,7 +85,167 @@
           ],
           "console": [
             "[{ _id: 'Electronics', total: 145000 }, { _id: 'Books', total: 32000 }]"
-          ]
+          ],
+          "scene": {
+            "title": "خط تجميع البيانات: $match → $group → $sort",
+            "nodes": [
+              {
+                "id": "col",
+                "icon": "db",
+                "label": "orders Coll",
+                "sub": "1M Docs"
+              },
+              {
+                "id": "match",
+                "icon": "shield",
+                "label": "$match Gate",
+                "sub": "Index Filter"
+              },
+              {
+                "id": "group",
+                "icon": "worker",
+                "label": "$group Engine",
+                "sub": "Sum by Cat"
+              },
+              {
+                "id": "out",
+                "icon": "client",
+                "label": "Sorted Report",
+                "sub": "$sort → App"
+              }
+            ],
+            "steps": [
+              {
+                "title": "تصفية مبكرة بـ $match",
+                "say": "أول خطوة دايماً <bdi>$match</bdi> عشان نقلل مليون مستند لـ <bdi>paid</bdi> بس باستخدام الفهرس.",
+                "from": "col",
+                "to": "match",
+                "tone": "amber",
+                "packet": "Filter: paid",
+                "codeLine": 3,
+                "facts": [
+                  [
+                    "STAGE 1",
+                    "$match"
+                  ],
+                  [
+                    "INDEX",
+                    "Used Early"
+                  ]
+                ]
+              },
+              {
+                "title": "تجميع وحساب المجاميع بـ $group",
+                "say": "المستندات المصّفاة تدخل <bdi>$group</bdi> وتتحسب <bdi>$sum</bdi> لكل <bdi>category</bdi>.",
+                "from": "match",
+                "to": "group",
+                "tone": "violet",
+                "packet": "Group + $sum",
+                "codeLine": 4,
+                "facts": [
+                  [
+                    "STAGE 2",
+                    "$group"
+                  ],
+                  [
+                    "KEY",
+                    "$category"
+                  ]
+                ],
+                "inspect": {
+                  "summary": "Pipeline Stage Reduction",
+                  "segments": [
+                    {
+                      "name": "Raw Collection",
+                      "bytes": 1000,
+                      "tone": "bad"
+                    },
+                    {
+                      "name": "After $match",
+                      "bytes": 120,
+                      "tone": "amber"
+                    },
+                    {
+                      "name": "After $group",
+                      "bytes": 8,
+                      "tone": "ok"
+                    }
+                  ],
+                  "layers": [
+                    {
+                      "name": "$match",
+                      "tone": "amber",
+                      "fields": [
+                        [
+                          "filter",
+                          "status: \"paid\""
+                        ],
+                        [
+                          "docsOut",
+                          "120K"
+                        ]
+                      ]
+                    },
+                    {
+                      "name": "$group",
+                      "tone": "ok",
+                      "fields": [
+                        [
+                          "_id",
+                          "$category"
+                        ],
+                        [
+                          "total",
+                          "{ $sum: \"$amount\" }"
+                        ]
+                      ]
+                    }
+                  ],
+                  "raw": "[ { $match: { status: \"paid\" } }, { $group: { _id: \"$category\", total: { $sum: \"$amount\" } } } ]",
+                  "note": "كل ما تحط $match بدري، كل ما الـ $group والـ $sort ياخدوا وقت وذاكرة أقل بكتير."
+                }
+              },
+              {
+                "title": "ترتيب المجاميع بـ $sort",
+                "say": "أخيراً <bdi>$sort</bdi> بترتب الفئات القليلة الناتجة من الكبير للصغير.",
+                "from": "group",
+                "to": "out",
+                "tone": "ok",
+                "packet": "Top Categories",
+                "codeLine": 5,
+                "focus": "all",
+                "facts": [
+                  [
+                    "STAGE 3",
+                    "$sort: -1"
+                  ],
+                  [
+                    "DOCS",
+                    "8 Rows"
+                  ]
+                ]
+              },
+              {
+                "title": "استلام التقرير في Node.js",
+                "say": "النتيجة بتوصل للتطبيق جاهزة من غير ما نسحب مليون مستند في الـ <bdi>Node.js</bdi>!",
+                "from": "out",
+                "to": "out",
+                "tone": "ok",
+                "packet": "toArray() Done",
+                "codeLine": 6,
+                "facts": [
+                  [
+                    "NETWORK",
+                    "Minimal"
+                  ],
+                  [
+                    "SPEED",
+                    "Fast"
+                  ]
+                ]
+              }
+            ]
+          }
         },
         {
           "tab": "التصفية المبكرة ($match)",
@@ -97,7 +257,7 @@
           ],
           "warning": "لو حطيت <code>$project</code> بتحسب حقل جديد وبعدين عملت <code>$match</code> عليه، المحرك هيضطر يعمل <code>COLLSCAN</code> على الجدول كله. صفّي دايماً بالحقول الأصلية المفهرسة الأول!",
           "filename": "early-match.js",
-          "code": "// ✅ صح: $match ثم $sort في البداية لاستخدام فهرس { status: 1, createdAt: -1 }\nconst recentPaid = await db.orders.aggregate([\n  { [[0|$match]]: { status: 'paid', createdAt: { $gte: startDate } } },\n  { [[1|$sort]]: { createdAt: -1 } },\n  { [[2|$limit]]: 10 }\n]).toArray();",
+          "code": "// ✅ صح: $match ثم $sort في البداية لاستخدام الفهرس المركب\nconst recentPaid = await db.orders.aggregate([\n  { [[0|$match]]: { status: 'paid', createdAt: { $gte: startDate } } },\n  { [[1|$sort]]: { createdAt: -1 } },\n  { [[2|$limit]]: 10 }\n]).toArray();",
           "spots": [
             {
               "title": "Early $match",
@@ -338,17 +498,50 @@
           "prompt": "وزّع كل Accumulator أو مرحلة على الوظيفة اللي بيعملها بالظبط.",
           "coach": "اسحب كل أداة للعمود الصح بتاعها.",
           "buckets": [
-            { "id": "math", "label": "حسابات رقمية" },
-            { "id": "arr", "label": "تجميع/تفكيك مصفوفات" },
-            { "id": "pos", "label": "موضعي (بعد $sort)" }
+            {
+              "id": "math",
+              "label": "حسابات رقمية"
+            },
+            {
+              "id": "arr",
+              "label": "تجميع/تفكيك مصفوفات"
+            },
+            {
+              "id": "pos",
+              "label": "موضعي (بعد $sort)"
+            }
           ],
           "items": [
-            { "t": "$sum", "b": "math", "why": "$sum بيجمع قيم رقمية أو يعدّ مستندات بـ 1." },
-            { "t": "$avg", "b": "math", "why": "$avg بيحسب المتوسط الحسابي داخل المجموعة." },
-            { "t": "$push", "b": "arr", "why": "$push بيجمع كل القيم في مصفوفة مع السماح بالتكرار." },
-            { "t": "$addToSet", "b": "arr", "why": "$addToSet بيجمع القيم الفريدة في مصفوفة بدون تكرار." },
-            { "t": "$unwind", "b": "arr", "why": "$unwind بيفك عناصر المصفوفة لمستندات مستقلة." },
-            { "t": "$first", "b": "pos", "why": "$first بيجيب أول قيمة في المجموعة (لازم $sort قبله)." }
+            {
+              "t": "$sum",
+              "b": "math",
+              "why": "$sum بيجمع قيم رقمية أو يعدّ مستندات بـ 1."
+            },
+            {
+              "t": "$avg",
+              "b": "math",
+              "why": "$avg بيحسب المتوسط الحسابي داخل المجموعة."
+            },
+            {
+              "t": "$push",
+              "b": "arr",
+              "why": "$push بيجمع كل القيم في مصفوفة مع السماح بالتكرار."
+            },
+            {
+              "t": "$addToSet",
+              "b": "arr",
+              "why": "$addToSet بيجمع القيم الفريدة في مصفوفة بدون تكرار."
+            },
+            {
+              "t": "$unwind",
+              "b": "arr",
+              "why": "$unwind بيفك عناصر المصفوفة لمستندات مستقلة."
+            },
+            {
+              "t": "$first",
+              "b": "pos",
+              "why": "$first بيجيب أول قيمة في المجموعة (لازم $sort قبله)."
+            }
           ]
         },
         {
@@ -414,7 +607,7 @@
             "text": "لو عندك 10,000 مستخدم و 100,000 طلب ومن غير Index على <code>orders.userId</code>، الـ <code>$lookup</code> هيفحص <strong>مليار مستند</strong>! تأكد دايماً إن الـ <code>foreignField</code> (أو حقول الـ <code>$match</code> جوا الـ Lookup Pipeline) عليها Compound Index مناسب."
           },
           "filename": "pipeline-lookup.js",
-          "code": "// جلب آخر 3 طلبات مدفوعة فقط لكل مستخدم نشط\nconst users = await db.users.aggregate([\n  { $match: { active: true } },\n  { $lookup: {\n      from: 'orders',\n      [[0|let: { uid: '$_id' }]],\n      pipeline: [\n        { $match: { [[1|$expr]]: { $eq: ['$userId', '$$uid'] }, status: 'paid' } },\n        { $sort: { createdAt: -1 } },\n        { [[2|$limit: 3]] },\n        { $project: { _id: 0, total: 1, createdAt: 1 } }\n      ],\n      as: 'recentOrders'\n  } }\n]).toArray();",
+          "code": "// جلب آخر 3 طلبات مدفوعة فقط لكل مستخدم نشط\nconst users = await db.users.aggregate([\n  { $match: { active: true } },\n  { $lookup: {\n      from: 'orders',\n      [[0|let: { uid: '$_id' }]],\n      pipeline: [\n        { $match: {\n          [[1|$expr]]: { $eq: ['$userId', '$$uid'] }, status: 'paid'\n        } },\n        { $sort: { createdAt: -1 } },\n        { [[2|$limit: 3]] },\n        { $project: { _id: 0, total: 1, createdAt: 1 } }\n      ],\n      as: 'recentOrders'\n  } }\n]).toArray();",
           "spots": [
             {
               "title": "let: { uid: '$_id' }",
@@ -438,11 +631,27 @@
             "في الحالة دي، نمط <strong>Extended Reference Pattern</strong> (إنك تخزّن <bdi><code>author: { _id, name }</code></bdi> جوا المقال) بيلغي الحاجة لـ <bdi><code>$lookup</code></bdi> في قراءة المقالات تماماً، وبيسيب <bdi><code>$lookup</code></bdi> للتقارير التحليلية ولوحات التحكم بس."
           ],
           "table": {
-            "headers": ["السيناريو", "الحل الأنسب", "السبب"],
+            "headers": [
+              "السيناريو",
+              "الحل الأنسب",
+              "السبب"
+            ],
             "rows": [
-              ["عرض اسم العميل في قائمة الطلبات (عالي التكرار)", "Extended Reference (تضمين الاسم)", "يُلغي الـ Join نهائياً ويسرّع الـ API"],
-              ["تقرير شهري يربط الطلبات ببيانات الفواتير", "Pipeline-Based <code>$lookup</code> + Index", "تقرير قليل التكرار والبيانات متغيرة ومستقلة"],
-              ["جلب آخر 5 تعليقات لكل مقال", "Subset Pattern أو <code>$lookup</code> مع <code>$limit: 5</code>", "يمنع تضخم المستند فوق 16MB"]
+              [
+                "عرض اسم العميل في قائمة الطلبات (عالي التكرار)",
+                "Extended Reference (تضمين الاسم)",
+                "يُلغي الـ Join نهائياً ويسرّع الـ API"
+              ],
+              [
+                "تقرير شهري يربط الطلبات ببيانات الفواتير",
+                "Pipeline-Based <code>$lookup</code> + Index",
+                "تقرير قليل التكرار والبيانات متغيرة ومستقلة"
+              ],
+              [
+                "جلب آخر 5 تعليقات لكل مقال",
+                "Subset Pattern أو <code>$lookup</code> مع <code>$limit: 5</code>",
+                "يمنع تضخم المستند فوق 16MB"
+              ]
             ]
           },
           "filename": "lookup-tuning.js",
@@ -628,10 +837,22 @@
           "prompt": "وصّل كل مرحلة أو خيار بالسيناريو الأنسب ليه.",
           "coach": "اربط كل مفهوم بالوصف الدقيق بتاعه.",
           "pairs": [
-            ["$facet", "جلب صفحة بيانات + العدد الإجمالي + إحصائيات بالتوازي في استعلام واحد"],
-            ["$setWindowFields", "حساب Running Total أو Moving Average مع الاحتفاظ بكل مستند"],
-            ["partitionBy", "تقسيم المستندات لمجموعات مستقلة داخل نافذة الحساب"],
-            ["documents: ['unbounded', 'current']", "نافذة تبدأ من أول مستند في القسم حتى المستند الحالي"]
+            [
+              "$facet",
+              "جلب صفحة بيانات + العدد الإجمالي + إحصائيات بالتوازي في استعلام واحد"
+            ],
+            [
+              "$setWindowFields",
+              "حساب Running Total أو Moving Average مع الاحتفاظ بكل مستند"
+            ],
+            [
+              "partitionBy",
+              "تقسيم المستندات لمجموعات مستقلة داخل نافذة الحساب"
+            ],
+            [
+              "documents: ['unbounded', 'current']",
+              "نافذة تبدأ من أول مستند في القسم حتى المستند الحالي"
+            ]
           ]
         },
         {
@@ -692,7 +913,161 @@
               "title": "maxTimeMS: 15000",
               "say": "حماية ممتازة في الإنتاج: لو الاستعلام طول أكتر من 15 ثانية يتلغي أوتوماتيك عشان ما يخنقش السيرفر."
             }
-          ]
+          ],
+          "scene": {
+            "title": "حد الـ 100MB في الذاكرة وتفريغ القرص (allowDiskUse)",
+            "nodes": [
+              {
+                "id": "app",
+                "icon": "client",
+                "label": "Aggregate Call",
+                "sub": "maxTimeMS"
+              },
+              {
+                "id": "pipe",
+                "icon": "worker",
+                "label": "Pipeline Stage",
+                "sub": "$group/$sort"
+              },
+              {
+                "id": "ram",
+                "icon": "cache",
+                "label": "Stage RAM Cap",
+                "sub": "100 MB Max"
+              },
+              {
+                "id": "disk",
+                "icon": "db",
+                "label": "Temp Spill File",
+                "sub": "allowDiskUse"
+              }
+            ],
+            "steps": [
+              {
+                "title": "بدء التجميع السنوي الضخم",
+                "say": "بنشغّل <bdi>aggregate</bdi> على ملايين الأحداث مع <bdi>maxTimeMS: 15000</bdi> للحماية.",
+                "from": "app",
+                "to": "pipe",
+                "tone": "amber",
+                "packet": "Annual $group",
+                "codeLine": [
+                  2,
+                  6
+                ],
+                "facts": [
+                  [
+                    "TIMEOUT",
+                    "15s"
+                  ],
+                  [
+                    "VOLUME",
+                    "Millions"
+                  ]
+                ]
+              },
+              {
+                "title": "مراقبة حد الـ 100MB للـ Stage",
+                "say": "كل مرحلة <bdi>Blocking</bdi> زي <bdi>$group</bdi> أو <bdi>$sort</bdi> ليها حد <bdi>100 MB</bdi> في الـ <bdi>RAM</bdi>.",
+                "from": "pipe",
+                "to": "ram",
+                "tone": "bad",
+                "packet": "100MB Cap Check",
+                "codeLine": 5,
+                "facts": [
+                  [
+                    "CAP",
+                    "100 MB / Stage"
+                  ],
+                  [
+                    "RISK",
+                    "OOM Abort"
+                  ]
+                ]
+              },
+              {
+                "title": "التفريغ المؤقت بـ allowDiskUse",
+                "say": "بفضل <bdi>allowDiskUse: true</bdi>، لما الـ <bdi>RAM</bdi> تتملي، المحرك بيكتب ملفات مؤقتة على القرص بدل ما يضرب Error.",
+                "from": "ram",
+                "to": "disk",
+                "tone": "violet",
+                "packet": "Spill to _tmp",
+                "codeLine": 8,
+                "facts": [
+                  [
+                    "FLAG",
+                    "allowDiskUse: true"
+                  ],
+                  [
+                    "SAFE",
+                    "No Crash"
+                  ]
+                ],
+                "inspect": {
+                  "summary": "100MB Memory Cap Spillover",
+                  "segments": [
+                    {
+                      "name": "In-Memory Buffer",
+                      "bytes": 100,
+                      "tone": "amber"
+                    },
+                    {
+                      "name": "Disk Temp Spill",
+                      "bytes": 180,
+                      "tone": "violet"
+                    }
+                  ],
+                  "layers": [
+                    {
+                      "name": "WITHOUT FLAG",
+                      "tone": "bad",
+                      "fields": [
+                        [
+                          "error",
+                          "Exceeded memory limit 104857600 bytes"
+                        ]
+                      ]
+                    },
+                    {
+                      "name": "WITH FLAG",
+                      "tone": "ok",
+                      "fields": [
+                        [
+                          "allowDiskUse",
+                          "true"
+                        ],
+                        [
+                          "maxTimeMS",
+                          "15000"
+                        ]
+                      ]
+                    }
+                  ],
+                  "raw": "db.events.aggregate([...], { allowDiskUse: true, maxTimeMS: 15000 })",
+                  "note": "استخدم allowDiskUse: true مع التقارير الثقيلة، ودايماً حط maxTimeMS عشان متسيبش استعلام تقيل مفتوح للأبد."
+                }
+              },
+              {
+                "title": "تسليم النتيجة النهائية",
+                "say": "بعد انتهاء الدمج، الملفات المؤقتة بتتمسح والتقرير يرجع للتطبيق بأمان.",
+                "from": "disk",
+                "to": "app",
+                "tone": "ok",
+                "packet": "Report Ready",
+                "codeLine": 9,
+                "focus": "all",
+                "facts": [
+                  [
+                    "CLEANUP",
+                    "Auto Deleted"
+                  ],
+                  [
+                    "STATUS",
+                    "OK"
+                  ]
+                ]
+              }
+            ]
+          }
         },
         {
           "tab": "تحسين وفحص بـ explain()",
@@ -750,7 +1125,7 @@
           "type": "bughunt",
           "prompt": "الـ Pipeline ده بطيء جداً وبيعمل COLLSCAN وبيهدد بانهيار الذاكرة! اصطاد الغلطتين اللي فيه.",
           "coach": "بص على مكان $match مقارنة بـ $project وعلى خيارات aggregate.",
-          "code": "const res = await db.orders.aggregate(\n  [\n    { [[0|$project]]: { status: 1, total: 1, tax: { $multiply: ['$total', 0.14] } } },\n    { [[ok|$match: { tax: { $gt: 50 } }]] },\n    { $group: { _id: '$status', sum: { $sum: '$total' } } }\n  ],\n  { [[1|allowDiskUse: false]] }\n).toArray();",
+          "code": "const res = await db.orders.aggregate(\n  [\n    { [[0|$project]]: {\n      status: 1, total: 1, tax: { $multiply: ['$total', 0.14] }\n    } },\n    { [[ok|$match: { tax: { $gt: 50 } }]] },\n    { $group: { _id: '$status', sum: { $sum: '$total' } } }\n  ],\n  { [[1|allowDiskUse: false]] }\n).toArray();",
           "bugs": [
             {
               "why": "عمل $project لحساب حقل tax وبعدين عمل $match على tax المحسوب! ده بيكسر استخدام الفهرس. الأفضل يحسب الشرط على الحقل الأصلي المفهرس (total > 50/0.14) في $match أول مرحلة."
@@ -886,6 +1261,65 @@
             }
           ],
           "solution": "const tagsReport = await db.posts.aggregate([\n  { $unwind: { path: '$tags', preserveNullAndEmptyArrays: true } },\n  { $group: { _id: '$tags', total: { $sum: 1 } } }\n]).toArray();"
+        },
+        {
+          "id": "b6-6",
+          "type": "trace",
+          "prompt": "عندك Aggregation Pipeline تقيل جداً فيه $group على 10 مليون مستند. بعد ما مرحلة $group توصل لحد الـ 100MB في الـ RAM ومعاها allowDiskUse: true، فين المحرك هيكمّل تخزين البيانات المؤقتة؟ اضغط على الـ Node الصح!",
+          "from": "ram",
+          "answer": "disk",
+          "packet": "Spill Temp Files",
+          "tone": "violet",
+          "history": [
+            {
+              "from": "pipe",
+              "to": "ram",
+              "packet": "100MB Reached",
+              "tone": "bad"
+            }
+          ],
+          "nodes": [
+            {
+              "id": "pipe",
+              "icon": "worker",
+              "label": "$group Stage",
+              "why": "المرحلة شغالة بالفعل ومحتاجة مساحة إضافية."
+            },
+            {
+              "id": "ram",
+              "icon": "cache",
+              "label": "100MB RAM Cap",
+              "why": "الذاكرة المخصصة للمرحلة اتملت خلاص!"
+            },
+            {
+              "id": "disk",
+              "icon": "db",
+              "label": "Temp Disk (_tmp)",
+              "why": "صح! مع allowDiskUse: true المحرك بيكتب ملفات مؤقتة على القرص ويكمل العملية من غير ما يضرب Error."
+            },
+            {
+              "id": "client",
+              "icon": "client",
+              "label": "Node.js App",
+              "why": "المفروض السيرفر يخلص الحسابات قبل ما يبعت النتيجة للتطبيق."
+            }
+          ],
+          "links": [
+            {
+              "from": "pipe",
+              "to": "ram"
+            },
+            {
+              "from": "ram",
+              "to": "disk"
+            },
+            {
+              "from": "ram",
+              "to": "client"
+            }
+          ],
+          "hint": "خاصية allowDiskUse بتسمح بالكتابة فين لما الـ 100MB تتملي؟",
+          "why": "تفعيل allowDiskUse: true بيخلي MongoDB تفرّغ الزيادة في ملفات مؤقتة على القرص بدل ما تلغي العملية."
         }
       ]
     }

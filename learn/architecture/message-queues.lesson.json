@@ -34,19 +34,44 @@
             "text": "الكاشير (<bdi><code>API Server</code></bdi>) مبيوقفش الطابور عشان يدخل يشوي البرجر بنفسه! بياخد الأوردر، يديك رقم تذكرة (<bdi><code>202 Accepted + jobId</code></bdi>)، ويرمي الورقة على شاشة المطبخ (<bdi><code>Queue</code></bdi>) عشان الشيفات (<bdi><code>Workers</code></bdi>) يشتغلوا بالتوازي."
           },
           "table": {
-            "headers": ["المعيار", "Sync HTTP (مباشر)", "Async Queue (202 Accepted)"],
+            "headers": [
+              "المعيار",
+              "Sync HTTP (مباشر)",
+              "Async Queue (202 Accepted)"
+            ],
             "rows": [
-              ["زمن رد الـ API", "45 ثانية (معرض لـ 504 Timeout)", "أقل من 10ms فوراً"],
-              ["فشل خدمة خارجية", "الطلب يقع والمستخدم يعيد من الأول", "المهمة محفوظة وبتتعاد تلقائياً"],
-              ["الضغط المفاجئ (Spike)", "السيرفر يقع تحت الحمل", "الطابور يمتص الضغط (Load Leveling)"]
+              [
+                "زمن رد الـ API",
+                "45 ثانية (معرض لـ 504 Timeout)",
+                "أقل من 10ms فوراً"
+              ],
+              [
+                "فشل خدمة خارجية",
+                "الطلب يقع والمستخدم يعيد من الأول",
+                "المهمة محفوظة وبتتعاد تلقائياً"
+              ],
+              [
+                "الضغط المفاجئ (Spike)",
+                "السيرفر يقع تحت الحمل",
+                "الطابور يمتص الضغط (Load Leveling)"
+              ]
             ]
           },
           "filename": "export.controller.js",
           "code": "app.post(\"/api/exports\", async (req, res) => {\n  const { reportType, year } = req.body;\n  const job = await [[0|exportQueue.add]](\"pdf-report\", {\n    userId: req.user.id,\n    reportType,\n    year\n  });\n  return res.[[1|status(202)]].json({\n    status: \"queued\",\n    jobId: [[2|job.id]],\n    statusUrl: `/api/jobs/${job.id}`\n  });\n});",
           "spots": [
-            { "title": "تفويض المهمة للطابور", "say": "بنحط بيانات المهمة الخفيفة في Queue على Redis في أجزاء من الملي ثانية بدل ما نعمل PDF جوّا الطلب." },
-            { "title": "HTTP 202 Accepted", "say": "الكود الرسمي في بروتوكول HTTP اللي معناه الطلب اتقبل وجاري تنفيذه لاحقاً في الخلفية." },
-            { "title": "تذكرة المتابعة jobId", "say": "بنرجع رقم المهمة للعميل عشان يقدر يتابع التقدم أو يحمّل التقرير أول ما يجهز." }
+            {
+              "title": "تفويض المهمة للطابور",
+              "say": "بنحط بيانات المهمة الخفيفة في Queue على Redis في أجزاء من الملي ثانية بدل ما نعمل PDF جوّا الطلب."
+            },
+            {
+              "title": "HTTP 202 Accepted",
+              "say": "الكود الرسمي في بروتوكول HTTP اللي معناه الطلب اتقبل وجاري تنفيذه لاحقاً في الخلفية."
+            },
+            {
+              "title": "تذكرة المتابعة jobId",
+              "say": "بنرجع رقم المهمة للعميل عشان يقدر يتابع التقدم أو يحمّل التقرير أول ما يجهز."
+            }
           ],
           "console": [
             "POST /api/exports -> 202 Accepted (7ms)",
@@ -62,23 +87,195 @@
             "كمان تقدر تعمل <strong>توسّع مستقل (<bdi><code>Independent Scaling</code></bdi>)</strong> عبر نمط <bdi><code>Competing Consumers</code></bdi>: لو طابور معالجة الفيديو اتملّى، زوّد عدد الـ Video Workers بس من غير ما تلمس سيرفرات الـ API ولا تدفع تكلفة زيادة على خدمات مش مضغوطة."
           ],
           "cards": [
-            { "title": "Producer", "code": "queue.add(name, data)", "desc": "يستقبل طلب المستخدم ويحط Payload خفيف في الطابور ويمشي فوراً." },
-            { "title": "Message Broker", "code": "Redis / RabbitMQ", "desc": "يحفظ المهام في الذاكرة والقرص ويضمن عدم ضياعها لو Worker وقع." },
-            { "title": "Competing Workers", "code": "new Worker(name, fn)", "desc": "عدة نسخ بتسحب من نفس الطابور بالتوازي لتسريع المعالجة." }
+            {
+              "title": "Producer",
+              "code": "queue.add(name, data)",
+              "desc": "يستقبل طلب المستخدم ويحط Payload خفيف في الطابور ويمشي فوراً."
+            },
+            {
+              "title": "Message Broker",
+              "code": "Redis / RabbitMQ",
+              "desc": "يحفظ المهام في الذاكرة والقرص ويضمن عدم ضياعها لو Worker وقع."
+            },
+            {
+              "title": "Competing Workers",
+              "code": "new Worker(name, fn)",
+              "desc": "عدة نسخ بتسحب من نفس الطابور بالتوازي لتسريع المعالجة."
+            }
           ],
           "tip": "ابعت في الـ Job Payload معرفات خفيفة زي <bdi><code>{ orderId, userId }</code></bdi> مش ملفات أو صور بحجم 20MB؛ ارفع الملف على S3 وابعت اللينك بس في الطابور عشان متحرقش RAM الـ Redis!",
           "filename": "architecture-flow.js",
           "code": "// 1. Producer: يحط معرفات خفيفة بس في الطابور\nawait videoQueue.add(\"transcode\", {\n  videoId: \"vid_882\",\n  [[0|s3Key]]: \"uploads/raw/vid_882.mp4\"\n});\n\n// 2. Worker Pool: 3 نسخ بتسحب بالتوازي بمعدل ثابت\nconst worker = new Worker(\"transcode\", async (job) => {\n  const { videoId, s3Key } = job.data;\n  await [[1|ffmpegTranscode]](s3Key, \"1080p\");\n  await [[2|notifyUserReady]](videoId);\n});",
           "spots": [
-            { "title": "Claim Check Pattern", "say": "بنبعت مفتاح الملف في S3 بدل ما نحط بايتات الفيديو نفسها جوّا رسالة Redis." },
-            { "title": "معالجة معزولة ثقيلة", "say": "تحويل الفيديو بياخد CPU عالي، فبيحصل في Worker مستقل بعيد عن سيرفر الـ HTTP." },
-            { "title": "إشعار بعد الاكتمال", "say": "بعد ما المعالجة تخلص بنجاح، الـ Worker يبعت إشعار أو يحدث الحالة في الداتابيز." }
+            {
+              "title": "Claim Check Pattern",
+              "say": "بنبعت مفتاح الملف في S3 بدل ما نحط بايتات الفيديو نفسها جوّا رسالة Redis."
+            },
+            {
+              "title": "معالجة معزولة ثقيلة",
+              "say": "تحويل الفيديو بياخد CPU عالي، فبيحصل في Worker مستقل بعيد عن سيرفر الـ HTTP."
+            },
+            {
+              "title": "إشعار بعد الاكتمال",
+              "say": "بعد ما المعالجة تخلص بنجاح، الـ Worker يبعت إشعار أو يحدث الحالة في الداتابيز."
+            }
           ],
           "console": [
             "[Producer] Enqueued vid_882 (2ms)",
             "[Worker-2] Transcoding uploads/raw/vid_882.mp4 -> 1080p...",
             "[Worker-2] Done! User notified."
-          ]
+          ],
+          "scene": {
+            "title": "فك الاختناق بـ 202 Accepted: API -> BullMQ Queue -> Worker",
+            "nodes": [
+              {
+                "id": "user",
+                "icon": "browser",
+                "label": "Client App",
+                "sub": "POST /export-pdf"
+              },
+              {
+                "id": "api",
+                "icon": "api",
+                "label": "Express API",
+                "sub": "202 Accepted (<5ms)"
+              },
+              {
+                "id": "queue",
+                "icon": "queue",
+                "label": "BullMQ / Redis Queue",
+                "sub": "Durable Job Store"
+              },
+              {
+                "id": "worker",
+                "icon": "worker",
+                "label": "Background Workers",
+                "sub": "Concurrency: 5"
+              }
+            ],
+            "links": [
+              {
+                "from": "user",
+                "to": "api",
+                "label": "Request Heavy Task"
+              },
+              {
+                "from": "api",
+                "to": "queue",
+                "label": "queue.add(job)"
+              },
+              {
+                "from": "queue",
+                "to": "worker",
+                "label": "Pull & Process"
+              }
+            ],
+            "steps": [
+              {
+                "title": "وصول طلب ثقيل (توليد PDF أو إرسال إيميلات)",
+                "say": "لو Express عملت الـ PDF داخل طلب الـ HTTP، الـ Request هيقعد 15 ثانية ويعطّل المستخدم!",
+                "from": "user",
+                "to": "api",
+                "tone": "amber",
+                "packet": "POST /export-pdf",
+                "codeLine": 2,
+                "facts": [
+                  [
+                    "HEAVY WORK",
+                    "15 sec PDF"
+                  ],
+                  [
+                    "HTTP LIMIT",
+                    "Keep fast"
+                  ]
+                ]
+              },
+              {
+                "title": "دفع المهمة للطابور والرد فوراً بـ 202 Accepted",
+                "say": "الـ API يضيف المهمة لـ <bdi>BullMQ</bdi> ويرد للعميل فوراً بكود <bdi>202 Accepted</bdi> ورقم <bdi>jobId</bdi> في 4ms.",
+                "from": "api",
+                "to": "queue",
+                "tone": "ok",
+                "packet": "queue.add() -> 202",
+                "codeLine": 6,
+                "facts": [
+                  [
+                    "RESPONSE",
+                    "202 Accepted"
+                  ],
+                  [
+                    "API TIME",
+                    "4 ms"
+                  ]
+                ]
+              },
+              {
+                "title": "سحب المهمة بواسطة Worker مستقل في الخلفية",
+                "say": "الـ <bdi>Workers</bdi> المستقلين يسحبوا المهام بالترتيب ويعالجوها بسرعة بـ <bdi>concurrency: 5</bdi> من غير ما يأثروا على سيرفرات الـ API!",
+                "from": "queue",
+                "to": "worker",
+                "tone": "violet",
+                "packet": "Process PDF Job",
+                "inspect": {
+                  "summary": "Async Offloading: 202 Accepted + BullMQ Worker",
+                  "segments": [
+                    {
+                      "name": "Express Enqueue (4ms)",
+                      "bytes": 24,
+                      "tone": "ok"
+                    },
+                    {
+                      "name": "Worker Async Processing",
+                      "bytes": 80,
+                      "tone": "violet"
+                    }
+                  ],
+                  "layers": [
+                    {
+                      "name": "SEPARATION",
+                      "tone": "ok",
+                      "fields": [
+                        [
+                          "httpStatus",
+                          "202 Accepted"
+                        ],
+                        [
+                          "workerConcurrency",
+                          "5 jobs/worker"
+                        ],
+                        [
+                          "crashSafety",
+                          "Persisted in Redis AOF"
+                        ]
+                      ]
+                    }
+                  ],
+                  "raw": "const job = await pdfQueue.add(\"export\", { orderId }, { attempts: 5 });\nreturn res.status(202).json({ jobId: job.id });",
+                  "note": "الفصل بيحمي الـ API من اختناق الترافيك لأن الطابور بيمتص الذروات (Peak Spikes) كـ Shock Absorber."
+                },
+                "facts": [
+                  [
+                    "BACKPRESSURE",
+                    "Protected"
+                  ]
+                ]
+              },
+              {
+                "title": "إخطار المستخدم أو استعلام الحالة لاحقاً",
+                "say": "بعد انتهاء المهمة، نبعت إشعاراً عبر <bdi>Webhook / SSE</bdi> للعميل.",
+                "from": "worker",
+                "to": "user",
+                "tone": "accent",
+                "packet": "PDF Ready Notify",
+                "facts": [
+                  [
+                    "UX",
+                    "Responsive"
+                  ]
+                ]
+              }
+            ]
+          }
         }
       ],
       "stages": [
@@ -89,9 +286,18 @@
           "coach": "دوس على كل جزء منوّر في الكود عشان تشوف إزاي الـ API بيفوض الشغل التقيل من غير ما يتجمد.",
           "code": "app.post(\"/reports/annual\", async (req, res) => {\n  const job = await [[0|reportQueue.add]](\"annual-pdf\", {\n    orgId: req.user.orgId\n  });\n  return res.[[1|status(202)]].json({\n    jobId: [[2|job.id]],\n    message: \"Report is being generated\"\n  });\n});",
           "spots": [
-            { "title": "إضافة المهمة للطابور", "say": "بنحط وصف المهمة في Queue على Redis بدل ما نولد الـ PDF جوّا الـ Route." },
-            { "title": "كود 202 Accepted", "say": "كود HTTP القياسي اللي بيبلغ العميل إن الطلب اتقبل وجاري تنفيذه في الخلفية." },
-            { "title": "معرّف التتبع job.id", "say": "العميل بيستخدمه لاحقاً عشان يسأل عن حالة المهمة أو يستلم النتيجة." }
+            {
+              "title": "إضافة المهمة للطابور",
+              "say": "بنحط وصف المهمة في Queue على Redis بدل ما نولد الـ PDF جوّا الـ Route."
+            },
+            {
+              "title": "كود 202 Accepted",
+              "say": "كود HTTP القياسي اللي بيبلغ العميل إن الطلب اتقبل وجاري تنفيذه في الخلفية."
+            },
+            {
+              "title": "معرّف التتبع job.id",
+              "say": "العميل بيستخدمه لاحقاً عشان يسأل عن حالة المهمة أو يستلم النتيجة."
+            }
           ]
         },
         {
@@ -158,9 +364,18 @@
           "filename": "worker.js",
           "code": "import { Worker } from \"bullmq\";\nimport IORedis from \"ioredis\";\n\nconst connection = new IORedis({\n  host: \"redis.internal\",\n  [[0|maxRetriesPerRequest: null]]\n});\n\nconst worker = new Worker(\"email-queue\", async (job) => {\n  await sendMail(job.data.to, job.data.template);\n}, {\n  connection,\n  [[1|concurrency: 10]],\n  removeOnComplete: { count: 1000 },\n  [[2|removeOnFail]]: { count: 5000 }\n});",
           "spots": [
-            { "title": "إلزامي لـ BullMQ Worker", "say": "بيمنع ioredis إنه يرمي MaxRetriesPerRequestError أثناء أوامر الانتظار الطويلة بتاعة الطابور." },
-            { "title": "التوازي concurrency", "say": "بيخلي نفس الـ Worker ينفذ 10 مهام I/O بالتوازي بدل ما يستنى كل إيميل يخلص." },
-            { "title": "تنظيف الذاكرة التلقائي", "say": "بنحتفظ بآخر 5000 مهمة فاشلة بس للتحقيق ونمسح الأقدم عشان RAM الـ Redis متتمليش." }
+            {
+              "title": "إلزامي لـ BullMQ Worker",
+              "say": "بيمنع ioredis إنه يرمي MaxRetriesPerRequestError أثناء أوامر الانتظار الطويلة بتاعة الطابور."
+            },
+            {
+              "title": "التوازي concurrency",
+              "say": "بيخلي نفس الـ Worker ينفذ 10 مهام I/O بالتوازي بدل ما يستنى كل إيميل يخلص."
+            },
+            {
+              "title": "تنظيف الذاكرة التلقائي",
+              "say": "بنحتفظ بآخر 5000 مهمة فاشلة بس للتحقيق ونمسح الأقدم عشان RAM الـ Redis متتمليش."
+            }
           ],
           "console": [
             "[BullMQ] Worker connected to redis.internal (concurrency=10)",
@@ -176,20 +391,45 @@
             "تالت قدرة هي <strong>الأولويات (<bdi><code>priority</code></bdi>)</strong>: في BullMQ الرقم الأصغر معناه أولوية أعلى (<bdi><code>priority: 1</code></bdi> يسبق <bdi><code>priority: 10</code></bdi>). لكن في الأنظمة الضخمة جداً (ملايين المهام)، الأحسن كمان تعمل <strong>طابورين منفصلين</strong> (<bdi><code>vip-queue</code></bdi> و <bdi><code>default-queue</code></bdi>) وتخصص 70% من الـ Workers للـ VIP عشان تضمن زمن استجابة فوري وما يحصلش <bdi><code>Starvation</code></bdi>."
           ],
           "table": {
-            "headers": ["الميزة", "الإعداد في BullMQ", "مثال عملي"],
+            "headers": [
+              "الميزة",
+              "الإعداد في BullMQ",
+              "مثال عملي"
+            ],
             "rows": [
-              ["Delayed Job", "<code>{ delay: 3600000 }</code>", "تذكير السلة المتروكة بعد ساعة"],
-              ["Cron Schedule", "<code>upsertJobScheduler(id, { pattern })</code>", "تقرير مبيعات يومي 2:00 ص"],
-              ["Priority", "<code>{ priority: 1 }</code> (الأصغر أعلى)", "إشعار OTP أو عملاء VIP أولاً"]
+              [
+                "Delayed Job",
+                "<code>{ delay: 3600000 }</code>",
+                "تذكير السلة المتروكة بعد ساعة"
+              ],
+              [
+                "Cron Schedule",
+                "<code>upsertJobScheduler(id, { pattern })</code>",
+                "تقرير مبيعات يومي 2:00 ص"
+              ],
+              [
+                "Priority",
+                "<code>{ priority: 1 }</code> (الأصغر أعلى)",
+                "إشعار OTP أو عملاء VIP أولاً"
+              ]
             ]
           },
           "tip": "اعمل دايماً <strong>Graceful Shutdown</strong> عند إشارة <bdi><code>SIGTERM</code></bdi> باستدعاء <bdi><code>await worker.close()</code></bdi> عشان الـ Worker يخلص المهمة اللي في إيده قبل ما الـ Container يقفل وقت الـ Deploy.",
           "filename": "scheduler.js",
           "code": "// 1. مهمة مؤجلة بعد 30 دقيقة\nawait cartQueue.add(\"abandoned-cart\", { cartId: \"c_9\" }, {\n  [[0|delay: 30 * 60 * 1000]]\n});\n\n// 2. مهمة بأولوية قصوى للـ OTP (1 أعلى من 10)\nawait smsQueue.add(\"otp\", { phone: \"+2010...\" }, {\n  [[1|priority: 1]]\n});\n\n// 3. إغلاق آمن وقت الـ Deploy\nprocess.on(\"SIGTERM\", async () => {\n  await [[2|worker.close()]];\n  process.exit(0);\n});",
           "spots": [
-            { "title": "تأخير التنفيذ delay", "say": "المهمة بتتخزن في Sorted Set في Redis ومبتتحركش لطابور الانتظار غير بعد 30 دقيقة بالظبط." },
-            { "title": "الأولوية في BullMQ", "say": "الرقم الأصغر (1) بيتسحب قبل الأرقام الأكبر (10) عشان رسائل الـ OTP متتعطلش ورا رسائل الدعاية." },
-            { "title": "Graceful Shutdown", "say": "بيوقف سحب مهام جديدة ويستنى المهمة الحالية تخلص قبل ما يقفل السيرفر عشان مفيش شغل يتقطع في النص." }
+            {
+              "title": "تأخير التنفيذ delay",
+              "say": "المهمة بتتخزن في Sorted Set في Redis ومبتتحركش لطابور الانتظار غير بعد 30 دقيقة بالظبط."
+            },
+            {
+              "title": "الأولوية في BullMQ",
+              "say": "الرقم الأصغر (1) بيتسحب قبل الأرقام الأكبر (10) عشان رسائل الـ OTP متتعطلش ورا رسائل الدعاية."
+            },
+            {
+              "title": "Graceful Shutdown",
+              "say": "بيوقف سحب مهام جديدة ويستنى المهمة الحالية تخلص قبل ما يقفل السيرفر عشان مفيش شغل يتقطع في النص."
+            }
           ]
         }
       ],
@@ -200,8 +440,18 @@
           "prompt": "كمّل إعدادات الـ BullMQ Worker عشان يشتغل على 8 مهام بالتوازي ومن غير ما ioredis يضرب Error:",
           "coach": "افتكر الإعداد الإلزامي لـ ioredis وخاصية التوازي في Worker.",
           "code": "const connection = new IORedis({\n  host: \"redis.internal\",\n  [[0]]: [[1]]\n});\n\nconst worker = new Worker(\"mail\", handler, {\n  connection,\n  [[2]]: 8\n});",
-          "tokens": ["maxRetriesPerRequest", "null", "concurrency", "5", "threads"],
-          "answer": ["maxRetriesPerRequest", "null", "concurrency"],
+          "tokens": [
+            "maxRetriesPerRequest",
+            "null",
+            "concurrency",
+            "5",
+            "threads"
+          ],
+          "answer": [
+            "maxRetriesPerRequest",
+            "null",
+            "concurrency"
+          ],
           "hint": "BullMQ بيحتاج maxRetriesPerRequest: null وخاصية التوازي اسمها concurrency.",
           "why": "قيمة null في maxRetriesPerRequest ضرورية لأوامر الانتظار الطويلة في BullMQ، و concurrency بتحدد عدد المهام المتوازية لكل Worker."
         },
@@ -212,8 +462,12 @@
           "coach": "راجع مين ليه أولوية أعلى في BullMQ (الرقم الأكبر ولا الأصغر؟) وشوف ذاكرة Redis هيحصل فيها إيه.",
           "code": "// إرسال OTP لازم يسبق رسائل الدعاية!\nawait smsQueue.add(\"otp\", { userId: 7 }, {\n  [[0|priority: 100]],\n  [[1|removeOnComplete: false]]\n});\nawait smsQueue.add(\"promo\", { userId: 8 }, {\n  [[ok|priority: 10]],\n  [[ok|removeOnComplete: { count: 500 }]]\n});",
           "bugs": [
-            { "why": "في BullMQ الرقم الأصغر معناه أولوية أعلى! priority: 100 هتخلي الـ OTP يستنى ورا رسائل الدعاية اللي واخدة 10؛ المفروض الـ OTP ياخد 1." },
-            { "why": "removeOnComplete: false بتخزن كل مهمة مكتملة للأبد في RAM الـ Redis لحد ما الذاكرة تتملي والسيرفر يقع (OOM)." }
+            {
+              "why": "في BullMQ الرقم الأصغر معناه أولوية أعلى! priority: 100 هتخلي الـ OTP يستنى ورا رسائل الدعاية اللي واخدة 10؛ المفروض الـ OTP ياخد 1."
+            },
+            {
+              "why": "removeOnComplete: false بتخزن كل مهمة مكتملة للأبد في RAM الـ Redis لحد ما الذاكرة تتملي والسيرفر يقع (OOM)."
+            }
           ]
         },
         {
@@ -222,10 +476,19 @@
           "prompt": "عدّل الكود عشان يأجّل مهمة تذكير السلة لمدة 15 دقيقة (900000ms) ويمسح المهام المكتملة تلقائياً (removeOnComplete: true):",
           "coach": "أضف خيار delay وخيار removeOnComplete جوّا كائن الـ options بتاع queue.add.",
           "start": "await cartQueue.add(\"remind-cart\", { cartId: \"c_42\" }, {\n  // أضف التأخير والتنظيف هنا\n});",
-          "chips": ["delay: 900000,", "removeOnComplete: true"],
+          "chips": [
+            "delay: 900000,",
+            "removeOnComplete: true"
+          ],
           "checks": [
-            { "regex": "delay\\s*:\\s*(900000|15\\s*\\*\\s*60\\s*\\*\\s*1000)", "fail": "لازم تضيف delay بقيمة 900000 (أو 15 * 60 * 1000) بالملي ثانية." },
-            { "regex": "removeOnComplete\\s*:\\s*(true|\\{\\s*count)", "fail": "لازم تفعّل removeOnComplete عشان المهام المكتملة متملاش ذاكرة Redis." }
+            {
+              "regex": "delay\\s*:\\s*(900000|15\\s*\\*\\s*60\\s*\\*\\s*1000)",
+              "fail": "لازم تضيف delay بقيمة 900000 (أو 15 * 60 * 1000) بالملي ثانية."
+            },
+            {
+              "regex": "removeOnComplete\\s*:\\s*(true|\\{\\s*count)",
+              "fail": "لازم تفعّل removeOnComplete عشان المهام المكتملة متملاش ذاكرة Redis."
+            }
           ],
           "solution": "await cartQueue.add(\"remind-cart\", { cartId: \"c_42\" }, {\n  delay: 900000,\n  removeOnComplete: true\n});"
         }
@@ -247,11 +510,31 @@
             "أما <strong><bdi><code>Exactly-Once</code></bdi></strong> الصافي على مستوى الشبكة فمستحيل نظرياً (مشكلة الـ Two Generals). عشان كده في الإنتاج بنحقق <strong><bdi><code>Effectively-Once Processing</code></bdi></strong> بالمعادلة الذهبية: <strong><bdi><code>At-Least-Once Delivery + Idempotent Consumer</code></bdi></strong>."
           ],
           "table": {
-            "headers": ["الضمان", "إمتى يتعمل ACK؟", "المخاطرة", "الاستخدام المناسب"],
+            "headers": [
+              "الضمان",
+              "إمتى يتعمل ACK؟",
+              "المخاطرة",
+              "الاستخدام المناسب"
+            ],
             "rows": [
-              ["At-Most-Once", "قبل المعالجة", "ضياع الرسالة عند الفشل", "تتبع نقرات / Metrics"],
-              ["At-Least-Once", "بعد المعالجة", "تكرار استلام الرسالة", "معظم الأنظمة + مع Idempotency"],
-              ["Effectively-Once", "بعد المعالجة + Dedupe", "تكلفة فحص مفتاح فريد", "المدفوعات، الفواتير، المخزون"]
+              [
+                "At-Most-Once",
+                "قبل المعالجة",
+                "ضياع الرسالة عند الفشل",
+                "تتبع نقرات / Metrics"
+              ],
+              [
+                "At-Least-Once",
+                "بعد المعالجة",
+                "تكرار استلام الرسالة",
+                "معظم الأنظمة + مع Idempotency"
+              ],
+              [
+                "Effectively-Once",
+                "بعد المعالجة + Dedupe",
+                "تكلفة فحص مفتاح فريد",
+                "المدفوعات، الفواتير، المخزون"
+              ]
             ]
           },
           "callout": {
@@ -262,9 +545,18 @@
           "filename": "delivery-semantics.js",
           "code": "// At-Least-Once: الوسيط مبيمسحش الرسالة غير بعد الـ ACK\nchannel.consume(\"payments\", async (msg) => {\n  const payload = JSON.parse(msg.content.toString());\n  try {\n    await [[0|processIdempotently]](payload);\n    [[1|channel.ack(msg)]]; // تأكيد النجاح بعد الحفظ\n  } catch (err) {\n    [[2|channel.nack(msg, false, true)]]; // إعادة للطابور\n  }\n});",
           "spots": [
-            { "title": "معالجة محمية من التكرار", "say": "بنتأكد إن المعاملة متكررتش قبل ما نخصم أي فلوس." },
-            { "title": "ACK بعد النجاح", "say": "بنبلغ الوسيط يمسح الرسالة فقط بعد ما نضمن إن الشغل اتحفظ بأمان." },
-            { "title": "NACK عند الفشل المؤقت", "say": "بنرفض الرسالة عشان تتعاد محاولتها وما تضيعش." }
+            {
+              "title": "معالجة محمية من التكرار",
+              "say": "بنتأكد إن المعاملة متكررتش قبل ما نخصم أي فلوس."
+            },
+            {
+              "title": "ACK بعد النجاح",
+              "say": "بنبلغ الوسيط يمسح الرسالة فقط بعد ما نضمن إن الشغل اتحفظ بأمان."
+            },
+            {
+              "title": "NACK عند الفشل المؤقت",
+              "say": "بنرفض الرسالة عشان تتعاد محاولتها وما تضيعش."
+            }
           ]
         },
         {
@@ -279,9 +571,18 @@
           "filename": "idempotent-worker.js",
           "code": "async function handleCharge(job) {\n  const { orderId, amount } = job.data;\n  const key = `idem:charge:${orderId}`;\n\n  // فحص وحجز ذري في خطوة واحدة (NX = Only if Not Exists)\n  const locked = await redis.set(\n    key, \"1\", [[0|\"EX\", 86400]], [[1|\"NX\"]]\n  );\n  if (!locked) {\n    console.log(\"Duplicate skipped:\", orderId);\n    return;\n  }\n\n  try {\n    await paymentGateway.charge(orderId, amount);\n  } catch (err) {\n    await [[2|redis.del(key)]]; // حرر المفتاح عشان الـ Retry\n    throw err;\n  }\n}",
           "spots": [
-            { "title": "مدة صلاحية TTL", "say": "بنحط EX 86400 (24 ساعة) عشان مفاتيح منع التكرار متتراكمش للأبد في Redis." },
-            { "title": "علم الذرية NX", "say": "بيمنع الـ Race Condition؛ لو اتنين Workers وصلوا في نفس اللحظة، واحد بس هياخد OK والتاني null." },
-            { "title": "تنظيف عند الفشل", "say": "لو الدفع فشل قبل ما يتم، بنمسح المفتاح عشان المحاولة الجاية تعرف تشتغل." }
+            {
+              "title": "مدة صلاحية TTL",
+              "say": "بنحط EX 86400 (24 ساعة) عشان مفاتيح منع التكرار متتراكمش للأبد في Redis."
+            },
+            {
+              "title": "علم الذرية NX",
+              "say": "بيمنع الـ Race Condition؛ لو اتنين Workers وصلوا في نفس اللحظة، واحد بس هياخد OK والتاني null."
+            },
+            {
+              "title": "تنظيف عند الفشل",
+              "say": "لو الدفع فشل قبل ما يتم، بنمسح المفتاح عشان المحاولة الجاية تعرف تشتغل."
+            }
           ],
           "console": [
             "[Attempt 1] Charged order_991 ($120) -> OK",
@@ -297,14 +598,36 @@
           "prompt": "صنّف كل سيناريو على حسب ضمان التسليم الأنسب ليه (At-Most-Once ولا At-Least-Once + Idempotency):",
           "coach": "اسأل نفسك: لو الرسالة ضاعت الدنيا هتخرب ولا عادي؟ ولو اتكررت هتحصل كارثة مالية؟",
           "buckets": [
-            { "id": "most", "label": "At-Most-Once (تضيع عادي)" },
-            { "id": "idem", "label": "At-Least-Once + Idempotency" }
+            {
+              "id": "most",
+              "label": "At-Most-Once (تضيع عادي)"
+            },
+            {
+              "id": "idem",
+              "label": "At-Least-Once + Idempotency"
+            }
           ],
           "items": [
-            { "t": "خصم مبلغ اشتراك شهري من كارت العميل", "b": "idem", "why": "مينفعش تضيع ومينفعش تتخصم مرتين، فلازم At-Least-Once مع Idempotency Key." },
-            { "t": "إرسال عدد مشاهدات صفحة لـ Analytics Dashboard", "b": "most", "why": "لو ضاع حدث واحد من مليون مشاهدة مش هيأثر، والسرعة أهم." },
-            { "t": "إصدار فاتورة ضريبية وخصم قطعة من المخزون", "b": "idem", "why": "عملية مالية حرجة لازم توصل وتتنفذ بأثر واحد بس." },
-            { "t": "إرسال Heartbeat لقياس حالة السيرفر كل ثانية", "b": "most", "why": "النبضة اللي بعدها هتيجي بعد ثانية، ففقدان واحدة مش مشكلة." }
+            {
+              "t": "خصم مبلغ اشتراك شهري من كارت العميل",
+              "b": "idem",
+              "why": "مينفعش تضيع ومينفعش تتخصم مرتين، فلازم At-Least-Once مع Idempotency Key."
+            },
+            {
+              "t": "إرسال عدد مشاهدات صفحة لـ Analytics Dashboard",
+              "b": "most",
+              "why": "لو ضاع حدث واحد من مليون مشاهدة مش هيأثر، والسرعة أهم."
+            },
+            {
+              "t": "إصدار فاتورة ضريبية وخصم قطعة من المخزون",
+              "b": "idem",
+              "why": "عملية مالية حرجة لازم توصل وتتنفذ بأثر واحد بس."
+            },
+            {
+              "t": "إرسال Heartbeat لقياس حالة السيرفر كل ثانية",
+              "b": "most",
+              "why": "النبضة اللي بعدها هتيجي بعد ثانية، ففقدان واحدة مش مشكلة."
+            }
           ]
         },
         {
@@ -338,11 +661,23 @@
           "prompt": "أصلح دالة الـ Worker دي عشان تحجز مفتاح منع التكرار ذرياً في Redis بـ NX و EX، وتمسحه لو الدفع فشل:",
           "coach": "استخدم redis.set مع 'EX' و 'NX'، وفي الـ catch امسح المفتاح بـ redis.del.",
           "start": "async function chargeJob(orderId, amount) {\n  const key = `idem:${orderId}`;\n  const ok = await redis.set(key, \"1\");\n  if (!ok) return;\n  try {\n    await stripe.charge(orderId, amount);\n  } catch (err) {\n    // حرر المفتاح هنا قبل throw\n    throw err;\n  }\n}",
-          "chips": ["\"EX\", 86400, \"NX\"", "await redis.del(key);"],
+          "chips": [
+            "\"EX\", 86400, \"NX\"",
+            "await redis.del(key);"
+          ],
           "checks": [
-            { "regex": "redis\\.set\\([^)]*['\"]NX['\"]", "fail": "لازم تضيف علم 'NX' جوّا redis.set عشان الحجز يكون ذري." },
-            { "regex": "redis\\.set\\([^)]*['\"]EX['\"]", "fail": "لازم تضيف 'EX' مع مدة TTL عشان المفاتيح متملاش ذاكرة Redis." },
-            { "regex": "redis\\.del\\(\\s*key\\s*\\)", "fail": "لازم تمسح المفتاح في الـ catch بـ await redis.del(key) عشان الـ Retry يعرف يشتغل." }
+            {
+              "regex": "redis\\.set\\([^)]*['\"]NX['\"]",
+              "fail": "لازم تضيف علم 'NX' جوّا redis.set عشان الحجز يكون ذري."
+            },
+            {
+              "regex": "redis\\.set\\([^)]*['\"]EX['\"]",
+              "fail": "لازم تضيف 'EX' مع مدة TTL عشان المفاتيح متملاش ذاكرة Redis."
+            },
+            {
+              "regex": "redis\\.del\\(\\s*key\\s*\\)",
+              "fail": "لازم تمسح المفتاح في الـ catch بـ await redis.del(key) عشان الـ Retry يعرف يشتغل."
+            }
           ],
           "solution": "async function chargeJob(orderId, amount) {\n  const key = `idem:${orderId}`;\n  const ok = await redis.set(key, \"1\", \"EX\", 86400, \"NX\");\n  if (!ok) return;\n  try {\n    await stripe.charge(orderId, amount);\n  } catch (err) {\n    await redis.del(key);\n    throw err;\n  }\n}"
         }
@@ -371,9 +706,18 @@
           "filename": "retry-backoff.js",
           "code": "import { UnrecoverableError } from \"bullmq\";\n\n// 1. إعداد Exponential Backoff + Jitter عند الإضافة\nawait payQueue.add(\"charge\", data, {\n  [[0|attempts: 5]],\n  backoff: { type: [[1|\"exponential\"]], delay: 2000, jitter: 0.3 }\n});\n\n// 2. التفرقة بين الخطأ الدائم والمؤقت في الـ Worker\nconst worker = new Worker(\"charge\", async (job) => {\n  const res = await callBankApi(job.data);\n  if (res.status === 400) {\n    throw new [[2|UnrecoverableError]](\"Invalid card format\");\n  }\n  if (res.status >= 500) throw new Error(\"Bank timeout\");\n});",
           "spots": [
-            { "title": "حد أقصى للمحاولات", "say": "مفيش Retry لا نهائي؛ بعد 5 محاولات بنوقف وننقل المهمة للتحقيق." },
-            { "title": "تراجع أسي + Jitter", "say": "الانتظار بيتضاعف 2s ثم 4s ثم 8s مع عشوائية 30% لمنع تكدس المحاولات في نفس اللحظة." },
-            { "title": "إيقاف الخطأ الدائم فوراً", "say": "خطأ 400 مش هيتصلح بإعادة المحاولة؛ UnrecoverableError بينقل المهمة فوراً لحالة Failed من غير ما يضيع وقت." }
+            {
+              "title": "حد أقصى للمحاولات",
+              "say": "مفيش Retry لا نهائي؛ بعد 5 محاولات بنوقف وننقل المهمة للتحقيق."
+            },
+            {
+              "title": "تراجع أسي + Jitter",
+              "say": "الانتظار بيتضاعف 2s ثم 4s ثم 8s مع عشوائية 30% لمنع تكدس المحاولات في نفس اللحظة."
+            },
+            {
+              "title": "إيقاف الخطأ الدائم فوراً",
+              "say": "خطأ 400 مش هيتصلح بإعادة المحاولة؛ UnrecoverableError بينقل المهمة فوراً لحالة Failed من غير ما يضيع وقت."
+            }
           ],
           "console": [
             "[Job #77] Attempt 1 failed (503) -> retry in 2.3s",
@@ -390,21 +734,189 @@
             "لكن أوعى تحوّل الـ DLQ لـ «مقبرة منسية»! في الإنتاج لازم تربط الـ DLQ بـ <strong>تنبيه فوري (<bdi><code>Alert</code></bdi>)</strong> على Slack/PagerDuty، وتبني أداة أو Endpoint تعمل <strong><bdi><code>Replay</code></bdi></strong> (إعادة ضخ المهام للطابور الرئيسي) بعد ما المهندسين يصلّحوا الـ Bug وينشروا التحديث."
           ],
           "cards": [
-            { "title": "Poison Pill", "code": "Malformed / Buggy Job", "desc": "رسالة بتفشل باستمرار وممكن تشلّ الطابور الرئيسي لو معزلتهاش." },
-            { "title": "DLQ Isolation", "code": "dlqQueue.add(failedJob)", "desc": "عزل الرسالة مع الـ error و stack trace عشان باقي المهام تكمل." },
-            { "title": "Alert + Replay", "code": "Fix Bug -> Re-enqueue", "desc": "تنبيه الفريق، إصلاح السبب، ثم إعادة تشغيل المهام بأمان." }
+            {
+              "title": "Poison Pill",
+              "code": "Malformed / Buggy Job",
+              "desc": "رسالة بتفشل باستمرار وممكن تشلّ الطابور الرئيسي لو معزلتهاش."
+            },
+            {
+              "title": "DLQ Isolation",
+              "code": "dlqQueue.add(failedJob)",
+              "desc": "عزل الرسالة مع الـ error و stack trace عشان باقي المهام تكمل."
+            },
+            {
+              "title": "Alert + Replay",
+              "code": "Fix Bug -> Re-enqueue",
+              "desc": "تنبيه الفريق، إصلاح السبب، ثم إعادة تشغيل المهام بأمان."
+            }
           ],
           "filename": "dlq-handler.js",
           "code": "worker.on(\"failed\", async (job, err) => {\n  const exhausted = job.attemptsMade >= job.opts.attempts;\n  if (!exhausted) return;\n\n  await [[0|dlqQueue.add]](\"dead-letter\", {\n    originalQueue: \"payments\",\n    originalJobId: job.id,\n    payload: job.data,\n    [[1|errorReason]]: err.message\n  });\n\n  await [[2|alertSlack]](`DLQ Alert: Job ${job.id} failed!`);\n});",
           "spots": [
-            { "title": "النقل للـ DLQ", "say": "بننقل المهمة للـ DLQ فقط بعد استنفاد كل المحاولات المسموحة." },
-            { "title": "حفظ سياق الفشل", "say": "حفظ سبب الخطأ والـ Payload الأصلي ضروري عشان المهندس يعرف يشخص ويصلح المشكلة." },
-            { "title": "تنبيه الفريق", "say": "DLQ من غير Alerts معناها مشاكل عملاء بتتراكم ومحدش شايفها." }
+            {
+              "title": "النقل للـ DLQ",
+              "say": "بننقل المهمة للـ DLQ فقط بعد استنفاد كل المحاولات المسموحة."
+            },
+            {
+              "title": "حفظ سياق الفشل",
+              "say": "حفظ سبب الخطأ والـ Payload الأصلي ضروري عشان المهندس يعرف يشخص ويصلح المشكلة."
+            },
+            {
+              "title": "تنبيه الفريق",
+              "say": "DLQ من غير Alerts معناها مشاكل عملاء بتتراكم ومحدش شايفها."
+            }
           ],
           "console": [
             "[DLQ] Moved Job #912 after 5/5 attempts (Gateway Timeout)",
             "[Slack] 🚨 DLQ Alert: Job 912 failed!"
-          ]
+          ],
+          "scene": {
+            "title": "إعادة المحاولة الأسّية (Exponential Backoff) ثم عزل السموم في DLQ",
+            "nodes": [
+              {
+                "id": "queue",
+                "icon": "queue",
+                "label": "Main Queue",
+                "sub": "Attempt #1..#5"
+              },
+              {
+                "id": "worker",
+                "icon": "worker",
+                "label": "Idempotent Worker",
+                "sub": "Exponential + Jitter"
+              },
+              {
+                "id": "ext",
+                "icon": "cloud",
+                "label": "Down API / Poison Msg",
+                "sub": "Fails Every Retry"
+              },
+              {
+                "id": "dlq",
+                "icon": "shield",
+                "label": "Dead Letter Queue",
+                "sub": "Alert + Inspect Later"
+              }
+            ],
+            "links": [
+              {
+                "from": "queue",
+                "to": "worker",
+                "label": "Dispatch"
+              },
+              {
+                "from": "worker",
+                "to": "ext",
+                "label": "Call (2s, 4s, 8s...)"
+              },
+              {
+                "from": "worker",
+                "to": "dlq",
+                "label": "Move Poison Pill"
+              }
+            ],
+            "steps": [
+              {
+                "title": "فشل مؤقت وتأخير أسّي مع عشوائية (Jitter)",
+                "say": "بدل إعادة المحاولة كل 0ms وقصف خدمة واقعة، نستنى <bdi>2s -> 4s -> 8s + Jitter</bdi>.",
+                "from": "worker",
+                "to": "ext",
+                "tone": "amber",
+                "packet": "Retry Backoff 4s",
+                "codeLine": 3,
+                "facts": [
+                  [
+                    "STRATEGY",
+                    "Exponential + Jitter"
+                  ]
+                ]
+              },
+              {
+                "title": "اكتشاف Poison Pill بعد استنفاذ كل المحاولات",
+                "say": "رسالة فاسدة (<bdi>Poison Pill</bdi>) تفشل في كل الـ 5 محاولات؛ لو فضلت في الطابور الرئيسي هتسد الشغل!",
+                "from": "ext",
+                "to": "worker",
+                "tone": "bad",
+                "packet": "5/5 Attempts Failed",
+                "facts": [
+                  [
+                    "TYPE",
+                    "Poison Pill"
+                  ],
+                  [
+                    "RISK",
+                    "Head-of-Line Block"
+                  ]
+                ]
+              },
+              {
+                "title": "نقل الرسالة المسمومة إلى Dead Letter Queue (DLQ)",
+                "say": "بعد آخر محاولة فاشلة، ننقلها تلقائياً مع سبب الخطأ إلى <bdi>DLQ</bdi> عشان تفضل المهام السليمة تتحرك ونراجعها لاحقاً.",
+                "from": "worker",
+                "to": "dlq",
+                "tone": "ok",
+                "packet": "Quarantine -> DLQ",
+                "codeLine": 7,
+                "inspect": {
+                  "summary": "Poison Pill Isolation in Dead Letter Queue (DLQ)",
+                  "segments": [
+                    {
+                      "name": "Exponential Backoff Retries",
+                      "bytes": 48,
+                      "tone": "amber"
+                    },
+                    {
+                      "name": "Move to DLQ + Alert Ops",
+                      "bytes": 52,
+                      "tone": "bad"
+                    }
+                  ],
+                  "layers": [
+                    {
+                      "name": "DLQ PAYLOAD",
+                      "tone": "bad",
+                      "fields": [
+                        [
+                          "jobId",
+                          "job_881"
+                        ],
+                        [
+                          "attemptsMade",
+                          "5 / 5"
+                        ],
+                        [
+                          "reason",
+                          "SyntaxError: corrupt payload"
+                        ]
+                      ]
+                    }
+                  ],
+                  "raw": "await dlqQueue.add(\"dead\", { data: job.data, err: err.message });",
+                  "note": "عشان At-Least-Once ممكن يسلم المهمة مرتين في الشبكات، لازم Worker يكون Idempotent!"
+                },
+                "facts": [
+                  [
+                    "MAIN QUEUE",
+                    "Unblocked"
+                  ]
+                ]
+              },
+              {
+                "title": "تشغيل إيديمبوتنت سليم لباقي الطابور",
+                "say": "باقي رسائل الطابور تشتغل بسلاسة ومفيش عميل يضيع طلبه.",
+                "from": "queue",
+                "to": "worker",
+                "tone": "accent",
+                "packet": "Next Healthy Jobs",
+                "facts": [
+                  [
+                    "THROUGHPUT",
+                    "Restored"
+                  ]
+                ]
+              }
+            ]
+          }
         }
       ],
       "stages": [
@@ -413,11 +925,20 @@
           "type": "explore",
           "prompt": "افحص كود التعامل مع الأخطاء ونقل الرسائل للـ DLQ واكشف الـ 3 نقاط الحرجة فيه:",
           "coach": "شوف إزاي بنفرق بين الخطأ الدائم والمؤقت، وإمتى بالظبط بننقل الرسالة للـ DLQ.",
-          "code": "if (res.status === 422) {\n  throw new [[0|UnrecoverableError]](\"Invalid email\");\n}\n// عند فشل المهمة نهائياً:\nworker.on(\"failed\", async (job, err) => {\n  if ([[1|job.attemptsMade >= job.opts.attempts]]) {\n    await [[2|dlqQueue.add]](\"dead\", { data: job.data, err: err.message });\n  }\n});",
+          "code": "if (res.status === 422) {\n  throw new [[0|UnrecoverableError]](\"Invalid email\");\n}\n// عند فشل المهمة نهائياً:\nworker.on(\"failed\", async (job, err) => {\n  if ([[1|job.attemptsMade >= job.opts.attempts]]) {\n    await [[2|dlqQueue.add]](\n      \"dead\", { data: job.data, err: err.message }\n    );\n  }\n});",
           "spots": [
-            { "title": "إيقاف الخطأ الدائم", "say": "422 معناه الإيميل غلط؛ إعادة المحاولة مش هتصلحه، فنوقفه فوراً بـ UnrecoverableError." },
-            { "title": "شرط استنفاد المحاولات", "say": "مش بنرمي المهمة في الـ DLQ من أول فشل؛ بنستنى لحد ما تخلص كل المحاولات المحددة." },
-            { "title": "عزل في الـ DLQ", "say": "بنحفظ الـ payload ورسالة الخطأ في طابور منفصل للتحقيق والـ Replay لاحقاً." }
+            {
+              "title": "إيقاف الخطأ الدائم",
+              "say": "422 معناه الإيميل غلط؛ إعادة المحاولة مش هتصلحه، فنوقفه فوراً بـ UnrecoverableError."
+            },
+            {
+              "title": "شرط استنفاد المحاولات",
+              "say": "مش بنرمي المهمة في الـ DLQ من أول فشل؛ بنستنى لحد ما تخلص كل المحاولات المحددة."
+            },
+            {
+              "title": "عزل في الـ DLQ",
+              "say": "بنحفظ الـ payload ورسالة الخطأ في طابور منفصل للتحقيق والـ Replay لاحقاً."
+            }
           ]
         },
         {
@@ -441,9 +962,72 @@
           "coach": "بص على نوع الـ Backoff وعدد المحاولات، وشوف إمتى الكود بينقل للـ DLQ.",
           "code": "await invoiceQueue.add(\"send\", payload, {\n  [[0|attempts: Infinity]],\n  backoff: { type: [[ok|\"exponential\"]], delay: 2000 }\n});\n\nworker.on(\"failed\", async (job, err) => {\n  // نقل فوري بدون فحص عدد المحاولات!\n  await [[1|dlqQueue.add]](\"dead\", { id: job.id, err: err.message });\n});",
           "bugs": [
-            { "why": "attempts: Infinity مع Poison Pill هتخلي المهمة تلف للأبد وتحرق CPU وذاكرة ومش هتوصل للـ DLQ أبداً!" },
-            { "why": "نقل المهمة للـ DLQ من غير فحص job.attemptsMade >= job.opts.attempts هيكرر نفس المهمة في الـ DLQ مع كل محاولة فاشلة حتى لو نجحت في المحاولة التانية!" }
+            {
+              "why": "attempts: Infinity مع Poison Pill هتخلي المهمة تلف للأبد وتحرق CPU وذاكرة ومش هتوصل للـ DLQ أبداً!"
+            },
+            {
+              "why": "نقل المهمة للـ DLQ من غير فحص job.attemptsMade >= job.opts.attempts هيكرر نفس المهمة في الـ DLQ مع كل محاولة فاشلة حتى لو نجحت في المحاولة التانية!"
+            }
           ]
+        },
+        {
+          "id": "s4-4",
+          "type": "trace",
+          "prompt": "رسالة بيانات فاسدة (Poison Pill) استنفدت كل الـ 5 محاولات بـ Exponential Backoff عند الـ Worker. لتفادي انسداد الطابور الرئيسي، لازم تتنقل فين؟",
+          "from": "worker",
+          "answer": "dlq",
+          "packet": "Move Poison Job",
+          "tone": "bad",
+          "history": [
+            {
+              "from": "queue",
+              "to": "worker",
+              "packet": "Attempt 5/5 Failed",
+              "tone": "amber"
+            }
+          ],
+          "nodes": [
+            {
+              "id": "queue",
+              "icon": "queue",
+              "label": "Main Queue",
+              "why": "إرجاعها للطابور الرئيسي للأبد هيعمل حلقة مفرغة ويسد الطابور!"
+            },
+            {
+              "id": "worker",
+              "icon": "worker",
+              "label": "Worker Process",
+              "why": "الـ Worker أعلن فشل كل المحاولات — انقلها لمحطة العزل!"
+            },
+            {
+              "id": "ext",
+              "icon": "cloud",
+              "label": "Down Service",
+              "why": "الخدمة أو الرسالة فاسدة مش هتنفع معها المحاولة التلقائية السادسة."
+            },
+            {
+              "id": "dlq",
+              "icon": "shield",
+              "label": "Dead Letter Queue (DLQ)",
+              "why": "صح 100%! الـ DLQ بتعزل المهام المستعصية للتحقيق والتنبيه وتسيب الطابور الرئيسي نظيف."
+            }
+          ],
+          "links": [
+            {
+              "from": "queue",
+              "to": "worker"
+            },
+            {
+              "from": "worker",
+              "to": "ext"
+            },
+            {
+              "from": "worker",
+              "to": "dlq"
+            }
+          ],
+          "hint": "طابور الحجر الصحي للرسائل التي تفشل بعد كل المحاولات هو إيه؟",
+          "why": "الـ Dead Letter Queue (DLQ) عنصر لا غنى عنه لمنع Poison Pills من شلّ النظام."
         }
       ]
     },
@@ -463,16 +1047,37 @@
             "أما <strong><bdi><code>Fanout Exchange</code></bdi></strong> فبيتجاهل الـ Routing Key تماماً ويبعت نسخة من الرسالة <strong>لكل الطوابير المربوطة بيه</strong> (Pub/Sub Broadcast)؛ مثلاً حدث <bdi><code>OrderCreated</code></bdi> يتبعت في نفس اللحظة لطابور الإيميل وطابور المخزون وطابور التحليلات!"
           ],
           "cards": [
-            { "title": "Direct Exchange", "code": "key === binding", "desc": "تطابق تام 100% بين الـ Routing Key واسم الربط." },
-            { "title": "Topic Exchange", "code": "order.*.paid / log.#", "desc": "توجيه مرن بالـ Wildcards (* لكلمة، # لأي عدد كلمات)." },
-            { "title": "Fanout Exchange", "code": "Broadcast All", "desc": "يوزع نسخة من الرسالة لكل الـ Queues المربوطة به." }
+            {
+              "title": "Direct Exchange",
+              "code": "key === binding",
+              "desc": "تطابق تام 100% بين الـ Routing Key واسم الربط."
+            },
+            {
+              "title": "Topic Exchange",
+              "code": "order.*.paid / log.#",
+              "desc": "توجيه مرن بالـ Wildcards (* لكلمة، # لأي عدد كلمات)."
+            },
+            {
+              "title": "Fanout Exchange",
+              "code": "Broadcast All",
+              "desc": "يوزع نسخة من الرسالة لكل الـ Queues المربوطة به."
+            }
           ],
           "filename": "rabbitmq-routing.js",
           "code": "// 1. إنشاء Topic Exchange مرن لتوجيه أحداث الطلبات\nawait ch.assertExchange(\"orders_ex\", [[0|\"topic\"]], { durable: true });\n\n// 2. ربط طابور الشحن بكل طلبات مصر فقط\nawait ch.bindQueue(\"egypt_ship_q\", \"orders_ex\", [[1|\"order.*.eg\"]]);\n\n// 3. نشر حدث (persistent: true يحفظه على القرص)\nch.publish(\n  \"orders_ex\",\n  \"order.created.eg\",\n  Buffer.from(JSON.stringify({ orderId: 501 })),\n  { [[2|persistent: true]] }\n);",
           "spots": [
-            { "title": "Topic Exchange", "say": "يسمح بتوجيه الرسائل بناءً على أنماط مثل order.*.eg أو order.#." },
-            { "title": "Binding Pattern", "say": "النجمة * تطابق كلمة واحدة (زي created أو paid)، فتوصل الرسالة لطابور شحن مصر." },
-            { "title": "حفظ على القرص", "say": "persistent: true مع durable: true يمنع ضياع الرسائل لو سيرفر RabbitMQ عمل Restart." }
+            {
+              "title": "Topic Exchange",
+              "say": "يسمح بتوجيه الرسائل بناءً على أنماط مثل order.*.eg أو order.#."
+            },
+            {
+              "title": "Binding Pattern",
+              "say": "النجمة * تطابق كلمة واحدة (زي created أو paid)، فتوصل الرسالة لطابور شحن مصر."
+            },
+            {
+              "title": "حفظ على القرص",
+              "say": "persistent: true مع durable: true يمنع ضياع الرسائل لو سيرفر RabbitMQ عمل Restart."
+            }
           ]
         },
         {
@@ -484,12 +1089,37 @@
             "اختار <strong><bdi><code>Apache Kafka</code></bdi></strong> لما يكون عندك <strong>Event Streaming ضخم</strong> (مئات آلاف الأحداث في الثانية)، أو محتاج تحتفظ بالرسائل في <bdi><code>Immutable Log</code></bdi> لأيام عشان كذا Consumer Group يقرؤوها أو يعملوا <strong><bdi><code>Replay</code></bdi></strong> من البداية بـ Offsets."
           ],
           "table": {
-            "headers": ["المعيار", "BullMQ (Redis)", "RabbitMQ", "Apache Kafka"],
+            "headers": [
+              "المعيار",
+              "BullMQ (Redis)",
+              "RabbitMQ",
+              "Apache Kafka"
+            ],
             "rows": [
-              ["نموذج العمل", "Job Queue (Node.js)", "Smart Broker / Routing", "Distributed Append-Only Log"],
-              ["حفظ الرسالة بعد القراءة", "تُمسح أو تُنظف", "تُمسح بعد الـ ACK", "تبقى لحد الـ Retention (Replay)"],
-              ["قوة التوجيه", "بسيط (Queue / Priority)", "قوي جداً (Direct/Topic/Fanout)", "Topics + Partitions"],
-              ["الاستخدام المثالي", "مهام خلفية و Cron", "توجيه رسائل بين Microservices", "تحليلات ضخمة و Event Sourcing"]
+              [
+                "نموذج العمل",
+                "Job Queue (Node.js)",
+                "Smart Broker / Routing",
+                "Distributed Append-Only Log"
+              ],
+              [
+                "حفظ الرسالة بعد القراءة",
+                "تُمسح أو تُنظف",
+                "تُمسح بعد الـ ACK",
+                "تبقى لحد الـ Retention (Replay)"
+              ],
+              [
+                "قوة التوجيه",
+                "بسيط (Queue / Priority)",
+                "قوي جداً (Direct/Topic/Fanout)",
+                "Topics + Partitions"
+              ],
+              [
+                "الاستخدام المثالي",
+                "مهام خلفية و Cron",
+                "توجيه رسائل بين Microservices",
+                "تحليلات ضخمة و Event Sourcing"
+              ]
             ]
           }
         },
@@ -509,9 +1139,18 @@
           "filename": "outbox.service.js",
           "code": "async function createOrderWithOutbox(db, orderData) {\n  // 1. حفظ الأوردر والحدث في نفس الـ ACID Transaction\n  await db.[[0|transaction]](async (tx) => {\n    const order = await tx.orders.create({ data: orderData });\n    await tx.[[1|outboxEvents]].create({\n      data: {\n        eventType: \"OrderCreated\",\n        payload: { orderId: order.id, total: order.total },\n        status: [[2|\"PENDING\"]]\n      }\n    });\n  });\n  // 2. الـ Relay Worker هيسحب الـ PENDING ويبعته للـ Queue\n}",
           "spots": [
-            { "title": "معاملة ذرية ACID", "say": "بتضمن إن مستحيل أوردر يتحفظ من غير ما يتسجل الحدث بتاعه في الـ Outbox." },
-            { "title": "جدول الـ Outbox", "say": "جدول عادي في نفس قاعدة البيانات بيخزن الأحداث المنتظرة للنشر." },
-            { "title": "حالة PENDING", "say": "الـ Outbox Relay بيسحب الصفوف الـ PENDING، ينشرها في الوسيط، ويغيرها لـ PUBLISHED." }
+            {
+              "title": "معاملة ذرية ACID",
+              "say": "بتضمن إن مستحيل أوردر يتحفظ من غير ما يتسجل الحدث بتاعه في الـ Outbox."
+            },
+            {
+              "title": "جدول الـ Outbox",
+              "say": "جدول عادي في نفس قاعدة البيانات بيخزن الأحداث المنتظرة للنشر."
+            },
+            {
+              "title": "حالة PENDING",
+              "say": "الـ Outbox Relay بيسحب الصفوف الـ PENDING، ينشرها في الوسيط، ويغيرها لـ PUBLISHED."
+            }
           ],
           "console": [
             "[DB TX] Committed Order #880 + Outbox Event #9912",
@@ -526,10 +1165,22 @@
           "prompt": "وصّل كل نوع RabbitMQ Exchange أو أداة بالدور المعماري الصحيح بتاعها:",
           "coach": "ركّز في الفرق بين التطابق الحرفي، الـ Wildcards، والبث لكل الطوابير.",
           "pairs": [
-            ["Direct Exchange", "تطابق حرفي تام مع الـ Routing Key"],
-            ["Topic Exchange", "توجيه مرن باستخدام Wildcards زي * و #"],
-            ["Fanout Exchange", "بث نسخة من الرسالة لكل الطوابير المربوطة"],
-            ["Transactional Outbox", "حفظ البيانات والحدث في نفس DB Transaction لمنع Dual Write"]
+            [
+              "Direct Exchange",
+              "تطابق حرفي تام مع الـ Routing Key"
+            ],
+            [
+              "Topic Exchange",
+              "توجيه مرن باستخدام Wildcards زي * و #"
+            ],
+            [
+              "Fanout Exchange",
+              "بث نسخة من الرسالة لكل الطوابير المربوطة"
+            ],
+            [
+              "Transactional Outbox",
+              "حفظ البيانات والحدث في نفس DB Transaction لمنع Dual Write"
+            ]
           ]
         },
         {
@@ -539,15 +1190,40 @@
           "prompt": "اختار الوسيط الأنسب لكل حالة إنتاج (BullMQ ولا RabbitMQ ولا Kafka):",
           "coach": "فكّر في: Node.js Background Jobs؟ توجيه معقد بين لغات مختلفة؟ ولا Event Streaming وإعادة قراءة Replay؟",
           "buckets": [
-            { "id": "bull", "label": "BullMQ (Redis)" },
-            { "id": "rabbit", "label": "RabbitMQ" },
-            { "id": "kafka", "label": "Apache Kafka" }
+            {
+              "id": "bull",
+              "label": "BullMQ (Redis)"
+            },
+            {
+              "id": "rabbit",
+              "label": "RabbitMQ"
+            },
+            {
+              "id": "kafka",
+              "label": "Apache Kafka"
+            }
           ],
           "items": [
-            { "t": "إرسال إيميلات مؤجلة ومهام Cron في تطبيق Node.js", "b": "bull", "why": "BullMQ مصمم مخصوص لمهام Node.js الخلفية والـ Delayed/Cron فوق Redis بأقل تعقيد." },
-            { "t": "توجيه أحداث بقواعد Wildcards بين خدمات Go و Python و Node", "b": "rabbit", "why": "RabbitMQ بيتفوق في التوجيه الذكي (Topic/Direct/Fanout) ويدعم كل اللغات ببروتوكول AMQP." },
-            { "t": "تجميع 500,000 حدث نقرة في الثانية مع إمكانية Replay لـ 7 أيام", "b": "kafka", "why": "Kafka مبني كـ Append-Only Log عالي الإنتاجية وبيحفظ الأحداث للـ Replay بأي عدد من الـ Consumer Groups." },
-            { "t": "تقسيم مهام تصدير PDF بأولويات VIP لموقع SaaS بـ Express", "b": "bull", "why": "مهام خلفية كلاسيكية مع الأولويات في بيئة Node.js بتشتغل بامتياز على BullMQ." }
+            {
+              "t": "إرسال إيميلات مؤجلة ومهام Cron في تطبيق Node.js",
+              "b": "bull",
+              "why": "BullMQ مصمم مخصوص لمهام Node.js الخلفية والـ Delayed/Cron فوق Redis بأقل تعقيد."
+            },
+            {
+              "t": "توجيه أحداث بقواعد Wildcards بين خدمات Go و Python و Node",
+              "b": "rabbit",
+              "why": "RabbitMQ بيتفوق في التوجيه الذكي (Topic/Direct/Fanout) ويدعم كل اللغات ببروتوكول AMQP."
+            },
+            {
+              "t": "تجميع 500,000 حدث نقرة في الثانية مع إمكانية Replay لـ 7 أيام",
+              "b": "kafka",
+              "why": "Kafka مبني كـ Append-Only Log عالي الإنتاجية وبيحفظ الأحداث للـ Replay بأي عدد من الـ Consumer Groups."
+            },
+            {
+              "t": "تقسيم مهام تصدير PDF بأولويات VIP لموقع SaaS بـ Express",
+              "b": "bull",
+              "why": "مهام خلفية كلاسيكية مع الأولويات في بيئة Node.js بتشتغل بامتياز على BullMQ."
+            }
           ]
         },
         {
@@ -556,8 +1232,18 @@
           "prompt": "كمّل كود نمط Transactional Outbox عشان نمنع مشكلة الـ Dual Write عند إنشاء أوردر:",
           "coach": "الهدف إن إنشاء الأوردر وتسجيل الحدث يحصلوا جوّا نفس المعاملة الذرية.",
           "code": "await db.[[0]](async (tx) => {\n  const order = await tx.orders.create({ data });\n  await tx.[[1]].create({\n    data: { type: \"OrderCreated\", payload: order, status: [[2]] }\n  });\n});",
-          "tokens": ["transaction", "outboxEvents", "\"PENDING\"", "publishNow", "\"DONE\""],
-          "answer": ["transaction", "outboxEvents", "\"PENDING\""],
+          "tokens": [
+            "transaction",
+            "outboxEvents",
+            "\"PENDING\"",
+            "publishNow",
+            "\"DONE\""
+          ],
+          "answer": [
+            "transaction",
+            "outboxEvents",
+            "\"PENDING\""
+          ],
           "hint": "الحفظين لازم يكونوا في db.transaction والحدث يتسجل في outboxEvents بحالة PENDING.",
           "why": "تسجيل الأوردر والحدث معاً في نفس الـ Transaction بحالة PENDING بيضمن إن الـ Relay هيبعت الحدث حتماً حتى لو السيرفر وقع فوراً بعد الكوميت."
         }
@@ -602,8 +1288,12 @@
           "coach": "دور على الـ Dual Write بدون Outbox، وعلى التعامل الغلط مع خطأ 400 الدائم.",
           "code": "async function checkout(order) {\n  await db.orders.create({ data: order });\n  [[0|await orderQueue.add(\"created\", order)]]; // خارج الـ TX!\n}\n\nconst w = new Worker(\"created\", async (job) => {\n  const res = await shipApi.create(job.data);\n  if (res.status === 400) [[1|throw new Error(\"Bad address\")]];\n}, { [[ok|connection]], [[ok|concurrency: 5]] });",
           "bugs": [
-            { "why": "مشكلة Dual Write! لو السيرفر وقع بين حفظ الداتابيز و orderQueue.add، الأوردر هيتحفظ والحدث هيضيع؛ الحل هو Transactional Outbox." },
-            { "why": "خطأ 400 Bad Address خطأ دائم مش هيتصلح بإعادة المحاولة؛ لازم نرمي UnrecoverableError بدل Error عادي عشان منعملش Retries على الفاضي." }
+            {
+              "why": "مشكلة Dual Write! لو السيرفر وقع بين حفظ الداتابيز و orderQueue.add، الأوردر هيتحفظ والحدث هيضيع؛ الحل هو Transactional Outbox."
+            },
+            {
+              "why": "خطأ 400 Bad Address خطأ دائم مش هيتصلح بإعادة المحاولة؛ لازم نرمي UnrecoverableError بدل Error عادي عشان منعملش Retries على الفاضي."
+            }
           ]
         },
         {
@@ -612,10 +1302,22 @@
           "prompt": "اربط كل مصطلح إنتاجي بالوظيفة أو المشكلة اللي بيحلها:",
           "coach": "تجميع شامل لأهم 4 مفاهيم في طوابير الرسائل.",
           "pairs": [
-            ["Jitter في الـ Backoff", "توزيع محاولات الإعادة عشوائياً لمنع Thundering Herd"],
-            ["Dead Letter Queue", "عزل رسائل Poison Pills بعد استنفاد المحاولات"],
-            ["Stalled Job", "مهمة افتكر Redis إن الـ Worker مات فيها بسبب حجز Event Loop"],
-            ["HTTP 202 Accepted", "تأكيد قبول مهمة طويلة لمعالجتها لاحقاً في الخلفية"]
+            [
+              "Jitter في الـ Backoff",
+              "توزيع محاولات الإعادة عشوائياً لمنع Thundering Herd"
+            ],
+            [
+              "Dead Letter Queue",
+              "عزل رسائل Poison Pills بعد استنفاد المحاولات"
+            ],
+            [
+              "Stalled Job",
+              "مهمة افتكر Redis إن الـ Worker مات فيها بسبب حجز Event Loop"
+            ],
+            [
+              "HTTP 202 Accepted",
+              "تأكيد قبول مهمة طويلة لمعالجتها لاحقاً في الخلفية"
+            ]
           ]
         },
         {
@@ -624,12 +1326,28 @@
           "prompt": "اكتب إعدادات إضافة مهمة دفع في BullMQ بـ 4 محاولات، و Exponential Backoff يبدأ بـ 1000ms، وحذف تلقائي للمكتمل (آخر 500):",
           "coach": "استخدم attempts و backoff و removeOnComplete جوّا كائن الخيارات.",
           "start": "await payQueue.add(\"charge\", { orderId: \"ord_7\" }, {\n  // اكتب الإعدادات هنا\n});",
-          "chips": ["attempts: 4,", "backoff: { type: \"exponential\", delay: 1000 },", "removeOnComplete: { count: 500 }"],
+          "chips": [
+            "attempts: 4,",
+            "backoff: { type: \"exponential\", delay: 1000 },",
+            "removeOnComplete: { count: 500 }"
+          ],
           "checks": [
-            { "regex": "attempts\\s*:\\s*4", "fail": "حدد attempts: 4." },
-            { "regex": "type\\s*:\\s*['\"]exponential['\"]", "fail": "استخدم backoff من نوع exponential." },
-            { "regex": "delay\\s*:\\s*1000", "fail": "اضبط delay: 1000 جوّا backoff." },
-            { "regex": "removeOnComplete\\s*:\\s*\\{\\s*count\\s*:\\s*500\\s*\\}", "fail": "أضف removeOnComplete: { count: 500 }." }
+            {
+              "regex": "attempts\\s*:\\s*4",
+              "fail": "حدد attempts: 4."
+            },
+            {
+              "regex": "type\\s*:\\s*['\"]exponential['\"]",
+              "fail": "استخدم backoff من نوع exponential."
+            },
+            {
+              "regex": "delay\\s*:\\s*1000",
+              "fail": "اضبط delay: 1000 جوّا backoff."
+            },
+            {
+              "regex": "removeOnComplete\\s*:\\s*\\{\\s*count\\s*:\\s*500\\s*\\}",
+              "fail": "أضف removeOnComplete: { count: 500 }."
+            }
           ],
           "solution": "await payQueue.add(\"charge\", { orderId: \"ord_7\" }, {\n  attempts: 4,\n  backoff: { type: \"exponential\", delay: 1000 },\n  removeOnComplete: { count: 500 }\n});"
         },

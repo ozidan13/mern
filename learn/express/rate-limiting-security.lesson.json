@@ -63,11 +63,27 @@
             "عشان كده في الأنظمة الإنتاجية بنعتمد على <bdi>Sliding Window Counter</bdi> (بتوزن النافذة السابقة مع الحالية وتمنع التكثيف عند الحواف) أو <bdi>Token Bucket</bdi> (بتسمح بدفعات بسيطة مضبوطة مع إعادة تعبئة منتظمة)."
           ],
           "table": {
-            "headers": ["الخوارزمية", "نقطة القوة", "نقطة الضعف / الاستخدام"],
+            "headers": [
+              "الخوارزمية",
+              "نقطة القوة",
+              "نقطة الضعف / الاستخدام"
+            ],
             "rows": [
-              ["<bdi>Fixed Window</bdi>", "بسيطة وسريعة جداً", "ضعيفة ضد هجمات الحافة <bdi>Burst</bdi>"],
-              ["<bdi>Token Bucket</bdi>", "مرنة مع دفعات طبيعية", "مناسبة للـ <bdi>APIs</bdi> اللي بتسمح بـ <bdi>Bursts</bdi>"],
-              ["<bdi>Sliding Window</bdi>", "دقيقة وتمنع <bdi>Edge Bursts</bdi>", "الأفضل لحماية مسارات اللوجن والدفع"]
+              [
+                "<bdi>Fixed Window</bdi>",
+                "بسيطة وسريعة جداً",
+                "ضعيفة ضد هجمات الحافة <bdi>Burst</bdi>"
+              ],
+              [
+                "<bdi>Token Bucket</bdi>",
+                "مرنة مع دفعات طبيعية",
+                "مناسبة للـ <bdi>APIs</bdi> اللي بتسمح بـ <bdi>Bursts</bdi>"
+              ],
+              [
+                "<bdi>Sliding Window</bdi>",
+                "دقيقة وتمنع <bdi>Edge Bursts</bdi>",
+                "الأفضل لحماية مسارات اللوجن والدفع"
+              ]
             ]
           },
           "filename": "sliding-window.js",
@@ -141,9 +157,18 @@
           "coach": "اسحب كل كارت (أو اضغط عليه ثم اضغط على العمود المناسب).",
           "hint": "Fixed Window فيها مشكلة الحواف، Token Bucket فيها رصيد للدفعات، Sliding Window بتوزن النافذتين.",
           "buckets": [
-            { "id": "fixed", "label": "Fixed Window" },
-            { "id": "token", "label": "Token Bucket" },
-            { "id": "sliding", "label": "Sliding Window" }
+            {
+              "id": "fixed",
+              "label": "Fixed Window"
+            },
+            {
+              "id": "token",
+              "label": "Token Bucket"
+            },
+            {
+              "id": "sliding",
+              "label": "Sliding Window"
+            }
           ],
           "items": [
             {
@@ -209,7 +234,142 @@
               "title": "RedisStore",
               "say": "بيشارك العدادات بين كل سيرفرات الـ Node.js عشان المهاجم ميضحكش على الـ Load Balancer."
             }
-          ]
+          ],
+          "scene": {
+            "title": "تحديد المعدل الموزع (Distributed Rate Limiting) عبر Redis",
+            "nodes": [
+              {
+                "id": "client",
+                "icon": "browser",
+                "label": "Client IP",
+                "sub": "Req #101"
+              },
+              {
+                "id": "proxy",
+                "icon": "router",
+                "label": "Nginx / LB",
+                "sub": "X-Forwarded-For"
+              },
+              {
+                "id": "api",
+                "icon": "server",
+                "label": "Express Cluster",
+                "sub": "trust proxy = 1"
+              },
+              {
+                "id": "redis",
+                "icon": "cache",
+                "label": "Redis Store",
+                "sub": "Shared Counter"
+              }
+            ],
+            "links": [
+              {
+                "from": "client",
+                "to": "proxy",
+                "label": "HTTPS"
+              },
+              {
+                "from": "proxy",
+                "to": "api",
+                "label": "X-Forwarded-For"
+              },
+              {
+                "from": "api",
+                "to": "redis",
+                "label": "INCR key"
+              }
+            ],
+            "steps": [
+              {
+                "title": "وصول الطلب عبر الـ Reverse Proxy",
+                "say": "الطلب بيعدّي على <bdi>Nginx</bdi> أو الـ Load Balancer اللي بيضيف الـ IP الحقيقي في <bdi>X-Forwarded-For</bdi>.",
+                "from": "client",
+                "to": "proxy",
+                "tone": "amber",
+                "packet": "HTTPS Request",
+                "lock": true
+              },
+              {
+                "title": "قراءة IP العميل بفضل trust proxy",
+                "say": "تفعيل <bdi>app.set(\"trust proxy\", 1)</bdi> بيخلّي <bdi>Express</bdi> يقرأ IP العميل الحقيقي مش IP البروكسي.",
+                "from": "proxy",
+                "to": "api",
+                "tone": "accent",
+                "packet": "req.ip = 197.x.x.x",
+                "codeLine": 4
+              },
+              {
+                "title": "مزامنة العداد في Redis Store",
+                "say": "كل نسخ السيرفر بتزوّد نفس العداد المركزي في <bdi>Redis</bdi> بدل الذاكرة المحلية.",
+                "from": "api",
+                "to": "redis",
+                "tone": "violet",
+                "packet": "INCR rl:197.x.x.x",
+                "codeLine": 11,
+                "inspect": {
+                  "summary": "Distributed Rate Limit Headers (draft-7)",
+                  "segments": [
+                    {
+                      "name": "RateLimit-Limit",
+                      "bytes": 20,
+                      "tone": "accent"
+                    },
+                    {
+                      "name": "RateLimit-Remaining",
+                      "bytes": 24,
+                      "tone": "bad"
+                    }
+                  ],
+                  "layers": [
+                    {
+                      "name": "REDIS",
+                      "tone": "violet",
+                      "fields": [
+                        [
+                          "Key",
+                          "rl:197.45.12.8"
+                        ],
+                        [
+                          "Count",
+                          "101 / 100"
+                        ]
+                      ]
+                    },
+                    {
+                      "name": "RESPONSE",
+                      "tone": "bad",
+                      "fields": [
+                        [
+                          "Status",
+                          "429 Too Many Requests"
+                        ],
+                        [
+                          "RateLimit",
+                          "limit=100, remaining=0"
+                        ]
+                      ]
+                    }
+                  ],
+                  "raw": "HTTP/1.1 429 Too Many Requests\nRateLimit: limit=100, remaining=0, reset=420",
+                  "note": "بدون Redis Store، كل Worker هيعد لوحده والمهاجم يقدر يتجاوز الحد."
+                }
+              },
+              {
+                "title": "حظر الطلب الزائد بـ 429",
+                "say": "لما العداد يتجاوز 100 طلب في 15 دقيقة، السيرفر بيرد بـ <bdi>429 Too Many Requests</bdi>.",
+                "from": "api",
+                "to": "client",
+                "tone": "bad",
+                "packet": "429 Too Many Requests",
+                "codeLine": [
+                  8,
+                  9
+                ],
+                "focus": "all"
+              }
+            ]
+          }
         },
         {
           "tab": "قواعد مخصصة للمسارات",
@@ -258,8 +418,18 @@
           "coach": "اسحب كل قطعة للمكان الصح في الكود.",
           "hint": "اسم الخاصية للحد هو limit، وللهيدرز القياسية standardHeaders، والوسيط بيتحط قبل loginHandler.",
           "code": "const authLimiter = rateLimit({\n  windowMs: 15 * 60 * 1000,\n  [[0]]: 5,\n  [[1]]: 'draft-7'\n});\napp.post('/login', [[2]], loginHandler);",
-          "tokens": ["limit", "standardHeaders", "authLimiter", "legacyHeaders", "maxBytes"],
-          "answer": ["limit", "standardHeaders", "authLimiter"],
+          "tokens": [
+            "limit",
+            "standardHeaders",
+            "authLimiter",
+            "legacyHeaders",
+            "maxBytes"
+          ],
+          "answer": [
+            "limit",
+            "standardHeaders",
+            "authLimiter"
+          ],
           "why": "limit بيحدد عدد المحاولات، standardHeaders بيبعت هيدرز IETF، و authLimiter لازم يتنفذ قبل loginHandler."
         },
         {
@@ -334,7 +504,148 @@
               "title": "Allow-Headers",
               "say": "بيسمح بهيدرز مخصصة زي Authorization و Content-Type."
             }
-          ]
+          ],
+          "scene": {
+            "title": "فحص CORS Preflight (OPTIONS) قبل الطلب الفعلي",
+            "nodes": [
+              {
+                "id": "browser",
+                "icon": "browser",
+                "label": "React Origin",
+                "sub": "app.codehub.dev"
+              },
+              {
+                "id": "cors",
+                "icon": "shield",
+                "label": "CORS Middleware",
+                "sub": "OPTIONS Check"
+              },
+              {
+                "id": "api",
+                "icon": "api",
+                "label": "POST /api/orders",
+                "sub": "Actual Request"
+              },
+              {
+                "id": "cache",
+                "icon": "cache",
+                "label": "Preflight Cache",
+                "sub": "Max-Age: 86400s"
+              }
+            ],
+            "links": [
+              {
+                "from": "browser",
+                "to": "cors",
+                "label": "OPTIONS Preflight"
+              },
+              {
+                "from": "cors",
+                "to": "browser",
+                "label": "204 Allow Headers"
+              },
+              {
+                "from": "browser",
+                "to": "api",
+                "label": "POST + Auth"
+              },
+              {
+                "from": "browser",
+                "to": "cache",
+                "label": "Cache 24h"
+              }
+            ],
+            "steps": [
+              {
+                "title": "المتصفح يرسل Preflight OPTIONS",
+                "say": "قبل إرسال <bdi>POST</bdi> فيه <bdi>Authorization</bdi>، المتصفح بيبعت طلب استكشافي <bdi>OPTIONS</bdi> أوتوماتيك.",
+                "from": "browser",
+                "to": "cors",
+                "tone": "amber",
+                "packet": "OPTIONS /api/orders",
+                "codeLine": 1,
+                "lock": true
+              },
+              {
+                "title": "رد السيرفر برؤوس السماح (204)",
+                "say": "وسيط <bdi>CORS</bdi> بيرد بـ <bdi>204 No Content</bdi> ومعاه الـ Origin والـ Methods والـ Headers المسموحة.",
+                "from": "cors",
+                "to": "browser",
+                "tone": "ok",
+                "packet": "204 + Access-Control-*",
+                "codeLine": [
+                  3,
+                  7
+                ],
+                "inspect": {
+                  "summary": "CORS Preflight 204 Response",
+                  "segments": [
+                    {
+                      "name": "Allow-Origin",
+                      "bytes": 48,
+                      "tone": "ok"
+                    },
+                    {
+                      "name": "Allow-Methods",
+                      "bytes": 44,
+                      "tone": "accent"
+                    },
+                    {
+                      "name": "Max-Age Cache",
+                      "bytes": 28,
+                      "tone": "amber"
+                    }
+                  ],
+                  "layers": [
+                    {
+                      "name": "CORS HEADERS",
+                      "tone": "ok",
+                      "fields": [
+                        [
+                          "Access-Control-Allow-Origin",
+                          "https://app.codehub.dev"
+                        ],
+                        [
+                          "Access-Control-Allow-Methods",
+                          "GET,POST,PUT,DELETE"
+                        ]
+                      ]
+                    },
+                    {
+                      "name": "CACHE",
+                      "tone": "amber",
+                      "fields": [
+                        [
+                          "Access-Control-Max-Age",
+                          "86400 (24h)"
+                        ]
+                      ]
+                    }
+                  ],
+                  "raw": "HTTP/1.1 204 No Content\nAccess-Control-Allow-Origin: https://app.codehub.dev\nAccess-Control-Max-Age: 86400",
+                  "note": "Access-Control-Max-Age بيخلي المتصفح يكاش نتيجة الـ Preflight 24 ساعة عشان يسرّع الطلبات."
+                }
+              },
+              {
+                "title": "تخزين موافقة الـ Preflight محلياً",
+                "say": "المتصفح بيحفظ الموافقة في الكاش لمدة <bdi>86400</bdi> ثانية عشان ميسألش تاني في كل طلب.",
+                "from": "browser",
+                "to": "cache",
+                "tone": "violet",
+                "packet": "Cache 24h",
+                "codeLine": 7
+              },
+              {
+                "title": "إرسال الطلب الفعلي POST",
+                "say": "بعد موافقة الـ Preflight، المتصفح بيبعت طلب <bdi>POST /api/orders</bdi> الفعلي بأمان.",
+                "from": "browser",
+                "to": "api",
+                "tone": "ok",
+                "packet": "POST /api/orders",
+                "focus": "all"
+              }
+            ]
+          }
         }
       ],
       "stages": [
@@ -345,10 +656,22 @@
           "coach": "اضغط على عنصر من اليمين وبعدين وصّله بالمعنى الصح من الشمال.",
           "hint": "SOP هي السياسة الأساسية، و OPTIONS هو طلب الفحص المسبق.",
           "pairs": [
-            ["Same-Origin Policy (SOP)", "سياسة المتصفح لمنع قراءة ردود من دومين أو بورت مختلف"],
-            ["Preflight OPTIONS", "طلب استكشافي قبل PUT أو DELETE أو هيدر Authorization"],
-            ["Access-Control-Allow-Headers", "بيحدد الهيدرز المخصصة المسموح للعميل يبعتها"],
-            ["Access-Control-Max-Age", "بيكاش نتيجة الـ Preflight في المتصفح لتقليل طلبات OPTIONS"]
+            [
+              "Same-Origin Policy (SOP)",
+              "سياسة المتصفح لمنع قراءة ردود من دومين أو بورت مختلف"
+            ],
+            [
+              "Preflight OPTIONS",
+              "طلب استكشافي قبل PUT أو DELETE أو هيدر Authorization"
+            ],
+            [
+              "Access-Control-Allow-Headers",
+              "بيحدد الهيدرز المخصصة المسموح للعميل يبعتها"
+            ],
+            [
+              "Access-Control-Max-Age",
+              "بيكاش نتيجة الـ Preflight في المتصفح لتقليل طلبات OPTIONS"
+            ]
           ]
         },
         {
@@ -512,7 +835,11 @@
             "origin === '*'",
             "false"
           ],
-          "answer": ["whitelist.has(origin)", "true", "new Error('Blocked')"],
+          "answer": [
+            "whitelist.has(origin)",
+            "true",
+            "new Error('Blocked')"
+          ],
           "why": "لو الدومين في الـ Set بنوافق بـ cb(null, true)، ولو مش موجود بنرفض الطلب بـ Error واضح."
         }
       ]
@@ -532,12 +859,27 @@
             "مكتبة <bdi>helmet</bdi> بتضيف 15 هيدر أمني قياسي أوتوماتيكياً بمجرد ما تركب <bdi>app.use(helmet())</bdi> في أول الـ <bdi>Middleware Chain</bdi>، فتحمي تطبيقك من <bdi>XSS</bdi> و <bdi>Clickjacking</bdi> و <bdi>MIME Sniffing</bdi> و <bdi>HTTPS Downgrade</bdi>."
           ],
           "table": {
-            "headers": ["الهيدر الأمني", "الهجمة اللي بيمنعها"],
+            "headers": [
+              "الهيدر الأمني",
+              "الهجمة اللي بيمنعها"
+            ],
             "rows": [
-              ["<bdi>Content-Security-Policy</bdi>", "حقن أكواد <bdi>XSS</bdi> والـ <bdi>Inline Scripts</bdi>"],
-              ["<bdi>Strict-Transport-Security</bdi>", "إجبار المتصفح على <bdi>HTTPS</bdi> فقط (<bdi>HSTS</bdi>)"],
-              ["<bdi>X-Frame-Options: DENY</bdi>", "منع <bdi>Clickjacking</bdi> داخل <bdi>&lt;iframe&gt;</bdi>"],
-              ["<bdi>X-Content-Type-Options: nosniff</bdi>", "منع المتصفح من تخمين نوع الملف (<bdi>MIME Sniffing</bdi>)"]
+              [
+                "<bdi>Content-Security-Policy</bdi>",
+                "حقن أكواد <bdi>XSS</bdi> والـ <bdi>Inline Scripts</bdi>"
+              ],
+              [
+                "<bdi>Strict-Transport-Security</bdi>",
+                "إجبار المتصفح على <bdi>HTTPS</bdi> فقط (<bdi>HSTS</bdi>)"
+              ],
+              [
+                "<bdi>X-Frame-Options: DENY</bdi>",
+                "منع <bdi>Clickjacking</bdi> داخل <bdi>&lt;iframe&gt;</bdi>"
+              ],
+              [
+                "<bdi>X-Content-Type-Options: nosniff</bdi>",
+                "منع المتصفح من تخمين نوع الملف (<bdi>MIME Sniffing</bdi>)"
+              ]
             ]
           },
           "filename": "helmet-setup.js",
@@ -567,10 +909,22 @@
           "coach": "اربط كل هيدر بالتهديد اللي بيوقفه.",
           "hint": "CSP للـ XSS، و X-Frame-Options للـ Clickjacking، و HSTS للـ HTTPS.",
           "pairs": [
-            ["Content-Security-Policy (CSP)", "منع تنفيذ أكواد XSS والسكربتات المحقونة"],
-            ["X-Frame-Options: DENY", "منع Clickjacking وتضمين الصفحة في iframe خبيث"],
-            ["Strict-Transport-Security (HSTS)", "إجبار المتصفح على الاتصال بـ HTTPS فقط"],
-            ["X-Content-Type-Options: nosniff", "منع MIME Sniffing وتفسير ملف نصي كسكربت"]
+            [
+              "Content-Security-Policy (CSP)",
+              "منع تنفيذ أكواد XSS والسكربتات المحقونة"
+            ],
+            [
+              "X-Frame-Options: DENY",
+              "منع Clickjacking وتضمين الصفحة في iframe خبيث"
+            ],
+            [
+              "Strict-Transport-Security (HSTS)",
+              "إجبار المتصفح على الاتصال بـ HTTPS فقط"
+            ],
+            [
+              "X-Content-Type-Options: nosniff",
+              "منع MIME Sniffing وتفسير ملف نصي كسكربت"
+            ]
           ]
         },
         {
@@ -625,6 +979,71 @@
             }
           ],
           "answer": 0
+        },
+        {
+          "id": "s-trace-ratelimit",
+          "type": "trace",
+          "prompt": "عندنا 4 نسخ (Workers) من Express شغالة ورا Nginx — عشان نضمن إن عداد الـ Rate Limiter يكون موحد ومحدش يكسر الحد، Express بيكلم مين؟ اضغط على الـ Node الصح!",
+          "from": "api",
+          "answer": "redis",
+          "packet": "INCR rate-limit:ip",
+          "tone": "violet",
+          "history": [
+            {
+              "from": "client",
+              "to": "proxy",
+              "packet": "Req #101",
+              "tone": "amber"
+            },
+            {
+              "from": "proxy",
+              "to": "api",
+              "packet": "X-Forwarded-For",
+              "tone": "accent"
+            }
+          ],
+          "nodes": [
+            {
+              "id": "client",
+              "icon": "browser",
+              "label": "Client IP",
+              "why": "الطلب وصل من العميل بالفعل."
+            },
+            {
+              "id": "proxy",
+              "icon": "router",
+              "label": "Nginx Proxy",
+              "why": "Nginx مرّر الطلب مع X-Forwarded-For لـ Express."
+            },
+            {
+              "id": "api",
+              "icon": "server",
+              "label": "Express Worker",
+              "why": "الـ Worker ده واحد من 4 نسخ — فين المكان المركزي للعداد؟"
+            },
+            {
+              "id": "redis",
+              "icon": "cache",
+              "label": "Redis Store",
+              "why": "عاش! Redis Store بيخزن عداد مشترك سريع جداً بين كل نسخ Express."
+            }
+          ],
+          "links": [
+            {
+              "from": "client",
+              "to": "proxy"
+            },
+            {
+              "from": "proxy",
+              "to": "api"
+            },
+            {
+              "from": "api",
+              "to": "redis"
+            }
+          ],
+          "hint": "مخزن ذاكرة مركزي وسريع تقدر كل نسخ السيرفر تشارك فيه نفس العداد.",
+          "why": "في بيئة الإنتاج متعددة النسخ، لازم نستخدم Redis Store مع express-rate-limit عشان العداد يكون مشترك."
         }
       ]
     },
@@ -776,6 +1195,10 @@
     {
       "q": "إزاي هيدر Content-Security-Policy (CSP) بيحمي من XSS؟",
       "a": "بيحدد المصادر المسموح تحميل السكربتات منها (زي script-src 'self') ويمنع Inline Scripts غير الموقّعة بـ Nonce."
+    },
+    {
+      "q": "ليه بنفعّل app.set(\"trust proxy\", 1) لما نستخدم Rate Limiter ورا Nginx؟",
+      "a": "عشان Express يقرأ IP العميل الحقيقي من X-Forwarded-For بدل ما يحسب كل المستخدمين جايين من IP البروكسي الواحد."
     }
   ]
 }

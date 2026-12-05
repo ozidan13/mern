@@ -1,9 +1,9 @@
-# CodeHub MERN — `/lesson-game` Conversion Continuation Guide
+# CodeHub MERN — `/lesson-game` Conversion & v4.0 Studio Guide
 
-- **Last Updated**: `2026-11-30` (All Phases 0–10 Complete — Headerless Studio Update Applied Across All 106 Lessons)
+- **Last Updated**: `2026-12-05` (All Phases 1–10 Complete — `/lesson-game` v4.0 Dark Midnight Blueprint 3D Studio Across All 106 Lessons)
 - **Repository Root**: `F:\work\mern`
 - **Active Git Branch**: `main` *(STAY on `main` — NEVER create a new local branch)*
-- **Overall Progress**: **`106 / 106` lessons (`2,021` interactive stages) converted to headerless `/lesson-game` Mode A studios, packed, linted, studio-indexed (`data/curriculum.js` + `data/search-index.js` + `check-content.mjs`), and 8-viewport Chrome QA verified (`26,584 / 26,584` checks)** across all 8 tracks!
+- **Overall Progress**: **`106 / 106` lessons (`2,168` interactive stages, `1,115` doc tabs, `213` bespoke 3D scenes, `106` `trace` stages, `848` recall cards) rebuilt on `/lesson-game` v4.0 Dark Midnight Blueprint 3D Studio, packed (`208.3–245.7 KB`), depth-audited (`0` errors / `0` warnings), indexed (`data/curriculum.js` + `data/search-index.js`), and Chrome CDP QA verified (`10,176 / 10,176` viewport×view checks)** across all 8 tracks!
 
 > **How to use this document with another AI**: Provide this file together with the `/lesson-game` skill (`C:\Users\almoh\.gemini\config\skills\lesson-game\SKILL.md`). It contains the exact verified repository state, every phase's completion matrix, non-negotiable quality rules, already-built helper scripts, hard-won bug workarounds, and exact next actions so work continues seamlessly with zero duplicated effort.
 
@@ -13,19 +13,19 @@
 
 The CodeHub MERN platform (`F:\work\mern`) has **106 canonical lessons** across **8 tracks**. Each lesson is being converted into a **full, standalone, self-contained `/lesson-game` Mode A interactive learning studio** (`<slug>.lesson.json` source + packed `<slug>.html` runtime) in **pure Egyptian Arabic («كابتن كود»)** with **no summarization** — every lesson must serve as a complete reference so a student does not need external resources.
 
-### Track-by-Track Status (Verified on Disk `2026-11-30`)
+### Track-by-Track Status (Verified on Disk `2026-12-05` — v4.0 Dark Midnight Blueprint 3D Studio)
 
-| Track | Path | Total | `.lesson.json` Authored | Packed Studio HTML | 9 Clean `fsa-*` Metas | Lint & 8-VP Chrome QA | Git Status |
-|---|---|---:|---:|---:|---:|---|---|
-| 1. Foundations | `learn/foundations/` | 16 | 16 / 16 | 16 / 16 | 16 / 16 | PASS (`4,008 / 4,008` checks) | **Pushed** (`3de0ccc`) |
-| 2. React | `learn/react/` | 18 | 18 / 18 | 18 / 18 | 18 / 18 | PASS (`4,512 / 4,512` checks) | **Pushed** (`3de0ccc`) |
-| 3. Node.js | `learn/nodejs/` | 14 | 14 / 14 | 14 / 14 | 14 / 14 | PASS (`3,504 / 3,504` checks) | **Pushed** (`3de0ccc`) |
-| 4. Express.js | `learn/express/` | 14 | 14 / 14 | 14 / 14 | 14 / 14 | PASS (`2,928 / 2,928` checks) | **Committed & Pushed (Phase 9)** |
-| 5. PostgreSQL | `learn/postgresql/` | 10 | 10 / 10 | 10 / 10 | 10 / 10 | PASS (`2,688 / 2,688` checks) | **Committed & Pushed (Phase 9)** |
-| 6. Prisma | `learn/prisma/` | 10 | 10 / 10 | 10 / 10 | 10 / 10 | PASS (`2,664 / 2,664` checks) | **Committed & Pushed (Phase 9)** |
-| 7. MongoDB | `learn/mongodb/` | 10 | 10 / 10 | 10 / 10 | 10 / 10 | PASS (`2,640 / 2,640` checks) | **Committed & Pushed (Phase 9)** |
-| 8. Architecture | `learn/architecture/` | 14 | 14 / 14 | 14 / 14 | 14 / 14 | PASS (`3,640 / 3,640` checks) | **Committed & Pushed (Phase 9)** |
-| **TOTAL** | **`learn/*/`** | **106** | **106 / 106** | **106 / 106** | **106 / 106** | **`26,584 / 26,584` Verified** | **All 106 Synced to `origin/main`** |
+| Track | Path | Lessons | Docs / Stages | 3D Scenes / Trace | Packed HTML Size | Depth Audit & 4-VP Chrome QA |
+|---|---|---:|---:|---:|---:|---|
+| 1. Foundations | `learn/foundations/` | 16 / 16 | `160` / `325` | `32` / `16` | `215.9–230.3 KB` | PASS (`0` err/warn · `1,536` checks) |
+| 2. React 19 | `learn/react/` | 18 / 18 | `180` / `366` | `36` / `18` | `208.3–226.3 KB` | PASS (`0` err/warn · `1,728` checks) |
+| 3. Node.js 24 | `learn/nodejs/` | 14 / 14 | `140` / `284` | `28` / `14` | `217.7–227.4 KB` | PASS (`0` err/warn · `1,344` checks) |
+| 4. Express.js 5 | `learn/express/` | 14 / 14 | `140` / `278` | `29` / `14` | `208.3–226.2 KB` | PASS (`0` err/warn · `1,344` checks) |
+| 5. MongoDB 8 | `learn/mongodb/` | 10 / 10 | `115` / `205` | `20` / `10` | `225.3–245.7 KB` | PASS (`0` err/warn · `960` checks) |
+| 6. PostgreSQL 18 | `learn/postgresql/` | 10 / 10 | `118` / `208` | `20` / `10` | `226.7–244.5 KB` | PASS (`0` err/warn · `960` checks) |
+| 7. Prisma 7 | `learn/prisma/` | 10 / 10 | `115` / `208` | `20` / `10` | `222.7–239.7 KB` | PASS (`0` err/warn · `960` checks) |
+| 8. Architecture | `learn/architecture/` | 14 / 14 | `147` / `294` | `28` / `14` | `221.4–243.0 KB` | PASS (`0` err/warn · `1,344` checks) |
+| **TOTAL** | **`learn/*/`** | **106 / 106** | **`1,115` / `2,168`** | **`213` / `106`** | **`208.3–245.7 KB`** | **`106/106` Depth PASS · `10,176` Chrome Checks** |
 
 ### Phase 8 Completion Summary (Verified `2026-11-30`)
 - Fixed `b6-3` in `learn/architecture/system-design-case-studies.lesson.json` (removed inner `[req.body.id]` brackets inside `[[0|...]]` marker).
@@ -141,7 +141,7 @@ Follow every rule below when editing `system-design-case-studies.lesson.json` or
 
 ## 5. Maintenance & Future Additions Notes
 
-All **106 / 106 lessons (`2,021` stages)** across all **8 tracks** are now converted to `/lesson-game` Mode A studios and verified across `lesson-tool.mjs lint`, `scripts/check-content.mjs`, `scripts/gen-curriculum.mjs`, `scripts/build-search-index.mjs`, and 8-viewport Headless Chrome CDP QA (`26,584 / 26,584` checks). For any future new lesson or curriculum update:
-1. Author `<slug>.lesson.json` following Section 4 + `C:\Users\almoh\.gemini\config\skills\lesson-game\SKILL.md`.
-2. Pack & verify using `pack-and-audit-track.mjs <track>` and `qa-track.mjs <track>`.
+All **106 / 106 lessons (`1,115` doc tabs, `2,168` stages, `213` Three.js 3D scenes, `106` `trace` mechanics, `848` recall cards)** across all **8 tracks** run on `/lesson-game` v4.0 **Dark Midnight Blueprint 3D Studio** (`<html lang="ar" dir="ltr" data-layout="wide" data-theme="dark">`) and are verified across `scripts/audit-v4-depth.mjs --all` (`0` errors, `0` warnings), `scripts/check-content.mjs` (`106` files, `17` checks `PASSED`), `scripts/gen-curriculum.mjs`, `scripts/build-search-index.mjs` (`117` docs), and Headless Chrome 4-viewport QA (`scripts/qa-v4-chrome.mjs --all`, `10,176 / 10,176` checks). For any future new lesson or curriculum update:
+1. Author or edit `<slug>.lesson.json` following Section 4, `C:\Users\almoh\.gemini\config\skills\lesson-game\SKILL.md`, and `references/blueprint-stage.md`.
+2. Pack & audit using `node scripts/pack-v4-lessons.mjs --track <track>`, `node scripts/audit-v4-depth.mjs --track <track>`, and `node scripts/qa-v4-chrome.mjs --track <track>`.
 3. Refresh indexes & quality gate with `node scripts/gen-curriculum.mjs`, `node scripts/build-search-index.mjs`, and `node scripts/check-content.mjs`.

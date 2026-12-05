@@ -33,11 +33,27 @@
             "text": "لو زبون طلب أكلة خلصت من المطبخ، ده <bdi>Operational Error</bdi>: الجرسون بيعتذرله بأدب والمطعم بيكمّل شغل عادي. إنما لو أنبوبة الغاز بتسرّب في المطبخ، ده <bdi>Programmer Error</bdi>: لازم تخلي المكان وتقفل المحبس فوراً قبل ما تحصل كارثة!"
           },
           "table": {
-            "headers": ["المقارنة", "Operational Error", "Programmer Error"],
+            "headers": [
+              "المقارنة",
+              "Operational Error",
+              "Programmer Error"
+            ],
             "rows": [
-              ["السبب", "البيئة الخارجية أو إدخال اليوزر", "باج أو نسيان في كود المبرمج"],
-              ["أمثلة شائعة", "<bdi>ECONNREFUSED</bdi>، Timeout، 404", "<bdi>TypeError</bdi>، <bdi>ReferenceError</bdi>"],
-              ["التصرف الصح", "عالج الخطأ ورجّع رسالة واضحة", "سجّل الخطأ واقفل الـ <bdi>Process</bdi> للريستارت"]
+              [
+                "السبب",
+                "البيئة الخارجية أو إدخال اليوزر",
+                "باج أو نسيان في كود المبرمج"
+              ],
+              [
+                "أمثلة شائعة",
+                "<bdi>ECONNREFUSED</bdi>، Timeout، 404",
+                "<bdi>TypeError</bdi>، <bdi>ReferenceError</bdi>"
+              ],
+              [
+                "التصرف الصح",
+                "عالج الخطأ ورجّع رسالة واضحة",
+                "سجّل الخطأ واقفل الـ <bdi>Process</bdi> للريستارت"
+              ]
             ]
           },
           "filename": "classify-errors.js",
@@ -82,7 +98,7 @@
           ],
           "warning": "أكبر غلطة في الـ Production هي إنك تحط <code>try/catch</code> فاضي يبلع كل الأخطاء! ده بيخبي الباجز ويخلي السيرفر شغال زي الزومبي بيطلّع نتائج غلط.",
           "filename": "decision.js",
-          "code": "function handleError(err) {\n  console.error('Log:', err.message);\n\n  [[0|if (err.isOperational)]] {\n    return 'Handled safely — keep serving';\n  }\n\n  // Programmer Error: أوقف البروسيس\n  [[1|process.exitCode = 1]];\n  return 'Fatal bug — trigger restart';\n}\n\nconsole.log(handleError({ message: 'Not found', isOperational: true }));\nconsole.log(handleError(new TypeError('null ref')));",
+          "code": "function handleError(err) {\n  console.error('Log:', err.message);\n\n  [[0|if (err.isOperational)]] {\n    return 'Handled safely — keep serving';\n  }\n\n  // Programmer Error: أوقف البروسيس\n  [[1|process.exitCode = 1]];\n  return 'Fatal bug — trigger restart';\n}\n\nconsole.log(\n  handleError({ message: 'Not found', isOperational: true })\n);\nconsole.log(handleError(new TypeError('null ref')));",
           "spots": [
             {
               "title": "البوابة الفاصلة",
@@ -98,7 +114,136 @@
             "Handled safely — keep serving",
             "Log: null ref",
             "Fatal bug — trigger restart"
-          ]
+          ],
+          "scene": {
+            "title": "مسار القرار: Operational Error مقابل Programmer Error",
+            "nodes": [
+              {
+                "id": "req",
+                "icon": "client",
+                "label": "Request Flow",
+                "sub": "Error Thrown"
+              },
+              {
+                "id": "handler",
+                "icon": "api",
+                "label": "handleError()",
+                "sub": "Check Flag"
+              },
+              {
+                "id": "safe",
+                "icon": "shield",
+                "label": "4xx Response",
+                "sub": "Keep Serving"
+              },
+              {
+                "id": "crash",
+                "icon": "server",
+                "label": "Exit & Restart",
+                "sub": "exitCode = 1"
+              }
+            ],
+            "steps": [
+              {
+                "title": "وصول الخطأ لدالة المعالجة المركزية",
+                "say": "أي خطأ بيحصل بيتسجل في الـ <bdi>Log</bdi> الأول عشان نعرف سببه.",
+                "from": "req",
+                "to": "handler",
+                "tone": "amber",
+                "packet": "err",
+                "codeLine": [
+                  1,
+                  2
+                ]
+              },
+              {
+                "title": "فحص علامة isOperational",
+                "say": "بنفحص <bdi>err.isOperational</bdi> عشان نفرّق بين خطأ مستخدم متوقع وباج برمجي.",
+                "from": "handler",
+                "to": "handler",
+                "tone": "accent",
+                "packet": "isOperational?",
+                "codeLine": 4,
+                "inspect": {
+                  "summary": "Operational vs Programmer Error Triage",
+                  "segments": [
+                    {
+                      "name": "Log Error",
+                      "bytes": 24,
+                      "tone": "accent"
+                    },
+                    {
+                      "name": "isOperational",
+                      "bytes": 28,
+                      "tone": "ok"
+                    },
+                    {
+                      "name": "Fatal Restart",
+                      "bytes": 24,
+                      "tone": "bad"
+                    }
+                  ],
+                  "layers": [
+                    {
+                      "name": "OPERATIONAL",
+                      "tone": "ok",
+                      "fields": [
+                        [
+                          "examples",
+                          "404 Not Found, Validation, Timeout"
+                        ],
+                        [
+                          "action",
+                          "Send 4xx & keep process alive"
+                        ]
+                      ]
+                    },
+                    {
+                      "name": "PROGRAMMER",
+                      "tone": "bad",
+                      "fields": [
+                        [
+                          "examples",
+                          "TypeError, undefined.prop"
+                        ],
+                        [
+                          "action",
+                          "process.exitCode = 1 & PM2/K8s restart"
+                        ]
+                      ]
+                    }
+                  ],
+                  "raw": "if (err.isOperational) return \"Handled safely\";\nprocess.exitCode = 1;",
+                  "note": "الـ Programmer Error معناه إن حالة الذاكرة بقت غير موثوقة — لازم تعيد تشغيل البروسيس فوراً."
+                }
+              },
+              {
+                "title": "الأخطاء التشغيلية لا توقف السيرفر",
+                "say": "لو <bdi>isOperational === true</bdi>، بنرد برسالة واضحة والسيرفر يكمل خدمة باقي الناس.",
+                "from": "handler",
+                "to": "safe",
+                "tone": "ok",
+                "packet": "Handled Safely",
+                "codeLine": [
+                  4,
+                  6
+                ]
+              },
+              {
+                "title": "الأخطاء البرمجية توقف البروسيس بأمان",
+                "say": "لو باج برمجي، بنحدد <bdi>process.exitCode = 1</bdi> عشان الـ orchestrator يرصّته نضيف.",
+                "from": "handler",
+                "to": "crash",
+                "tone": "bad",
+                "packet": "Restart Process",
+                "codeLine": [
+                  9,
+                  10
+                ],
+                "focus": "all"
+              }
+            ]
+          }
         }
       ],
       "stages": [
@@ -132,8 +277,14 @@
           "coach": "اسأل نفسك: هل الخطأ ده سببه البيئة/اليوزر ولا المبرمج نسي حاجة في الكود؟",
           "hint": "الشبكة والداتا بيز ومدخلات اليوزر Operational، أما TypeError و ReferenceError فهي Programmer.",
           "buckets": [
-            { "id": "op", "label": "Operational Error (متوقع)" },
-            { "id": "prog", "label": "Programmer Error (باج)" }
+            {
+              "id": "op",
+              "label": "Operational Error (متوقع)"
+            },
+            {
+              "id": "prog",
+              "label": "Programmer Error (باج)"
+            }
           ],
           "items": [
             {
@@ -463,6 +614,57 @@
             }
           ],
           "answer": 1
+        },
+        {
+          "id": "s-trace-error-middleware",
+          "type": "trace",
+          "prompt": "جوا Express، دالة async رمت AppError(404) بتاع isOperational = true. لما نوصّل الخطأ لـ errorMiddleware، إيه المحطة الصح اللي هنرد بيها على العميل بدون ما نقتل السيرفر؟ اضغط عليها!",
+          "from": "mw",
+          "answer": "client4xx",
+          "packet": "404 JSON",
+          "tone": "ok",
+          "nodes": [
+            {
+              "id": "mw",
+              "icon": "api",
+              "label": "errorMiddleware",
+              "why": "استلم الخطأ وفحص إن isOperational === true."
+            },
+            {
+              "id": "client4xx",
+              "icon": "browser",
+              "label": "4xx JSON Response",
+              "why": "صح! الأخطاء التشغيلية بنرد فيها بكود 4xx واضح للعميل والسيرفر بيفضل شغال."
+            },
+            {
+              "id": "crash",
+              "icon": "server",
+              "label": "shutdown(1)",
+              "why": "لا! ده بنعمله فقط لو الخطأ Programmer Error (isOperational = false)."
+            },
+            {
+              "id": "swallow",
+              "icon": "cache",
+              "label": "Empty catch {}",
+              "why": "بلع الأخطاء أسوأ حاجة ممكن تعملها — العميل هيفضل مستني للأبد."
+            }
+          ],
+          "links": [
+            {
+              "from": "mw",
+              "to": "client4xx"
+            },
+            {
+              "from": "mw",
+              "to": "crash"
+            },
+            {
+              "from": "mw",
+              "to": "swallow"
+            }
+          ],
+          "hint": "الخطأ تشغيلي متوقع (404) — نرد على العميل ولا نوقف السيرفر؟",
+          "why": "الأخطاء التشغيلية (Operational) بنرد فيها بكود 4xx مناسب ونسيب السيرفر شغال."
         }
       ]
     },
@@ -481,11 +683,27 @@
             "زمان قبل <bdi>Node.js 15</bdi>، الـ <bdi>unhandledRejection</bdi> كان بيطبع تحذير بس ويسيب السيرفر شغال. لكن في <strong><bdi>Node.js 24</bdi></strong>، الافتراضي (<code>--unhandled-rejections=throw</code>) إنه بيتحول لـ <bdi>Uncaught Exception</bdi> ويقفل البروسيس فوراً بـ <code>exitCode = 1</code>!"
           ],
           "table": {
-            "headers": ["الحدث", "مصدره", "سلوكه الافتراضي في Node.js 24"],
+            "headers": [
+              "الحدث",
+              "مصدره",
+              "سلوكه الافتراضي في Node.js 24"
+            ],
             "rows": [
-              ["<code>uncaughtException</code>", "خطأ Sync أو EventEmitter error بدون listener", "يطبع الـ Stack ويخرج فوراً بـ <code>exit(1)</code>"],
-              ["<code>unhandledRejection</code>", "Promise مرفوض بدون <code>catch</code> أو <code>try/catch</code>", "يتحول لـ Uncaught Exception ويخرج بـ <code>exit(1)</code>"],
-              ["<code>uncaughtExceptionMonitor</code>", "مراقبة فقط قبل الخروج", "يسمحلك تسجّل اللوج من غير ما تمنع الخروج الآمن"]
+              [
+                "<code>uncaughtException</code>",
+                "خطأ Sync أو EventEmitter error بدون listener",
+                "يطبع الـ Stack ويخرج فوراً بـ <code>exit(1)</code>"
+              ],
+              [
+                "<code>unhandledRejection</code>",
+                "Promise مرفوض بدون <code>catch</code> أو <code>try/catch</code>",
+                "يتحول لـ Uncaught Exception ويخرج بـ <code>exit(1)</code>"
+              ],
+              [
+                "<code>uncaughtExceptionMonitor</code>",
+                "مراقبة فقط قبل الخروج",
+                "يسمحلك تسجّل اللوج من غير ما تمنع الخروج الآمن"
+              ]
             ]
           },
           "filename": "process-events.js",
@@ -635,7 +853,130 @@
           "console": [
             "Closing on SIGTERM...",
             "All in-flight requests finished -> DB closed -> exit(0)"
-          ]
+          ],
+          "scene": {
+            "title": "إغلاق السيرفر بأمان عند حدوث خطأ قاتل أو SIGTERM",
+            "nodes": [
+              {
+                "id": "sig",
+                "icon": "cloud",
+                "label": "SIGTERM / Fatal",
+                "sub": "shutdown()"
+              },
+              {
+                "id": "guard",
+                "icon": "shield",
+                "label": "shuttingDown",
+                "sub": "Idempotent Lock"
+              },
+              {
+                "id": "srv",
+                "icon": "server",
+                "label": "http.Server",
+                "sub": "server.close()"
+              },
+              {
+                "id": "db",
+                "icon": "db",
+                "label": "Database",
+                "sub": "db.close()"
+              }
+            ],
+            "steps": [
+              {
+                "title": "تفعيل دالة shutdown مع قفل التكرار",
+                "say": "بنستخدم علم <bdi>shuttingDown</bdi> عشان لو جت إشارتين ورا بعض مننفّذش الإغلاق مرتين.",
+                "from": "sig",
+                "to": "guard",
+                "tone": "amber",
+                "packet": "shutdown(sig)",
+                "codeLine": [
+                  3,
+                  5
+                ]
+              },
+              {
+                "title": "تصفية اتصالات HTTP المفتوحة",
+                "say": "دالة <bdi>server.close()</bdi> بتستنى الطلبات الحالية تخلص قبل ما تقفل.",
+                "from": "guard",
+                "to": "srv",
+                "tone": "accent",
+                "packet": "server.close()",
+                "codeLine": 8
+              },
+              {
+                "title": "إغلاق قاعدة البيانات وتفعيل شبكة الأمان",
+                "say": "بنقفل <bdi>await db.close()</bdi> وبنحط <bdi>setTimeout(..., 10_000).unref()</bdi> لو حاجة علّقت.",
+                "from": "srv",
+                "to": "db",
+                "tone": "violet",
+                "packet": "db.close()",
+                "codeLine": [
+                  9,
+                  14
+                ],
+                "inspect": {
+                  "summary": "Idempotent Graceful Shutdown",
+                  "segments": [
+                    {
+                      "name": "Lock Flag",
+                      "bytes": 16,
+                      "tone": "amber"
+                    },
+                    {
+                      "name": "HTTP Drain",
+                      "bytes": 32,
+                      "tone": "accent"
+                    },
+                    {
+                      "name": "DB Close",
+                      "bytes": 24,
+                      "tone": "violet"
+                    },
+                    {
+                      "name": "10s Timer",
+                      "bytes": 20,
+                      "tone": "bad"
+                    }
+                  ],
+                  "layers": [
+                    {
+                      "name": "LOCK",
+                      "tone": "amber",
+                      "fields": [
+                        [
+                          "if (shuttingDown) return",
+                          "Prevents double-close race"
+                        ]
+                      ]
+                    },
+                    {
+                      "name": "TIMEOUT",
+                      "tone": "bad",
+                      "fields": [
+                        [
+                          "10_000 ms",
+                          ".unref() force exit(1) if DB hangs"
+                        ]
+                      ]
+                    }
+                  ],
+                  "raw": "setTimeout(() => process.exit(1), 10_000).unref();",
+                  "note": "شبكة الأمان بالـ 10 ثواني بتضمن إن السيرفر ميتعلّقش للأبد كـ Zombie process."
+                }
+              },
+              {
+                "title": "الخروج بكود الحالة المناسب",
+                "say": "بنخرج بـ <bdi>0</bdi> للإغلاق الطبيعي أو <bdi>1</bdi> في حالة الخطأ القاتل.",
+                "from": "db",
+                "to": "sig",
+                "tone": "ok",
+                "packet": "process.exit()",
+                "codeLine": 10,
+                "focus": "all"
+              }
+            ]
+          }
         },
         {
           "tab": "أسرار الـ Senior Interviews",
@@ -657,7 +998,7 @@
             }
           ],
           "filename": "central-handler.js",
-          "code": "export function errorMiddleware(err, req, res, next) {\n  logger.error({ err, reqId: req.id });\n\n  [[0|if (err.isOperational)]] {\n    return res.status(err.statusCode).json({\n      code: err.code,\n      message: err.message\n    });\n  }\n\n  // Programmer error: متسرّبش التفاصيل لليوزر\n  res.status(500).json({ code: 'INTERNAL', message: 'Something went wrong' });\n  [[1|shutdown('FATAL_ERROR', 1)]];\n}",
+          "code": "export function errorMiddleware(err, req, res, next) {\n  logger.error({ err, reqId: req.id });\n\n  [[0|if (err.isOperational)]] {\n    return res.status(err.statusCode).json({\n      code: err.code,\n      message: err.message\n    });\n  }\n\n  // Programmer error: متسرّبش التفاصيل لليوزر\n  res.status(500).json({\n    code: 'INTERNAL',\n    message: 'Something went wrong'\n  });\n  [[1|shutdown('FATAL_ERROR', 1)]];\n}",
           "spots": [
             {
               "title": "رد آمن للأخطاء التشغيلية",
@@ -780,7 +1121,7 @@
           "prompt": "كود الإنتاج ده فيه قنبلتين موقوتتين! اصطادهم قبل ما يطلعوا Production.",
           "coach": "بص على طريقة التعامل مع uncaughtException وبص على الـ return جوا try/catch.",
           "hint": "ممنوع تبلع uncaughtException من غير خروج، وممنوع تنسى await قبل return جوا try.",
-          "code": "[[0|process.on('uncaughtException', (err) => { console.log(err); });]]\n\nasync function chargeCard(data) {\n  try {\n    [[1|return stripe.charges.create(data);]]\n  } catch (err) {\n    [[ok|throw new AppError('Payment failed', { statusCode: 502, cause: err });]]\n  }\n}",
+          "code": "[[0|process.on('uncaughtException', (err) => {\n  console.log(err);\n});]]\n\nasync function chargeCard(data) {\n  try {\n    [[1|return stripe.charges.create(data);]]\n  } catch (err) {\n    [[ok|throw new AppError('Payment failed', {\n      statusCode: 502, cause: err\n    });]]\n  }\n}",
           "bugs": [
             {
               "why": "بلع uncaughtException والاكتفاء بـ console.log بيخلي السيرفر يكمل شغل بذاكرة ممكن تكون بايظة! لازم Graceful Shutdown و exit(1)."
@@ -868,6 +1209,10 @@
     {
       "q": "إيه لازمة .unref() على تايمر الأمان في الـ Graceful Shutdown؟",
       "a": "بتخلي التايمر ميمسكش الـ Event Loop لو الطلبات والـ DB قفلوا بدري، فالبروسيس يخرج فوراً بدل ما يستنى مدة التايمر على الفاضي."
+    },
+    {
+      "q": "ليه بنمرر { cause: err } لما نرمي خطأ جديد في ES2022+ / Node.js 24؟",
+      "a": "عشان نحافظ على سلسلة الأخطاء الأصلية (Error Cause Chain) والـ stack trace الحقيقي في الـ logs من غير ما نكشف تفاصيل داخلية للعميل."
     }
   ]
 }

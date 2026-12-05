@@ -31,13 +31,200 @@
           "filename": "SafeComment.jsx",
           "code": "import DOMPurify from 'dompurify';\n\nfunction SafeComment({ rawHtml }) {\n  [[0|const cleanHtml = DOMPurify.sanitize(rawHtml);]]\n  return (\n    <div\n      [[1|dangerouslySetInnerHTML={{ __html: cleanHtml }}]]\n    />\n  );\n}",
           "spots": [
-            { "title": "DOMPurify.sanitize", "say": "بتشيل أي تاجات <script> أو event handlers خبيثة وتسيب الـ HTML الآمن فقط." },
-            { "title": "الحقن بعد التطهير", "say": "كده dangerouslySetInnerHTML بياخد كود مطهّر 100% وآمن للعرض." }
+            {
+              "title": "DOMPurify.sanitize",
+              "say": "بتشيل أي تاجات <script> أو event handlers خبيثة وتسيب الـ HTML الآمن فقط."
+            },
+            {
+              "title": "الحقن بعد التطهير",
+              "say": "كده dangerouslySetInnerHTML بياخد كود مطهّر 100% وآمن للعرض."
+            }
           ],
           "console": [
             "Input: '<img src=x onerror=alert(1)><b>Hi</b>'",
             "DOMPurify output: '<img src=\"x\"><b>Hi</b>'"
-          ]
+          ],
+          "callout": {
+            "kind": "warn",
+            "title": "تشبيه الطرد المجهول (بوابة الأمان)",
+            "text": "تخيل إن بيانات المستخدمين جاية في «طرد مقفول» من الشارع: لو فتحته وحطيته جوا <bdi>dangerouslySetInnerHTML</bdi> زي ما هو، كأنك بتدخل متفجرات <bdi>XSS</bdi> بيتك! لازم تعديه على جهاز التفتيش (<bdi>DOMPurify</bdi>) الأول."
+          },
+          "scene": {
+            "title": "تطهير HTML غير الموثوق عبر DOMPurify قبل الحقن في DOM",
+            "nodes": [
+              {
+                "id": "user",
+                "icon": "client",
+                "label": "User Input",
+                "sub": "<img onerror=...>"
+              },
+              {
+                "id": "purify",
+                "icon": "shield",
+                "label": "DOMPurify",
+                "sub": "sanitize()"
+              },
+              {
+                "id": "react",
+                "icon": "worker",
+                "label": "React Render",
+                "sub": "__html"
+              },
+              {
+                "id": "dom",
+                "icon": "dom",
+                "label": "Safe DOM",
+                "sub": "Clean HTML"
+              }
+            ],
+            "links": [
+              {
+                "from": "user",
+                "to": "purify",
+                "label": "raw HTML"
+              },
+              {
+                "from": "purify",
+                "to": "react",
+                "label": "clean HTML"
+              },
+              {
+                "from": "react",
+                "to": "dom",
+                "label": "render"
+              }
+            ],
+            "steps": [
+              {
+                "title": "استلام HTML خام يحتوي على سكريبت خبيث",
+                "say": "المستخدم بعت نص فيه وسم <bdi>img</bdi> مستخبي جواه <bdi>onerror=alert(1)</bdi> عشان يسرق التوكن!",
+                "from": "user",
+                "to": "purify",
+                "tone": "bad",
+                "packet": "<img src=x onerror=...>",
+                "codeLine": 2,
+                "facts": [
+                  [
+                    "THREAT",
+                    "XSS Payload"
+                  ],
+                  [
+                    "RISK",
+                    "Token Theft"
+                  ]
+                ]
+              },
+              {
+                "title": "تطهير النص عبر DOMPurify.sanitize()",
+                "say": "مكتبة <bdi>DOMPurify</bdi> بتحلل الـ <bdi>HTML</bdi> وتمسح أي <bdi>script</bdi> أو <bdi>event handlers</bdi> خطيرة وتسيب التنسيق الآمن بس.",
+                "from": "purify",
+                "to": "purify",
+                "tone": "ok",
+                "packet": "Strip onerror & script",
+                "codeLine": 5,
+                "facts": [
+                  [
+                    "STRIPPED",
+                    "onerror, <script>"
+                  ],
+                  [
+                    "KEPT",
+                    "<b>, <p>, <i>"
+                  ]
+                ],
+                "inspect": {
+                  "summary": "DOMPurify Sanitization Pipeline",
+                  "segments": [
+                    {
+                      "name": "Unsafe Input",
+                      "bytes": 42,
+                      "tone": "bad"
+                    },
+                    {
+                      "name": "Allowlist Filter",
+                      "bytes": 24,
+                      "tone": "amber"
+                    },
+                    {
+                      "name": "Sanitized Output",
+                      "bytes": 20,
+                      "tone": "ok"
+                    }
+                  ],
+                  "layers": [
+                    {
+                      "name": "REMOVED VECTORS",
+                      "tone": "bad",
+                      "fields": [
+                        [
+                          "<script>",
+                          "Dropped"
+                        ],
+                        [
+                          "onerror=...",
+                          "Attribute stripped"
+                        ],
+                        [
+                          "javascript:",
+                          "Protocol blocked"
+                        ]
+                      ]
+                    },
+                    {
+                      "name": "SAFE RESULT",
+                      "tone": "ok",
+                      "fields": [
+                        [
+                          "output",
+                          "\"<p>أهلاً <b>بيكم</b></p>\""
+                        ]
+                      ]
+                    }
+                  ],
+                  "raw": "const clean = DOMPurify.sanitize(rawBio);\n// <img src=x onerror=steal()> -> <img src=\"x\">",
+                  "note": "أبداً متثقش في HTML جاي من المستخدم أو من قاعدة البيانات؛ التطهير إجباري قبل dangerouslySetInnerHTML."
+                }
+              },
+              {
+                "title": "تمرير النص النظيف إلى React",
+                "say": "بعد التطهير، بنمرر <bdi>cleanHTML</bdi> جوا <bdi>dangerouslySetInnerHTML</bdi> بأمان تام.",
+                "from": "purify",
+                "to": "react",
+                "tone": "accent",
+                "packet": "{ __html: clean }",
+                "codeLine": 7,
+                "facts": [
+                  [
+                    "PROP",
+                    "dangerouslySetInnerHTML"
+                  ],
+                  [
+                    "STATUS",
+                    "Verified"
+                  ]
+                ]
+              },
+              {
+                "title": "عرض آمن في المتصفح",
+                "say": "المتصفح بيعرض التنسيق المطلوب بدون تشغيل أي كود <bdi>JavaScript</bdi> خبيث.",
+                "from": "react",
+                "to": "dom",
+                "tone": "ok",
+                "packet": "Safe DOM Painted",
+                "codeLine": 9,
+                "facts": [
+                  [
+                    "XSS",
+                    "0"
+                  ],
+                  [
+                    "STATUS",
+                    "Protected"
+                  ]
+                ]
+              }
+            ]
+          }
         },
         {
           "tab": "حماية روابط href",
@@ -54,8 +241,14 @@
           "filename": "sanitizeUrl.js",
           "code": "export function sanitizeUrl(url) {\n  const clean = url.trim().toLowerCase();\n  [[0|if (clean.startsWith('javascript:') ||]]\n      clean.startsWith('data:text/html')) {\n    [[1|return 'about:blank';]]\n  }\n  return url;\n}",
           "spots": [
-            { "title": "فحص البروتوكول الخبيث", "say": "بنعمل trim و toLowerCase عشان المهاجم مايهربش بمسافات أو حروف كابيتال زي JaVaScRiPt:." },
-            { "title": "الحظر الآمن", "say": "بنبدّل أي رابط خبيث بـ about:blank عشان ماينفذش أي كود." }
+            {
+              "title": "فحص البروتوكول الخبيث",
+              "say": "بنعمل trim و toLowerCase عشان المهاجم مايهربش بمسافات أو حروف كابيتال زي JaVaScRiPt:."
+            },
+            {
+              "title": "الحظر الآمن",
+              "say": "بنبدّل أي رابط خبيث بـ about:blank عشان ماينفذش أي كود."
+            }
           ],
           "console": [
             "sanitizeUrl('javascript:alert(1)') -> 'about:blank'",
@@ -69,17 +262,21 @@
           "type": "bughunt",
           "prompt": "اقنص ثغرتين XSS في مكون بطاقة المستخدم ده قبل ما يطلع Production!",
           "coach": "دور على أي HTML خام بدون تطهير، وأي رابط مستخدم بيتحط مباشرة في href.",
-          "hint": "شوف rawBio في dangerouslySetInnerHTML و website في <a href>.",
+          "hint": "شوف rawBio في dangerouslySetInnerHTML و website في رابط href.",
           "code": "function ProfileCard({ user }) {\n  return (\n    <article>\n      [[ok|<h2>{user.name}</h2>]]\n      [[0|<div dangerouslySetInnerHTML={{ __html: user.rawBio }} />]]\n      [[1|<a href={user.website}>الموقع الشخصي</a>]]\n    </article>\n  );\n}",
           "bugs": [
-            { "why": "تمرير user.rawBio مباشرة لـ dangerouslySetInnerHTML بدون DOMPurify.sanitize بيسمح بحقن <script> خبيث." },
-            { "why": "تمرير user.website مباشرة لـ href بدون فحص البروتوكول بيسمح بروابط javascript: الخبيثة!" }
+            {
+              "why": "تمرير user.rawBio مباشرة لـ dangerouslySetInnerHTML بدون DOMPurify.sanitize بيسمح بحقن <script> خبيث."
+            },
+            {
+              "why": "تمرير user.website مباشرة لـ href بدون فحص البروتوكول بيسمح بروابط javascript: الخبيثة!"
+            }
           ]
         },
         {
           "id": "s1-2",
           "type": "choice",
-          "prompt": "إزاي تحمي تطبيق ريآكت من XSS لما تعرض رابط مدخل من المستخدم جوا <a href={userUrl}>؟",
+          "prompt": "إزاي تحمي تطبيق ريآكت من XSS لما تعرض رابط مدخل من المستخدم جوا وسم a؟",
           "coach": "افتكر هل ريآكت بتحمي href تلقائياً ولا لازم تفحص البروتوكول بنفسك.",
           "hint": "اسمح بـ http:// و https:// واحظر javascript: و data:.",
           "options": [
@@ -137,15 +334,33 @@
             "3. <bdi><strong>CLS (Cumulative Layout Shift)</strong></bdi>: ثبات التصميم بدون قفزات مفاجئة (الهدف <bdi>&lt; 0.1</bdi>). حسّنه بتحديد <bdi><code>width</code></bdi> و <bdi><code>height</code></bdi> الصريحة لكل الصور."
           ],
           "cards": [
-            { "title": "LCP (< 2.5s)", "code": "fetchPriority='high'", "desc": "سرعة ظهور أكبر صورة أو عنوان رئيسي." },
-            { "title": "INP (< 200ms)", "code": "startTransition()", "desc": "سرعة استجابة الواجهة لكل تفاعل مستخدم." },
-            { "title": "CLS (< 0.1)", "code": "width + height", "desc": "منع قفزات التخطيط بحجز مساحة الصور مسبقاً." }
+            {
+              "title": "LCP (< 2.5s)",
+              "code": "fetchPriority='high'",
+              "desc": "سرعة ظهور أكبر صورة أو عنوان رئيسي."
+            },
+            {
+              "title": "INP (< 200ms)",
+              "code": "startTransition()",
+              "desc": "سرعة استجابة الواجهة لكل تفاعل مستخدم."
+            },
+            {
+              "title": "CLS (< 0.1)",
+              "code": "width + height",
+              "desc": "منع قفزات التخطيط بحجز مساحة الصور مسبقاً."
+            }
           ],
           "filename": "HeroImage.jsx",
           "code": "export function HeroImage() {\n  return (\n    <img\n      src='/hero.webp'\n      alt='منصة كودهاب'\n      [[0|width={1200} height={600}]]\n      [[1|fetchPriority='high']]\n    />\n  );\n}",
           "spots": [
-            { "title": "أبعاد صريحة (CLS)", "say": "المتصفح بيحسب نسبة العرض للطول ويحجز المساحة قبل تحميل الصورة فيمنع قفزات CLS." },
-            { "title": "أولوية تحميل (LCP)", "say": "بتبلغ المتصفح يحمّل الصورة الرئيسية بأعلى أولوية لتحسين LCP." }
+            {
+              "title": "أبعاد صريحة (CLS)",
+              "say": "المتصفح بيحسب نسبة العرض للطول ويحجز المساحة قبل تحميل الصورة فيمنع قفزات CLS."
+            },
+            {
+              "title": "أولوية تحميل (LCP)",
+              "say": "بتبلغ المتصفح يحمّل الصورة الرئيسية بأعلى أولوية لتحسين LCP."
+            }
           ],
           "console": [
             "LCP: 1.4s (Good) | CLS: 0.00 (Good)"
@@ -163,8 +378,14 @@
           "filename": "FastSearch.jsx",
           "code": "import { useState, startTransition } from 'react';\n\nfunction FastSearch({ products }) {\n  const [query, setQuery] = useState('');\n  const [filtered, setFiltered] = useState(products);\n  function onType(e) {\n    const val = e.target.value;\n    [[0|setQuery(val);]]\n    [[1|startTransition(() => {]]\n      setFiltered(products.filter((p) => p.name.includes(val)));\n    });\n  }\n  return <input value={query} onChange={onType} />;\n}",
           "spots": [
-            { "title": "تحديث عاجل (Urgent)", "say": "تحديث النص جوا مربع البحث بيحصل فوراً عشان المستخدم مايحسش بأي تأخير." },
-            { "title": "startTransition (Interruptible)", "say": "تصفية آلاف المنتجات بتتأجل كأولوية منخفضة وقابلة للمقاطعة، فمؤشر INP يفضل ممتاز أقل من 200ms." }
+            {
+              "title": "تحديث عاجل (Urgent)",
+              "say": "تحديث النص جوا مربع البحث بيحصل فوراً عشان المستخدم مايحسش بأي تأخير."
+            },
+            {
+              "title": "startTransition (Interruptible)",
+              "say": "تصفية آلاف المنتجات بتتأجل كأولوية منخفضة وقابلة للمقاطعة، فمؤشر INP يفضل ممتاز أقل من 200ms."
+            }
           ],
           "console": [
             "Keystroke painted in 12ms -> INP: 18ms (Green!)"
@@ -179,10 +400,22 @@
           "coach": "فرق بين سرعة الظهور (LCP) وسرعة الاستجابة (INP) وثبات التخطيط (CLS).",
           "hint": "CLS للقفزات البصرية، و INP للاستجابة للتفاعلات.",
           "pairs": [
-            ["LCP (< 2.5s)", "سرعة ظهور أكبر عنصر مرئي في الشاشة"],
-            ["INP (< 200ms)", "سرعة استجابة الواجهة لكل نقرة وكتابة (بديل FID)"],
-            ["CLS (< 0.1)", "ثبات التخطيط ومنع قفزات العناصر أثناء التحميل"],
-            ["startTransition", "تأجيل التحديثات الثقيلة كأولوية منخفضة لتحسين INP"]
+            [
+              "LCP (< 2.5s)",
+              "سرعة ظهور أكبر عنصر مرئي في الشاشة"
+            ],
+            [
+              "INP (< 200ms)",
+              "سرعة استجابة الواجهة لكل نقرة وكتابة (بديل FID)"
+            ],
+            [
+              "CLS (< 0.1)",
+              "ثبات التخطيط ومنع قفزات العناصر أثناء التحميل"
+            ],
+            [
+              "startTransition",
+              "تأجيل التحديثات الثقيلة كأولوية منخفضة لتحسين INP"
+            ]
           ]
         },
         {
@@ -256,8 +489,14 @@
           "filename": "AccessibleModal.jsx",
           "code": "<div\n  [[0|role='dialog']]\n  [[1|aria-modal='true']]\n  aria-labelledby='modal-title'\n>\n  <h2 id='modal-title'>تأكيد الحذف</h2>\n  <button type='button' onClick={onClose}>إغلاق</button>\n</div>",
           "spots": [
-            { "title": "role='dialog'", "say": "بتبلغ قارئ الشاشة إن العنصر ده نافذة حوارية منبثقة." },
-            { "title": "aria-modal='true'", "say": "بتحدد إن المحتوى اللي ورا النافذة معطّل مؤقتاً لحد ما المستخدم يقفلها." }
+            {
+              "title": "role='dialog'",
+              "say": "بتبلغ قارئ الشاشة إن العنصر ده نافذة حوارية منبثقة."
+            },
+            {
+              "title": "aria-modal='true'",
+              "say": "بتحدد إن المحتوى اللي ورا النافذة معطّل مؤقتاً لحد ما المستخدم يقفلها."
+            }
           ],
           "console": [
             "Screen Reader: 'Dialog: تأكيد الحذف, button إغلاق'"
@@ -274,8 +513,14 @@
           "filename": "StatusToast.jsx",
           "code": "export function StatusToast({ message }) {\n  return (\n    <div\n      [[0|role='status']]\n      [[1|aria-live='polite']]\n    >\n      <span aria-hidden='true'>✓</span> {message}\n    </div>\n  );\n}",
           "spots": [
-            { "title": "role='status'", "say": "يعرّف العنصر كمنطقة تحديث حالة غير مقاطعة للمستخدم." },
-            { "title": "aria-live='polite'", "say": "يخلي قارئ الشاشة يقرأ الرسالة الجديدة تلقائياً بمجرد ما يخلص الجملة اللي بيقرأها." }
+            {
+              "title": "role='status'",
+              "say": "يعرّف العنصر كمنطقة تحديث حالة غير مقاطعة للمستخدم."
+            },
+            {
+              "title": "aria-live='polite'",
+              "say": "يخلي قارئ الشاشة يقرأ الرسالة الجديدة تلقائياً بمجرد ما يخلص الجملة اللي بيقرأها."
+            }
           ],
           "console": [
             "Live region announced: 'تم حفظ التعديلات بنجاح'"
@@ -289,17 +534,43 @@
           "layout": "columns",
           "prompt": "صنّف كل ممارسة من دول: هل هي متوافقة مع معايير Accessibility ولا Anti-Pattern بيضر المستخدمين؟",
           "coach": "افتكر قواعد الكيبورد، aria-live، وتباين الألوان.",
-          "hint": "<button> و Focus Trap و aria-live صح؛ أما <div onClick> و outline: none فغلط.",
+          "hint": "وسم button و Focus Trap و aria-live صح؛ أما div onClick و outline: none فغلط.",
           "buckets": [
-            { "id": "good", "label": "معيار Accessibility سليم" },
-            { "id": "bad", "label": "Anti-Pattern (مضر)" }
+            {
+              "id": "good",
+              "label": "معيار Accessibility سليم"
+            },
+            {
+              "id": "bad",
+              "label": "Anti-Pattern (مضر)"
+            }
           ],
           "items": [
-            { "t": "استخدام <button type='button'> للأزرار التفاعلية", "b": "good", "why": "بيدعم الكيبورد و Tab و Enter و Space وقارئات الشاشة تلقائياً." },
-            { "t": "عمل زرار باستخدام <div onClick={save}> بدون role أو keyboard", "b": "bad", "why": "مستخدم الكيبورد مش هيقدر يوصله ولا يضغطه أبداً." },
-            { "t": "إضافة aria-live='polite' لرسائل الـ Toast الديناميكية", "b": "good", "why": "بيخلي قارئات الشاشة تعلن الإشعار فور ظهوره." },
-            { "t": "إخفاء إطار التركيز بـ outline: none بدون بديل مرئي", "b": "bad", "why": "بيعمي مستخدم الكيبورد تماماً ومايخليهوش عارف هو واقف فين." },
-            { "t": "تطبيق Focus Trap وزر Escape جوا الـ Modal", "b": "good", "why": "بيضمن إن التنقل يفضل جوا النافذة المفتوحة ويرجع لمكانه عند الإغلاق." }
+            {
+              "t": "استخدام <button type='button'> للأزرار التفاعلية",
+              "b": "good",
+              "why": "بيدعم الكيبورد و Tab و Enter و Space وقارئات الشاشة تلقائياً."
+            },
+            {
+              "t": "عمل زرار باستخدام <div onClick={save}> بدون role أو keyboard",
+              "b": "bad",
+              "why": "مستخدم الكيبورد مش هيقدر يوصله ولا يضغطه أبداً."
+            },
+            {
+              "t": "إضافة aria-live='polite' لرسائل الـ Toast الديناميكية",
+              "b": "good",
+              "why": "بيخلي قارئات الشاشة تعلن الإشعار فور ظهوره."
+            },
+            {
+              "t": "إخفاء إطار التركيز بـ outline: none بدون بديل مرئي",
+              "b": "bad",
+              "why": "بيعمي مستخدم الكيبورد تماماً ومايخليهوش عارف هو واقف فين."
+            },
+            {
+              "t": "تطبيق Focus Trap وزر Escape جوا الـ Modal",
+              "b": "good",
+              "why": "بيضمن إن التنقل يفضل جوا النافذة المفتوحة ويرجع لمكانه عند الإغلاق."
+            }
           ]
         },
         {
@@ -310,9 +581,18 @@
           "hint": "اضغط على aria-label و aria-hidden و aria-live.",
           "code": "<div>\n  <button [[0|aria-label='إغلاق النافذة']] onClick={close}>\n    <svg [[1|aria-hidden='true']]>...</svg>\n  </button>\n  <p [[2|aria-live='polite']]>{statusMsg}</p>\n</div>",
           "spots": [
-            { "title": "aria-label", "say": "بيدي الزرار الأيقوني اسم مسموع واضح لقارئات الشاشة لأنه مفيش جواه نص." },
-            { "title": "aria-hidden='true'", "say": "بيخفي الأيقونة الزخرفية عن قارئ الشاشة عشان مايقرأش مسار SVG ملوش معنى." },
-            { "title": "aria-live='polite'", "say": "بيعلن أي تغيير يحصل في statusMsg تلقائياً بدون إزعاج." }
+            {
+              "title": "aria-label",
+              "say": "بيدي الزرار الأيقوني اسم مسموع واضح لقارئات الشاشة لأنه مفيش جواه نص."
+            },
+            {
+              "title": "aria-hidden='true'",
+              "say": "بيخفي الأيقونة الزخرفية عن قارئ الشاشة عشان مايقرأش مسار SVG ملوش معنى."
+            },
+            {
+              "title": "aria-live='polite'",
+              "say": "بيعلن أي تغيير يحصل في statusMsg تلقائياً بدون إزعاج."
+            }
           ]
         },
         {
@@ -320,11 +600,15 @@
           "type": "bughunt",
           "prompt": "اقنص مشكلتين Accessibility في مكون شريط الإشعارات ده!",
           "coach": "دور على عنصر قابل للنقر مش button، وصورة بدون وصف alt.",
-          "hint": "بص على <div onClick> وعلى وسم <img />.",
+          "hint": "بص على div onClick وعلى وسم img الناقص.",
           "code": "function Banner({ onDismiss }) {\n  return (\n    <section [[ok|aria-live='polite']]>\n      [[0|<img src='/sale.png' />]]\n      <span>خصم 20% اليوم</span>\n      [[1|<div onClick={onDismiss}>X</div>]]\n    </section>\n  );\n}",
           "bugs": [
-            { "why": "الصورة ناقصها خاصية alt وصفية (أو alt='' لو زخرفية) عشان قارئات الشاشة." },
-            { "why": "استخدام <div onClick> بدل <button aria-label='إغلاق'> بيمنع مستخدمي الكيبورد من قفل الشريط." }
+            {
+              "why": "الصورة ناقصها خاصية alt وصفية (أو alt='' لو زخرفية) عشان قارئات الشاشة."
+            },
+            {
+              "why": "استخدام <div onClick> بدل <button aria-label='إغلاق'> بيمنع مستخدمي الكيبورد من قفل الشريط."
+            }
           ]
         }
       ]
@@ -346,14 +630,198 @@
           "filename": "SafeErrorBoundary.jsx",
           "code": "class SafeErrorBoundary extends React.Component {\n  state = { hasError: false };\n  [[0|static getDerivedStateFromError() {]]\n    return { hasError: true };\n  }\n  [[1|componentDidCatch(error, info) {]]\n    logErrorToSentry(error, info);\n  }\n  render() {\n    if (this.state.hasError) return <FallbackUI />;\n    [[2|return this.props.children;]]\n  }\n}",
           "spots": [
-            { "title": "getDerivedStateFromError", "say": "بتلتقط الخطأ أثناء الـ Render وترجّع { hasError: true } لعرض الواجهة البديلة." },
-            { "title": "componentDidCatch", "say": "مكان الـ Side Effects: بتبعت تفاصيل الخطأ والـ Component Stack لـ Sentry." },
-            { "title": "this.props.children", "say": "لو مفيش خطأ، بترسم المكونات الداخلية بشكل طبيعي تماماً." }
+            {
+              "title": "getDerivedStateFromError",
+              "say": "بتلتقط الخطأ أثناء الـ Render وترجّع { hasError: true } لعرض الواجهة البديلة."
+            },
+            {
+              "title": "componentDidCatch",
+              "say": "مكان الـ Side Effects: بتبعت تفاصيل الخطأ والـ Component Stack لـ Sentry."
+            },
+            {
+              "title": "this.props.children",
+              "say": "لو مفيش خطأ، بترسم المكونات الداخلية بشكل طبيعي تماماً."
+            }
           ],
           "console": [
             "Error caught in ChartWidget -> Sent to Sentry",
             "Rendered <FallbackUI /> while Navbar & Sidebar stayed alive!"
-          ]
+          ],
+          "scene": {
+            "title": "التقاط أخطاء الشجرة في Error Boundary وحماية باقي التطبيق",
+            "nodes": [
+              {
+                "id": "child",
+                "icon": "browser",
+                "label": "Widget Child",
+                "sub": "throws Error!"
+              },
+              {
+                "id": "eb",
+                "icon": "shield",
+                "label": "ErrorBoundary",
+                "sub": "getDerivedState"
+              },
+              {
+                "id": "fallback",
+                "icon": "dom",
+                "label": "Fallback UI",
+                "sub": "Safe Message"
+              },
+              {
+                "id": "app",
+                "icon": "worker",
+                "label": "Rest of App",
+                "sub": "Still Alive!"
+              }
+            ],
+            "links": [
+              {
+                "from": "child",
+                "to": "eb",
+                "label": "throws"
+              },
+              {
+                "from": "eb",
+                "to": "fallback",
+                "label": "hasError: true"
+              },
+              {
+                "from": "eb",
+                "to": "app",
+                "label": "isolated"
+              }
+            ],
+            "steps": [
+              {
+                "title": "حدوث خطأ مفاجئ أثناء Render الابن",
+                "say": "مكون فرعي حاول يقرأ خاصية من <bdi>undefined</bdi> ورمى <bdi>TypeError</bdi> أثناء الـ <bdi>Render</bdi>.",
+                "from": "child",
+                "to": "eb",
+                "tone": "bad",
+                "packet": "throw TypeError",
+                "codeLine": 3,
+                "facts": [
+                  [
+                    "PHASE",
+                    "Render"
+                  ],
+                  [
+                    "CAUSE",
+                    "Null Reference"
+                  ]
+                ]
+              },
+              {
+                "title": "التقاط الخطأ في getDerivedStateFromError",
+                "say": "بدل ما التطبيق كله ينهار بشاشة بيضاء، أقرب <bdi>ErrorBoundary</bdi> فوقه بيلتقط الخطأ ويحول <bdi>hasError</bdi> لـ <bdi>true</bdi>.",
+                "from": "eb",
+                "to": "eb",
+                "tone": "amber",
+                "packet": "hasError = true",
+                "codeLine": 6,
+                "facts": [
+                  [
+                    "HOOK",
+                    "getDerivedStateFromError"
+                  ],
+                  [
+                    "STATE",
+                    "Fallback"
+                  ]
+                ],
+                "inspect": {
+                  "summary": "Error Boundary Catch Scope",
+                  "segments": [
+                    {
+                      "name": "Caught (Render)",
+                      "bytes": 32,
+                      "tone": "ok"
+                    },
+                    {
+                      "name": "Uncaught (Async/Events)",
+                      "bytes": 28,
+                      "tone": "amber"
+                    }
+                  ],
+                  "layers": [
+                    {
+                      "name": "CAUGHT BY ERROR BOUNDARY",
+                      "tone": "ok",
+                      "fields": [
+                        [
+                          "Render errors",
+                          "Yes"
+                        ],
+                        [
+                          "Lifecycle methods",
+                          "Yes"
+                        ],
+                        [
+                          "Constructors",
+                          "Yes"
+                        ]
+                      ]
+                    },
+                    {
+                      "name": "NOT CAUGHT (USE TRY/CATCH)",
+                      "tone": "amber",
+                      "fields": [
+                        [
+                          "onClick handlers",
+                          "No"
+                        ],
+                        [
+                          "setTimeout / fetch",
+                          "No"
+                        ]
+                      ]
+                    }
+                  ],
+                  "raw": "static getDerivedStateFromError(error) {\n  return { hasError: true };\n}",
+                  "note": "استخدم componentDidCatch عشان تبعت تقرير الخطأ لخدمة زي Sentry، و getDerivedStateFromError عشان تعرض واجهة بديلة."
+                }
+              },
+              {
+                "title": "عرض واجهة بديلة محترمة للمستخدم",
+                "say": "الـ <bdi>ErrorBoundary</bdi> بيعرض زرار «إعادة المحاولة» مكان الجزء اللي باظ بس.",
+                "from": "eb",
+                "to": "fallback",
+                "tone": "ok",
+                "packet": "<FallbackCard />",
+                "codeLine": 10,
+                "facts": [
+                  [
+                    "UI",
+                    "Graceful Fallback"
+                  ],
+                  [
+                    "WHITE_SCREEN",
+                    "Avoided"
+                  ]
+                ]
+              },
+              {
+                "title": "باقي التطبيق يواصل العمل بشكل طبيعي",
+                "say": "الـ <bdi>Navbar</bdi> والـ <bdi>Sidebar</bdi> وبقية الصفحة شغالين 100% من غير أي تأثر.",
+                "from": "eb",
+                "to": "app",
+                "tone": "violet",
+                "packet": "Blast Radius Contained",
+                "codeLine": 12,
+                "facts": [
+                  [
+                    "ISOLATION",
+                    "100%"
+                  ],
+                  [
+                    "UPTIME",
+                    "Preserved"
+                  ]
+                ]
+              }
+            ]
+          }
         },
         {
           "tab": "حدود Error Boundaries",
@@ -371,7 +839,10 @@
           "filename": "DashboardLayout.jsx",
           "code": "<main>\n  <Navbar />\n  [[0|<SafeErrorBoundary>]]\n    <RevenueCharts />\n  </SafeErrorBoundary>\n  <RecentOrders />\n</main>",
           "spots": [
-            { "title": "عزل الأعطال الجزئي", "say": "لو RevenueCharts ضربت Error، المستخدم هيشوف Fallback مكانها بس والـ Navbar والطلبات هيفضلوا شغالين." }
+            {
+              "title": "عزل الأعطال الجزئي",
+              "say": "لو RevenueCharts ضربت Error، المستخدم هيشوف Fallback مكانها بس والـ Navbar والطلبات هيفضلوا شغالين."
+            }
           ],
           "console": [
             "RevenueCharts crashed -> isolated cleanly!"
@@ -387,9 +858,18 @@
           "hint": "اضغط على getDerivedStateFromError و componentDidCatch و FallbackUI.",
           "code": "class ErrorGuard extends React.Component {\n  state = { hasError: false };\n  [[0|static getDerivedStateFromError() { return { hasError: true }; }]]\n  [[1|componentDidCatch(err, info) { sentry.capture(err, info); }]]\n  render() {\n    if (this.state.hasError) [[2|return <FallbackUI />;]]\n    return this.props.children;\n  }\n}",
           "spots": [
-            { "title": "getDerivedStateFromError", "say": "ميثود ساكنة نقية بتغيّر state.hasError لـ true عشان الـ Render الجاي يعرض البديل." },
-            { "title": "componentDidCatch", "say": "بتستقبل الخطأ ومعلومات الشجرة وترسلهم لأداة مراقبة زي Sentry." },
-            { "title": "FallbackUI", "say": "واجهة بديلة مهذبة (مثلاً رسالة مع زرار إعادة محاولة) تمنع الشاشة البيضاء." }
+            {
+              "title": "getDerivedStateFromError",
+              "say": "ميثود ساكنة نقية بتغيّر state.hasError لـ true عشان الـ Render الجاي يعرض البديل."
+            },
+            {
+              "title": "componentDidCatch",
+              "say": "بتستقبل الخطأ ومعلومات الشجرة وترسلهم لأداة مراقبة زي Sentry."
+            },
+            {
+              "title": "FallbackUI",
+              "say": "واجهة بديلة مهذبة (مثلاً رسالة مع زرار إعادة محاولة) تمنع الشاشة البيضاء."
+            }
           ]
         },
         {
@@ -456,8 +936,14 @@
           "filename": "LazyRoute.jsx",
           "code": "import { lazy, Suspense } from 'react';\n\n[[0|const AdminPanel = lazy(() => import('./AdminPanel'));]]\n\nexport function AppRoutes() {\n  return (\n    [[1|<Suspense fallback={<PageSpinner />}>]]\n      <AdminPanel />\n    </Suspense>\n  );\n}",
           "spots": [
-            { "title": "React.lazy (Code Splitting)", "say": "بتفصل كود لوحة التحكم في Chunk مستقل مايتحمّلش إلا لما المستخدم يفتحها." },
-            { "title": "Suspense Fallback", "say": "بتعرض Spinner لطيف لحظة تحميل ملف الـ Chunk عبر الشبكة." }
+            {
+              "title": "React.lazy (Code Splitting)",
+              "say": "بتفصل كود لوحة التحكم في Chunk مستقل مايتحمّلش إلا لما المستخدم يفتحها."
+            },
+            {
+              "title": "Suspense Fallback",
+              "say": "بتعرض Spinner لطيف لحظة تحميل ملف الـ Chunk عبر الشبكة."
+            }
           ],
           "console": [
             "Initial bundle reduced: 640KB -> 185KB!",
@@ -473,19 +959,45 @@
             "الأداء والشبكة: تفعيل ضغط <bdi><strong>Brotli / Gzip</strong></bdi> على السيرفر، وتقليل حجم الصور بصيغة <bdi>WebP/AVIF</bdi>، وإزالة أي <bdi><code>console.log</code></bdi> ومفاتيح سرية من الكود."
           ],
           "table": {
-            "headers": ["المحور", "أداة الفحص", "المعيار المطلوب"],
+            "headers": [
+              "المحور",
+              "أداة الفحص",
+              "المعيار المطلوب"
+            ],
             "rows": [
-              ["الأمان", "<bdi>npm audit</bdi> + <bdi>DOMPurify</bdi>", "0 ثغرات <bdi>High/Critical</bdi>"],
-              ["الأداء", "<bdi>Lighthouse</bdi> + <bdi>Profiler</bdi>", "<bdi>LCP &lt; 2.5s</bdi>، <bdi>INP &lt; 200ms</bdi>"],
-              ["حجم الحزمة", "<bdi>Vite Bundle Analyzer</bdi>", "<bdi>Code Splitting</bdi> + <bdi>Brotli</bdi>"],
-              ["الوصول", "<bdi>axe DevTools</bdi> + الكيبورد", "توافق <bdi>WCAG 2.1 AA</bdi>"]
+              [
+                "الأمان",
+                "<bdi>npm audit</bdi> + <bdi>DOMPurify</bdi>",
+                "0 ثغرات <bdi>High/Critical</bdi>"
+              ],
+              [
+                "الأداء",
+                "<bdi>Lighthouse</bdi> + <bdi>Profiler</bdi>",
+                "<bdi>LCP &lt; 2.5s</bdi>، <bdi>INP &lt; 200ms</bdi>"
+              ],
+              [
+                "حجم الحزمة",
+                "<bdi>Vite Bundle Analyzer</bdi>",
+                "<bdi>Code Splitting</bdi> + <bdi>Brotli</bdi>"
+              ],
+              [
+                "الوصول",
+                "<bdi>axe DevTools</bdi> + الكيبورد",
+                "توافق <bdi>WCAG 2.1 AA</bdi>"
+              ]
             ]
           },
           "filename": "deploy-check.sh",
           "code": "# 1. فحص الثغرات الأمنية في الحزم\n[[0|npm audit --audit-level=high]]\n# 2. بناء نسخة الإنتاج المصغرة\n[[1|npm run build]]",
           "spots": [
-            { "title": "npm audit", "say": "بيكشف أي مكتبة فيها ثغرة أمنية معروفة (CVE) قبل النشر." },
-            { "title": "Production Build", "say": "بيفعّل Tree-Shaking و Minification ويشيل تحذيرات الـ Dev Mode." }
+            {
+              "title": "npm audit",
+              "say": "بيكشف أي مكتبة فيها ثغرة أمنية معروفة (CVE) قبل النشر."
+            },
+            {
+              "title": "Production Build",
+              "say": "بيفعّل Tree-Shaking و Minification ويشيل تحذيرات الـ Dev Mode."
+            }
           ],
           "console": [
             "found 0 vulnerabilities",
@@ -534,7 +1046,7 @@
             }
           ],
           "solution": "function sanitizeUrl(url) {\n  const clean = url.trim().toLowerCase();\n  if (clean.startsWith('javascript:')) {\n    return 'about:blank';\n  }\n  return url;\n}",
-          "why": "كده أي رابط خبيث يبدأ بـ javascript: هيتوقف فوراً قبل ما يوصل لوسم <a>."
+          "why": "كده أي رابط خبيث يبدأ بـ javascript: هيتوقف فوراً قبل ما يوصل لوسم a."
         },
         {
           "id": "s5-3",
@@ -543,11 +1055,82 @@
           "coach": "فرق بين فحص الثغرات وفحص حجم الكود وفحص الـ Renders.",
           "hint": "npm audit للثغرات، و React.lazy لتقسيم الكود.",
           "pairs": [
-            ["React DevTools Profiler", "اكتشاف الـ Wasted Renders وقياس زمن رسم المكونات"],
-            ["React.lazy + Suspense", "تطبيق Code Splitting وتحميل المسارات الثقيلة عند الطلب"],
-            ["npm audit", "فحص حزم المشروع بحثاً عن الثغرات الأمنية المعروفة"],
-            ["Brotli / Gzip", "ضغط ملفات الإنتاج على السيرفر لتسريع التحميل"]
+            [
+              "React DevTools Profiler",
+              "اكتشاف الـ Wasted Renders وقياس زمن رسم المكونات"
+            ],
+            [
+              "React.lazy + Suspense",
+              "تطبيق Code Splitting وتحميل المسارات الثقيلة عند الطلب"
+            ],
+            [
+              "npm audit",
+              "فحص حزم المشروع بحثاً عن الثغرات الأمنية المعروفة"
+            ],
+            [
+              "Brotli / Gzip",
+              "ضغط ملفات الإنتاج على السيرفر لتسريع التحميل"
+            ]
           ]
+        },
+        {
+          "id": "bp-trace",
+          "type": "trace",
+          "prompt": "مكون ChartComponent رمى خطأ TypeError أثناء الـ Render — مين اللي هيلتقط الخطأ ويمنع الشاشة البيضاء عن باقي التطبيق؟ اضغط على الـ Node الصح!",
+          "from": "chart",
+          "answer": "eb",
+          "packet": "TypeError bubbles up",
+          "tone": "bad",
+          "history": [
+            {
+              "from": "data",
+              "to": "chart",
+              "packet": "undefined.map()",
+              "tone": "bad"
+            }
+          ],
+          "nodes": [
+            {
+              "id": "data",
+              "icon": "api",
+              "label": "Broken Data",
+              "why": "البيانات الناقصة سببت الخطأ."
+            },
+            {
+              "id": "chart",
+              "icon": "browser",
+              "label": "ChartComponent",
+              "why": "الخطأ حصل جوا الـ Render هنا — هيتلقط فين؟"
+            },
+            {
+              "id": "eb",
+              "icon": "shield",
+              "label": "ErrorBoundary",
+              "why": "عاش! الـ ErrorBoundary بيلتقط أخطاء الـ Render في الأبناء ويعرض Fallback UI."
+            },
+            {
+              "id": "trycatch",
+              "icon": "worker",
+              "label": "onClick try/catch",
+              "why": "لأ، try/catch جوا Event Handler مش بتلتقط أخطاء الـ Render بتاعة شجرة JSX."
+            }
+          ],
+          "links": [
+            {
+              "from": "data",
+              "to": "chart"
+            },
+            {
+              "from": "chart",
+              "to": "eb"
+            },
+            {
+              "from": "chart",
+              "to": "trycatch"
+            }
+          ],
+          "hint": "مين الحارس اللي بيتحط فوق المكونات في شجرة JSX؟",
+          "why": "ErrorBoundary بيحوط المكونات الخطرة في JSX ويلتقط أخطاء الـ Render ويعرض واجهة بديلة."
         }
       ]
     },
@@ -650,11 +1233,15 @@
           "type": "bughunt",
           "prompt": "اختبار البوس الأخير: اقنص الغلطتين في المكون الإنتاجي ده (واحدة أمان XSS والتانية Accessibility)!",
           "coach": "بص على dangerouslySetInnerHTML وعلى الزرار التفاعلي.",
-          "hint": "محتوى HTML خام بدون DOMPurify، وزرار معمول بـ <div onClick>.",
-          "code": "function ReviewItem({ review, onReport }) {\n  return (\n    <article>\n      [[0|<div dangerouslySetInnerHTML={{ __html: review.html }} />]]\n      [[ok|<img src={review.img} alt={review.title} width={80} height={80} />]]\n      [[1|<div onClick={onReport}>إبلاغ</div>]]\n    </article>\n  );\n}",
+          "hint": "محتوى HTML خام بدون DOMPurify، وزرار معمول بـ div onClick.",
+          "code": "function ReviewItem({ review, onReport }) {\n  return (\n    <article>\n      [[0|<div dangerouslySetInnerHTML={{ __html: review.html }} />]]\n      [[ok|<img src={review.img} alt={review.title}\n        width={80} height={80} />]]\n      [[1|<div onClick={onReport}>إبلاغ</div>]]\n    </article>\n  );\n}",
           "bugs": [
-            { "why": "ثغرة XSS خطيرة! لازم تطهّر review.html بـ DOMPurify.sanitize(review.html) قبل الحقن." },
-            { "why": "مشكلة Accessibility: استخدم <button type='button' onClick={onReport}> بدل <div onClick>." }
+            {
+              "why": "ثغرة XSS خطيرة! لازم تطهّر review.html بـ DOMPurify.sanitize(review.html) قبل الحقن."
+            },
+            {
+              "why": "مشكلة Accessibility: استخدم <button type='button' onClick={onReport}> بدل <div onClick>."
+            }
           ]
         }
       ]
@@ -666,7 +1253,7 @@
       "a": "بتطهير كود الـ HTML بمكتبة DOMPurify (DOMPurify.sanitize) قبل تمريره لـ __html."
     },
     {
-      "q": "ليه روابط <a href={userUrl}> ممكن تسبب ثغرة XSS؟",
+      "q": "ليه روابط a href={userUrl} ممكن تسبب ثغرة XSS؟",
       "a": "لأن React مش بتطهّر href تلقائياً، فلو المستخدم أدخل رابط يبدأ بـ javascript: هينفذ كود خبيث؛ لازم نفحص البروتوكول ونسمح بـ http/https فقط."
     },
     {
@@ -688,6 +1275,10 @@
     {
       "q": "إيه المراحل الـ 4 لتدقيق أداء تطبيق ريآكت بطيء (Performance Audit)؟",
       "a": "1. React DevTools Profiler للـ Wasted Renders، 2. Chrome Performance للـ Long Tasks، 3. Bundle Analyzer و React.lazy، 4. Lighthouse للـ Core Web Vitals."
+    },
+    {
+      "q": "إيه الفرق بين Error Boundary و try/catch في React؟",
+      "a": "Error Boundary بيلتقط أخطاء الـ Rendering ودورة الحياة في شجرة الأبناء، لكنه مش بيلتقط أخطاء Event Handlers أو الـ async/await (دول بنستخدم معاهم try/catch عادي)."
     }
   ]
 }

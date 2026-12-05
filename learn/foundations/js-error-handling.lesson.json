@@ -209,7 +209,176 @@
           "console": [
             "AppError: Order invalid",
             "    at processOrder (clean-stack.mjs:13:9)"
-          ]
+          ],
+          "scene": {
+            "title": "تنظيف الـ Stack Trace باستخدام Error.captureStackTrace",
+            "nodes": [
+              {
+                "id": "order",
+                "icon": "client",
+                "label": "processOrder()",
+                "sub": "Line 13 (Real Origin)"
+              },
+              {
+                "id": "ctor",
+                "icon": "worker",
+                "label": "AppError()",
+                "sub": "Internal Constructor"
+              },
+              {
+                "id": "cap",
+                "icon": "shield",
+                "label": "captureStackTrace",
+                "sub": "Strip AppError frame"
+              },
+              {
+                "id": "log",
+                "icon": "browser",
+                "label": "Clean Stack Log",
+                "sub": "Points to Line 13!"
+              }
+            ],
+            "links": [
+              {
+                "from": "order",
+                "to": "ctor",
+                "label": "throw new AppError"
+              },
+              {
+                "from": "ctor",
+                "to": "cap",
+                "label": "Filter frame"
+              },
+              {
+                "from": "cap",
+                "to": "log",
+                "label": "Clean trace"
+              }
+            ],
+            "steps": [
+              {
+                "title": "رمي AppError من جوا processOrder()",
+                "say": "دالة <bdi>processOrder()</bdi> اكتشفت إن الطلب بايظ، فرمت <bdi>new AppError(\"Order invalid\", 400)</bdi>.",
+                "from": "order",
+                "to": "ctor",
+                "tone": "bad",
+                "packet": "throw AppError(400)",
+                "codeLine": 13,
+                "facts": [
+                  [
+                    "STATUS",
+                    "400"
+                  ],
+                  [
+                    "ORIGIN",
+                    "processOrder"
+                  ]
+                ]
+              },
+              {
+                "title": "تشغيل constructor AppError وتجهيز البيانات",
+                "say": "الـ <bdi>constructor</bdi> بيحفظ <bdi>statusCode = 400</bdi> و <bdi>name = \"AppError\"</bdi>.",
+                "from": "ctor",
+                "to": "cap",
+                "tone": "amber",
+                "packet": "statusCode = 400",
+                "codeLine": [
+                  2,
+                  5
+                ],
+                "facts": [
+                  [
+                    "NAME",
+                    "AppError"
+                  ],
+                  [
+                    "CODE",
+                    "400"
+                  ]
+                ]
+              },
+              {
+                "title": "قص إطار AppError من الـ Stack Trace",
+                "say": "<bdi>Error.captureStackTrace(this, this.constructor)</bdi> بتشيل سطور <bdi>AppError</bdi> الداخلية من الـ Stack عشان اللوج يشاور فوراً على السطر 13 في <bdi>processOrder</bdi>!",
+                "from": "cap",
+                "to": "cap",
+                "tone": "violet",
+                "packet": "Strip Internal Frame",
+                "codeLine": [
+                  6,
+                  8
+                ],
+                "facts": [
+                  [
+                    "STRIPPED",
+                    "AppError ctor"
+                  ],
+                  [
+                    "TOP FRAME",
+                    "processOrder"
+                  ]
+                ],
+                "inspect": {
+                  "summary": "V8 Error.captureStackTrace Filtering",
+                  "segments": [
+                    {
+                      "name": "AppError ctor (Stripped)",
+                      "bytes": 25,
+                      "tone": "bad"
+                    },
+                    {
+                      "name": "processOrder (Kept!)",
+                      "bytes": 75,
+                      "tone": "ok"
+                    }
+                  ],
+                  "layers": [
+                    {
+                      "name": "WITHOUT CAPTURE",
+                      "tone": "bad",
+                      "fields": [
+                        [
+                          "Line 1",
+                          "at new AppError (appError.js:3)"
+                        ],
+                        [
+                          "Line 2",
+                          "at processOrder (orders.js:13)"
+                        ]
+                      ]
+                    },
+                    {
+                      "name": "WITH CAPTURE",
+                      "tone": "ok",
+                      "fields": [
+                        [
+                          "Line 1",
+                          "at processOrder (orders.js:13) <- Direct hit!"
+                        ]
+                      ]
+                    }
+                  ],
+                  "raw": "AppError: Order invalid\n    at processOrder (orders.js:13:9)",
+                  "note": "إضافة if (Error.captureStackTrace) بتحمي الكود لو اشتغل في متصفحات مش V8 زي Safari."
+                }
+              },
+              {
+                "title": "طباعة Stack Trace نظيف يسهل تصحيحه",
+                "say": "في لوجات الإنتاج، أول سطر في الـ Stack بيكون <bdi>processOrder</bdi> مباشرة بدل ضوضاء كلاس الخطأ.",
+                "from": "cap",
+                "to": "log",
+                "tone": "ok",
+                "packet": "Clean Stack Ready",
+                "focus": "all",
+                "facts": [
+                  [
+                    "LOG",
+                    "Actionable"
+                  ]
+                ]
+              }
+            ]
+          }
         }
       ],
       "stages": [
@@ -303,7 +472,170 @@
           "console": [
             "User sees: Payment failed",
             "Root cause: Stripe Socket Closed"
-          ]
+          ],
+          "scene": {
+            "title": "سلسلة الأخطاء: حماية المستخدم مع حفظ السبب بـ error.cause",
+            "nodes": [
+              {
+                "id": "stripe",
+                "icon": "api",
+                "label": "Stripe Socket",
+                "sub": "rawErr: Socket Closed"
+              },
+              {
+                "id": "wrap",
+                "icon": "shield",
+                "label": "catch (rawErr)",
+                "sub": "Wrap with { cause }"
+              },
+              {
+                "id": "user",
+                "icon": "browser",
+                "label": "User UI",
+                "sub": "appErr.message"
+              },
+              {
+                "id": "logger",
+                "icon": "db",
+                "label": "Server Logs",
+                "sub": "appErr.cause.message"
+              }
+            ],
+            "links": [
+              {
+                "from": "stripe",
+                "to": "wrap",
+                "label": "rawErr"
+              },
+              {
+                "from": "wrap",
+                "to": "user",
+                "label": "Safe Message"
+              },
+              {
+                "from": "wrap",
+                "to": "logger",
+                "label": "Root Cause"
+              }
+            ],
+            "steps": [
+              {
+                "title": "فشل تقني منخفض المستوى في Stripe",
+                "say": "بوابة الدفع وقعت ورمت خطأ تقني حساس: <bdi>\"Stripe Socket Closed\"</bdi>.",
+                "from": "stripe",
+                "to": "wrap",
+                "tone": "bad",
+                "packet": "rawErr: Socket Closed",
+                "codeLine": 3,
+                "facts": [
+                  [
+                    "RAW ERR",
+                    "Socket Closed"
+                  ],
+                  [
+                    "SENSITIVE",
+                    "Yes"
+                  ]
+                ]
+              },
+              {
+                "title": "تغليف الخطأ برسالة آمنة وربط { cause: rawErr }",
+                "say": "بنمسك <bdi>rawErr</bdi> ونرمي خطأ جديد <bdi>new Error(\"Payment failed\", { cause: rawErr })</bdi> — كده منخبيش السبب ومندمّرش السياق!",
+                "from": "wrap",
+                "to": "wrap",
+                "tone": "amber",
+                "packet": "Wrap { cause: rawErr }",
+                "codeLine": [
+                  4,
+                  5
+                ],
+                "facts": [
+                  [
+                    "MESSAGE",
+                    "Payment failed"
+                  ],
+                  [
+                    "CAUSE",
+                    "rawErr"
+                  ]
+                ],
+                "inspect": {
+                  "summary": "ES2022 Error Cause Chain",
+                  "segments": [
+                    {
+                      "name": "Public appErr.message",
+                      "bytes": 35,
+                      "tone": "ok"
+                    },
+                    {
+                      "name": "Internal appErr.cause",
+                      "bytes": 65,
+                      "tone": "violet"
+                    }
+                  ],
+                  "layers": [
+                    {
+                      "name": "USER-FACING",
+                      "tone": "ok",
+                      "fields": [
+                        [
+                          "appErr.message",
+                          "\"Payment failed\" (safe, no internals leaked)"
+                        ]
+                      ]
+                    },
+                    {
+                      "name": "INTERNAL LOG",
+                      "tone": "violet",
+                      "fields": [
+                        [
+                          "appErr.cause.message",
+                          "\"Stripe Socket Closed\""
+                        ],
+                        [
+                          "appErr.cause.stack",
+                          "Original stack preserved!"
+                        ]
+                      ]
+                    }
+                  ],
+                  "raw": "User sees: Payment failed\nRoot cause: Stripe Socket Closed",
+                  "note": "من غير { cause: rawErr }، المطورين في الإنتاج مبيعرفوش ليه الدفع فشل؛ ومع { cause } الاتنين متاحين بأمان."
+                }
+              },
+              {
+                "title": "إرسال رسالة نظيفة وآمنة للمستخدم",
+                "say": "المستخدم بيشوف <bdi>appErr.message</bdi> بس: <bdi>\"Payment failed\"</bdi> من غير أي تفاصيل حساسة عن السوكيت أو السيرفر.",
+                "from": "wrap",
+                "to": "user",
+                "tone": "ok",
+                "packet": "\"Payment failed\"",
+                "codeLine": 8,
+                "facts": [
+                  [
+                    "USER SEES",
+                    "Payment failed"
+                  ]
+                ]
+              },
+              {
+                "title": "تسجيل السبب الجذري في لوجات السيرفر",
+                "say": "بينما نظام اللوجات بيقرأ <bdi>appErr.cause.message</bdi> ويسجل <bdi>\"Stripe Socket Closed\"</bdi> عشان الفريق يصلّح العطل فوراً.",
+                "from": "wrap",
+                "to": "logger",
+                "tone": "violet",
+                "packet": "cause: Socket Closed",
+                "codeLine": 9,
+                "focus": "all",
+                "facts": [
+                  [
+                    "LOGGED",
+                    "Root cause"
+                  ]
+                ]
+              }
+            ]
+          }
         },
         {
           "tab": "فخ ابتلاع الأخطاء",
@@ -399,6 +731,65 @@
           ],
           "solution": "try {\n  await chargeCard();\n} catch (err) {\n  console.error(err);\n  throw new Error(\"Checkout failed\", { cause: err });\n}",
           "why": "برافو! كده لا بلعت الخطأ ولا خسرت السبب الأصلي للـ Bug."
+        },
+        {
+          "id": "l2-trace-cause",
+          "type": "trace",
+          "prompt": "وقع خطأ تقني rawErr (\"Stripe Socket Closed\") واتغلف جوا catch بـ new Error(\"Payment failed\", { cause: rawErr }). لو عايزين نسجل السبب الأصلي في لوجات السيرفر، المفروض نوصل لأني Node؟ اضغط على الـ Node الصح!",
+          "from": "wrap",
+          "answer": "logger",
+          "packet": "appErr.cause.message",
+          "tone": "violet",
+          "history": [
+            {
+              "from": "stripe",
+              "to": "wrap",
+              "packet": "rawErr",
+              "tone": "bad"
+            }
+          ],
+          "nodes": [
+            {
+              "id": "stripe",
+              "icon": "api",
+              "label": "Stripe Socket",
+              "why": "الخطأ خلاص اتلف واتنقل من هنا لـ catch."
+            },
+            {
+              "id": "wrap",
+              "icon": "shield",
+              "label": "catch (rawErr)",
+              "why": "إحنا هنا ومعانا appErr اللي شايل الرسالة والسبب."
+            },
+            {
+              "id": "user",
+              "icon": "browser",
+              "label": "User UI",
+              "why": "خطر! المستخدم المفروض يشوف appErr.message بس، مش التفاصيل التقنية الداخلية."
+            },
+            {
+              "id": "logger",
+              "icon": "db",
+              "label": "Server Logs (cause)",
+              "why": "عاش! appErr.cause بتتحفظ في لوجات السيرفر عشان المطورين يعرفوا السبب الحقيقي من غير تسريب للمستخدم."
+            }
+          ],
+          "links": [
+            {
+              "from": "stripe",
+              "to": "wrap"
+            },
+            {
+              "from": "wrap",
+              "to": "user"
+            },
+            {
+              "from": "wrap",
+              "to": "logger"
+            }
+          ],
+          "hint": "التفاصيل التقنية الحساسة (cause) مكانها اللوجات الداخلية، مش شاشة المستخدم.",
+          "why": "ربط الأخطاء بـ { cause: rawErr } بيفصل بين رسالة المستخدم الآمنة وبين السبب التقني اللي بيتسجل في اللوجات."
         }
       ]
     },
@@ -413,7 +804,7 @@
           "heading": "ارفض المدخل الغلط عند الباب (Fail Fast!)",
           "body": [
             "البرمجة الدفاعية (<bdi>Defensive Coding</bdi>) معناها إنك ما تثقش أبداً في المدخلات اللي داخلة لدالتك. في أول سطرين من الدالة بتحط <strong>حراس مداخل (<bdi>Guard Clauses</bdi>)</strong> يتحققوا من النوع والنطاق.",
-            "لو المدخل نوعه غلط، ارمي <bdi>TypeError</bdi> فوراً. لو رقم برا الحدود المسموحة (زي خصم بالسالب أو أكبر من 100%)، ارمي <bdi>RangeError</bdi> قبل ما الكود يكمل ويبوظ الداتابيز!"
+            "لو المدخل نوعه غلط، ارمي <bdi>TypeError</bdi> فوراً. لو عدد برا الحدود المسموحة (زي خصم بالسالب أو أكبر من 100%)، ارمي <bdi>RangeError</bdi> قبل ما الكود يكمل ويبوظ الداتابيز!"
           ],
           "callout": {
             "kind": "analogy",
@@ -811,6 +1202,10 @@
     {
       "q": "إيه خطوات الـ Graceful Shutdown لما يحصل uncaughtException في Node.js؟",
       "a": "1) تسجيل الخطأ 2) وقف استقبال طلبات جديدة 3) إنهاء الطلبات الجارية بمهلة 4) process.exit(1) 5) إعادة التشغيل بـ PM2 أو Kubernetes."
+    },
+    {
+      "q": "إيه فايدة تمرير { cause: rawErr } عند رمي خطأ جديد في ES2022؟",
+      "a": "بيسمحلك تعرض رسالة آمنة ومفهومة للمستخدم في appErr.message، وفي نفس الوقت تحتفظ بالخطأ التقني الأصلي والـ Stack Trace بتاعه جوا appErr.cause للوجات."
     }
   ]
 }

@@ -189,7 +189,178 @@
           "console": [
             "Hi, I am Omar",
             "Hi, I am Salma"
-          ]
+          ],
+          "scene": {
+            "title": "الربط الديناميكي لكلمة this وقت النداء (Call-site)",
+            "nodes": [
+              {
+                "id": "fn",
+                "icon": "worker",
+                "label": "introduce()",
+                "sub": "this.name"
+              },
+              {
+                "id": "dev1",
+                "icon": "client",
+                "label": "dev1 {Omar}",
+                "sub": "dev1.introduce()"
+              },
+              {
+                "id": "dev2",
+                "icon": "api",
+                "label": "dev2 {Salma}",
+                "sub": "dev2.introduce()"
+              },
+              {
+                "id": "out",
+                "icon": "browser",
+                "label": "Console",
+                "sub": "Hi, I am ..."
+              }
+            ],
+            "links": [
+              {
+                "from": "dev1",
+                "to": "fn",
+                "label": "this = dev1"
+              },
+              {
+                "from": "dev2",
+                "to": "fn",
+                "label": "this = dev2"
+              },
+              {
+                "from": "fn",
+                "to": "out",
+                "label": "Output"
+              }
+            ],
+            "steps": [
+              {
+                "title": "نفس الدالة introduce() مشتركة بين كائنين",
+                "say": "الدالة <bdi>introduce</bdi> مكتوبة مرة واحدة بس، ومفيش جواها <bdi>Omar</bdi> ولا <bdi>Salma</bdi> — هي بتعتمد على <bdi>this.name</bdi> وقت النداء.",
+                "from": "fn",
+                "to": "fn",
+                "tone": "accent",
+                "packet": "this = ? (unbound)",
+                "codeLine": [
+                  1,
+                  3
+                ],
+                "facts": [
+                  [
+                    "RULE",
+                    "Call-site"
+                  ],
+                  [
+                    "LOOK AT",
+                    "Left of dot"
+                  ]
+                ]
+              },
+              {
+                "title": "نداء dev1.introduce() يربط this بـ dev1",
+                "say": "لما نكتب <bdi>dev1.introduce()</bdi>، اللي على شمال النقطة هو <bdi>dev1</bdi>، فـ <bdi>this</bdi> بتشاور على <bdi>dev1</bdi> وتطبع <bdi>Omar</bdi>.",
+                "from": "dev1",
+                "to": "fn",
+                "tone": "amber",
+                "packet": "this -> dev1",
+                "codeLine": 8,
+                "facts": [
+                  [
+                    "CALLER",
+                    "dev1"
+                  ],
+                  [
+                    "this.name",
+                    "\"Omar\""
+                  ]
+                ]
+              },
+              {
+                "title": "نداء dev2.introduce() يربط this بـ dev2",
+                "say": "ونفس الدالة لما تتندى من <bdi>dev2.introduce()</bdi>، <bdi>this</bdi> بتتبدل ديناميكياً لـ <bdi>dev2</bdi> وتطبع <bdi>Salma</bdi>!",
+                "from": "dev2",
+                "to": "fn",
+                "tone": "violet",
+                "packet": "this -> dev2",
+                "codeLine": 9,
+                "facts": [
+                  [
+                    "CALLER",
+                    "dev2"
+                  ],
+                  [
+                    "this.name",
+                    "\"Salma\""
+                  ]
+                ],
+                "inspect": {
+                  "summary": "Dynamic `this` Implicit Binding",
+                  "segments": [
+                    {
+                      "name": "dev1.introduce()",
+                      "bytes": 32,
+                      "tone": "amber"
+                    },
+                    {
+                      "name": "dev2.introduce()",
+                      "bytes": 32,
+                      "tone": "violet"
+                    },
+                    {
+                      "name": "Standalone fn()",
+                      "bytes": 24,
+                      "tone": "bad"
+                    }
+                  ],
+                  "layers": [
+                    {
+                      "name": "IMPLICIT BINDING",
+                      "tone": "ok",
+                      "fields": [
+                        [
+                          "dev1.introduce()",
+                          "this === dev1 -> \"Omar\""
+                        ],
+                        [
+                          "dev2.introduce()",
+                          "this === dev2 -> \"Salma\""
+                        ]
+                      ]
+                    },
+                    {
+                      "name": "LOST THIS TRAP",
+                      "tone": "bad",
+                      "fields": [
+                        [
+                          "const f = dev1.introduce; f()",
+                          "this === undefined (strict mode) -> TypeError!"
+                        ]
+                      ]
+                    }
+                  ],
+                  "raw": "dev1.introduce(); // Hi, I am Omar\ndev2.introduce(); // Hi, I am Salma",
+                  "note": "القاعدة الذهبية: قيمة this في الدالة العادية بتتحدد ساعة ما تتندى (مين على شمال النقطة)، مش ساعة ما اتكتبت!"
+                }
+              },
+              {
+                "title": "طباعة النتيجتين في الكونسول",
+                "say": "كل نداء بيطبع الاسم المناسب للكائن اللي نادى الدالة في اللحظة دي.",
+                "from": "fn",
+                "to": "out",
+                "tone": "ok",
+                "packet": "Omar / Salma",
+                "focus": "all",
+                "facts": [
+                  [
+                    "OUTPUT",
+                    "2 lines"
+                  ]
+                ]
+              }
+            ]
+          }
         },
         {
           "tab": "فخ ضياع الـ this",
@@ -290,6 +461,65 @@
               "this تفقد سياق الكائن المحيط"
             ]
           ]
+        },
+        {
+          "id": "l1-trace-this",
+          "type": "trace",
+          "prompt": "عندنا دالة عادية introduce() بتطبع this.name، وناديناها بالسطر dev2.introduce(). وقت التنفيذ، قيمة this هتتربط لأنهي Node؟ اضغط على الـ Node الصح!",
+          "from": "fn",
+          "answer": "dev2",
+          "packet": "this = ?",
+          "tone": "violet",
+          "history": [
+            {
+              "from": "dev2",
+              "to": "fn",
+              "packet": "dev2.introduce()",
+              "tone": "amber"
+            }
+          ],
+          "nodes": [
+            {
+              "id": "fn",
+              "icon": "worker",
+              "label": "introduce()",
+              "why": "دي الدالة نفسها اللي بتدور على صاحبها وقت النداء."
+            },
+            {
+              "id": "dev1",
+              "icon": "client",
+              "label": "dev1 {Omar}",
+              "why": "لأ، dev1 ملهوش علاقة بالنداء الحالي dev2.introduce()."
+            },
+            {
+              "id": "dev2",
+              "icon": "api",
+              "label": "dev2 {Salma}",
+              "why": "عاش! في الـ Implicit Binding، الكائن اللي على شمال النقطة (dev2) هو اللي بياخد this."
+            },
+            {
+              "id": "global",
+              "icon": "cloud",
+              "label": "window / global",
+              "why": "لأ، بترجع للـ global أو undefined بس لو اتندت لوحدها من غير كائن."
+            }
+          ],
+          "links": [
+            {
+              "from": "dev1",
+              "to": "fn"
+            },
+            {
+              "from": "dev2",
+              "to": "fn"
+            },
+            {
+              "from": "global",
+              "to": "fn"
+            }
+          ],
+          "hint": "بص على الكائن اللي مكتوب على شمال النقطة وقت النداء.",
+          "why": "في الدوال العادية، قاعدة Implicit Binding بتربط this بالكائن اللي استدعى الدالة مباشرة على شمال النقطة."
         }
       ]
     },
@@ -512,7 +742,178 @@
           "console": [
             "Omar (Backend) - Cairo",
             "Omar (Fullstack) - Alex"
-          ]
+          ],
+          "scene": {
+            "title": "توجيه this صراحةً باستخدام call و apply",
+            "nodes": [
+              {
+                "id": "dev",
+                "icon": "client",
+                "label": "dev {Omar}",
+                "sub": "Target this"
+              },
+              {
+                "id": "greet",
+                "icon": "worker",
+                "label": "greet(city, role)",
+                "sub": "Shared Function"
+              },
+              {
+                "id": "call",
+                "icon": "api",
+                "label": ".call(dev, ...)",
+                "sub": "Comma Args"
+              },
+              {
+                "id": "apply",
+                "icon": "queue",
+                "label": ".apply(dev, [...])",
+                "sub": "Array Args"
+              }
+            ],
+            "links": [
+              {
+                "from": "call",
+                "to": "greet",
+                "label": "Cairo, Backend"
+              },
+              {
+                "from": "apply",
+                "to": "greet",
+                "label": "[Alex, Fullstack]"
+              },
+              {
+                "from": "dev",
+                "to": "greet",
+                "label": "this = dev"
+              }
+            ],
+            "steps": [
+              {
+                "title": "تجهيز دالة greet وكائن dev المنفصلين",
+                "say": "عندنا دالة <bdi>greet</bdi> بره الكائن <bdi>dev</bdi> خالص — عايزين نشغّلها مؤقتاً بحيث <bdi>this</bdi> جواها تكون <bdi>dev</bdi>.",
+                "from": "dev",
+                "to": "greet",
+                "tone": "accent",
+                "packet": "Bind this = dev",
+                "codeLine": [
+                  1,
+                  4
+                ],
+                "facts": [
+                  [
+                    "THIS",
+                    "dev"
+                  ],
+                  [
+                    "NAME",
+                    "\"Omar\""
+                  ]
+                ]
+              },
+              {
+                "title": "استخدام call مع وسائط مفصولة بفاصلة",
+                "say": "<bdi>greet.call(dev, \"Cairo\", \"Backend\")</bdi> بتشغّل الدالة فوراً وتمرر المعاملات بالترتيب (<bdi>C</bdi>omma-separated).",
+                "from": "call",
+                "to": "greet",
+                "tone": "amber",
+                "packet": "call(dev, \"Cairo\")",
+                "codeLine": 6,
+                "facts": [
+                  [
+                    "METHOD",
+                    ".call()"
+                  ],
+                  [
+                    "ARGS",
+                    "Comma list"
+                  ]
+                ]
+              },
+              {
+                "title": "استخدام apply مع مصفوفة معاملات",
+                "say": "<bdi>greet.apply(dev, [\"Alex\", \"Fullstack\"])</bdi> بتعمل نفس الوظيفة فوراً بس بتاخد المعاملات جوا <bdi>Array</bdi> (<bdi>A</bdi>rray).",
+                "from": "apply",
+                "to": "greet",
+                "tone": "ok",
+                "packet": "apply(dev, [...])",
+                "codeLine": 7,
+                "facts": [
+                  [
+                    "METHOD",
+                    ".apply()"
+                  ],
+                  [
+                    "ARGS",
+                    "Array"
+                  ]
+                ],
+                "inspect": {
+                  "summary": "Explicit Binding: call vs apply vs bind",
+                  "segments": [
+                    {
+                      "name": ".call(thisArg, a, b)",
+                      "bytes": 32,
+                      "tone": "amber"
+                    },
+                    {
+                      "name": ".apply(thisArg, [a, b])",
+                      "bytes": 32,
+                      "tone": "ok"
+                    },
+                    {
+                      "name": ".bind(thisArg)",
+                      "bytes": 28,
+                      "tone": "violet"
+                    }
+                  ],
+                  "layers": [
+                    {
+                      "name": "IMMEDIATE",
+                      "tone": "ok",
+                      "fields": [
+                        [
+                          "call",
+                          "Runs now, comma args (C = Comma)"
+                        ],
+                        [
+                          "apply",
+                          "Runs now, array args (A = Array)"
+                        ]
+                      ]
+                    },
+                    {
+                      "name": "DEFERRED",
+                      "tone": "violet",
+                      "fields": [
+                        [
+                          "bind",
+                          "Returns a new permanently-bound function"
+                        ]
+                      ]
+                    }
+                  ],
+                  "raw": "greet.call(dev, \"Cairo\", \"Backend\")   // Omar (Backend) - Cairo\ngreet.apply(dev, [\"Alex\", \"Fullstack\"]) // Omar (Fullstack) - Alex",
+                  "note": "في ES6+ تقدر تستغنى عن apply في أغلب الحالات باستخدام spread: greet.call(dev, ...args)."
+                }
+              },
+              {
+                "title": "تنفيذ greet بقيمة this الموجهة",
+                "say": "في الحالتين <bdi>this.name</bdi> بتقرأ <bdi>\"Omar\"</bdi> من غير ما نعدّل كائن <bdi>dev</bdi> أصلاً!",
+                "from": "greet",
+                "to": "dev",
+                "tone": "ok",
+                "packet": "Omar (Role) - City",
+                "focus": "all",
+                "facts": [
+                  [
+                    "MUTATED dev?",
+                    "No"
+                  ]
+                ]
+              }
+            ]
+          }
         },
         {
           "tab": "سحر bind والـ Currying",
@@ -903,6 +1304,10 @@
     {
       "q": "إيه شرطين الدالة النقية (Pure Function)؟",
       "a": "نفس المدخلات دايماً ترجع نفس الناتج (Deterministic)، وبدون أي آثار جانبية (Zero Side Effects)."
+    },
+    {
+      "q": "إيه الفرق بين call و apply و bind في جافاسكريبت؟",
+      "a": "call و apply بيشغلوا الدالة فوراً مع تحديد this (call بمعاملات مفصولة بفاصلة، و apply بمصفوفة)، بينما bind بترجع دالة جديدة مربوطة بـ this لتشغيلها لاحقاً."
     }
   ]
 }

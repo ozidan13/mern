@@ -34,10 +34,171 @@
           "filename": "v8-shapes.js",
           "code": "// ممتاز: كل الكائنات ليها نفس الـ Shape\nclass FastUser {\n  constructor(id, name = null) {\n    [[0|this.id = id;]]\n    [[1|this.name = name;]]\n  }\n}\n\n// فخ كارثي: تغيير ترتيب الحقول بيكسر الـ IC!\nfunction makeBad(swap, id, name) {\n  const u = {};\n  if (swap) { [[2|u.name = name; u.id = id;]] }\n  else { u.id = id; u.name = name; }\n  return u;\n}",
           "spots": [
-            { "title": "تهيئة أول حقل دائماً", "say": "إنشاء this.id الأول دايماً جوه Constructor بيضمن نفس الـ Shape S1." },
-            { "title": "تثبيت الحقول الاختيارية", "say": "حتى لو name مش مبعوتة، نحطها بقيمة افتراضية null عشان ما نضيفش حقول بعدين." },
-            { "title": "انقسام الـ Hidden Class", "say": "إضافة name قبل id بيخلق Hidden Class مختلف تماماً ويحوّل الدالة لـ Polymorphic/Megamorphic!" }
-          ]
+            {
+              "title": "تهيئة أول حقل دائماً",
+              "say": "إنشاء this.id الأول دايماً جوه Constructor بيضمن نفس الـ Shape S1."
+            },
+            {
+              "title": "تثبيت الحقول الاختيارية",
+              "say": "حتى لو name مش مبعوتة، نحطها بقيمة افتراضية null عشان ما نضيفش حقول بعدين."
+            },
+            {
+              "title": "انقسام الـ Hidden Class",
+              "say": "إضافة name قبل id بيخلق Hidden Class مختلف تماماً ويحوّل الدالة لـ Polymorphic/Megamorphic!"
+            }
+          ],
+          "scene": {
+            "title": "خط أنابيب V8 JIT: Ignition Interpreter -> TurboFan + Deopt",
+            "nodes": [
+              {
+                "id": "js",
+                "icon": "browser",
+                "label": "JS Source Code",
+                "sub": "Parsed to AST"
+              },
+              {
+                "id": "ign",
+                "icon": "worker",
+                "label": "Ignition + Feedback",
+                "sub": "Bytecode + HiddenClass"
+              },
+              {
+                "id": "turbo",
+                "icon": "api",
+                "label": "TurboFan JIT",
+                "sub": "Fast Machine Code"
+              },
+              {
+                "id": "deopt",
+                "icon": "shield",
+                "label": "Deoptimization Bailout",
+                "sub": "Megamorphic Shape Trap"
+              }
+            ],
+            "links": [
+              {
+                "from": "js",
+                "to": "ign",
+                "label": "Fast Startup"
+              },
+              {
+                "from": "ign",
+                "to": "turbo",
+                "label": "Hot Monomorphic"
+              },
+              {
+                "from": "turbo",
+                "to": "deopt",
+                "label": "Shape Changes!"
+              }
+            ],
+            "steps": [
+              {
+                "title": "تشغيل الكود سريعاً بمُفسّر Ignition",
+                "say": "محرك <bdi>V8</bdi> يحوّل الكود لـ Bytecode في <bdi>Ignition</bdi> ويراقب أشكال الكائنات (<bdi>Hidden Classes / Shapes</bdi>).",
+                "from": "js",
+                "to": "ign",
+                "tone": "accent",
+                "packet": "Bytecode + Shapes",
+                "codeLine": 3,
+                "facts": [
+                  [
+                    "TIER 1",
+                    "Ignition"
+                  ],
+                  [
+                    "GOAL",
+                    "Fast Startup"
+                  ]
+                ]
+              },
+              {
+                "title": "ترقية الدوال الساخنة لـ Machine Code في TurboFan",
+                "say": "لما الدالة تتكرر آلاف المرات بنفس شكل الكائن (<bdi>Monomorphic</bdi>)، محسن <bdi>TurboFan</bdi> يترجمها للغة آلة صاروخية.",
+                "from": "ign",
+                "to": "turbo",
+                "tone": "ok",
+                "packet": "Monomorphic JIT",
+                "codeLine": 7,
+                "facts": [
+                  [
+                    "TIER 2",
+                    "TurboFan"
+                  ],
+                  [
+                    "IC STATE",
+                    "Monomorphic"
+                  ]
+                ]
+              },
+              {
+                "title": "فخ الـ Deoptimization عند تغيير شكل الكائن!",
+                "say": "لو مررت للدالة فجأة كائن بترتيب خصائص مختلف أو نوع مختلف، يحصل <bdi>Bailout (Deopt)</bdi> وترجع لـ Ignition ببطء شديد!",
+                "from": "turbo",
+                "to": "deopt",
+                "tone": "bad",
+                "packet": "Bailout Deopt!",
+                "inspect": {
+                  "summary": "V8 Hidden Class Stability: Monomorphic vs Megamorphic",
+                  "segments": [
+                    {
+                      "name": "Ignition Bytecode Collect",
+                      "bytes": 32,
+                      "tone": "accent"
+                    },
+                    {
+                      "name": "TurboFan Compiled Path",
+                      "bytes": 64,
+                      "tone": "ok"
+                    },
+                    {
+                      "name": "Shape Mutation Deopt Penalty",
+                      "bytes": 48,
+                      "tone": "bad"
+                    }
+                  ],
+                  "layers": [
+                    {
+                      "name": "V8 OPTIMIZATION TIP",
+                      "tone": "ok",
+                      "fields": [
+                        [
+                          "bestPractice",
+                          "Initialize all object properties in same order in constructor"
+                        ],
+                        [
+                          "avoid",
+                          "delete obj.prop or mixing strings & numbers on hot fields"
+                        ]
+                      ]
+                    }
+                  ],
+                  "raw": "node --trace-deopt app.js  // Exposes hidden class deoptimizations!",
+                  "note": "ثبات شكل الكائنات (Hidden Classes) في الـ Hot Paths يضاعف سرعة Node.js 10 مرات!"
+                },
+                "facts": [
+                  [
+                    "BAILOUT",
+                    "Trigger Fixed Shape"
+                  ]
+                ]
+              },
+              {
+                "title": "الرجوع لـ Ignition لالتقاط الملاحظات من جديد",
+                "say": "ثبّت خصائص الكائنات في الـ constructor وخلي أنواع الدوال موحّدة عشان تفضل جوا <bdi>TurboFan</bdi>.",
+                "from": "deopt",
+                "to": "ign",
+                "tone": "amber",
+                "packet": "Re-profile Shape",
+                "facts": [
+                  [
+                    "FIX",
+                    "Consistent Shapes"
+                  ]
+                ]
+              }
+            ]
+          }
         },
         {
           "tab": "2. درجات Inline Cache",
@@ -48,11 +209,27 @@
             "وأشهر غلطة بتعمل <bdi><strong>Deoptimization</strong></bdi> فوري هي <bdi><code>delete obj.prop</code></bdi>! استخدام <bdi><code>delete</code></bdi> بيغيّر بنية الكائن في الذاكرة ويحوّله فوراً لوضع القاموس البطيء (<bdi>Dictionary Mode</bdi>). البديل السريع: <bdi><code>obj.prop = undefined</code></bdi> أو <bdi><code>null</code></bdi> للحفاظ على نفس الـ Shape!"
           ],
           "table": {
-            "headers": ["النمط في V8", "عدد الـ Shapes", "التأثير على الأداء"],
+            "headers": [
+              "النمط في V8",
+              "عدد الـ Shapes",
+              "التأثير على الأداء"
+            ],
             "rows": [
-              ["<code>Monomorphic</code>", "1 فقط", "أقصى سرعة TurboFan (إزاحة ذاكرة ثابتة)"],
-              ["<code>Polymorphic</code>", "2 إلى 4", "أبطأ نسبياً مع مقارنات متتالية"],
-              ["<code>Megamorphic</code>", "5 أو أكثر", "هبوط حاد وفشل الـ IC"]
+              [
+                "<code>Monomorphic</code>",
+                "1 فقط",
+                "أقصى سرعة TurboFan (إزاحة ذاكرة ثابتة)"
+              ],
+              [
+                "<code>Polymorphic</code>",
+                "2 إلى 4",
+                "أبطأ نسبياً مع مقارنات متتالية"
+              ],
+              [
+                "<code>Megamorphic</code>",
+                "5 أو أكثر",
+                "هبوط حاد وفشل الـ IC"
+              ]
             ]
           },
           "warning": "أوعى تستخدم <bdi><code>delete obj.prop</code></bdi> على كائنات ساخنة في المسارات المتكررة؛ عيّن القيمة <bdi><code>undefined</code></bdi> أو <bdi><code>null</code></bdi> أو اعمل كائن DTO جديد بخصائص ثابتة."
@@ -66,9 +243,18 @@
           "coach": "ركّز على ترتيب الحقول داخل Constructor وتأثير delete.",
           "code": "class FastOrder {\n  constructor(id, coupon = null) {\n    [[0|this.id = id; this.coupon = coupon;]]\n  }\n}\n\nfunction clearCoupon(order) {\n  [[1|delete order.coupon;]]\n}\nfunction fastClear(order) {\n  [[2|order.coupon = null;]]\n}",
           "spots": [
-            { "title": "تثبيت الـ Shape في Constructor", "say": "كل نسخ FastOrder بتشارك نفس الـ Hidden Class بالظبط حتى بدون كوبون، وده بيضمن Monomorphic IC." },
-            { "title": "فخ delete القاتل", "say": "delete بيغيّر شكل الكائن ويحوّله لـ Slow Dictionary Mode ويلغي تحسينات TurboFan!" },
-            { "title": "تعيين null الآمن", "say": "المسح بـ null بيحافظ على نفس الـ Hidden Class الثابت 100% فبتفضل القراءة فورية." }
+            {
+              "title": "تثبيت الـ Shape في Constructor",
+              "say": "كل نسخ FastOrder بتشارك نفس الـ Hidden Class بالظبط حتى بدون كوبون، وده بيضمن Monomorphic IC."
+            },
+            {
+              "title": "فخ delete القاتل",
+              "say": "delete بيغيّر شكل الكائن ويحوّله لـ Slow Dictionary Mode ويلغي تحسينات TurboFan!"
+            },
+            {
+              "title": "تعيين null الآمن",
+              "say": "المسح بـ null بيحافظ على نفس الـ Hidden Class الثابت 100% فبتفضل القراءة فورية."
+            }
           ]
         },
         {
@@ -77,10 +263,22 @@
           "prompt": "إيه اللي بيحصل جوه V8 لما دالة معالجة طلبات بتستلم 7 أشكال كائنات مختلفة في نفس المعامل؟",
           "coach": "عدّ الأشكال: 1 Monomorphic، 2–4 Polymorphic، 5+ يبقى إيه؟",
           "options": [
-            { "t": "الـ Inline Cache بيتحول لـ Megamorphic و TurboFan بيعمل Deoptimization لبحث أبطأ", "why": "صح! تخطي 4 Shapes بيكسر الـ Inline Cache ويرمي الكود لمسار القاموس البطيء." },
-            { "t": "V8 بيحذف الكائنات القديمة تلقائياً من الذاكرة", "why": "لا، ده شغل الـ GC ومش مرتبط بتعدد الأشكال في الـ IC." },
-            { "t": "Node.js بينقل الدالة تلقائياً لـ Worker Thread", "why": "V8 ما بينقلش أي دالة لـ Worker Thread بدون كود من المبرمج." },
-            { "t": "الـ Ignition Interpreter بيقفل العملية ويرمي TypeError", "why": "الكود هيشتغل من غير أخطاء لكنه هيكون أبطأ بكتير." }
+            {
+              "t": "الـ Inline Cache بيتحول لـ Megamorphic و TurboFan بيعمل Deoptimization لبحث أبطأ",
+              "why": "صح! تخطي 4 Shapes بيكسر الـ Inline Cache ويرمي الكود لمسار القاموس البطيء."
+            },
+            {
+              "t": "V8 بيحذف الكائنات القديمة تلقائياً من الذاكرة",
+              "why": "لا، ده شغل الـ GC ومش مرتبط بتعدد الأشكال في الـ IC."
+            },
+            {
+              "t": "Node.js بينقل الدالة تلقائياً لـ Worker Thread",
+              "why": "V8 ما بينقلش أي دالة لـ Worker Thread بدون كود من المبرمج."
+            },
+            {
+              "t": "الـ Ignition Interpreter بيقفل العملية ويرمي TypeError",
+              "why": "الكود هيشتغل من غير أخطاء لكنه هيكون أبطأ بكتير."
+            }
           ],
           "answer": 0
         },
@@ -90,10 +288,19 @@
           "prompt": "عدّل دالة createSession عشان تثبّت نفس الـ Shape (id ثم role) بدون شروط ديناميكية أو delete.",
           "coach": "حط this.role = role || null دايماً بدل if (role)، وشيل delete.",
           "start": "function createSession(id, role) {\n  const s = { id };\n  if (role) s.role = role;\n  return s;\n}",
-          "chips": ["role: role ?? null", "return { id, role: role ?? null };"],
+          "chips": [
+            "role: role ?? null",
+            "return { id, role: role ?? null };"
+          ],
           "checks": [
-            { "notRegex": "if\\s*\\(\\s*role\\s*\\)\\s*s\\.role", "fail": "شيل الإضافة الشرطية s.role عشان الـ Shape يفضل ثابت." },
-            { "regex": "role\\s*:", "fail": "عرّف خاصية role جوه الكائن من البداية (مثلاً role: role ?? null)." }
+            {
+              "notRegex": "if\\s*\\(\\s*role\\s*\\)\\s*s\\.role",
+              "fail": "شيل الإضافة الشرطية s.role عشان الـ Shape يفضل ثابت."
+            },
+            {
+              "regex": "role\\s*:",
+              "fail": "عرّف خاصية role جوه الكائن من البداية (مثلاً role: role ?? null)."
+            }
           ],
           "solution": "function createSession(id, role) {\n  return { id, role: role ?? null };\n}"
         }
@@ -113,10 +320,22 @@
             "الكارثة بتحصل لما ترمي ملايين الكائنات المؤقتة في حلقات ساخنة أو تخزّنها غلط فتترقى لـ <bdi>Old Gen</bdi>؛ ساعتها <bdi><strong>Major GC (Mark-Sweep-Compact)</strong></bdi> بيضطر يعمل وقفة <bdi><strong>Stop-The-World</strong></bdi> يجمد فيها الـ Main Thread عشرات أو مئات الميلي ثانية!"
           ],
           "table": {
-            "headers": ["الجيل في V8 Heap", "الخوارزمية", "السرعة والأثر"],
+            "headers": [
+              "الجيل في V8 Heap",
+              "الخوارزمية",
+              "السرعة والأثر"
+            ],
             "rows": [
-              ["<code>Young Generation</code>", "<code>Scavenger (Cheney Copying)</code>", "تنظيف سريع جداً للبيانات المؤقتة (~1–2ms)"],
-              ["<code>Old Generation</code>", "<code>Mark-Sweep-Compact</code>", "تنظيف ثقيل يسبب Stop-The-World Pauses"]
+              [
+                "<code>Young Generation</code>",
+                "<code>Scavenger (Cheney Copying)</code>",
+                "تنظيف سريع جداً للبيانات المؤقتة (~1–2ms)"
+              ],
+              [
+                "<code>Old Generation</code>",
+                "<code>Mark-Sweep-Compact</code>",
+                "تنظيف ثقيل يسبب Stop-The-World Pauses"
+              ]
             ]
           }
         },
@@ -130,9 +349,18 @@
           "filename": "zero-gc-buffer.js",
           "code": "import { Buffer } from 'node:buffer';\n\nexport function allocFastChunk(size) {\n  // أسرع 10x بدون zero-fill\n  [[0|const buf = Buffer.allocUnsafe(size);]]\n  // إلزامي: الكتابة على كامل الحجم فوراً\n  [[1|buf.fill(0, 0, size);]]\n  return buf;\n}\n\n// صفر تخصيص كائنات للـ GC\n[[2|const raw = new ArrayBuffer(1024 * 1024);]]\nconst ints = new Int32Array(raw);",
           "spots": [
-            { "title": "حجز فوري سريع Buffer.allocUnsafe", "say": "بتحجز مساحة من Memory Pool فوراً بدون تصفيرها، لكن محتواها فيه بايتات عشوائية قديمة!" },
-            { "title": "تغطية الذاكرة للأمان", "say": "لو مش هتكتب فوق كل بايت فوراً (زي القراءة من Socket)، لازم تملأها بـ .fill() لمنع تسريب الذاكرة." },
-            { "title": "ArrayBuffer + TypedArray", "say": "بتتعامل مباشرة مع البايتات الخام بسرعة C/C++ ومن غير ما ترهق مجمع القمامة." }
+            {
+              "title": "حجز فوري سريع Buffer.allocUnsafe",
+              "say": "بتحجز مساحة من Memory Pool فوراً بدون تصفيرها، لكن محتواها فيه بايتات عشوائية قديمة!"
+            },
+            {
+              "title": "تغطية الذاكرة للأمان",
+              "say": "لو مش هتكتب فوق كل بايت فوراً (زي القراءة من Socket)، لازم تملأها بـ .fill() لمنع تسريب الذاكرة."
+            },
+            {
+              "title": "ArrayBuffer + TypedArray",
+              "say": "بتتعامل مباشرة مع البايتات الخام بسرعة C/C++ ومن غير ما ترهق مجمع القمامة."
+            }
           ]
         }
       ],
@@ -144,14 +372,36 @@
           "prompt": "صنّف كل أسلوب في الذاكرة: هل هو آمن وسريع (Low GC Pressure) ولا فخ يرهق الـ GC أو يسرّب الذاكرة؟",
           "coach": "بص على تقليل الكائنات المؤقتة، وتأمين allocUnsafe بالكتابة الكاملة.",
           "buckets": [
-            { "id": "good", "label": "أداء عالي وآمن" },
-            { "id": "bad", "label": "خطر GC أو أمان" }
+            {
+              "id": "good",
+              "label": "أداء عالي وآمن"
+            },
+            {
+              "id": "bad",
+              "label": "خطر GC أو أمان"
+            }
           ],
           "items": [
-            { "t": "استخدام TypedArrays فوق ArrayBuffer محجوز مسبقاً", "b": "good", "why": "صفر تخصيص كائنات جافاسكريبت وسيطة وتصفير لضغط الـ GC." },
-            { "t": "إرسال Buffer.allocUnsafe(1024) للعميل قبل تعبئة بايتاته", "b": "bad", "why": "كارثة أمنية بتسرّب بايتات قديمة من ذاكرة السيرفر (شبيهة بـ Heartbleed)!" },
-            { "t": "إعادة استخدام كائنات متكررة عبر Object Pool في حلقة ساخنة", "b": "good", "why": "يمنع امتلاء Young Gen وترقية الكائنات لـ Old Gen." },
-            { "t": "حفظ كل طلب HTTP في Array عالمية بدون حد أقصى للذاكرة", "b": "bad", "why": "Memory Leak كلاسيكي بيملى Old Gen ويفجّر العملية بـ OOM!" }
+            {
+              "t": "استخدام TypedArrays فوق ArrayBuffer محجوز مسبقاً",
+              "b": "good",
+              "why": "صفر تخصيص كائنات جافاسكريبت وسيطة وتصفير لضغط الـ GC."
+            },
+            {
+              "t": "إرسال Buffer.allocUnsafe(1024) للعميل قبل تعبئة بايتاته",
+              "b": "bad",
+              "why": "كارثة أمنية بتسرّب بايتات قديمة من ذاكرة السيرفر (شبيهة بـ Heartbleed)!"
+            },
+            {
+              "t": "إعادة استخدام كائنات متكررة عبر Object Pool في حلقة ساخنة",
+              "b": "good",
+              "why": "يمنع امتلاء Young Gen وترقية الكائنات لـ Old Gen."
+            },
+            {
+              "t": "حفظ كل طلب HTTP في Array عالمية بدون حد أقصى للذاكرة",
+              "b": "bad",
+              "why": "Memory Leak كلاسيكي بيملى Old Gen ويفجّر العملية بـ OOM!"
+            }
           ]
         },
         {
@@ -160,8 +410,17 @@
           "prompt": "كمّل الدالة عشان تحجز Buffer سريع و آمن للبيانات الثنائية قبل استخدامه.",
           "coach": "احجز بـ allocUnsafe وبعدين امسحه أو اكتب عليه فوراً بـ fill.",
           "code": "import { Buffer } from 'node:buffer';\nexport function makeCleanFrame(size) {\n  const frame = Buffer.[[0]](size);\n  frame.[[1]](0, 0, size);\n  return frame;\n}",
-          "tokens": ["allocUnsafe", "fill", "from", "clear", "alloc"],
-          "answer": ["allocUnsafe", "fill"],
+          "tokens": [
+            "allocUnsafe",
+            "fill",
+            "from",
+            "clear",
+            "alloc"
+          ],
+          "answer": [
+            "allocUnsafe",
+            "fill"
+          ],
           "hint": "الحجز السريع بدون تصفير مسبق اسمه allocUnsafe وتغطيته بالكامل بـ fill.",
           "why": "Buffer.allocUnsafe بتتفادى تكلفة التصفير في الحالة المتزامنة بس لازم تغطيتها بالكتابة فوراً قبل تعريضها لأي مستخدم."
         },
@@ -172,8 +431,12 @@
           "coach": "بص على الكاش غير المحدود ومستمعات الأحداث اللي بتتضاف مع كل طلب!",
           "code": "[[0|const reqCache = new Map();]]\nfunction handleReq(req, emitter) {\n  [[0|reqCache.set(req.id, req.payload);]]\n  [[1|emitter.on('close', () => log(req.id));]]\n  [[ok|return req.id;]]\n}",
           "bugs": [
-            { "why": "تخزين لا نهائي في Map بدون حد أقصى أو LRU Eviction يفضل يراكم في Old Gen لحد ما الرام تنفجر!" },
-            { "why": "إضافة emitter.on('close') في كل طلب من غير .once() أو removeListener بيحبس closure فيها req للأبد!" }
+            {
+              "why": "تخزين لا نهائي في Map بدون حد أقصى أو LRU Eviction يفضل يراكم في Old Gen لحد ما الرام تنفجر!"
+            },
+            {
+              "why": "إضافة emitter.on('close') في كل طلب من غير .once() أو removeListener بيحبس closure فيها req للأبد!"
+            }
           ]
         }
       ]
@@ -192,11 +455,27 @@
             "لو سيرفر 16 نواة استقبل 20 طلب تسجيل دخول بيعملوا <bdi><code>scrypt</code></bdi> في نفس اللحظة، 16 طلب هيستنوا في طابور! رفع <bdi><code>UV_THREADPOOL_SIZE=16</code></bdi> قبل التشغيل (بحد أقصى 1024، ويفضل = عدد أنوية المعالج) بيفك الاختناق فوراً."
           ],
           "table": {
-            "headers": ["نوع العملية", "فين بتتنفذ؟", "التصرف الصح في الإنتاج"],
+            "headers": [
+              "نوع العملية",
+              "فين بتتنفذ؟",
+              "التصرف الصح في الإنتاج"
+            ],
             "rows": [
-              ["HTTP / TCP Sockets", "OS Kernel (<code>epoll/kqueue</code>)", "لا يستهلك Threadpool"],
-              ["<code>fs</code> / <code>scrypt</code> / <code>dns.lookup</code>", "Libuv Threadpool (افتراضي 4)", "اضبط <code>UV_THREADPOOL_SIZE</code> وتجنّب <code>dns.lookup</code> بكثرة"],
-              ["<code>JSON.parse</code> ضخم / ضغط صور / حسابات CPU", "Main Event Loop Thread!", "انقلها لـ <code>worker_threads</code> Pool (زي Piscina)"]
+              [
+                "HTTP / TCP Sockets",
+                "OS Kernel (<code>epoll/kqueue</code>)",
+                "لا يستهلك Threadpool"
+              ],
+              [
+                "<code>fs</code> / <code>scrypt</code> / <code>dns.lookup</code>",
+                "Libuv Threadpool (افتراضي 4)",
+                "اضبط <code>UV_THREADPOOL_SIZE</code> وتجنّب <code>dns.lookup</code> بكثرة"
+              ],
+              [
+                "<code>JSON.parse</code> ضخم / ضغط صور / حسابات CPU",
+                "Main Event Loop Thread!",
+                "انقلها لـ <code>worker_threads</code> Pool (زي Piscina)"
+              ]
             ]
           }
         },
@@ -209,10 +488,166 @@
           "filename": "event-loop-monitor.js",
           "code": "import { monitorEventLoopDelay } from 'node:perf_hooks';\nimport { Worker } from 'node:worker_threads';\n\n[[0|const h = monitorEventLoopDelay({ resolution: 20 });]]\n[[1|h.enable();]]\n\n// قياس P99 لتأخر الحلقة بالميللي ثانية\nsetInterval(() => {\n  const p99Ms = [[2|(h.percentile(99) / 1e6).toFixed(2);]]\n  if (p99Ms > 50) console.warn('EL lag ms:', p99Ms);\n}, 5000);",
           "spots": [
-            { "title": "إنشاء مراقب تأخر الحلقة", "say": "بيسجل Histogram لأوقات تنفيذ كل دورة في الـ Event Loop بدقة عالية." },
-            { "title": "تفعيل المراقبة enable()", "say": "ضروري تفعيلها قبل قراءة الإحصائيات عشان تبدأ الحساب." },
-            { "title": "قراءة P99 بالميللي ثانية", "say": "القيم بتكون بالنانوثانية فبنقسم على 1e6؛ لو تعدت 50ms ففيه Event Loop Blocking!" }
-          ]
+            {
+              "title": "إنشاء مراقب تأخر الحلقة",
+              "say": "بيسجل Histogram لأوقات تنفيذ كل دورة في الـ Event Loop بدقة عالية."
+            },
+            {
+              "title": "تفعيل المراقبة enable()",
+              "say": "ضروري تفعيلها قبل قراءة الإحصائيات عشان تبدأ الحساب."
+            },
+            {
+              "title": "قراءة P99 بالميللي ثانية",
+              "say": "القيم بتكون بالنانوثانية فبنقسم على 1e6؛ لو تعدت 50ms ففيه Event Loop Blocking!"
+            }
+          ],
+          "scene": {
+            "title": "قياس Event Loop Lag وتفريغ الحسابات الثقيلة لـ Worker Threads",
+            "nodes": [
+              {
+                "id": "main",
+                "icon": "api",
+                "label": "Node Main Event Loop",
+                "sub": "monitorEventLoopDelay()"
+              },
+              {
+                "id": "block",
+                "icon": "shield",
+                "label": "CPU Sync Trap",
+                "sub": "pbkdf2Sync / JSON 20MB"
+              },
+              {
+                "id": "pool",
+                "icon": "worker",
+                "label": "Worker Threads Pool",
+                "sub": "Offload CPU Work"
+              },
+              {
+                "id": "p99",
+                "icon": "browser",
+                "label": "Healthy P99 < 25ms",
+                "sub": "Fast Concurrent HTTP"
+              }
+            ],
+            "links": [
+              {
+                "from": "main",
+                "to": "block",
+                "label": "If Run on Main Thread"
+              },
+              {
+                "from": "main",
+                "to": "pool",
+                "label": "Offload via Piscina"
+              },
+              {
+                "from": "main",
+                "to": "p99",
+                "label": "Loop Lag < 5ms"
+              }
+            ],
+            "steps": [
+              {
+                "title": "مراقبة تأخير حلقة الأحداث بـ monitorEventLoopDelay",
+                "say": "أداة <bdi>perf_hooks</bdi> المدمجة بتقيس بدقة نانوثانية هل في كود متزامن بيوقف الـ Event Loop (<bdi>Lag Spike</bdi>).",
+                "from": "main",
+                "to": "main",
+                "tone": "accent",
+                "packet": "Loop Lag Check",
+                "codeLine": 3,
+                "facts": [
+                  [
+                    "TOOL",
+                    "perf_hooks"
+                  ],
+                  [
+                    "HEALTHY LAG",
+                    "< 10 ms"
+                  ]
+                ]
+              },
+              {
+                "title": "كارثة تشغيل تشفير Sync على الخيط الرئيسي",
+                "say": "نداء مثل <bdi>pbkdf2Sync</bdi> أو تحليل JSON عملاق بيجمد الخيط الرئيسي فيوقف كل آلاف المستخدمين معاً في P99!",
+                "from": "main",
+                "to": "block",
+                "tone": "bad",
+                "packet": "Blocked 400ms!",
+                "facts": [
+                  [
+                    "P99 SPIKE",
+                    "400+ ms"
+                  ],
+                  [
+                    "ALL USERS",
+                    "Frozen"
+                  ]
+                ]
+              },
+              {
+                "title": "نقل العمل المعالجي إلى Worker Threads (Piscina)",
+                "say": "نفصل العمليات اللي بتحرق CPU في <bdi>Worker Threads</bdi> منفصلة، أو نستخدم <bdi>pbkdf2</bdi> غير المتزامنة (<bdi>libuv</bdi>).",
+                "from": "main",
+                "to": "pool",
+                "tone": "ok",
+                "packet": "Offload CPU Task",
+                "codeLine": 7,
+                "inspect": {
+                  "summary": "Event Loop Delay Monitoring & CPU Offloading",
+                  "segments": [
+                    {
+                      "name": "Main Loop Synchronous Block",
+                      "bytes": 90,
+                      "tone": "bad"
+                    },
+                    {
+                      "name": "Worker Thread Offload (Main Free)",
+                      "bytes": 24,
+                      "tone": "ok"
+                    }
+                  ],
+                  "layers": [
+                    {
+                      "name": "TUNING IMPACT",
+                      "tone": "ok",
+                      "fields": [
+                        [
+                          "beforeP99",
+                          "680 ms (Loop starved)"
+                        ],
+                        [
+                          "afterP99",
+                          "18 ms (Loop lag < 2ms)"
+                        ]
+                      ]
+                    }
+                  ],
+                  "raw": "const h = monitorEventLoopDelay({ resolution: 20 }); h.enable();",
+                  "note": "استخدم stream.pipeline للـ Files/Gzip دايماً لأنها تعالج Backpressure وتمنع انفجار الذاكرة."
+                },
+                "facts": [
+                  [
+                    "MAIN LOOP",
+                    "Unblocked"
+                  ]
+                ]
+              },
+              {
+                "title": "ثبات P99 على أقل من 25ms تحت الحمل",
+                "say": "العملاء في <bdi>autocannon / k6</bdi> يحصلوا على استجابة سريعة حتى تحت ذروة الحمل.",
+                "from": "main",
+                "to": "p99",
+                "tone": "ok",
+                "packet": "P99: 18ms OK",
+                "facts": [
+                  [
+                    "P99",
+                    "18 ms"
+                  ]
+                ]
+              }
+            ]
+          }
         }
       ],
       "stages": [
@@ -222,10 +657,22 @@
           "prompt": "اربط كل مرحلة أو مكون في حلقة أحداث Node.js/Libuv بدوره الحقيقي.",
           "coach": "افتكر الفرق بين OS async I/O و Libuv Threadpool و Microtasks.",
           "pairs": [
-            ["Timers Phase", "تنفيذ callbacks بتاعة setTimeout و setInterval اللي انتهى وقتها"],
-            ["Poll Phase", "استقبال I/O Events وتنفيذ قراءة الشبكة والطلبات الجديدة"],
-            ["Check Phase", "تنفيذ callbacks بتاعة setImmediate() مباشرة بعد Poll"],
-            ["UV_THREADPOOL_SIZE", "متغير بيئة لزيادة عدد خيوط Libuv الافتراضي (4) لـ fs و crypto"]
+            [
+              "Timers Phase",
+              "تنفيذ callbacks بتاعة setTimeout و setInterval اللي انتهى وقتها"
+            ],
+            [
+              "Poll Phase",
+              "استقبال I/O Events وتنفيذ قراءة الشبكة والطلبات الجديدة"
+            ],
+            [
+              "Check Phase",
+              "تنفيذ callbacks بتاعة setImmediate() مباشرة بعد Poll"
+            ],
+            [
+              "UV_THREADPOOL_SIZE",
+              "متغير بيئة لزيادة عدد خيوط Libuv الافتراضي (4) لـ fs و crypto"
+            ]
           ]
         },
         {
@@ -247,12 +694,76 @@
           "prompt": "سيرفرك على ماكينة 8 أنوية ولاحظت إن استجابات HTTP بطيئة وقت قراءة ملفات ضخمة وتشفير bcrypt/scrypt، مع إن الـ Event Loop الرئيسي فاضي! إيه الخطوة الأولى الصح؟",
           "coach": "افتكر مين المسؤول عن fs و crypto و dns.lookup في Libuv وعدد خيوطه الافتراضي.",
           "options": [
-            { "t": "رفع UV_THREADPOOL_SIZE لـ 8 أو استخدام Worker Threads لتفادي طابور الـ 4 خيوط", "why": "صح! الـ 4 خيوط الافتراضية في Libuv بتختنق لما عمليات التشفير والملفات تتزاحم." },
-            { "t": "استبدال fs.promises بـ fs.readFileSync على الخيط الرئيسي", "why": "كارثة! readFileSync هتجمّد كل طلبات المستخدمين التانيين تماماً." },
-            { "t": "تحويل كل await لـ process.nextTick()", "why": "ده هيزود خطر المجاعة ومش هيزوّد خيوط المعالجة." },
-            { "t": "تقليل UV_THREADPOOL_SIZE إلى 1", "why": "ده هيخلي السيرفر يعالج عملية ملف أو تشفير واحدة بس في المرة!" }
+            {
+              "t": "رفع UV_THREADPOOL_SIZE لـ 8 أو استخدام Worker Threads لتفادي طابور الـ 4 خيوط",
+              "why": "صح! الـ 4 خيوط الافتراضية في Libuv بتختنق لما عمليات التشفير والملفات تتزاحم."
+            },
+            {
+              "t": "استبدال fs.promises بـ fs.readFileSync على الخيط الرئيسي",
+              "why": "كارثة! readFileSync هتجمّد كل طلبات المستخدمين التانيين تماماً."
+            },
+            {
+              "t": "تحويل كل await لـ process.nextTick()",
+              "why": "ده هيزود خطر المجاعة ومش هيزوّد خيوط المعالجة."
+            },
+            {
+              "t": "تقليل UV_THREADPOOL_SIZE إلى 1",
+              "why": "ده هيخلي السيرفر يعالج عملية ملف أو تشفير واحدة بس في المرة!"
+            }
           ],
           "answer": 0
+        },
+        {
+          "id": "s3-4",
+          "type": "trace",
+          "prompt": "تحليلات Prometheus كشفت ارتفاع Event Loop Lag لـ 450ms بسبب دالة ضغط/تشفير ثقيلة تستهلك CPU. لحماية زمن استجابة باقي طلبات HTTP، نوجه المهمة دي فين؟",
+          "from": "main",
+          "answer": "pool",
+          "packet": "Heavy CPU Task",
+          "tone": "ok",
+          "history": [],
+          "nodes": [
+            {
+              "id": "main",
+              "icon": "api",
+              "label": "Node Main Event Loop",
+              "why": "تشغيلها هنا هو سبب التجميد! لازم نفرّغها لخيط معالجة منفصل."
+            },
+            {
+              "id": "block",
+              "icon": "shield",
+              "label": "pbkdf2Sync on Main",
+              "why": "كارثة! Sync APIs على الخيط الرئيسي بتجمد كل طلبات HTTP التانية."
+            },
+            {
+              "id": "pool",
+              "icon": "worker",
+              "label": "Worker Threads Pool",
+              "why": "صح 100%! Worker Threads (أو Piscina Pool) تشغل الحسابات الثقيلة بعيد عن Event Loop الرئيسي."
+            },
+            {
+              "id": "p99",
+              "icon": "browser",
+              "label": "HTTP Clients (P99)",
+              "why": "العملاء مستنيين سرعة P99 بعد ما نخلص تفريغ الحمل للـ Workers!"
+            }
+          ],
+          "links": [
+            {
+              "from": "main",
+              "to": "block"
+            },
+            {
+              "from": "main",
+              "to": "pool"
+            },
+            {
+              "from": "main",
+              "to": "p99"
+            }
+          ],
+          "hint": "ما الآلية المخصصة في Node.js لتشغيل مهام JS المعتمدة على CPU خارج الخيط الرئيسي؟",
+          "why": "Worker Threads بتفصل العمليات الكثيفة للـ CPU وتبقي الـ Event Loop سريعاً لطلبات الشبكة."
         }
       ]
     },
@@ -282,11 +793,23 @@
             "عشان تصطاد Memory Leak مستخبي بأسلوب احترافي في V8 DevTools أو عبر <bdi><code>node --heapsnapshot-signal=SIGUSR2</code></bdi>، بنطبّق تقنية <strong>الـ 3 لقطات</strong>: 1) تاخد Snapshot#1 بعد الإقلاع والاستقرار. 2) تبعت 10,000 طلب وتاخد Snapshot#2. 3) تبعت 10,000 طلب تانيين وتاخد Snapshot#3 وتعمل <strong>Objects allocated between Snapshot 1 and 2 (Compare)</strong>. أي كائنات لسه عايشة ومش بتتحرر بالـ GC بتظهرلك بالـ Retainers!"
           ],
           "table": {
-            "headers": ["المصطلح في Heap Snapshot", "معناه الهندسي"],
+            "headers": [
+              "المصطلح في Heap Snapshot",
+              "معناه الهندسي"
+            ],
             "rows": [
-              ["<code>Shallow Size</code>", "حجم الكائن نفسه في الذاكرة فقط"],
-              ["<code>Retained Size</code>", "حجم الذاكرة اللي هتتحرر لو مسحنا الكائن ده (شامل كل اللي ماسكه)"],
-              ["<code>Retainers Tree</code>", "سلسلة المراجع اللي لسه ماسكة الكائن ومنعت الـ GC يمسحه"]
+              [
+                "<code>Shallow Size</code>",
+                "حجم الكائن نفسه في الذاكرة فقط"
+              ],
+              [
+                "<code>Retained Size</code>",
+                "حجم الذاكرة اللي هتتحرر لو مسحنا الكائن ده (شامل كل اللي ماسكه)"
+              ],
+              [
+                "<code>Retainers Tree</code>",
+                "سلسلة المراجع اللي لسه ماسكة الكائن ومنعت الـ GC يمسحه"
+              ]
             ]
           }
         }
@@ -311,10 +834,22 @@
           "prompt": "فتحت Clinic.js Flamegraph، لقيت عمود رفيع طويل أوي (40 طبقة فوق بعض)، وفيه صندوق عريض مسطّح جداً في النص واخد 45% من عرض الشاشة! مين السبب الحقيقي لبطء الـ CPU؟",
           "coach": "في الـ Flamegraph، الارتفاع = عمق الـ Stack، والعرض = وقت الـ CPU المستهلك.",
           "options": [
-            { "t": "الصندوق العريض اللي واخد 45% من العرض هو عنق الزجاجة الحقيقي في المعالج", "why": "بالظبط! العرض الأفقي بيمثّل استهلاك الـ CPU، أما الطول الرأسي فمجرد عمق استدعاء الدوال." },
-            { "t": "العمود الرفيع الطويل لأن عدد الدوال المتداخلة فيه 40", "why": "التداخل العميق مش لازم يستهلك CPU؛ لو رفيع فمعناه خد نسبة تافهة من الوقت." },
-            { "t": "الاتنين متساويين في استهلاك المعالج تماماً", "why": "لا، النسبة بتتقاس بالعرض الأفقي مباشرة." },
-            { "t": "الـ Flamegraph بيقيس استهلاك الـ RAM مش الـ CPU", "why": "رسمة --cpu-prof / Flamegraph بتقيس زمن المعالج، والـ Allocation Profile للذاكرة." }
+            {
+              "t": "الصندوق العريض اللي واخد 45% من العرض هو عنق الزجاجة الحقيقي في المعالج",
+              "why": "بالظبط! العرض الأفقي بيمثّل استهلاك الـ CPU، أما الطول الرأسي فمجرد عمق استدعاء الدوال."
+            },
+            {
+              "t": "العمود الرفيع الطويل لأن عدد الدوال المتداخلة فيه 40",
+              "why": "التداخل العميق مش لازم يستهلك CPU؛ لو رفيع فمعناه خد نسبة تافهة من الوقت."
+            },
+            {
+              "t": "الاتنين متساويين في استهلاك المعالج تماماً",
+              "why": "لا، النسبة بتتقاس بالعرض الأفقي مباشرة."
+            },
+            {
+              "t": "الـ Flamegraph بيقيس استهلاك الـ RAM مش الـ CPU",
+              "why": "رسمة --cpu-prof / Flamegraph بتقيس زمن المعالج، والـ Allocation Profile للذاكرة."
+            }
           ],
           "answer": 0
         },
@@ -323,10 +858,14 @@
           "type": "bughunt",
           "prompt": "في سطرين في كود تحليل المسار ده هيسبّبوا تعطيل الـ Event Loop وتجميد كل المستخدمين! اصطادهم.",
           "coach": "بص على عمليات التشفير والملفات والبحث النصي — أي دوال متزامنة (Sync) أو غير آمنة؟",
-          "code": "app.post('/verify', (req, res) => {\n  [[ok|const { token } = req.body;]]\n  [[0|const raw = fs.readFileSync('./keys.json', 'utf8');]]\n  [[1|const hash = crypto.pbkdf2Sync(token, 'salt', 100000, 64, 'sha512');]]\n  [[ok|res.json({ ok: Boolean(raw && hash) });]]\n});",
+          "code": "app.post('/verify', (req, res) => {\n  [[ok|const { token } = req.body;]]\n  [[0|const raw = fs.readFileSync('./keys.json', 'utf8');]]\n  const hash = [[1|crypto.pbkdf2Sync]](\n    token, 'salt', 100000, 64, 'sha512'\n  );\n  [[ok|res.json({ ok: Boolean(raw && hash) });]]\n});",
           "bugs": [
-            { "why": "fs.readFileSync بتوقف الخيط الرئيسي كله مع كل طلب! استخدم كاش عند البدء أو fs.promises.readFile." },
-            { "why": "pbkdf2Sync بـ 100,000 لفة بتجمد الـ Event Loop بالكامل؛ استخدم النسخة الـ Async في Libuv أو Worker Thread." }
+            {
+              "why": "fs.readFileSync بتوقف الخيط الرئيسي كله مع كل طلب! استخدم كاش عند البدء أو fs.promises.readFile."
+            },
+            {
+              "why": "pbkdf2Sync بـ 100,000 لفة بتجمد الـ Event Loop بالكامل؛ استخدم النسخة الـ Async في Libuv أو Worker Thread."
+            }
           ]
         }
       ]
@@ -347,9 +886,18 @@
           "filename": "k6-load-test.js",
           "code": "import http from 'k6/http';\nimport { check } from 'k6';\nconst dGoal = 'p(99)<180';\nconst errGoal = 'rate<0.01';\n\nexport const options = {\n  [[0|vus: 50, duration: '30s',]]\n  thresholds: {\n    [[1|http_req_duration:]] [dGoal],\n    [[2|http_req_failed:]] [errGoal]\n  }\n};",
           "spots": [
-            { "title": "محاكاة 50 مستخدم متزامن", "say": "بيختبر النظام تحت ضغط مستمر لمدة 30 ثانية مش طلب واحد يتيم." },
-            { "title": "ميزانية P95 و P99", "say": "لو أبطأ 5% عدوا 80ms أو أبطأ 1% عدى 180ms الـ CI/CD بيفشل فوراً." },
-            { "title": "نسبة الأخطاء أقل من 1%", "say": "السيرفر السريع اللي بيرجع 500 بسرعة ملوش قيمة! فبنراقب معدل الفشل مع السرعة." }
+            {
+              "title": "محاكاة 50 مستخدم متزامن",
+              "say": "بيختبر النظام تحت ضغط مستمر لمدة 30 ثانية مش طلب واحد يتيم."
+            },
+            {
+              "title": "ميزانية P95 و P99",
+              "say": "لو أبطأ 5% عدوا 80ms أو أبطأ 1% عدى 180ms الـ CI/CD بيفشل فوراً."
+            },
+            {
+              "title": "نسبة الأخطاء أقل من 1%",
+              "say": "السيرفر السريع اللي بيرجع 500 بسرعة ملوش قيمة! فبنراقب معدل الفشل مع السرعة."
+            }
           ]
         },
         {
@@ -368,11 +916,20 @@
           "type": "explore",
           "prompt": "استكشف إزاي stream.pipeline مع http.Agent بيحموا السيرفر من استهلاك الذاكرة والاتصالات.",
           "coach": "اضغط على المكونات المتظللة في الكود لمراجعة وظيفة كل منها.",
-          "code": "import { pipeline } from 'node:stream/promises';\nimport { createGzip } from 'node:zlib';\nimport fs from 'node:fs';\n\n[[0|const agent = new http.Agent({ keepAlive: true, maxSockets: 64 });]]\n\napp.get('/export', async (req, res) => {\n  [[1|res.setHeader('Content-Encoding', 'gzip');]]\n  [[2|await pipeline(fs.createReadStream('huge.csv'), createGzip(), res);]]\n});",
+          "code": "import { pipeline } from 'node:stream/promises';\nimport { createGzip } from 'node:zlib';\nimport fs from 'node:fs';\n\n[[0|const agent = new http.Agent({ keepAlive: true, maxSockets: 64 });]]\n\napp.get('/export', async (req, res) => {\n  [[1|res.setHeader('Content-Encoding', 'gzip');]]\n  const src = fs.createReadStream('huge.csv');\n  [[2|await pipeline(src, createGzip(), res);]]\n});",
           "spots": [
-            { "title": "تجمع اتصالات Keep-Alive", "say": "يعيد استخدام اتصالات TCP/TLS المفتوحة بدل تكلفة الـ Handshake كل مرة." },
-            { "title": "هيدر الضغط gzip", "say": "يبلغ المتصفح إنه يفك ضغط البث القادم أونلاين أثناء الوصول." },
-            { "title": "pipeline + Backpressure", "say": "يدير الضغط الخلفي ويقفل كل الـ Streams أوتوماتيكياً لو العميل فصل النت عشان ما يحصلش تسريب File Descriptors!" }
+            {
+              "title": "تجمع اتصالات Keep-Alive",
+              "say": "يعيد استخدام اتصالات TCP/TLS المفتوحة بدل تكلفة الـ Handshake كل مرة."
+            },
+            {
+              "title": "هيدر الضغط gzip",
+              "say": "يبلغ المتصفح إنه يفك ضغط البث القادم أونلاين أثناء الوصول."
+            },
+            {
+              "title": "pipeline + Backpressure",
+              "say": "يدير الضغط الخلفي ويقفل كل الـ Streams أوتوماتيكياً لو العميل فصل النت عشان ما يحصلش تسريب File Descriptors!"
+            }
           ]
         },
         {
@@ -382,14 +939,36 @@
           "prompt": "فرّق بين الأخطاء المضللة في اختبارات الأداء وبين المقاييس الهندسية الصح:",
           "coach": "فكّر في المتوسط vs P99، والضغط الثابت vs العميل الواحد.",
           "buckets": [
-            { "id": "pro", "label": "مقياس هندسي دقيق" },
-            { "id": "myth", "label": "خدعة أو خطأ قياس" }
+            {
+              "id": "pro",
+              "label": "مقياس هندسي دقيق"
+            },
+            {
+              "id": "myth",
+              "label": "خدعة أو خطأ قياس"
+            }
           ],
           "items": [
-            { "t": "اعتماد P95 و P99 كحد أقصى في اختبارات k6", "b": "pro", "why": "بيكشف تجربة أبطأ المستخدمين ووقفات الـ GC والـ Locks الحقيقية." },
-            { "t": "الحكم بالمتوسط Average Latency بس أثناء الحمل", "b": "myth", "why": "المتوسط بيخبي ذيول التأخير العالية (Tail Latency) ووقفة 5 ثواني لـ 1% من الناس." },
-            { "t": "تثبيت keepAliveTimeout بالسيرفر أعلى من مهلة الـ ALB", "b": "pro", "why": "يمنع سباق قفل الاتصال (502 Bad Gateway) بين Node والـ Load Balancer." },
-            { "t": "تحميل ملف CSV 2GB بـ fs.readFile وإرساله بـ res.send", "b": "myth", "why": "هيحجز 2GB RAM في العملية ويدمّر الـ GC؛ الحل هو stream.pipeline." }
+            {
+              "t": "اعتماد P95 و P99 كحد أقصى في اختبارات k6",
+              "b": "pro",
+              "why": "بيكشف تجربة أبطأ المستخدمين ووقفات الـ GC والـ Locks الحقيقية."
+            },
+            {
+              "t": "الحكم بالمتوسط Average Latency بس أثناء الحمل",
+              "b": "myth",
+              "why": "المتوسط بيخبي ذيول التأخير العالية (Tail Latency) ووقفة 5 ثواني لـ 1% من الناس."
+            },
+            {
+              "t": "تثبيت keepAliveTimeout بالسيرفر أعلى من مهلة الـ ALB",
+              "b": "pro",
+              "why": "يمنع سباق قفل الاتصال (502 Bad Gateway) بين Node والـ Load Balancer."
+            },
+            {
+              "t": "تحميل ملف CSV 2GB بـ fs.readFile وإرساله بـ res.send",
+              "b": "myth",
+              "why": "هيحجز 2GB RAM في العملية ويدمّر الـ GC؛ الحل هو stream.pipeline."
+            }
           ]
         },
         {
@@ -398,11 +977,24 @@
           "prompt": "حوّل مسار التحميل ده من قراءة الملف كامل في الرام لـ pipeline بضغط خلفي آمن.",
           "coach": "استبدل readFile + res.send بـ await pipeline(fs.createReadStream('./big.log'), res).",
           "start": "app.get('/logs', async (req, res) => {\n  const data = await fs.promises.readFile('./big.log');\n  res.send(data);\n});",
-          "chips": ["pipeline(", "fs.createReadStream('./big.log'),", "res);"],
+          "chips": [
+            "pipeline(",
+            "fs.createReadStream('./big.log'),",
+            "res);"
+          ],
           "checks": [
-            { "notRegex": "readFile\\(", "fail": "تخلّص من readFile عشان ما تقرأش الملف كله في الرام." },
-            { "regex": "createReadStream", "fail": "استخدم fs.createReadStream للبث المتدرج." },
-            { "regex": "pipeline\\(", "fail": "استخدم pipeline(...) لإدارة الـ Backpressure وإغلاق الـ Streams." }
+            {
+              "notRegex": "readFile\\(",
+              "fail": "تخلّص من readFile عشان ما تقرأش الملف كله في الرام."
+            },
+            {
+              "regex": "createReadStream",
+              "fail": "استخدم fs.createReadStream للبث المتدرج."
+            },
+            {
+              "regex": "pipeline\\(",
+              "fail": "استخدم pipeline(...) لإدارة الـ Backpressure وإغلاق الـ Streams."
+            }
           ],
           "solution": "app.get('/logs', async (req, res) => {\n  await pipeline(fs.createReadStream('./big.log'), res);\n});"
         }
@@ -422,8 +1014,12 @@
           "coach": "بص على ثبات الـ Hidden Class واستخدام delete في المسار الساخن.",
           "code": "function normalizeMetric(raw, extra) {\n  [[ok|const m = { ts: raw.ts, v: raw.v };]]\n  [[0|if (extra) m.tag = extra;]]\n  [[1|if (!raw.ts) delete m.ts;]]\n  [[ok|return m;]]\n}",
           "bugs": [
-            { "why": "إضافة m.tag بشرط if (extra) بتخلق Hidden Class مختلف لكل حالة! ثبّت { ts, v, tag: extra ?? null }." },
-            { "why": "delete m.ts بتحوّل الكائن لـ Dictionary Mode البطيء؛ بدّلها بـ m.ts = null أو عيّنها من البداية." }
+            {
+              "why": "إضافة m.tag بشرط if (extra) بتخلق Hidden Class مختلف لكل حالة! ثبّت { ts, v, tag: extra ?? null }."
+            },
+            {
+              "why": "delete m.ts بتحوّل الكائن لـ Dictionary Mode البطيء؛ بدّلها بـ m.ts = null أو عيّنها من البداية."
+            }
           ]
         },
         {
@@ -432,10 +1028,22 @@
           "prompt": "في نظام تسجيل دخول عالي الضغط على سيرفر 16 نواة، كل ما 50 مستخدم يدخلوا مع بعض، الـ P99 latency بينط فجأة مع إن Event Loop Delay طبيعي والرام سليمة! مين المتهم الرئيسي؟",
           "coach": "الـ Event Loop فاضي يعني الحساب مش على الخيط الرئيسي، لكنه في طابور تاني جوه Libuv!",
           "options": [
-            { "t": "اختناق مجمع خيوط Libuv الافتراضي (4 خيوط فقط) أثناء عمليات التشفير scrypt/pbkdf2", "why": "صح! 50 طلب بيتخانقوا على 4 خيوط بس — رفع UV_THREADPOOL_SIZE لـ 16 هيحل الطابور." },
-            { "t": "عملية V8 Scavenger في Young Generation", "why": "الـ Scavenger لو تسببت في تأخير كانت ظهرت في Event Loop Delay." },
-            { "t": "تعطيل ميزة HTTP Keep-Alive", "why": "دي مسألة تشفير داخلي بعد وصول الطلب مش فتح اتصالات." },
-            { "t": "استخدام TypedArrays بدل Arrays عادية", "why": "TypedArrays بتسرّع المعالجة ومش بتبطئ خيوط التشفير." }
+            {
+              "t": "اختناق مجمع خيوط Libuv الافتراضي (4 خيوط فقط) أثناء عمليات التشفير scrypt/pbkdf2",
+              "why": "صح! 50 طلب بيتخانقوا على 4 خيوط بس — رفع UV_THREADPOOL_SIZE لـ 16 هيحل الطابور."
+            },
+            {
+              "t": "عملية V8 Scavenger في Young Generation",
+              "why": "الـ Scavenger لو تسببت في تأخير كانت ظهرت في Event Loop Delay."
+            },
+            {
+              "t": "تعطيل ميزة HTTP Keep-Alive",
+              "why": "دي مسألة تشفير داخلي بعد وصول الطلب مش فتح اتصالات."
+            },
+            {
+              "t": "استخدام TypedArrays بدل Arrays عادية",
+              "why": "TypedArrays بتسرّع المعالجة ومش بتبطئ خيوط التشفير."
+            }
           ],
           "answer": 0
         },
@@ -445,8 +1053,17 @@
           "prompt": "كمّل كود قياس تأخر الـ Event Loop ومصفوفة الصفر-GC في اختبار المقابلة الهندسية:",
           "coach": "دالة المراقبة monitorEventLoopDelay من perf_hooks، والمصفوفة الثنائية بدون كائنات Int32Array فوق ArrayBuffer.",
           "code": "const el = [[0]]({ resolution: 20 });\nel.enable();\nconst mem = new ArrayBuffer(4096);\nconst view = new [[1]](mem);",
-          "tokens": ["monitorEventLoopDelay", "Int32Array", "Buffer.alloc", "setImmediate", "Array"],
-          "answer": ["monitorEventLoopDelay", "Int32Array"],
+          "tokens": [
+            "monitorEventLoopDelay",
+            "Int32Array",
+            "Buffer.alloc",
+            "setImmediate",
+            "Array"
+          ],
+          "answer": [
+            "monitorEventLoopDelay",
+            "Int32Array"
+          ],
           "hint": "نراقب الحلقة بـ monitorEventLoopDelay، ونعرض البايتات الخام بـ Int32Array.",
           "why": "الجمع بين مراقبة تأخر الـ Event Loop وتقليل تخصيصات الكائنات بـ TypedArrays هو أساس أنظمة الـ Low-Latency."
         },
@@ -456,10 +1073,22 @@
           "prompt": "وصل كل عرض مرضي في الإنتاج بأداة أو آلية التشخيص الأنسب ليه:",
           "coach": "حرق CPU = cpu-prof/Flamegraph، تسريب ذاكرة = 3 Snapshots، تأخر حساب = monitorEventLoopDelay.",
           "pairs": [
-            ["CPU 100% ومش عارف أنهي دالة بتحرقه", "node --cpu-prof أو Clinic Flamegraph"],
-            ["الرام بتزيد بالراحة حتى الانهيار بـ OOM", "Three-Snapshot Heap Diff + Retainers"],
-            ["طلبات الشبكة بتتأخر بسبب كود Sync أو ReDoS", "perf_hooks.monitorEventLoopDelay()"],
-            ["أبطأ 1% من المستخدمين بياخدوا ثواني (Tail Latency)", "قياس P95 / P99 في k6 بدل المتوسط"]
+            [
+              "CPU 100% ومش عارف أنهي دالة بتحرقه",
+              "node --cpu-prof أو Clinic Flamegraph"
+            ],
+            [
+              "الرام بتزيد بالراحة حتى الانهيار بـ OOM",
+              "Three-Snapshot Heap Diff + Retainers"
+            ],
+            [
+              "طلبات الشبكة بتتأخر بسبب كود Sync أو ReDoS",
+              "perf_hooks.monitorEventLoopDelay()"
+            ],
+            [
+              "أبطأ 1% من المستخدمين بياخدوا ثواني (Tail Latency)",
+              "قياس P95 / P99 في k6 بدل المتوسط"
+            ]
           ]
         },
         {
@@ -468,10 +1097,22 @@
           "prompt": "سؤال Staff Engineer: ليه تشغيل Node.js وراء AWS Load Balancer بمستقبل مهلة 60s يستلزم ضبط server.keepAliveTimeout على 65s مثلاً؟",
           "coach": "فكّر لو Node قفلت الاتصال في نفس اللحظة اللي الـ ALB بيبعت فيها طلب جديد على نفس الـ Socket!",
           "options": [
-            { "t": "عشان Node.js ما يقفلش الاتصال قبل الـ Load Balancer فيحصل Race Condition ويرمي 502 Bad Gateway", "why": "ممتاز! خلي دايماً مهلة Keep-Alive و headersTimeout في Node أعلى من مهلة الـ Load Balancer بثواني." },
-            { "t": "عشان يحوّل كل الاتصالات لـ HTTP/3 UDP تلقائياً", "why": "ملوش علاقة ببروتوكول QUIC/UDP." },
-            { "t": "عشان يلغي حاجة السيرفر لمجمع خيوط Libuv", "why": "مهلة الشبكة ما بتلغيش خيوط Libuv." },
-            { "t": "عشان يشغل TurboFan JIT بدون Ignition", "why": "ملوش علاقة بمحرك V8 نهائياً." }
+            {
+              "t": "عشان Node.js ما يقفلش الاتصال قبل الـ Load Balancer فيحصل Race Condition ويرمي 502 Bad Gateway",
+              "why": "ممتاز! خلي دايماً مهلة Keep-Alive و headersTimeout في Node أعلى من مهلة الـ Load Balancer بثواني."
+            },
+            {
+              "t": "عشان يحوّل كل الاتصالات لـ HTTP/3 UDP تلقائياً",
+              "why": "ملوش علاقة ببروتوكول QUIC/UDP."
+            },
+            {
+              "t": "عشان يلغي حاجة السيرفر لمجمع خيوط Libuv",
+              "why": "مهلة الشبكة ما بتلغيش خيوط Libuv."
+            },
+            {
+              "t": "عشان يشغل TurboFan JIT بدون Ignition",
+              "why": "ملوش علاقة بمحرك V8 نهائياً."
+            }
           ],
           "answer": 0
         }
@@ -479,13 +1120,37 @@
     }
   ],
   "recall": [
-    { "q": "إيه الفرق بين Ignition و TurboFan في محرك Google V8؟", "a": "Ignition هو المفسّر اللي بيولّد Bytecode سريع عند البدء، و TurboFan هو الـ Optimizing JIT Compiler اللي بيحوّل الدوال الساخنة للغة الآلة المباشرة." },
-    { "q": "يعني إيه Hidden Class (Shape) وليه تغيير ترتيب الخصائص بيبطئ الكود؟", "a": "خريطة داخلية في V8 تحدد إزاحة الذاكرة الثابتة لكل خاصية؛ تغيير الترتيب أو إضافة خصائص عشوائياً بيخلق Shapes متعددة فيكسر الـ Monomorphic IC لـ Megamorphic أو Deoptimization." },
-    { "q": "ليه delete obj.prop نمط بطيء وإيه البديل الصح؟", "a": "لأن delete بيحوّل الكائن لـ Dictionary/Hash Mode البطيء ويلغي تحسينات TurboFan؛ البديل تعيين null أو undefined للحفاظ على نفس الـ Shape." },
-    { "q": "إيه الفرق بين Young Generation Scavenger و Old Generation Mark-Sweep-Compact؟", "a": "Scavenger بينضف الكائنات المؤقتة بسرعة في ~1-2ms، أما Old Gen Major GC فبيفحص ويرحّل الذاكرة القديمة وبيسبب وقفات Stop-The-World." },
-    { "q": "إزاي ننفّذ معالجة ثنائية بـ Zero GC Overhead في Node.js؟", "a": "بحجز ArrayBuffer ثابت وإنشاء TypedArrays (زي Int32Array) فوقه بدون إنشاء كائنات JS وسيطة، أو استخدام Buffer.allocUnsafe مع تعبئة الذاكرة فوراً." },
-    { "q": "إمتى نغيّر UV_THREADPOOL_SIZE وإيه حجمه الافتراضي؟", "a": "حجمه الافتراضي 4 خيوط فقط لـ fs و crypto و zlib و dns.lookup؛ نرفعه (مثلاً لـ 16 أو عدد الأنوية) لما تتزاحم عمليات التشفير والملفات." },
-    { "q": "إزاي نطبّق تقنية Three-Snapshot لصيد Memory Leaks؟", "a": "ناخد لقطة أساسية بعد الإحماء، ثم لقطة تانية وتالتة بعد دفعات طلبات كبيرة مع تشغيل GC ونستخدم Comparison + Retainers لعزل الكائنات التي لم تتحرر." },
-    { "q": "ليه بنقيس P95 و P99 بدل المتوسط، وليه نضبط server.keepAliveTimeout أعلى من Load Balancer؟", "a": "المتوسط بيخفي ذيول التأخير (Tail Latency) ووقفات GC؛ وضبط keepAliveTimeout أعلى من الـ ALB يمنع سباق إغلاق الـ Socket وأخطاء 502." }
+    {
+      "q": "إيه الفرق بين Ignition و TurboFan في محرك Google V8؟",
+      "a": "Ignition هو المفسّر اللي بيولّد Bytecode سريع عند البدء، و TurboFan هو الـ Optimizing JIT Compiler اللي بيحوّل الدوال الساخنة للغة الآلة المباشرة."
+    },
+    {
+      "q": "يعني إيه Hidden Class (Shape) وليه تغيير ترتيب الخصائص بيبطئ الكود؟",
+      "a": "خريطة داخلية في V8 تحدد إزاحة الذاكرة الثابتة لكل خاصية؛ تغيير الترتيب أو إضافة خصائص عشوائياً بيخلق Shapes متعددة فيكسر الـ Monomorphic IC لـ Megamorphic أو Deoptimization."
+    },
+    {
+      "q": "ليه delete obj.prop نمط بطيء وإيه البديل الصح؟",
+      "a": "لأن delete بيحوّل الكائن لـ Dictionary/Hash Mode البطيء ويلغي تحسينات TurboFan؛ البديل تعيين null أو undefined للحفاظ على نفس الـ Shape."
+    },
+    {
+      "q": "إيه الفرق بين Young Generation Scavenger و Old Generation Mark-Sweep-Compact؟",
+      "a": "Scavenger بينضف الكائنات المؤقتة بسرعة في ~1-2ms، أما Old Gen Major GC فبيفحص ويرحّل الذاكرة القديمة وبيسبب وقفات Stop-The-World."
+    },
+    {
+      "q": "إزاي ننفّذ معالجة ثنائية بـ Zero GC Overhead في Node.js؟",
+      "a": "بحجز ArrayBuffer ثابت وإنشاء TypedArrays (زي Int32Array) فوقه بدون إنشاء كائنات JS وسيطة، أو استخدام Buffer.allocUnsafe مع تعبئة الذاكرة فوراً."
+    },
+    {
+      "q": "إمتى نغيّر UV_THREADPOOL_SIZE وإيه حجمه الافتراضي؟",
+      "a": "حجمه الافتراضي 4 خيوط فقط لـ fs و crypto و zlib و dns.lookup؛ نرفعه (مثلاً لـ 16 أو عدد الأنوية) لما تتزاحم عمليات التشفير والملفات."
+    },
+    {
+      "q": "إزاي نطبّق تقنية Three-Snapshot لصيد Memory Leaks؟",
+      "a": "ناخد لقطة أساسية بعد الإحماء، ثم لقطة تانية وتالتة بعد دفعات طلبات كبيرة مع تشغيل GC ونستخدم Comparison + Retainers لعزل الكائنات التي لم تتحرر."
+    },
+    {
+      "q": "ليه بنقيس P95 و P99 بدل المتوسط، وليه نضبط server.keepAliveTimeout أعلى من Load Balancer؟",
+      "a": "المتوسط بيخفي ذيول التأخير (Tail Latency) ووقفات GC؛ وضبط keepAliveTimeout أعلى من الـ ALB يمنع سباق إغلاق الـ Socket وأخطاء 502."
+    }
   ]
 }

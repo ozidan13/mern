@@ -152,7 +152,7 @@
             "text": "لو واحد فاتح نسخة commit قديمة بيقرأها، ومطور تاني عمل commit جديد، الأولاني مش بيتأثر ولا بيستنى — كل واحد شايف النسخة اللي تخص لقطته الزمنية."
           },
           "filename": "mvcc_inspect.sql",
-          "code": "-- تقدر تشوف أعمدة MVCC الخفية في أي جدول!\nSELECT [[0|xmin]], [[1|xmax]], [[2|ctid]], balance\nFROM wallets\nWHERE user_id = 10;\n\n-- بعد UPDATE: النسخة القديمة تاخد xmax والجديدة تاخد ctid و xmin جداد\nUPDATE wallets SET balance = 950 WHERE user_id = 10;",
+          "code": "-- تقدر تشوف أعمدة MVCC الخفية في أي جدول!\nSELECT [[0|xmin]], [[1|xmax]], [[2|ctid]], balance\nFROM wallets\nWHERE user_id = 10;\n\n-- بعد UPDATE: القديم ياخد xmax والجديد ياخد xmin و ctid جداد\nUPDATE wallets SET balance = 950 WHERE user_id = 10;",
           "spots": [
             {
               "title": "عمود xmin",
@@ -171,7 +171,163 @@
             "  xmin | xmax | ctid  | balance",
             "  8412 |    0 | (0,1) | 1000.00   -- قبل التعديل",
             "  8415 |    0 | (0,2) |  950.00   -- بعد التعديل (نسخة جديدة!)"
-          ]
+          ],
+          "scene": {
+            "title": "تعدد النسخ MVCC (xmin / xmax) وتنظيف Autovacuum",
+            "nodes": [
+              {
+                "id": "client",
+                "icon": "client",
+                "label": "Tx 101 & Tx 102",
+                "sub": "Concurrent Queries"
+              },
+              {
+                "id": "worker",
+                "icon": "worker",
+                "label": "MVCC Snapshot",
+                "sub": "Visibility Rules"
+              },
+              {
+                "id": "db",
+                "icon": "db",
+                "label": "Heap Versions",
+                "sub": "xmin / xmax / ctid"
+              },
+              {
+                "id": "queue",
+                "icon": "queue",
+                "label": "Autovacuum",
+                "sub": "Reclaim Dead Tuples"
+              }
+            ],
+            "links": [
+              {
+                "from": "client",
+                "to": "worker",
+                "label": "Tx ID"
+              },
+              {
+                "from": "worker",
+                "to": "db",
+                "label": "Read / Write"
+              },
+              {
+                "from": "db",
+                "to": "queue",
+                "label": "Dead Tuple"
+              }
+            ],
+            "steps": [
+              {
+                "title": "تعديل الصف بإنشاء نسخة جديدة (No Overwrite)",
+                "say": "لما <bdi>Tx 101</bdi> تعدل الرصيد، بوستجريس مبيمسحش النسخة القديمة! بيكتب نسخة جديدة بـ <bdi>xmin=101</bdi>.",
+                "from": "client",
+                "to": "db",
+                "tone": "amber",
+                "packet": "UPDATE balance=950",
+                "badge": {
+                  "node": "db",
+                  "text": "New Tuple v2"
+                },
+                "codeLine": 7
+              },
+              {
+                "title": "وسم النسخة القديمة بـ xmax",
+                "say": "النسخة القديمة بتاخد <bdi>xmax=101</bdi> عشان تفضل متاحة لأي معاملة قديمة شغالة في نفس اللحظة.",
+                "from": "worker",
+                "to": "db",
+                "tone": "accent",
+                "packet": "Set xmax=101",
+                "badge": {
+                  "node": "db",
+                  "text": "v1 (xmax=101)"
+                },
+                "codeLine": 2,
+                "inspect": {
+                  "summary": "MVCC Tuple Header Comparison",
+                  "segments": [
+                    {
+                      "name": "v1 (Dead after Tx101)",
+                      "bytes": 48,
+                      "tone": "bad"
+                    },
+                    {
+                      "name": "v2 (Live Version)",
+                      "bytes": 48,
+                      "tone": "ok"
+                    }
+                  ],
+                  "layers": [
+                    {
+                      "name": "OLD TUPLE (v1)",
+                      "tone": "bad",
+                      "fields": [
+                        [
+                          "xmin",
+                          "98"
+                        ],
+                        [
+                          "xmax",
+                          "101 (Deleted/Updated)"
+                        ],
+                        [
+                          "ctid",
+                          "(0,1)"
+                        ]
+                      ]
+                    },
+                    {
+                      "name": "NEW TUPLE (v2)",
+                      "tone": "ok",
+                      "fields": [
+                        [
+                          "xmin",
+                          "101"
+                        ],
+                        [
+                          "xmax",
+                          "0 (Live)"
+                        ],
+                        [
+                          "ctid",
+                          "(0,2)"
+                        ]
+                      ]
+                    }
+                  ],
+                  "raw": "SELECT xmin, xmax, ctid, balance FROM wallets WHERE user_id = 10;",
+                  "note": "الميزة العبقرية في <bdi>MVCC</bdi> إن القارئ عمره ما يعطل الكاتب ولا الكاتب يعطل القارئ!"
+                }
+              },
+              {
+                "title": "قراءة متزامنة بدون أقفال",
+                "say": "لو <bdi>Tx 100</bdi> لسه شغالة، الـ <bdi>Snapshot</bdi> بيوريها نسخة <bdi>v1</bdi> من غير أي انتظار أو Lock.",
+                "from": "db",
+                "to": "client",
+                "tone": "ok",
+                "packet": "Consistent Read",
+                "badge": {
+                  "node": "client",
+                  "text": "Readers != Writers"
+                },
+                "codeLine": 4
+              },
+              {
+                "title": "تنظيف النسخ الميتة بـ Autovacuum",
+                "say": "بعد ما كل المعاملات القديمة تخلص، الـ <bdi>Autovacuum</bdi> بيكنس النسخ الميتة ويعيد استخدام المساحة.",
+                "from": "db",
+                "to": "queue",
+                "tone": "violet",
+                "packet": "VACUUM v1",
+                "badge": {
+                  "node": "queue",
+                  "text": "Space Reclaimed"
+                },
+                "codeLine": 7,
+                "focus": "all"
+              }
+            ]
+          }
         },
         {
           "tab": "الـ Dead Tuples و AUTOVACUUM",
@@ -294,7 +450,7 @@
             "text": "دكتور أحمد ودكتور منى مناوبين. الاتنين فتحوا السيستم في نفس الثانية، كل واحد شاف إن فيه 2 مناوبين، فأحمد سحب نفسه ومنى سحبت نفسها — كل واحد عدّل صف مختلف عن التاني، لكن القاعدة الكلية اتكسرت! ده الـ <bdi><code>Write Skew</code></bdi>."
           },
           "filename": "anomalies_example.sql",
-          "code": "-- سيناريو Write Skew: كل معاملة بتعدّل صف مختلف!\n-- Tx A (أحمد) و Tx B (منى) يبدأوا سوا في Repeatable Read:\nSELECT count(*) FROM on_call WHERE shift = 'night'; -- يرجع 2 للاثنين!\n\n-- Tx A:\n[[0|UPDATE on_call SET active = false WHERE doctor = 'Ahmed';]]\n-- Tx B:\n[[1|UPDATE on_call SET active = false WHERE doctor = 'Mona';]]\n-- النتيجة: 0 دكاترة مناوبين! الحل: SERIALIZABLE",
+          "code": "-- سيناريو Write Skew: كل معاملة بتعدّل صف مختلف!\n-- Tx A (أحمد) و Tx B (منى) يبدأوا سوا في Repeatable Read:\nSELECT count(*) FROM on_call\nWHERE shift = 'night'; -- يرجع 2 للاثنين!\n\n-- Tx A:\n[[0|UPDATE on_call SET active = false WHERE doctor = 'Ahmed';]]\n-- Tx B:\n[[1|UPDATE on_call SET active = false WHERE doctor = 'Mona';]]\n-- النتيجة: 0 دكاترة مناوبين! الحل: SERIALIZABLE",
           "spots": [
             {
               "title": "تعديل صف أحمد",
@@ -356,7 +512,160 @@
               "title": "SERIALIZABLE للقواعد المركّبة",
               "say": "بيراقب تبعيات القراءة والكتابة (SIREAD locks) ويرفض المعاملة المتعارضة بكود 40001."
             }
-          ]
+          ],
+          "scene": {
+            "title": "مستويات العزل (Isolation) وحراسة التزامن",
+            "nodes": [
+              {
+                "id": "client",
+                "icon": "client",
+                "label": "Tx A & Tx B",
+                "sub": "Concurrent Writes"
+              },
+              {
+                "id": "shield",
+                "icon": "shield",
+                "label": "Isolation Guard",
+                "sub": "RC / RR / SER"
+              },
+              {
+                "id": "queue",
+                "icon": "queue",
+                "label": "WAL Commit",
+                "sub": "Atomic Order"
+              },
+              {
+                "id": "db",
+                "icon": "db",
+                "label": "MVCC Heap",
+                "sub": "Snapshots & Locks"
+              }
+            ],
+            "links": [
+              {
+                "from": "client",
+                "to": "shield",
+                "label": "BEGIN ISOLATION"
+              },
+              {
+                "from": "shield",
+                "to": "db",
+                "label": "Snapshot"
+              },
+              {
+                "from": "shield",
+                "to": "queue",
+                "label": "Commit / Abort"
+              }
+            ],
+            "steps": [
+              {
+                "title": "بدء المعاملة بمستوى العزل المطلوب",
+                "say": "بتحدد مستوى العزل عند <bdi>BEGIN</bdi> — الافتراضي في بوستجريس هو <bdi>READ COMMITTED</bdi>.",
+                "from": "client",
+                "to": "shield",
+                "tone": "accent",
+                "packet": "ISOLATION LEVEL",
+                "badge": {
+                  "node": "shield",
+                  "text": "Guard Active"
+                },
+                "codeLine": 2
+              },
+              {
+                "title": "أخذ Snapshot للبيانات",
+                "say": "في <bdi>REPEATABLE READ</bdi> بتاخد لقطة ثابتة في أول استعلام، بينما في <bdi>READ COMMITTED</bdi> بتاخد لقطة جديدة مع كل أمر.",
+                "from": "shield",
+                "to": "db",
+                "tone": "amber",
+                "packet": "Take Snapshot",
+                "badge": {
+                  "node": "db",
+                  "text": "Snapshot Fixed"
+                },
+                "codeLine": 5,
+                "inspect": {
+                  "summary": "PostgreSQL Isolation Levels Guard",
+                  "segments": [
+                    {
+                      "name": "READ COMMITTED",
+                      "bytes": 32,
+                      "tone": "accent"
+                    },
+                    {
+                      "name": "REPEATABLE READ",
+                      "bytes": 48,
+                      "tone": "amber"
+                    },
+                    {
+                      "name": "SERIALIZABLE (SSI)",
+                      "bytes": 64,
+                      "tone": "ok"
+                    }
+                  ],
+                  "layers": [
+                    {
+                      "name": "REPEATABLE READ",
+                      "tone": "amber",
+                      "fields": [
+                        [
+                          "Dirty/Non-Repeatable",
+                          "Prevented"
+                        ],
+                        [
+                          "Write Skew",
+                          "Possible"
+                        ]
+                      ]
+                    },
+                    {
+                      "name": "SERIALIZABLE",
+                      "tone": "ok",
+                      "fields": [
+                        [
+                          "Write Skew",
+                          "Prevented (40001)"
+                        ],
+                        [
+                          "retry_needed",
+                          "Yes in App"
+                        ]
+                      ]
+                    }
+                  ],
+                  "raw": "BEGIN ISOLATION LEVEL SERIALIZABLE;\n-- On conflict: ERROR: could not serialize access (SQLSTATE 40001)",
+                  "note": "لو استخدمت <bdi>SERIALIZABLE</bdi>، تطبيقك لازم يعمل <bdi>Retry</bdi> تلقائي لما يرجع كود <bdi>40001</bdi>."
+                }
+              },
+              {
+                "title": "كشف التعارض في Serializable",
+                "say": "لو حصل <bdi>Write Skew</bdi> في مستوى <bdi>SERIALIZABLE</bdi>، الحارس بيوقف إحدى المعاملتين بكود <bdi>40001</bdi>.",
+                "from": "shield",
+                "to": "client",
+                "tone": "bad",
+                "packet": "ERR 40001 Retry",
+                "badge": {
+                  "node": "client",
+                  "text": "Retry Safe"
+                },
+                "codeLine": 8
+              },
+              {
+                "title": "اعتماد المعاملة الآمنة في الـ WAL",
+                "say": "المعاملة السليمة بتتكتب في الـ <bdi>WAL</bdi> وتتثبت نهائياً بدون أي تشوه في البيانات.",
+                "from": "shield",
+                "to": "queue",
+                "tone": "ok",
+                "packet": "COMMIT WAL",
+                "badge": {
+                  "node": "queue",
+                  "text": "Committed"
+                },
+                "codeLine": 10,
+                "focus": "all"
+              }
+            ]
+          }
         }
       ],
       "stages": [
@@ -532,6 +841,65 @@
               "say": "بيرجع بيانات المهمة اللي اتحجزت في نفس الاستعلام الذري من غير جولة تانية للداتابيز."
             }
           ]
+        },
+        {
+          "id": "s-trace-mvcc-vacuum",
+          "type": "trace",
+          "prompt": "بعد ما معاملة UPDATE كتبت نسخة جديدة من الصف ووسمت النسخة القديمة بـ xmax، أنهي مكون في الخلفية بيجي بعدين يكنس النسخ الميتة (Dead Tuples) ويحرر مساحتها؟",
+          "from": "db",
+          "answer": "queue",
+          "packet": "Dead Tuple (xmax)",
+          "tone": "violet",
+          "history": [
+            {
+              "from": "client",
+              "to": "db",
+              "packet": "UPDATE wallets SET balance=950",
+              "tone": "amber"
+            }
+          ],
+          "nodes": [
+            {
+              "id": "client",
+              "icon": "client",
+              "label": "App Client",
+              "why": "التطبيق نفذ التعديل ومش مسؤول عن تنظيف صفحات التخزين."
+            },
+            {
+              "id": "db",
+              "icon": "db",
+              "label": "Heap Table",
+              "why": "النسخة الميتة قاعدة هنا دلوقتي مستنية اللي يكنسها."
+            },
+            {
+              "id": "queue",
+              "icon": "queue",
+              "label": "Autovacuum Worker",
+              "why": "عاش! الـ Autovacuum هو اللي بيكنس الـ Dead Tuples ويرجع المساحة للـ FSM عشان إعادة الاستخدام."
+            },
+            {
+              "id": "worker",
+              "icon": "worker",
+              "label": "MVCC Snapshot",
+              "why": "الـ Snapshot بس بيحدد مين يشوف أنهي نسخة، مش بينظف المساحة."
+            }
+          ],
+          "links": [
+            {
+              "from": "client",
+              "to": "db"
+            },
+            {
+              "from": "db",
+              "to": "queue"
+            },
+            {
+              "from": "db",
+              "to": "worker"
+            }
+          ],
+          "hint": "عملية خلفية تلقائية في PostgreSQL مسؤولة عن كنس النسخ الميتة ومنع الـ Table Bloat.",
+          "why": "في معمارية MVCC، التحديث بيسيب نسخة قديمة ميتة، وAutovacuum هو المسؤول عن تنظيفها وتحديث الـ Visibility Map."
         },
         {
           "id": "s4-2",

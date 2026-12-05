@@ -33,11 +33,27 @@
             "text": "لو حاولت تنقل مياه نهر في جردل واحد عملاق (<bdi>fs.readFile</bdi>) هيتكسر ويغرق البيت (<bdi>OOM Crash</bdi>). بدل كده بتمد خرطوم (<bdi>Stream</bdi>) ينقل المياه شوية بشوية (<bdi>Chunks</bdi>) لخزان مؤقت (<bdi>Buffer</bdi>). أول ما الخزان يوصل لحد الأمان (<bdi>highWaterMark</bdi>) المحبس يقفل (<bdi>Backpressure</bdi>)، ولما يفضى يفتح تاني (<bdi>drain event</bdi>)!"
           },
           "table": {
-            "headers": ["المقارنة", "fs.readFile (تحميل كامل)", "Streams (تدفق Chunks)"],
+            "headers": [
+              "المقارنة",
+              "fs.readFile (تحميل كامل)",
+              "Streams (تدفق Chunks)"
+            ],
             "rows": [
-              ["استهلاك الرام لملف 10GB", "10GB رام (ينهار السيرفر!)", "ثابت <bdi>O(1)</bdi> حوالي <bdi>64KB–20MB</bdi>"],
-              ["زمن أول بايت للعميل", "يستنى قراءة الملف كله", "فوري مع أول <bdi>Chunk</bdi>"],
-              ["الضغط أو التشفير", "بعد تحميل الملف بالكامل", "أثناء التدفق (<bdi>On-the-fly</bdi>)"]
+              [
+                "استهلاك الرام لملف 10GB",
+                "10GB رام (ينهار السيرفر!)",
+                "ثابت <bdi>O(1)</bdi> حوالي <bdi>64KB–20MB</bdi>"
+              ],
+              [
+                "زمن أول بايت للعميل",
+                "يستنى قراءة الملف كله",
+                "فوري مع أول <bdi>Chunk</bdi>"
+              ],
+              [
+                "الضغط أو التشفير",
+                "بعد تحميل الملف بالكامل",
+                "أثناء التدفق (<bdi>On-the-fly</bdi>)"
+              ]
             ]
           },
           "filename": "stream-copy.mjs",
@@ -85,7 +101,126 @@
           "code": "import fs from 'node:fs';\nimport zlib from 'node:zlib';\n\nconst reader = fs.createReadStream('./raw.log');   // Readable\nconst zipper = zlib.createGzip();                  // Transform\nconst writer = fs.createWriteStream('./raw.gz');   // Writable",
           "console": [
             "Readable -> Transform (Gzip) -> Writable"
-          ]
+          ],
+          "scene": {
+            "title": "مسار البيانات عبر أنواع الـ Streams",
+            "nodes": [
+              {
+                "id": "disk",
+                "icon": "db",
+                "label": "raw.log",
+                "sub": "Source File"
+              },
+              {
+                "id": "read",
+                "icon": "client",
+                "label": "Readable",
+                "sub": "createReadStream"
+              },
+              {
+                "id": "trans",
+                "icon": "worker",
+                "label": "Transform",
+                "sub": "zlib.createGzip()"
+              },
+              {
+                "id": "write",
+                "icon": "server",
+                "label": "Writable",
+                "sub": "createWriteStream"
+              }
+            ],
+            "steps": [
+              {
+                "title": "سحب البيانات قطعاً (Readable)",
+                "say": "الـ <bdi>Readable Stream</bdi> بيسحب الملف من القرص قطعة قطعة (64KB في المرة) بدل ما يحمّله كله في الرام.",
+                "from": "disk",
+                "to": "read",
+                "tone": "accent",
+                "packet": "64KB Chunk",
+                "codeLine": 4
+              },
+              {
+                "title": "ضغط القطعة أثناء مرورها (Transform)",
+                "say": "الـ <bdi>Transform Stream</bdi> زي <bdi>zlib.createGzip()</bdi> يستلم القطعة ويضغطها في الهواء.",
+                "from": "read",
+                "to": "trans",
+                "tone": "violet",
+                "packet": "Gzip Compress",
+                "codeLine": 5,
+                "inspect": {
+                  "summary": "Streaming Chunk Transform Pipeline",
+                  "segments": [
+                    {
+                      "name": "Raw Chunk",
+                      "bytes": 65536,
+                      "tone": "accent"
+                    },
+                    {
+                      "name": "Gzip Header",
+                      "bytes": 10,
+                      "tone": "violet"
+                    },
+                    {
+                      "name": "Compressed",
+                      "bytes": 14200,
+                      "tone": "ok"
+                    }
+                  ],
+                  "layers": [
+                    {
+                      "name": "READABLE",
+                      "tone": "accent",
+                      "fields": [
+                        [
+                          "highWaterMark",
+                          "64 KB"
+                        ],
+                        [
+                          "mode",
+                          "flowing"
+                        ]
+                      ]
+                    },
+                    {
+                      "name": "TRANSFORM",
+                      "tone": "violet",
+                      "fields": [
+                        [
+                          "type",
+                          "Duplex (Read + Write)"
+                        ],
+                        [
+                          "algo",
+                          "DEFLATE / Gzip"
+                        ]
+                      ]
+                    }
+                  ],
+                  "raw": "const reader = fs.createReadStream(\"./raw.log\");\nconst zipper = zlib.createGzip();\nconst writer = fs.createWriteStream(\"./raw.gz\");",
+                  "note": "كل قطعة بتعدّي وتتحرر من الذاكرة فوراً، فاستهلاك الـ RAM يفضل ثابت O(1)!"
+                }
+              },
+              {
+                "title": "كتابة القطعة المضغوطة (Writable)",
+                "say": "الـ <bdi>Writable Stream</bdi> بيكتب القطعة المضغوطة جوا <bdi>raw.gz</bdi>.",
+                "from": "trans",
+                "to": "write",
+                "tone": "ok",
+                "packet": "Write raw.gz",
+                "codeLine": 6,
+                "focus": "all"
+              },
+              {
+                "title": "توازن السرعة (Backpressure)",
+                "say": "لو القرص أبطأ من الضغط، الـ <bdi>Writable</bdi> يوقف القراءة مؤقتاً لحد ما يفضى.",
+                "from": "write",
+                "to": "read",
+                "tone": "amber",
+                "packet": "drain / pause"
+              }
+            ]
+          }
         }
       ],
       "stages": [
@@ -119,8 +254,14 @@
           "coach": "الملفات الصغيرة جداً وقت الـ startup عادي تتقرأ مرة واحدة، لكن الضخمة أو الترافيك العالي لازم Streams!",
           "hint": "الفيديوهات والملفات الجيجابايت وتقارير Excel الضخمة كلها محتاجة Streams.",
           "buckets": [
-            { "id": "read", "label": "fs.readFile (ملف صغير جداً)" },
-            { "id": "stream", "label": "Stream (ملفات ضخمة / بث)" }
+            {
+              "id": "read",
+              "label": "fs.readFile (ملف صغير جداً)"
+            },
+            {
+              "id": "stream",
+              "label": "Stream (ملفات ضخمة / بث)"
+            }
           ],
           "items": [
             {
@@ -152,10 +293,22 @@
           "coach": "افتكر تشبيه الصنبور والخزان والمحبس عشان توصلهم صح.",
           "hint": "highWaterMark هو الحد الأقصى لخزان الـ Buffer قبل التوقف المؤقت.",
           "pairs": [
-            ["Chunk", "قطعة بيانات صغيرة بتتدفق عبر الـ Stream (افتراضياً 64KB للـ fs)"],
-            ["highWaterMark", "الحد الأقصى للبايتات في Buffer التيار قبل تفعيل التوقف المؤقت"],
-            ["Backpressure", "آلية إبطاء القراءة لما تيار الكتابة يكون أبطأ لحماية الرام"],
-            ["Transform Stream", "تيار بيعدل البيانات أثناء تدفقها مثل zlib.createGzip()"]
+            [
+              "Chunk",
+              "قطعة بيانات صغيرة بتتدفق عبر الـ Stream (افتراضياً 64KB للـ fs)"
+            ],
+            [
+              "highWaterMark",
+              "الحد الأقصى للبايتات في Buffer التيار قبل تفعيل التوقف المؤقت"
+            ],
+            [
+              "Backpressure",
+              "آلية إبطاء القراءة لما تيار الكتابة يكون أبطأ لحماية الرام"
+            ],
+            [
+              "Transform Stream",
+              "تيار بيعدل البيانات أثناء تدفقها مثل zlib.createGzip()"
+            ]
           ]
         }
       ]
@@ -255,8 +408,18 @@
           "coach": "اختار الدوال الآمنة والمشفّرة صح من البنك.",
           "hint": "استخدم Buffer.alloc و Buffer.from و 'hex'.",
           "code": "const zeroBuf = Buffer.[[0]](16);\nconst textBuf = Buffer.[[1]]('CodeHub', 'utf-8');\nconsole.log(textBuf.toString([[2]]));",
-          "tokens": ["alloc", "from", "'hex'", "allocUnsafe", "parse"],
-          "answer": ["alloc", "from", "'hex'"],
+          "tokens": [
+            "alloc",
+            "from",
+            "'hex'",
+            "allocUnsafe",
+            "parse"
+          ],
+          "answer": [
+            "alloc",
+            "from",
+            "'hex'"
+          ],
           "why": "Buffer.alloc بتصفر الذاكرة بأمان، و Buffer.from بتحول النص لبايتات، و toString('hex') بتعرضها بالنظام السداسي عشري."
         }
       ]
@@ -309,10 +472,22 @@
             "والخبر الحلو إن <bdi>stream.pipeline()</bdi> بتدير كل دورة الـ <bdi>Backpressure</bdi> دي تلقائياً ورا الكواليس من غير ما تكتب <bdi>pause</bdi> و <bdi>resume</bdi> بإيدك!"
           ],
           "table": {
-            "headers": ["نوع التيار", "highWaterMark الافتراضي", "السبب"],
+            "headers": [
+              "نوع التيار",
+              "highWaterMark الافتراضي",
+              "السبب"
+            ],
             "rows": [
-              ["<bdi>fs.createReadStream</bdi>", "<bdi>64KB</bdi>", "تقليل عدد عمليات القراءة من القرص الصلب"],
-              ["<bdi>HTTP / TCP Sockets</bdi>", "<bdi>16KB</bdi>", "توازن مثالي مع حزم الشبكة والذاكرة"]
+              [
+                "<bdi>fs.createReadStream</bdi>",
+                "<bdi>64KB</bdi>",
+                "تقليل عدد عمليات القراءة من القرص الصلب"
+              ],
+              [
+                "<bdi>HTTP / TCP Sockets</bdi>",
+                "<bdi>16KB</bdi>",
+                "توازن مثالي مع حزم الشبكة والذاكرة"
+              ]
             ]
           },
           "filename": "custom-hwm.mjs",
@@ -380,6 +555,65 @@
             }
           ],
           "answer": 0
+        },
+        {
+          "id": "s-trace-backpressure",
+          "type": "trace",
+          "prompt": "الـ Readable Stream بيبعت بيانات أسرع من قدرة الـ Writable Stream على الكتابة، ووصل لـ highWaterMark. بعد ما يبطّئ القراءة، إيه الحدث اللي بيستناه عشان يرجع يقرأ؟ اضغط على المحطة!",
+          "from": "write",
+          "answer": "read",
+          "packet": "once('drain')",
+          "tone": "amber",
+          "history": [
+            {
+              "from": "read",
+              "to": "write",
+              "packet": "write() -> false",
+              "tone": "bad"
+            }
+          ],
+          "nodes": [
+            {
+              "id": "disk",
+              "icon": "db",
+              "label": "Disk Source",
+              "why": "القرص بيبعت حسب أوامر الـ Readable."
+            },
+            {
+              "id": "read",
+              "icon": "client",
+              "label": "Readable.resume()",
+              "why": "برافو! الـ Writable لما يفضى بيبعت حدث drain عشان الـ Readable يعمل resume()."
+            },
+            {
+              "id": "trans",
+              "icon": "worker",
+              "label": "Transform",
+              "why": "ده وسيط تحويل فقط."
+            },
+            {
+              "id": "write",
+              "icon": "server",
+              "label": "Writable Buffer",
+              "why": "ده اللي رجّع false ولما يفضى هيبعت حدث drain."
+            }
+          ],
+          "links": [
+            {
+              "from": "disk",
+              "to": "read"
+            },
+            {
+              "from": "read",
+              "to": "write"
+            },
+            {
+              "from": "write",
+              "to": "read"
+            }
+          ],
+          "hint": "لما الـ Writable Buffer يفضى (drain)، بيبعت إشارة لمين عشان يكمل قراءة؟",
+          "why": "آلية Backpressure بتوقف الـ Readable بـ pause() ولما يطلق الـ Writable حدث drain، بنرجّعه بـ resume()."
         }
       ]
     },
@@ -415,7 +649,125 @@
           ],
           "console": [
             "Compressed 5GB log to 420MB using ~64KB RAM!"
-          ]
+          ],
+          "scene": {
+            "title": "إدارة الأنابيب بأمان عبر stream.pipeline()",
+            "nodes": [
+              {
+                "id": "src",
+                "icon": "client",
+                "label": "ReadStream",
+                "sub": "source"
+              },
+              {
+                "id": "gzip",
+                "icon": "worker",
+                "label": "Gzip Transform",
+                "sub": "createGzip()"
+              },
+              {
+                "id": "dest",
+                "icon": "db",
+                "label": "WriteStream",
+                "sub": "dest"
+              },
+              {
+                "id": "pipe",
+                "icon": "shield",
+                "label": "pipeline()",
+                "sub": "Auto Cleanup"
+              }
+            ],
+            "steps": [
+              {
+                "title": "ربط السلسلة بـ pipeline()",
+                "say": "دالة <bdi>pipeline()</bdi> بتربط القراءة بالضغط بالكتابة وتراقب أخطاء كل خطوة.",
+                "from": "pipe",
+                "to": "src",
+                "tone": "accent",
+                "packet": "Start Pipeline",
+                "codeLine": [
+                  5,
+                  7
+                ]
+              },
+              {
+                "title": "تمرير البيانات مع Backpressure تلقائي",
+                "say": "البيانات بتعدّي على <bdi>zlib.createGzip()</bdi> وتتضغط مع تنظيم تلقائي للسرعة.",
+                "from": "src",
+                "to": "gzip",
+                "tone": "violet",
+                "packet": "Chunk Stream",
+                "codeLine": 8
+              },
+              {
+                "title": "الكتابة في الوجهة النهائية",
+                "say": "البيانات المضغوطة بتتكتب في <bdi>dest</bdi> وتنتظر <bdi>await pipeline(...)</bdi> النهاية.",
+                "from": "gzip",
+                "to": "dest",
+                "tone": "ok",
+                "packet": "Flush & Close",
+                "codeLine": 9
+              },
+              {
+                "title": "تنظيف فوري عند أي خطأ",
+                "say": "لو أي Stream ضرب خطأ أو اتقطع، <bdi>pipeline()</bdi> بتقفل الباقي فوراً وتمنع تسريب <bdi>File Descriptors</bdi>.",
+                "from": "pipe",
+                "to": "dest",
+                "tone": "amber",
+                "packet": "destroy() on error",
+                "codeLine": [
+                  6,
+                  10
+                ],
+                "focus": "all",
+                "inspect": {
+                  "summary": "stream.pipeline() Error & FD Cleanup",
+                  "segments": [
+                    {
+                      "name": "Backpressure",
+                      "bytes": 32,
+                      "tone": "accent"
+                    },
+                    {
+                      "name": "Error Forward",
+                      "bytes": 24,
+                      "tone": "bad"
+                    },
+                    {
+                      "name": "FD Destroy",
+                      "bytes": 24,
+                      "tone": "ok"
+                    }
+                  ],
+                  "layers": [
+                    {
+                      "name": "WHY_NOT_PIPE",
+                      "tone": "bad",
+                      "fields": [
+                        [
+                          "src.pipe(dest)",
+                          "Leaves src open if dest errors (EMFILE leak)"
+                        ]
+                      ]
+                    },
+                    {
+                      "name": "PIPELINE",
+                      "tone": "ok",
+                      "fields": [
+                        [
+                          "await pipeline(...)",
+                          "Propagates errors + destroys all streams"
+                        ]
+                      ]
+                    }
+                  ],
+                  "raw": "await pipeline(\n  fs.createReadStream(source),\n  zlib.createGzip(),\n  fs.createWriteStream(dest)\n);",
+                  "note": "في الإنتاج، ممنوع تستخدم .pipe() لوحدها — استخدم stream/promises pipeline() دايماً."
+                }
+              }
+            ]
+          }
         },
         {
           "tab": "فخ .pipe() وتسريب File Descriptors",
@@ -456,8 +808,18 @@
           "coach": "اختار الحزمة الرسمية للـ Promise pipeline وتيار الضغط.",
           "hint": "بنستورد pipeline من 'node:stream/promises' ونمرر zlib.createGzip().",
           "code": "import { [[0]] } from [[1]];\nimport fs from 'node:fs';\nimport zlib from 'node:zlib';\n\nasync function compressFile(src, dest) {\n  await pipeline(\n    fs.createReadStream(src),\n    [[2]],\n    fs.createWriteStream(dest)\n  );\n}",
-          "tokens": ["pipeline", "'node:stream/promises'", "zlib.createGzip()", "'node:fs'", "pipe"],
-          "answer": ["pipeline", "'node:stream/promises'", "zlib.createGzip()"],
+          "tokens": [
+            "pipeline",
+            "'node:stream/promises'",
+            "zlib.createGzip()",
+            "'node:fs'",
+            "pipe"
+          ],
+          "answer": [
+            "pipeline",
+            "'node:stream/promises'",
+            "zlib.createGzip()"
+          ],
           "why": "كده ضغطنا الملف أثناء التدفق بذاكرة O(1) ومع تنظيف تلقائي كامل لو حصل أي خطأ."
         },
         {
@@ -468,7 +830,10 @@
           "coach": "أضف الاستيراد الصح واستبدل .pipe() بـ await pipeline.",
           "hint": "استورد { pipeline } من 'node:stream/promises' واكتب await pipeline(src, res);.",
           "start": "import fs from 'node:fs';\n// import pipeline here\n\napp.get('/file', async (req, res) => {\n  const src = fs.createReadStream('./report.pdf');\n  src.pipe(res);\n});",
-          "chips": ["import { pipeline } from 'node:stream/promises';", "await pipeline(src, res);"],
+          "chips": [
+            "import { pipeline } from 'node:stream/promises';",
+            "await pipeline(src, res);"
+          ],
           "checks": [
             {
               "label": "استيراد pipeline من node:stream/promises",
@@ -511,7 +876,7 @@
             "text": "لما المستخدم ينط للدقيقة 40 في الفيلم، المتصفح بيطلب من السيرفر الصفحات من 400 لـ 410 بس (<bdi>Range</bdi>)، والسيرفر يرد بكود <bdi>206 Partial Content</bdi> ويبعتله الـ 10 صفحات دول فوراً!"
           },
           "filename": "video-stream.mjs",
-          "code": "import fs from 'node:fs';\nimport { pipeline } from 'node:stream/promises';\n\napp.get('/video', async (req, res) => {\n  const range = [[0|req.headers.range]] || 'bytes=0-';\n  const start = Number(range.replace(/\\D/g, ''));\n  const end = Math.min(start + 1_048_575, fileSize - 1);\n  res.writeHead([[1|206]], {\n    'Content-Range': `bytes ${start}-${end}/${fileSize}`,\n    'Accept-Ranges': 'bytes',\n    'Content-Type': 'video/mp4'\n  });\n  await pipeline([[2|fs.createReadStream(videoPath, { start, end })]], res);\n});",
+          "code": "import fs from 'node:fs';\nimport { pipeline } from 'node:stream/promises';\n\napp.get('/video', async (req, res) => {\n  const range = [[0|req.headers.range]] || 'bytes=0-';\n  const start = Number(range.replace(/\\D/g, ''));\n  const end = Math.min(start + 1_048_575, fileSize - 1);\n  res.writeHead([[1|206]], {\n    'Content-Range': `bytes ${start}-${end}/${fileSize}`,\n    'Accept-Ranges': 'bytes',\n    'Content-Type': 'video/mp4'\n  });\n  const stream = [[2|fs.createReadStream(videoPath, { start, end })]];\n  await pipeline(stream, res);\n});",
           "spots": [
             {
               "title": "ترويسة Range",
@@ -538,11 +903,27 @@
             "وبربط التيار بـ <bdi>res</bdi> عبر <bdi>pipeline</bdi>، لو المستخدم نط لدقيقة تانية وقفل الطلب القديم، <bdi>pipeline</bdi> بتقفل تيار القراءة القديم فوراً من غير أي تسريب!"
           ],
           "table": {
-            "headers": ["العنصر", "القيمة / المثال", "الوظيفة"],
+            "headers": [
+              "العنصر",
+              "القيمة / المثال",
+              "الوظيفة"
+            ],
             "rows": [
-              ["<bdi>Range</bdi> (طلب)", "<bdi>bytes=0-1048575</bdi>", "المتصفح بيحدد البايتات المطلوبة"],
-              ["<bdi>Status Code</bdi>", "<bdi>206 Partial Content</bdi>", "تأكيد إن الرد جزء من الملف"],
-              ["<bdi>Content-Range</bdi>", "<bdi>bytes 0-1048575/50000000</bdi>", "إخبار المشغل بموقع الجزء من الحجم الكلي"]
+              [
+                "<bdi>Range</bdi> (طلب)",
+                "<bdi>bytes=0-1048575</bdi>",
+                "المتصفح بيحدد البايتات المطلوبة"
+              ],
+              [
+                "<bdi>Status Code</bdi>",
+                "<bdi>206 Partial Content</bdi>",
+                "تأكيد إن الرد جزء من الملف"
+              ],
+              [
+                "<bdi>Content-Range</bdi>",
+                "<bdi>bytes 0-1048575/50000000</bdi>",
+                "إخبار المشغل بموقع الجزء من الحجم الكلي"
+              ]
             ]
           },
           "filename": "range-headers.mjs",
@@ -560,10 +941,22 @@
           "coach": "افتكر إزاي المتصفح والسيرفر بيتفاهموا عشان الفيديو يقدم ويأخر لحظياً.",
           "hint": "206 معناه محتوى جزئي، و { start, end } بتحدد نطاق القراءة من القرص.",
           "pairs": [
-            ["206 Partial Content", "كود حالة HTTP يخبر المتصفح أن الرد جزء من الملف"],
-            ["Range Header", "ترويسة يرسلها المتصفح لتحديد البايتات المطلوبة من الفيديو"],
-            ["Content-Range", "ترويسة الرد التي توضح بداية ونهاية الجزء والحجم الكلي"],
-            ["createReadStream(p, { start, end })", "قراءة نطاق محدد من البايتات فقط من القرص الصلب"]
+            [
+              "206 Partial Content",
+              "كود حالة HTTP يخبر المتصفح أن الرد جزء من الملف"
+            ],
+            [
+              "Range Header",
+              "ترويسة يرسلها المتصفح لتحديد البايتات المطلوبة من الفيديو"
+            ],
+            [
+              "Content-Range",
+              "ترويسة الرد التي توضح بداية ونهاية الجزء والحجم الكلي"
+            ],
+            [
+              "createReadStream(p, { start, end })",
+              "قراءة نطاق محدد من البايتات فقط من القرص الصلب"
+            ]
           ]
         },
         {
@@ -574,7 +967,11 @@
           "coach": "استخدم الشيبس السريعة أو اكتب الأجزاء الناقصة بنفسك.",
           "hint": "حط 206 في writeHead، و { start, end } في createReadStream، و await pipeline(stream, res).",
           "start": "res.writeHead(200, {\n  'Content-Range': `bytes ${start}-${end}/${size}`,\n  'Accept-Ranges': 'bytes'\n});\nconst stream = fs.createReadStream(videoPath);\n// pipe safely here",
-          "chips": ["res.writeHead(206, {", "{ start, end }", "await pipeline(stream, res);"],
+          "chips": [
+            "res.writeHead(206, {",
+            "{ start, end }",
+            "await pipeline(stream, res);"
+          ],
           "checks": [
             {
               "label": "إرسال كود الحالة 206 Partial Content",
@@ -736,6 +1133,10 @@
     {
       "q": "إزاي تعمل Streaming لفيديو كبير في Express مع دعم التقديم والتأخير؟",
       "a": "تقرأ ترويسة Range، وتفتح fs.createReadStream(path, { start, end })، وترد بكود 206 Partial Content مع Content-Range وتربط التيار بـ res عبر pipeline."
+    },
+    {
+      "q": "ليه Buffer.allocUnsafe() خطير مقارنة بـ Buffer.alloc()؟",
+      "a": "لأن Buffer.allocUnsafe() بيحجز ذاكرة من غير ما يصفّرها، فممكن تحتوي على بيانات حساسة قديمة (أسرار أو كلمات مرور) كانت في الرام."
     }
   ]
 }

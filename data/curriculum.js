@@ -9,7 +9,7 @@
   window.FSA = window.FSA || {};
   window.FSA.curriculum = {
   "version": "1.0.0",
-  "generatedAt": "2026-11-30T10:48:10.663Z",
+  "generatedAt": "2026-12-05T11:23:14.990Z",
   "totalLessons": 106,
   "tracks": [
     {

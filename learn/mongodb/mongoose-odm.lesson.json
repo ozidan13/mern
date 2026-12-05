@@ -34,12 +34,32 @@
             "text": "الـ Native Driver عامل زي إنك تبني عمارة بطوب وأسمنت خام بإيدك — أسرع وأخف، بس أي غلطة في المقاسات على مسؤوليتك. Mongoose عامل زي مكتب استشارات هندسية بيراجع الرسومات (<bdi><code>Schema</code></bdi>) ويوقف أي خامة غلط (<bdi><code>Validation</code></bdi>) قبل ما تتصب."
           },
           "table": {
-            "headers": ["المقارنة", "Mongoose 8 ODM", "Native MongoDB Driver"],
+            "headers": [
+              "المقارنة",
+              "Mongoose 8 ODM",
+              "Native MongoDB Driver"
+            ],
             "rows": [
-              ["التحقق من الشكل", "مدمج في التطبيق بـ <code>Schema</code>", "يدوي أو بـ MongoDB JSON Schema"],
-              ["الـ Middleware Hooks", "جاهزة (<code>pre</code> / <code>post</code>)", "غير متوفرة تلقائياً"],
-              ["السرعة واستهلاك RAM", "أعلى شوية (إلا مع <code>.lean()</code>)", "أقصى سرعة وأقل استهلاك RAM"],
-              ["الأنسب لـ", "معظم تطبيقات MERN و REST APIs", "ETL Pipelines و High-Throughput Microservices"]
+              [
+                "التحقق من الشكل",
+                "مدمج في التطبيق بـ <code>Schema</code>",
+                "يدوي أو بـ MongoDB JSON Schema"
+              ],
+              [
+                "الـ Middleware Hooks",
+                "جاهزة (<code>pre</code> / <code>post</code>)",
+                "غير متوفرة تلقائياً"
+              ],
+              [
+                "السرعة واستهلاك RAM",
+                "أعلى شوية (إلا مع <code>.lean()</code>)",
+                "أقصى سرعة وأقل استهلاك RAM"
+              ],
+              [
+                "الأنسب لـ",
+                "معظم تطبيقات MERN و REST APIs",
+                "ETL Pipelines و High-Throughput Microservices"
+              ]
             ]
           },
           "filename": "model-setup.mjs",
@@ -90,7 +110,7 @@
           ],
           "warning": "خلي بالك: <code>unique: true</code> في الـ Schema مش Validator! ده مجرد أمر لإنشاء Unique Index في MongoDB. لو الـ index ما اتبناش، التكرار هيعدّي عادي.",
           "filename": "user.schema.mjs",
-          "code": "const userSchema = new mongoose.Schema(\n  {\n    email: {\n      type: String,\n      required: [true, 'الإيميل مطلوب'],\n      lowercase: true,\n      trim: true,\n      unique: true\n    },\n    password: {\n      type: String,\n      required: true,\n      minlength: 8,\n      [[0|select: false]]\n    },\n    role: { type: String, [[1|enum: ['user', 'admin']]], default: 'user' }\n  },\n  { [[2|timestamps: true]], [[3|strict: true]] }\n);",
+          "code": "const userSchema = new mongoose.Schema(\n  {\n    email: {\n      type: String,\n      required: [true, 'الإيميل مطلوب'],\n      lowercase: true,\n      trim: true,\n      unique: true\n    },\n    password: {\n      type: String,\n      required: true,\n      minlength: 8,\n      [[0|select: false]]\n    },\n    role: { type: String, [[1|enum]]: ['user','admin'], default:'user' }\n  },\n  { [[2|timestamps: true]], [[3|strict: true]] }\n);",
           "spots": [
             {
               "title": "select: false",
@@ -112,7 +132,168 @@
           "console": [
             "User.findById(id) -> { _id, email, role, createdAt, updatedAt }",
             "Notice: password field is hidden by default!"
-          ]
+          ],
+          "scene": {
+            "title": "رحلة الحفظ في Mongoose: Schema → Middleware → Driver",
+            "nodes": [
+              {
+                "id": "app",
+                "icon": "client",
+                "label": "Express Route",
+                "sub": "User.create()"
+              },
+              {
+                "id": "schema",
+                "icon": "shield",
+                "label": "Mongoose Schema",
+                "sub": "Cast + Validate"
+              },
+              {
+                "id": "hook",
+                "icon": "worker",
+                "label": "pre(\"save\") Hook",
+                "sub": "Hash Password"
+              },
+              {
+                "id": "db",
+                "icon": "db",
+                "label": "MongoDB Driver",
+                "sub": "insertOne()"
+              }
+            ],
+            "steps": [
+              {
+                "title": "إنشاء Model من الـ Schema",
+                "say": "التطبيق بيبعت بيانات المستخدم لـ <bdi>Mongoose</bdi> عشان يطبق قواعد الـ <bdi>Schema</bdi>.",
+                "from": "app",
+                "to": "schema",
+                "tone": "amber",
+                "packet": "User.create()",
+                "codeLine": [
+                  1,
+                  9
+                ],
+                "facts": [
+                  [
+                    "STRICT",
+                    "Strip Unknown"
+                  ],
+                  [
+                    "TRIM",
+                    "Auto Lowercase"
+                  ]
+                ]
+              },
+              {
+                "title": "التحويل والتحقق (Casting & Validation)",
+                "say": "<bdi>Mongoose</bdi> بيتأكد من <bdi>required</bdi> و<bdi>enum</bdi> و<bdi>minlength</bdi> قبل ما يكلم الداتابيز.",
+                "from": "schema",
+                "to": "schema",
+                "tone": "accent",
+                "packet": "validateSync()",
+                "codeLine": [
+                  10,
+                  16
+                ],
+                "facts": [
+                  [
+                    "PASSWORD",
+                    "select: false"
+                  ],
+                  [
+                    "ROLE",
+                    "user | admin"
+                  ]
+                ],
+                "inspect": {
+                  "summary": "Mongoose Schema Pipeline",
+                  "segments": [
+                    {
+                      "name": "strict: true Filter",
+                      "bytes": 32,
+                      "tone": "amber"
+                    },
+                    {
+                      "name": "Cast + Validators",
+                      "bytes": 48,
+                      "tone": "accent"
+                    },
+                    {
+                      "name": "timestamps Auto",
+                      "bytes": 24,
+                      "tone": "ok"
+                    }
+                  ],
+                  "layers": [
+                    {
+                      "name": "SCHEMA OPTIONS",
+                      "tone": "accent",
+                      "fields": [
+                        [
+                          "strict",
+                          "true (drops extra keys)"
+                        ],
+                        [
+                          "timestamps",
+                          "createdAt, updatedAt"
+                        ]
+                      ]
+                    },
+                    {
+                      "name": "SECURITY",
+                      "tone": "ok",
+                      "fields": [
+                        [
+                          "password.select",
+                          "false (hidden by default)"
+                        ]
+                      ]
+                    }
+                  ],
+                  "raw": "new mongoose.Schema({...}, { timestamps: true, strict: true })",
+                  "note": "ميزة select: false بتحمي الباسورد من إنه يرجع بالغلط في أي find() عادي."
+                }
+              },
+              {
+                "title": "تشغيل الـ Middleware (pre save)",
+                "say": "بعد نجاح التحقق، بتشتغل دوال <bdi>pre(\"save\")</bdi> زي تشفير كلمة المرور.",
+                "from": "schema",
+                "to": "hook",
+                "tone": "violet",
+                "packet": "pre(\"save\")",
+                "facts": [
+                  [
+                    "HOOK",
+                    "Document Only"
+                  ],
+                  [
+                    "ASYNC",
+                    "bcrypt.hash"
+                  ]
+                ]
+              },
+              {
+                "title": "إرسال الأمر عبر MongoDB Driver",
+                "say": "أخيراً <bdi>Mongoose</bdi> بيبعت المستند الجاهز للـ <bdi>MongoDB Driver</bdi> عشان يتحفظ.",
+                "from": "hook",
+                "to": "db",
+                "tone": "ok",
+                "packet": "insertOne()",
+                "codeLine": 18,
+                "focus": "all",
+                "facts": [
+                  [
+                    "DRIVER",
+                    "Native BSON"
+                  ],
+                  [
+                    "SAVED",
+                    "With Timestamps"
+                  ]
+                ]
+              }
+            ]
+          }
         },
         {
           "tab": "فخ التحديثات",
@@ -584,7 +765,164 @@
           "console": [
             "Hydrated 5000 docs -> ~420ms | ~68 MB RAM",
             ".lean()  5000 docs -> ~95ms  | ~18 MB RAM"
-          ]
+          ],
+          "scene": {
+            "title": "سحر .lean(): POJO خفيف مقابل Document تقيل",
+            "nodes": [
+              {
+                "id": "db",
+                "icon": "db",
+                "label": "MongoDB Cursor",
+                "sub": "50 BSON Docs"
+              },
+              {
+                "id": "hydrate",
+                "icon": "worker",
+                "label": "Full Hydration",
+                "sub": "ChangeTrack + Save"
+              },
+              {
+                "id": "lean",
+                "icon": "cache",
+                "label": ".lean() POJO",
+                "sub": "Plain JS Object"
+              },
+              {
+                "id": "res",
+                "icon": "browser",
+                "label": "JSON Response",
+                "sub": "GET /products"
+              }
+            ],
+            "steps": [
+              {
+                "title": "استلام مستندات من الداتابيز",
+                "say": "رجعنا 50 منتج من <bdi>MongoDB</bdi> — هنا بيبدأ الفرق الكبير في استهلاك الـ <bdi>RAM</bdi>.",
+                "from": "db",
+                "to": "hydrate",
+                "tone": "amber",
+                "packet": "50 Raw Docs",
+                "codeLine": 2,
+                "facts": [
+                  [
+                    "MODE",
+                    "Default Query"
+                  ],
+                  [
+                    "OVERHEAD",
+                    "High RAM"
+                  ]
+                ]
+              },
+              {
+                "title": "عبء الـ Hydration الكامل",
+                "say": "من غير <bdi>.lean()</bdi>، <bdi>Mongoose</bdi> بيلف كل مستند بكائن ضخم فيه <bdi>save()</bdi> و<bdi>getters</bdi> وتتبّع تعديلات.",
+                "from": "hydrate",
+                "to": "hydrate",
+                "tone": "bad",
+                "packet": "Heavy Wrapper",
+                "codeLine": 2,
+                "facts": [
+                  [
+                    "SIZE",
+                    "~5x Memory"
+                  ],
+                  [
+                    "NEEDED?",
+                    "No for GET"
+                  ]
+                ]
+              },
+              {
+                "title": "تجاوز الـ Hydration بـ .lean()",
+                "say": "مع <bdi>.select().lean()</bdi>، بناخد <bdi>Plain JS Object</bdi> صافي بسرعة صاروخية وبذاكرة أقل بكتير.",
+                "from": "db",
+                "to": "lean",
+                "tone": "ok",
+                "packet": "POJO + select()",
+                "codeLine": [
+                  5,
+                  8
+                ],
+                "facts": [
+                  [
+                    "SPEED",
+                    "3x–5x Faster"
+                  ],
+                  [
+                    "RAM",
+                    "Minimal"
+                  ]
+                ],
+                "inspect": {
+                  "summary": "Hydrated Document vs .lean() POJO",
+                  "segments": [
+                    {
+                      "name": "Hydrated MongooseDoc",
+                      "bytes": 420,
+                      "tone": "bad"
+                    },
+                    {
+                      "name": ".lean() Plain Object",
+                      "bytes": 85,
+                      "tone": "ok"
+                    }
+                  ],
+                  "layers": [
+                    {
+                      "name": "DEFAULT find()",
+                      "tone": "bad",
+                      "fields": [
+                        [
+                          "methods",
+                          "save(), validate()"
+                        ],
+                        [
+                          "memory",
+                          "~5x heavier"
+                        ]
+                      ]
+                    },
+                    {
+                      "name": "WITH .lean()",
+                      "tone": "ok",
+                      "fields": [
+                        [
+                          "type",
+                          "Plain JS Object"
+                        ],
+                        [
+                          "useCase",
+                          "Read-only GET APIs"
+                        ]
+                      ]
+                    }
+                  ],
+                  "raw": "await Product.find({ inStock: true }).select('title price').lean()",
+                  "note": "استخدم .lean() في كل endpoints القراءة (GET) طالما مش هتعدل على المستند وتعمل .save()."
+                }
+              },
+              {
+                "title": "إرسال JSON خفيف للعميل",
+                "say": "الـ <bdi>API</bdi> بيبعت الـ <bdi>JSON</bdi> فوراً بأقل ضغط على الـ <bdi>Garbage Collector</bdi>.",
+                "from": "lean",
+                "to": "res",
+                "tone": "ok",
+                "packet": "200 OK JSON",
+                "focus": "all",
+                "facts": [
+                  [
+                    "GC",
+                    "Low Pressure"
+                  ],
+                  [
+                    "LATENCY",
+                    "Optimal"
+                  ]
+                ]
+              }
+            ]
+          }
         },
         {
           "tab": "populate() وفخ N+1",
@@ -621,12 +959,32 @@
             "في الحالات دي بنروح فوراً لـ <strong>Aggregation Pipeline مع <bdi><code>$lookup</code></bdi></strong> لأن الدمج والفلترة والترتيب بيحصلوا كلهم جوه محرك MongoDB في رحلة شبكية واحدة."
           ],
           "table": {
-            "headers": ["المعيار", "Mongoose populate()", "Aggregation $lookup"],
+            "headers": [
+              "المعيار",
+              "Mongoose populate()",
+              "Aggregation $lookup"
+            ],
             "rows": [
-              ["مكان التنفيذ", "استعلامين + دمج في Node.js", "دمج كامل جوه سيرفر MongoDB"],
-              ["الفلترة/الترتيب على الكوليكشن التاني", "صعب ويبوّظ الـ Pagination", "مدعوم بالكامل قبل الـ <code>$skip/$limit</code>"],
-              ["السهولة", "سطر واحد بسيط جداً", "محتاج كتابة Pipeline"],
-              ["أفضل استخدام", "عرض تفاصيل مرتبطة بالـ ID", "تقارير، فلترة متقاطعة، وإحصائيات"]
+              [
+                "مكان التنفيذ",
+                "استعلامين + دمج في Node.js",
+                "دمج كامل جوه سيرفر MongoDB"
+              ],
+              [
+                "الفلترة/الترتيب على الكوليكشن التاني",
+                "صعب ويبوّظ الـ Pagination",
+                "مدعوم بالكامل قبل الـ <code>$skip/$limit</code>"
+              ],
+              [
+                "السهولة",
+                "سطر واحد بسيط جداً",
+                "محتاج كتابة Pipeline"
+              ],
+              [
+                "أفضل استخدام",
+                "عرض تفاصيل مرتبطة بالـ ID",
+                "تقارير، فلترة متقاطعة، وإحصائيات"
+              ]
             ]
           },
           "filename": "lookup-vs-populate.mjs",
@@ -888,7 +1246,7 @@
           "type": "bughunt",
           "prompt": "كود الإنتاج ده فيه غلطتين هيضربوا في الـ Runtime أو يكسّروا قواعد الـ Schema — اصطادهم!",
           "coach": "بص على الـ lean() مع .save()، وبص على خيارات findByIdAndUpdate.",
-          "code": "const user = await User.findById(id).[[0|lean()]];\nuser.name = 'Tarek';\n[[ok|if (user.name.length > 2) {]]\n  await user.save();\n}\n\nawait User.findByIdAndUpdate(id, { role: body.role }, [[1|{ new: true }]]);",
+          "code": "const user = await User.findById(id).[[0|lean()]];\nuser.name = 'Tarek';\n[[ok|if (user.name.length > 2) {]]\n  await user.save();\n}\n\nawait User.findByIdAndUpdate(\n  id, { role: body.role }, [[1|{ new: true }]]\n);",
           "bugs": [
             {
               "why": ".lean() بترجع Plain JS Object ما فيهوش دالة .save()، فالسطر user.save() هيرمي TypeError: user.save is not a function!"
@@ -941,6 +1299,58 @@
             }
           ],
           "solution": "export async function updateRole(id, role) {\n  return User.findByIdAndUpdate(\n    id,\n    { $set: { role } },\n    { runValidators: true, returnDocument: 'after' }\n  );\n}\n\nexport async function listUsers() {\n  return User.find({ active: true })\n    .select('name email role')\n    .lean();\n}"
+        },
+        {
+          "id": "b6-5",
+          "type": "trace",
+          "prompt": "بتعمل API للقراءة فقط GET /api/products يرجّع 200 منتج بأعلى سرعة وأقل استهلاك RAM في Mongoose. أي مسار تحويل هتختاره بعد MongoDB Cursor؟ اضغط على الـ Node الصح!",
+          "from": "cursor",
+          "answer": "lean",
+          "packet": ".lean() POJO",
+          "tone": "ok",
+          "history": [],
+          "nodes": [
+            {
+              "id": "cursor",
+              "icon": "db",
+              "label": "MongoDB Cursor",
+              "why": "المستندات الخام وصلت من الداتابيز خلاص."
+            },
+            {
+              "id": "hydrate",
+              "icon": "worker",
+              "label": "Full Hydration",
+              "why": "بطيء وتقيل! بيصنع 200 Mongoose Document كاملين ملهمش لازمة في القراءة فقط."
+            },
+            {
+              "id": "lean",
+              "icon": "cache",
+              "label": ".lean() POJO",
+              "why": "برافو! .lean() بيرجع Plain JS Objects مباشرة بدون تكلفة الـ Hydration."
+            },
+            {
+              "id": "hook",
+              "icon": "shield",
+              "label": "pre(\"save\") Hook",
+              "why": "دالة pre(\"save\") بتشتغل في الحفظ مش في القراءة!"
+            }
+          ],
+          "links": [
+            {
+              "from": "cursor",
+              "to": "hydrate"
+            },
+            {
+              "from": "cursor",
+              "to": "lean"
+            },
+            {
+              "from": "cursor",
+              "to": "hook"
+            }
+          ],
+          "hint": "إيه الميزة في Mongoose اللي بتلغي تغليف المستند في القراءة؟",
+          "why": "استخدام .lean() في استعلامات القراءة بيوفّر الذاكرة والـ CPU لأنه بيرجّع كائنات JavaScript عادية مباشرة."
         }
       ]
     }

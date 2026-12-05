@@ -32,10 +32,188 @@
             "text": "بطاقة الموظف على باب البنك هي <bdi>Authentication</bdi>؛ لكن فتح باب الخزنة محتاج تصريح مدير فرع (<bdi>Authorization</bdi>). موظف الاستقبال معاه بطاقة صحيحة، لكنه ياخد <bdi><code>403</code></bdi> قدام الخزنة!"
           },
           "table": {
-            "headers": ["المفهوم", "السؤال", "كود HTTP", "مثال"],
+            "headers": [
+              "المفهوم",
+              "السؤال",
+              "كود HTTP",
+              "مثال"
+            ],
             "rows": [
-              ["Authentication", "مين إنت؟", "<code>401 Unauthorized</code>", "مفيش توكن أو التوكن منتهي"],
-              ["Authorization", "مسموحلك بإيه؟", "<code>403 Forbidden</code>", "مستخدم عادي بيطلب مسار أدمن"]
+              [
+                "Authentication",
+                "مين إنت؟",
+                "<code>401 Unauthorized</code>",
+                "مفيش توكن أو التوكن منتهي"
+              ],
+              [
+                "Authorization",
+                "مسموحلك بإيه؟",
+                "<code>403 Forbidden</code>",
+                "مستخدم عادي بيطلب مسار أدمن"
+              ]
+            ]
+          },
+          "scene": {
+            "title": "تفرقة بوابة 401 (الهوية) ضد بوابة 403 (الصلاحية)",
+            "nodes": [
+              {
+                "id": "user",
+                "icon": "browser",
+                "label": "User Request",
+                "sub": "Student / Guest"
+              },
+              {
+                "id": "authn",
+                "icon": "shield",
+                "label": "requireAuth (401)",
+                "sub": "JWT Verify"
+              },
+              {
+                "id": "authz",
+                "icon": "router",
+                "label": "requirePerm (403)",
+                "sub": "RBAC Matrix"
+              },
+              {
+                "id": "vault",
+                "icon": "db",
+                "label": "Admin Action",
+                "sub": "DELETE /course"
+              }
+            ],
+            "links": [
+              {
+                "from": "user",
+                "to": "authn",
+                "label": "Bearer JWT"
+              },
+              {
+                "from": "authn",
+                "to": "authz",
+                "label": "req.user"
+              },
+              {
+                "from": "authz",
+                "to": "vault",
+                "label": "allowed"
+              }
+            ],
+            "steps": [
+              {
+                "title": "فحص الهوية أولاً عند requireAuth",
+                "say": "الطالب بعت <bdi>Bearer JWT</bdi> سليم. الحارس الأول <bdi>requireAuth</bdi> يتأكد من التوقيع ويعبّي <bdi>req.user</bdi>.",
+                "from": "user",
+                "to": "authn",
+                "tone": "accent",
+                "packet": "JWT (student)",
+                "facts": [
+                  [
+                    "STAGE",
+                    "Authentication"
+                  ],
+                  [
+                    "RESULT",
+                    "Valid Token"
+                  ]
+                ]
+              },
+              {
+                "title": "تمرير الهوية لحارس الصلاحية requirePerm",
+                "say": "الطالب اتعرف هويته فعلاً (<bdi>role: \"student\"</bdi>)، فالحارس يمرر <bdi>req.user</bdi> لبوابة <bdi>requirePerm(\"courses:delete\")</bdi>.",
+                "from": "authn",
+                "to": "authz",
+                "tone": "amber",
+                "packet": "req.user (student)",
+                "facts": [
+                  [
+                    "ROLE",
+                    "student"
+                  ],
+                  [
+                    "NEEDED",
+                    "courses:delete"
+                  ]
+                ]
+              },
+              {
+                "title": "تطبيق Default Deny والرفض بـ 403",
+                "say": "مصفوفة الصلاحيات لا تمنح الطالب حق الحذف! فبوابة <bdi>Authorization</bdi> تمنعه وترد بـ <bdi>403 Forbidden</bdi>.",
+                "from": "authz",
+                "to": "user",
+                "tone": "bad",
+                "packet": "403 Forbidden",
+                "inspect": {
+                  "summary": "403 Forbidden — Known Identity, Insufficient Role",
+                  "segments": [
+                    {
+                      "name": "JWT Verified (401 Pass)",
+                      "bytes": 48,
+                      "tone": "ok"
+                    },
+                    {
+                      "name": "RBAC Denied (403 Stop)",
+                      "bytes": 52,
+                      "tone": "bad"
+                    }
+                  ],
+                  "layers": [
+                    {
+                      "name": "AUTHN",
+                      "tone": "ok",
+                      "fields": [
+                        [
+                          "userId",
+                          "usr_77"
+                        ],
+                        [
+                          "role",
+                          "student"
+                        ]
+                      ]
+                    },
+                    {
+                      "name": "AUTHZ MATRIX",
+                      "tone": "bad",
+                      "fields": [
+                        [
+                          "requiredPerm",
+                          "courses:delete"
+                        ],
+                        [
+                          "status",
+                          "403 Forbidden"
+                        ]
+                      ]
+                    }
+                  ],
+                  "raw": "HTTP/1.1 403 Forbidden\n\n{\"error\":\"Forbidden\",\"missingPermission\":\"courses:delete\"}",
+                  "note": "401 للضيف اللي ما سجلش دخول، أما 403 للمستخدم المعروف اللي بيحاول يعمل فعل مش مسموحله."
+                },
+                "facts": [
+                  [
+                    "STATUS",
+                    "403 Forbidden"
+                  ],
+                  [
+                    "DB TOUCHED",
+                    "NO"
+                  ]
+                ]
+              },
+              {
+                "title": "حماية العملية الإدارية بالكامل",
+                "say": "المورد الحساس في الداتابيز فضل محمي تماماً بدون أي لمس.",
+                "from": "authz",
+                "to": "vault",
+                "tone": "ok",
+                "packet": "Protected Vault",
+                "facts": [
+                  [
+                    "VAULT",
+                    "Secured"
+                  ]
+                ]
+              }
             ]
           }
         },
@@ -55,16 +233,46 @@
           "prompt": "صنّف كل موقف: هل السيرفر المفروض يرجّع 401 (هوية) ولا 403 (صلاحية)؟",
           "coach": "مش عارفين مين هو = 401. عارفين مين هو بس ممنوع يعمل ده = 403.",
           "buckets": [
-            { "id": "c401", "label": "401 Unauthorized" },
-            { "id": "c403", "label": "403 Forbidden" }
+            {
+              "id": "c401",
+              "label": "401 Unauthorized"
+            },
+            {
+              "id": "c403",
+              "label": "403 Forbidden"
+            }
           ],
           "items": [
-            { "t": "الطلب جاي بدون هيدر Authorization أصلاً", "b": "c401", "why": "الهوية غير معروفة — محتاج تسجيل دخول." },
-            { "t": "مستخدم مسجّل بدور student بيحاول يحذف كورس", "b": "c403", "why": "هويته معروفة لكن دوره لا يملك صلاحية الحذف." },
-            { "t": "توكن JWT منتهي الصلاحية أو توقيعه مزوّر", "b": "c401", "why": "التوكن غير صالح لإثبات الهوية." },
-            { "t": "محرر بيحاول يدخل إعدادات الفواتير الخاصة بالأدمن", "b": "c403", "why": "مسجّل دخول لكن ممنوع من المسار ده." },
-            { "t": "جلسة المستخدم اتلغت بعد Logout", "b": "c401", "why": "محتاج يثبت هويته من جديد بتسجيل الدخول." },
-            { "t": "مستخدم بيحاول يعدّل مقال كتبه مستخدم تاني", "b": "c403", "why": "مش مالك المورد فغير مصرح له بالتعديل." }
+            {
+              "t": "الطلب جاي بدون هيدر Authorization أصلاً",
+              "b": "c401",
+              "why": "الهوية غير معروفة — محتاج تسجيل دخول."
+            },
+            {
+              "t": "مستخدم مسجّل بدور student بيحاول يحذف كورس",
+              "b": "c403",
+              "why": "هويته معروفة لكن دوره لا يملك صلاحية الحذف."
+            },
+            {
+              "t": "توكن JWT منتهي الصلاحية أو توقيعه مزوّر",
+              "b": "c401",
+              "why": "التوكن غير صالح لإثبات الهوية."
+            },
+            {
+              "t": "محرر بيحاول يدخل إعدادات الفواتير الخاصة بالأدمن",
+              "b": "c403",
+              "why": "مسجّل دخول لكن ممنوع من المسار ده."
+            },
+            {
+              "t": "جلسة المستخدم اتلغت بعد Logout",
+              "b": "c401",
+              "why": "محتاج يثبت هويته من جديد بتسجيل الدخول."
+            },
+            {
+              "t": "مستخدم بيحاول يعدّل مقال كتبه مستخدم تاني",
+              "b": "c403",
+              "why": "مش مالك المورد فغير مصرح له بالتعديل."
+            }
           ]
         },
         {
@@ -73,12 +281,83 @@
           "prompt": "إيه معنى مبدأ Default Deny في تصميم نظام الصلاحيات؟",
           "coach": "لو نسي المطور يضيف صلاحية لدور معين، هل يتسمحله ولا يترفض؟",
           "options": [
-            { "t": "أي عملية غير مسموحة صراحةً تُرفض تلقائياً بـ 403", "why": "صح! القوائم البيضاء (Default Deny) أأمن لأن أي نسيان بيقفل الباب مش بيفتحه." },
-            { "t": "السماح لكل المستخدمين بكل شيء ما عدا القائمة السوداء", "why": "ده Default Allow وخطير جداً لأن أي مسار جديد بيتساب مفتوح." },
-            { "t": "إلغاء تسجيل الدخول للـ GET والسماح بيه للـ POST بس", "why": "مسارات GET الخاصة (زي الفواتير) لازم تكون محمية برضه!" },
-            { "t": "رفض كل الطلبات اللي بتيجي من المتصفح", "why": "ملوش علاقة بالمتصفح؛ المقصود افتراض الرفض في قواعد الصلاحيات." }
+            {
+              "t": "أي عملية غير مسموحة صراحةً تُرفض تلقائياً بـ 403",
+              "why": "صح! القوائم البيضاء (Default Deny) أأمن لأن أي نسيان بيقفل الباب مش بيفتحه."
+            },
+            {
+              "t": "السماح لكل المستخدمين بكل شيء ما عدا القائمة السوداء",
+              "why": "ده Default Allow وخطير جداً لأن أي مسار جديد بيتساب مفتوح."
+            },
+            {
+              "t": "إلغاء تسجيل الدخول للـ GET والسماح بيه للـ POST بس",
+              "why": "مسارات GET الخاصة (زي الفواتير) لازم تكون محمية برضه!"
+            },
+            {
+              "t": "رفض كل الطلبات اللي بتيجي من المتصفح",
+              "why": "ملوش علاقة بالمتصفح؛ المقصود افتراض الرفض في قواعد الصلاحيات."
+            }
           ],
           "answer": 0
+        },
+        {
+          "id": "s1-3",
+          "type": "trace",
+          "prompt": "مستخدم مسجّل بدور student التوكن بتاعه سليم وعدّى requireAuth على مسار حذف الكورس. الخطوة الجاية للتحقق من صلاحيته هي فين؟",
+          "from": "authn",
+          "answer": "authz",
+          "packet": "req.user (student)",
+          "tone": "amber",
+          "history": [
+            {
+              "from": "user",
+              "to": "authn",
+              "packet": "Bearer JWT",
+              "tone": "accent"
+            }
+          ],
+          "nodes": [
+            {
+              "id": "user",
+              "icon": "browser",
+              "label": "Student Req",
+              "why": "الطلب دخل السيرفر فعلاً ونجح في فحص التوكن."
+            },
+            {
+              "id": "authn",
+              "icon": "shield",
+              "label": "requireAuth (401)",
+              "why": "إثبات الهوية تم هنا — المفروض نروح فين بعدها؟"
+            },
+            {
+              "id": "authz",
+              "icon": "router",
+              "label": "requirePerm (403)",
+              "why": "صح! بعد إثبات الهوية لازم نفحص الصلاحيات في requirePerm قبل لمس الداتابيز."
+            },
+            {
+              "id": "vault",
+              "icon": "db",
+              "label": "Delete Course DB",
+              "why": "خطر! ممنوع توصل لعملية الحذف في الداتابيز قبل فحص requirePerm."
+            }
+          ],
+          "links": [
+            {
+              "from": "user",
+              "to": "authn"
+            },
+            {
+              "from": "authn",
+              "to": "authz"
+            },
+            {
+              "from": "authz",
+              "to": "vault"
+            }
+          ],
+          "hint": "Authentication (401) ييجي قبل Authorization (403) وقبل لمس الداتابيز.",
+          "why": "كل طلب محمي بيمر من requireAuth -> requirePerm -> Ownership Check -> Database."
         }
       ]
     },
@@ -95,12 +374,31 @@
             "التصميم الاحترافي في <bdi><strong>RBAC</strong></bdi> إن المسارات تفحص <strong>الصلاحية الدقيقة (Permission)</strong> زي <bdi><code>comments:delete</code></bdi>، وفي ملف واحد بنربط كل دور بقائمة الصلاحيات بتاعته."
           ],
           "filename": "rbac-matrix.js",
-          "code": "const EDITOR_PERMS = ['courses:read', 'courses:write'];\nexport const ROLE_PERMS = {\n  student: ['courses:read'],\n  [[0|editor: EDITOR_PERMS,]]\n  [[1|admin: ['*']]]\n};\n\nexport function hasPerm(role, perm) {\n  const list = ROLE_PERMS[role] || [];\n  [[2|return list.includes('*') || list.includes(perm);]]\n}",
+          "code": "const ED = ['courses:read', 'courses:write'];\nconst ADM = ['*'];\nexport const ROLE_PERMS = {\n  student: ['courses:read'],\n  [[0|editor: ED,]]\n  [[1|admin: ADM]]\n};\nexport function hasPerm(role, perm) {\n  const list = ROLE_PERMS[role] || [];\n  [[2|return list.includes('*') || list.includes(perm);]]\n}",
           "spots": [
-            { "title": "مصفوفة الصلاحيات", "say": "إضافة دور جديد أو تعديل صلاحياته بتتم في مكان مركزي واحد من غير لمس المسارات." },
-            { "title": "صلاحية شاملة للأدمن", "say": "العلامة '*' بتدي الأدمن كل الصلاحيات بسطر واحد." },
-            { "title": "الرفض الافتراضي", "say": "لو الدور مش موجود، || [] بترجع مصفوفة فاضية فالنتيجة false تلقائياً." }
+            {
+              "title": "مصفوفة الصلاحيات",
+              "say": "إضافة دور جديد أو تعديل صلاحياته بتتم في مكان مركزي واحد من غير لمس المسارات."
+            },
+            {
+              "title": "صلاحية شاملة للأدمن",
+              "say": "العلامة '*' بتدي الأدمن كل الصلاحيات بسطر واحد."
+            },
+            {
+              "title": "الرفض الافتراضي",
+              "say": "لو الدور مش موجود، || [] بترجع مصفوفة فاضية فالنتيجة false تلقائياً."
+            }
           ]
+        },
+        {
+          "tab": "الاستقلالية بالصلاحيات المركّبة",
+          "heading": "تشغيل requireAll و requireAny لمرونة المسارات",
+          "body": [
+            "لما تكبر الأدوار (مثلاً دعم فني + مراجع مالي)، بدل تكرار <bdi><code>if/else</code></bdi> في 30 ملف، تقدر تعمل مصفوفة الصلاحيات ديناميكية وتدعم دالة <bdi><code>requirePerm('orders:refund')</code></bdi>.",
+            "لو ضفت دور جديد زي <bdi><code>moderator</code></bdi>، كل اللي بتعمله إنك تسجل مصفوفته في مكان واحد من غير ما تغيّر سطر واحد في أي Router!"
+          ],
+          "filename": "multi-perm.js",
+          "code": "export const requireAnyPerm = (...perms) => (req, res, next) => {\n  if (!req.user) return res.status(401).end();\n  const ok = perms.some((p) => hasPerm(req.user.role, p));\n  if (!ok) return res.status(403).json({ error: 'Forbidden' });\n  next();\n};"
         }
       ],
       "stages": [
@@ -111,9 +409,18 @@
           "coach": "لاحظ إننا بنفحص وجود req.user الأول (401) وبعدين الصلاحية (403).",
           "code": "export const requirePerm = (perm) => (req, res, next) => {\n  [[0|if (!req.user) return res.status(401).end();]]\n  [[1|if (!hasPerm(req.user.role, perm)) {]]\n    [[2|return res.status(403).json({ error: 'Forbidden' });]]\n  }\n  next();\n};",
           "spots": [
-            { "title": "حماية ضد نسيان requireAuth", "say": "لو المطور نسي يحط requireAuth قبله، الحارس مش هيضرب TypeError وهيرجع 401 بأمان." },
-            { "title": "فحص الصلاحية الدقيقة", "say": "بيسأل هل دور المستخدم يملك الصلاحية المطلوبة زي 'courses:delete'." },
-            { "title": "رفض صريح بـ 403", "say": "بيوقف المسار بـ return ويرجع 403 Forbidden." }
+            {
+              "title": "حماية ضد نسيان requireAuth",
+              "say": "لو المطور نسي يحط requireAuth قبله، الحارس مش هيضرب TypeError وهيرجع 401 بأمان."
+            },
+            {
+              "title": "فحص الصلاحية الدقيقة",
+              "say": "بيسأل هل دور المستخدم يملك الصلاحية المطلوبة زي 'courses:delete'."
+            },
+            {
+              "title": "رفض صريح بـ 403",
+              "say": "بيوقف المسار بـ return ويرجع 403 Forbidden."
+            }
           ]
         },
         {
@@ -122,10 +429,32 @@
           "prompt": "كمّل كود المسار عشان يتأكد من الهوية الأول وبعدين يفحص صلاحية courses:delete.",
           "coach": "التسلسل: requireAuth ثم requirePerm ثم الكونترولر.",
           "code": "router.delete(\n  '/api/v1/courses/:id',\n  [[0]],\n  [[1]]('courses:delete'),\n  deleteCourse\n);",
-          "tokens": ["requireAuth", "requirePerm", "validateBody", "cors", "next"],
-          "answer": ["requireAuth", "requirePerm"],
+          "tokens": [
+            "requireAuth",
+            "requirePerm",
+            "validateBody",
+            "cors",
+            "next"
+          ],
+          "answer": [
+            "requireAuth",
+            "requirePerm"
+          ],
           "hint": "الأول requireAuth لملء req.user، وبعده requirePerm('courses:delete').",
           "why": "فصل requireAuth عن requirePerm بيخلي الميدلويرز قابلة لإعادة الاستخدام والتجميع على أي مسار."
+        },
+        {
+          "id": "s2-3",
+          "type": "order",
+          "prompt": "رتّب خطوات دالة hasPerm(role, perm) عند فحص صلاحية مستخدم في RBAC.",
+          "coach": "استخرج القائمة الافتراضية، افحص صلاحية الأدمن *، افحص الصلاحية المطلوبة.",
+          "items": [
+            "قراءة مصفوفة الصلاحيات للـ role أو افتراضي [] للرفض",
+            "التأكد هل المصفوفة تحتوي علامة الشمول * للأدمن",
+            "التأكد هل المصفوفة تحتوي الصلاحية الدقيقة المطلوبة",
+            "إرجاع false بـ 403 Forbidden لو الشرطين ما تحققوش"
+          ],
+          "why": "وجود قيمة افتراضية [] بيطبّق Default Deny لو الدور مجهول أو اتحذف."
         }
       ]
     },
@@ -142,12 +471,199 @@
             "لو أحمد فتح طلبه <bdi><code>GET /api/v1/orders/101</code></bdi> وبعدين غيّر الرقم لـ <bdi><code>102</code></bdi> بتاع سارة وشاف فاتورتها — دي ثغرة <bdi><strong>BOLA / IDOR</strong></bdi>! وعلاجها مقارنة <bdi><code>resource.ownerId === req.user.id</code></bdi> (أو إدخال <bdi><code>userId: req.user.id</code></bdi> في استعلام الداتابيز نفسه)."
           ],
           "filename": "ownership-guard.js",
-          "code": "app.delete('/api/v1/posts/:id', requireAuth, async (req, res) => {\n  const post = await Post.findById(req.params.id);\n  if (!post) return res.status(404).json({ error: 'Not found' });\n\n  [[0|const isOwner = post.authorId === req.user.id;]]\n  [[1|const isAdmin = req.user.role === 'admin';]]\n  if (!isOwner && !isAdmin) {\n    [[2|return res.status(403).json({ error: 'Forbidden' });]]\n  }\n  await post.deleteOne();\n  res.status(204).end();\n});",
+          "code": "app.delete('/api/v1/posts/:id', requireAuth, async (req, res) => {\n  const post = await Post.findById(req.params.id);\n  if (!post) return res.status(404).json({ error: 'Not found' });\n  [[0|const isOwner = post.authorId === req.user.id;]]\n  [[1|const isAdmin = req.user.role === 'admin';]]\n  if (!isOwner && !isAdmin) {\n    [[2|return res.status(403).json({ error: 'Forbidden' });]]\n  }\n  await post.deleteOne();\n  res.status(204).end();\n});",
           "spots": [
-            { "title": "فحص الملكية", "say": "المصدر الموثوق هو req.user.id اللي جاي من التوكن الموقّع مش من req.body." },
-            { "title": "استثناء الأدمن", "say": "الأدمن مسموحله يتدخل في حالات الإشراف." },
-            { "title": "إغلاق BOLA بـ 403", "say": "أو 404 لو عايز تخفي حتى وجود المورد عن الغرباء." }
+            {
+              "title": "فحص الملكية",
+              "say": "المصدر الموثوق هو req.user.id اللي جاي من التوكن الموقّع مش من req.body."
+            },
+            {
+              "title": "استثناء الأدمن",
+              "say": "الأدمن مسموحله يتدخل في حالات الإشراف."
+            },
+            {
+              "title": "إغلاق BOLA بـ 403",
+              "say": "أو 404 لو عايز تخفي حتى وجود المورد عن الغرباء."
+            }
           ]
+        },
+        {
+          "tab": "عزل المستأجرين Tenant Scoping",
+          "heading": "إقحام userId / orgId داخل استعلام الداتابيز نفسه",
+          "body": [
+            "أقوى طريقة تمنع بيها <bdi>IDOR / BOLA</bdi> للأبد إنك ما تجيبش السجل بـ <bdi><code>id</code></bdi> لوحده أبداً — اشترط في نفس استعلام الداتابيز: <bdi><code>where: { id: req.params.id, ownerId: req.user.id }</code></bdi>.",
+            "كده لو المستخدم مش هو المالك، الداتابيز بترجع <bdi>null</bdi> من المنبع وبتوفر خطوة فحص منفصلة وبتمنع تسريب أي بيانات عن طريق الخطأ."
+          ],
+          "filename": "scoped-query.js",
+          "code": "// آمن 100%: الداتابيز تفلتر بالـ id + ownerId معاً\nconst inv = await Invoice.findOne({\n  _id: req.params.id,\n  ownerId: req.user.id\n});\nif (!inv) return res.status(404).json({ error: 'Not found' });\nres.json({ data: inv });",
+          "scene": {
+            "title": "إغلاق ثغرة IDOR / BOLA عند مستوى الاستعلام",
+            "nodes": [
+              {
+                "id": "attacker",
+                "icon": "client",
+                "label": "User #101",
+                "sub": "Asks /invoices/102"
+              },
+              {
+                "id": "auth",
+                "icon": "shield",
+                "label": "JWT Auth",
+                "sub": "req.user.id = 101"
+              },
+              {
+                "id": "api",
+                "icon": "api",
+                "label": "Scoped Handler",
+                "sub": "where id+ownerId"
+              },
+              {
+                "id": "db",
+                "icon": "db",
+                "label": "Invoices DB",
+                "sub": "Owner = #205"
+              }
+            ],
+            "links": [
+              {
+                "from": "attacker",
+                "to": "auth",
+                "label": "GET /102"
+              },
+              {
+                "from": "auth",
+                "to": "api",
+                "label": "id=101"
+              },
+              {
+                "from": "api",
+                "to": "db",
+                "label": "Scoped Query"
+              }
+            ],
+            "steps": [
+              {
+                "title": "تغيير الرقم في الرابط لمحاولة التجسس",
+                "say": "المستخدم رقم <bdi>101</bdi> غيّر الرقم في الرابط إلى <bdi>102</bdi> عشان يسرق فاتورة زميله.",
+                "from": "attacker",
+                "to": "auth",
+                "tone": "bad",
+                "packet": "GET /invoices/102",
+                "facts": [
+                  [
+                    "USER ID",
+                    "101"
+                  ],
+                  [
+                    "TARGET INV",
+                    "102"
+                  ]
+                ]
+              },
+              {
+                "title": "استخراج الهوية الموثوقة من التوكن",
+                "say": "<bdi>JWT Auth</bdi> يفك التوكن الموقّع ويثبّت <bdi>req.user.id = 101</bdi> (ممنوع الأخذ من req.body!).",
+                "from": "auth",
+                "to": "api",
+                "tone": "accent",
+                "packet": "req.user.id = 101",
+                "facts": [
+                  [
+                    "TRUSTED ID",
+                    "101"
+                  ],
+                  [
+                    "SOURCE",
+                    "Signed JWT"
+                  ]
+                ]
+              },
+              {
+                "title": "استعلام مشروط بالـ ID والـ OwnerId معاً",
+                "say": "الكونترولر يطلب من الداتابيز <bdi>{ _id: 102, ownerId: 101 }</bdi>؛ الداتابيز تلاقي مالك 102 هو 205 فترجّع <bdi>null</bdi>.",
+                "from": "api",
+                "to": "db",
+                "tone": "amber",
+                "packet": "findOne(102, 101)",
+                "codeLine": 2,
+                "facts": [
+                  [
+                    "ACTUAL OWNER",
+                    "205"
+                  ],
+                  [
+                    "MATCH",
+                    "null"
+                  ]
+                ]
+              },
+              {
+                "title": "رفض الطلب وإغلاق ثغرة IDOR تماماً",
+                "say": "السيرفر يرد بـ <bdi>404 Not Found</bdi> (أو 403) فالمهاجم ما يشوفش الفاتورة ولا يعرف أصلاً إذا كانت موجودة!",
+                "from": "api",
+                "to": "attacker",
+                "tone": "ok",
+                "packet": "404 Blocked IDOR",
+                "inspect": {
+                  "summary": "BOLA / IDOR Attack Neutralized by Scoped Query",
+                  "segments": [
+                    {
+                      "name": "JWT Subject (101)",
+                      "bytes": 28,
+                      "tone": "accent"
+                    },
+                    {
+                      "name": "Scoped DB Filter",
+                      "bytes": 44,
+                      "tone": "ok"
+                    }
+                  ],
+                  "layers": [
+                    {
+                      "name": "SCOPED QUERY",
+                      "tone": "accent",
+                      "fields": [
+                        [
+                          "_id",
+                          "102"
+                        ],
+                        [
+                          "ownerId",
+                          "101 (from JWT)"
+                        ]
+                      ]
+                    },
+                    {
+                      "name": "OUTCOME",
+                      "tone": "ok",
+                      "fields": [
+                        [
+                          "recordsReturned",
+                          "0"
+                        ],
+                        [
+                          "status",
+                          "404 Not Found"
+                        ]
+                      ]
+                    }
+                  ],
+                  "raw": "db.invoices.findOne({ _id: \"102\", ownerId: \"101\" }) // => null",
+                  "note": "الفلترة بالملكية في استعلام الداتابيز نفسه هي أضمن طريقة لمنع BOLA/IDOR في الـ SaaS والـ APIs."
+                },
+                "facts": [
+                  [
+                    "STATUS",
+                    "404 Safe"
+                  ],
+                  [
+                    "DATA LEAK",
+                    "0 Bytes"
+                  ]
+                ]
+              }
+            ]
+          }
         }
       ],
       "stages": [
@@ -158,7 +674,9 @@
           "coach": "بص على الاستعلام اللي بيجيب الفاتورة — هل اشترط إنها تكون ملك req.user.id؟",
           "code": "app.get('/api/v1/invoices/:id', [[ok|requireAuth]], async (req, res) => {\n  const inv = await [[0|Invoice.findById(req.params.id)]];\n  [[ok|if (!inv) return res.status(404).end();]]\n  res.json({ data: inv });\n});",
           "bugs": [
-            { "why": "بيجيب الفاتورة بالـ id بس من غير فحص inv.userId === req.user.id، فأي مستخدم يغيّر :id يشوف فواتير الآخرين!" }
+            {
+              "why": "بيجيب الفاتورة بالـ id بس من غير فحص inv.userId === req.user.id، فأي مستخدم يغيّر :id يشوف فواتير الآخرين!"
+            }
           ]
         },
         {
@@ -167,13 +685,44 @@
           "prompt": "عدّل الكود بحيث يرفض الطلب بـ 403 لو inv.userId !== req.user.id.",
           "coach": "أضف سطر if (inv.userId !== req.user.id) return res.status(403).end();.",
           "start": "app.get('/api/v1/invoices/:id', requireAuth, async (req, res) => {\n  const inv = await Invoice.findById(req.params.id);\n  if (!inv) return res.status(404).end();\n  res.json({ data: inv });\n});",
-          "chips": ["if (inv.userId !== req.user.id) return res.status(403).end();"],
+          "chips": [
+            "if (inv.userId !== req.user.id) return res.status(403).end();"
+          ],
           "checks": [
-            { "regex": "inv\\.userId", "fail": "افحص ملكية الفاتورة عبر inv.userId." },
-            { "regex": "req\\.user\\.id", "fail": "قارن مع هوية المستخدم الموثّقة req.user.id." },
-            { "regex": "403", "fail": "رجّع كود 403 Forbidden لو المستخدم مش المالك." }
+            {
+              "regex": "inv\\.userId",
+              "fail": "افحص ملكية الفاتورة عبر inv.userId."
+            },
+            {
+              "regex": "req\\.user\\.id",
+              "fail": "قارن مع هوية المستخدم الموثّقة req.user.id."
+            },
+            {
+              "regex": "403",
+              "fail": "رجّع كود 403 Forbidden لو المستخدم مش المالك."
+            }
           ],
           "solution": "app.get('/api/v1/invoices/:id', requireAuth, async (req, res) => {\n  const inv = await Invoice.findById(req.params.id);\n  if (!inv) return res.status(404).end();\n  if (inv.userId !== req.user.id) return res.status(403).end();\n  res.json({ data: inv });\n});"
+        },
+        {
+          "id": "s3-3",
+          "type": "slot",
+          "prompt": "كمّل الاستعلام المشروط عشان يفلتر بالمعرف من الرابط وبمعرف المستخدم الموثوق من التوكن.",
+          "coach": "الأول req.params.id والتاني req.user.id.",
+          "code": "const inv = await Invoice.findOne({\n  _id: req.[[0]].id,\n  ownerId: req.[[1]].id\n});\nif (!inv) return res.status(404).end();",
+          "tokens": [
+            "params",
+            "user",
+            "body",
+            "query",
+            "headers"
+          ],
+          "answer": [
+            "params",
+            "user"
+          ],
+          "hint": "المعرف من الرابط req.params وهوية المستخدم الموثّقة من req.user.",
+          "why": "الجمع بين req.params.id و req.user.id في الاستعلام يمنع IDOR نهائياً."
         }
       ]
     },
@@ -191,6 +740,16 @@
           ],
           "filename": "policy.js",
           "code": "export function canEditArticle(user, article) {\n  if (user.role === 'admin') return true;\n  return (\n    article.authorId === user.id &&\n    article.status === 'draft'\n  );\n}"
+        },
+        {
+          "tab": "إلغاء الصلاحيات فوراً عبر Redis",
+          "heading": "حل مشكلة الـ Stale Role في الـ JWT",
+          "body": [
+            "عيب الـ <bdi>JWT</bdi> الصافي إن لو سحبت صلاحية أدمن من موظف في الداتابيز، التوكن القديم اللي في إيده هيفضل شغال لحد ما مدته تخلص!",
+            "الحل: نخزّن <bdi><code>tokenVersion</code></bdi> سريع في <bdi>Redis</bdi>. أول ما تسحب الصلاحية تزوّد النسخة (+1) في Redis، فأي عملية حساسة تكتشف عدم التطابق وتطلب تجديد التوكن فوراً."
+          ],
+          "filename": "token-version.js",
+          "code": "const liveVer = await redis.get(`ver:${req.user.id}`);\nif (Number(liveVer) !== req.user.ver) {\n  return res.status(401).json({ error: 'Session revoked' });\n}"
         }
       ],
       "stages": [
@@ -200,10 +759,22 @@
           "prompt": "وصّل كل قاعدة أمان بالنموذج الأنسب ليها (RBAC / Ownership / ABAC).",
           "coach": "الأدوار = RBAC، المالك = Ownership، شروط متعددة على حالة المورد = ABAC.",
           "pairs": [
-            ["فقط الأدمن يقدر يدخل لوحة النظام", "RBAC (Role-Based)"],
-            ["المستخدم يحذف تعليقه هو فقط", "Ownership Check"],
-            ["المحرر يعدّل المقال فقط لو حالته draft", "ABAC (Attribute-Based)"],
-            ["التأكد من صلاحية التوكن قبل فحص الأدوار", "Authentication (401)"]
+            [
+              "فقط الأدمن يقدر يدخل لوحة النظام",
+              "RBAC (Role-Based)"
+            ],
+            [
+              "المستخدم يحذف تعليقه هو فقط",
+              "Ownership Check"
+            ],
+            [
+              "المحرر يعدّل المقال فقط لو حالته draft",
+              "ABAC (Attribute-Based)"
+            ],
+            [
+              "التأكد من صلاحية التوكن قبل فحص الأدوار",
+              "Authentication (401)"
+            ]
           ]
         },
         {
@@ -219,6 +790,31 @@
             "تنفيذ التحديث وإرجاع 200 OK"
           ],
           "why": "كل طبقة بتصفّي الطلبات غير المصرح بها في أقرب مرحلة ممكنة."
+        },
+        {
+          "id": "s4-3",
+          "type": "choice",
+          "prompt": "دالة canEditArticle(user, article) بتتحقق من أن المستخدم هو الكاتب وأن المقال حالته draft. أي نموذج صلاحيات بيمثّل الحالة دي؟",
+          "coach": "الشرط معتمد على خصائص/سمات المورد (Attributes) وليس فقط الدور.",
+          "options": [
+            {
+              "t": "ABAC (Attribute-Based Access Control)",
+              "why": "صح! ABAC بياخد قراره بناءً على خصائص المورد والسياق زي status === \"draft\"."
+            },
+            {
+              "t": "Anonymous Public Access",
+              "why": "لا، ده فيه فحص هوية وملكية وسمات محددة."
+            },
+            {
+              "t": "CORS Preflight Policy",
+              "why": "CORS خاصة بأمان المتصفح بين الأصول المختلفة."
+            },
+            {
+              "t": "Static IP Whitelist فقط",
+              "why": "ده بيفحص خصائص المورد نفسه مش عنوان الـ IP."
+            }
+          ],
+          "answer": 0
         }
       ]
     },
@@ -234,6 +830,16 @@
           "body": [
             "في الموارد الخاصة جداً (زي سجلات طبية أو Private Repo)، لو رجّعت <bdi><code>403</code></bdi> المهاجم عرف إن المورد موجود فعلاً! عشان كده بنرجّع <bdi><code>404 Not Found</code></bdi> سواء المورد مش موجود أو مش بتاعك."
           ]
+        },
+        {
+          "tab": "سجل المراجعة Audit Logging",
+          "heading": "تسجيل كل محاولات الرفض والعمليات الإدارية الحساسة",
+          "body": [
+            "لما مستخدم ياخد <bdi><code>403</code></bdi> بشكل متكرر على مسارات الأدمن، أو لما أدمن يمسح حساب أو يغيّر صلاحية، لازم الحدث يتسجل في جدول <bdi><strong>Audit Log</strong></bdi> غير قابل للتعديل (مين عمل إيه وامتى ومن أنهي IP).",
+            "سجل المراجعة بينقذك في أي تحقيق أمني وبيسمح بكشف محاولات التخمين أو إساءة استخدام الصلاحيات بسرعة."
+          ],
+          "filename": "audit-log.js",
+          "code": "await AuditLog.create({\n  actorId: req.user.id,\n  action: 'ROLE_DOWNGRADE',\n  targetId: req.params.id,\n  ip: req.ip\n});"
         }
       ],
       "stages": [
@@ -243,12 +849,61 @@
           "prompt": "ليه GitHub بيرجّع 404 Not Found بدل 403 Forbidden لما تحاول تفتح مستودع خاص (Private Repo) مش بتاعك؟",
           "coach": "فكّر إيه المعلومة اللي كود 403 بيسرّبها للمهاجم!",
           "options": [
-            { "t": "عشان ما يأكدش للمهاجم إن المستودع الخاص موجود أصلاً (Anti-Enumeration)", "why": "ممتاز! إرجاع 404 بيخفي حتى وجود المورد عن غير المصرح لهم." },
-            { "t": "لأن GitHub ما بيدعمش كود 403", "why": "GitHub بيدعم 403 في حالات تانية زي Rate Limit، لكنه بيختار 404 هنا للأمان." },
-            { "t": "عشان يقلل استهلاك الباندويدث", "why": "كود الحالة 3 أرقام في الحالتين — السبب أمني بحت." },
-            { "t": "لأن المستودع الخاص بيحتاج 401 دايماً", "why": "حتى لو إنت مسجّل دخول بحسابك هتاخد 404 على مستودع خاص مش بتاعك." }
+            {
+              "t": "عشان ما يأكدش للمهاجم إن المستودع الخاص موجود أصلاً (Anti-Enumeration)",
+              "why": "ممتاز! إرجاع 404 بيخفي حتى وجود المورد عن غير المصرح لهم."
+            },
+            {
+              "t": "لأن GitHub ما بيدعمش كود 403",
+              "why": "GitHub بيدعم 403 في حالات تانية زي Rate Limit، لكنه بيختار 404 هنا للأمان."
+            },
+            {
+              "t": "عشان يقلل استهلاك الباندويدث",
+              "why": "كود الحالة 3 أرقام في الحالتين — السبب أمني بحت."
+            },
+            {
+              "t": "لأن المستودع الخاص بيحتاج 401 دايماً",
+              "why": "حتى لو إنت مسجّل دخول بحسابك هتاخد 404 على مستودع خاص مش بتاعك."
+            }
           ],
           "answer": 0
+        },
+        {
+          "id": "s5-2",
+          "type": "slot",
+          "prompt": "كمّل كود سجل المراجعة (Audit Log) لتسجيل كل عملية تغيير صلاحيات.",
+          "coach": "الفاعل من req.user.id والـ IP من req.ip.",
+          "code": "await AuditLog.create({\n  actorId: req.[[0]].id,\n  action: 'ROLE_CHANGE',\n  ip: req.[[1]]\n});",
+          "tokens": [
+            "user",
+            "ip",
+            "body",
+            "host",
+            "origin"
+          ],
+          "answer": [
+            "user",
+            "ip"
+          ],
+          "hint": "الفاعل هو req.user.id وعنوانه (مع trust proxy) هو req.ip.",
+          "why": "سجل المراجعة الموثّق يحفظ تتبع مين غيّر الصلاحيات وامتى."
+        },
+        {
+          "id": "s5-3",
+          "type": "explore",
+          "prompt": "دوس على الأجزاء المتظللة في كود الحماية لإخفاء وجود الموارد الخاصة (Anti-Enumeration).",
+          "coach": "لاحظ استخدام 404 بدل 403.",
+          "code": "const repo = await Repo.findById(req.params.id);\n[[0|if (!repo || (!repo.isPublic && repo.ownerId !== req.user?.id)) {]]\n  [[1|return res.status(404).json({ error: 'Not found' });]]\n}",
+          "spots": [
+            {
+              "title": "دمج عدم الوجود مع عدم الصلاحية",
+              "say": "سواء المستودع مش موجود أو خاص بمستخدم تاني، الشرط يرجّع نفس النتيجة."
+            },
+            {
+              "title": "الرد بـ 404 لحماية السرية",
+              "say": "ما بيأكدش للمهاجم إن المستودع الخاص موجود أصلاً."
+            }
+          ]
         }
       ]
     },
@@ -264,9 +919,11 @@
           "type": "bughunt",
           "prompt": "المطور حاول يمنع IDOR بس وقع في فخ قاتل! دوس على الجزء اللي بيخلّي المهاجم يخدع فحص الملكية بسهولة.",
           "coach": "المطور بيجيب هوية المالك منين؟ من req.user ولا من مكان يتحكم فيه المهاجم؟",
-          "code": "app.delete('/api/v1/notes/:id', [[ok|requireAuth]], async (req, res) => {\n  const note = await Note.findById(req.params.id);\n  [[ok|if (!note) return res.status(404).end();]]\n  if (note.ownerId !== [[0|req.body.userId]]) return res.status(403).end();\n  await note.deleteOne();\n  res.status(204).end();\n});",
+          "code": "app.delete('/notes/:id', [[ok|requireAuth]], async (req, res) => {\n  const note = await Note.findById(req.params.id);\n  [[ok|if (!note) return res.status(404).end();]]\n  if (note.ownerId !== [[0|req.body.userId]]) {\n    return res.status(403).end();\n  }\n  await note.deleteOne();\n  res.status(204).end();\n});",
           "bugs": [
-            { "why": "بيقارن مع req.body.userId اللي بيتحكم فيه المهاجم! لازم نقارن دايماً مع req.user.id الموثّق." }
+            {
+              "why": "بيقارن مع req.body.userId اللي بيتحكم فيه المهاجم! لازم نقارن دايماً مع req.user.id الموثّق."
+            }
           ]
         },
         {
@@ -275,8 +932,17 @@
           "prompt": "كمّل حارس requireRole عشان يرجّع 401 لو مفيش مستخدم و 403 لو دوره مش في القائمة المسموحة.",
           "coach": "مفيش مستخدم = 401، الدور مش مسموح = 403.",
           "code": "export const requireRole = (...roles) => (req, res, next) => {\n  if (!req.user) return res.status([[0]]).end();\n  if (!roles.includes(req.user.role)) {\n    return res.status([[1]]).json({ error: 'Forbidden' });\n  }\n  next();\n};",
-          "tokens": ["401", "403", "404", "400", "500"],
-          "answer": ["401", "403"],
+          "tokens": [
+            "401",
+            "403",
+            "404",
+            "400",
+            "500"
+          ],
+          "answer": [
+            "401",
+            "403"
+          ],
           "hint": "غياب الهوية 401 وغياب الصلاحية 403.",
           "why": "التمييز الدقيق بين 401 و 403 بيخلي العميل يعرف هل يحتاج تسجيل دخول ولا العملية ممنوعة على دوره."
         },
@@ -286,23 +952,84 @@
           "prompt": "موظف كان admin وسحبت منه الصلاحية في الداتابيز، لكنه معاه Access Token شغال. إيه أفضل حل معماري لتقليل النافذة دي وإيقاف العمليات الحرجة فوراً؟",
           "coach": "اجمع بين عمر التوكن القصير والفحص السريع في العمليات الحرجة.",
           "options": [
-            { "t": "Access Token قصير العمر (10-15 دقيقة) + فحص tokenVersion أو الدور في Redis للعمليات الحرجة", "why": "ممتاز! بيديك سرعة JWT مع قدرة إلغاء فورية للعمليات الحساسة." },
-            { "t": "تغيير JWT_SECRET كل ما موظف يتغير دوره فيخرج كل المستخدمين", "why": "هتطرد ملايين المستخدمين الأبرياء كل مرة يتغير دور موظف!" },
-            { "t": "تخزين كلمة المرور جوه الـ JWT", "why": "كارثة أمنية؛ الـ JWT مش مشفّر (Base64URL بس) وممنوع يشيل أسرار." },
-            { "t": "الاعتماد على الفرونت إند لإخفاء زر لوحة الأدمن", "why": "إخفاء الزر في الواجهة مش حماية؛ المهاجم بيكلم الـ API مباشرة." }
+            {
+              "t": "Access Token قصير العمر (10-15 دقيقة) + فحص tokenVersion أو الدور في Redis للعمليات الحرجة",
+              "why": "ممتاز! بيديك سرعة JWT مع قدرة إلغاء فورية للعمليات الحساسة."
+            },
+            {
+              "t": "تغيير JWT_SECRET كل ما موظف يتغير دوره فيخرج كل المستخدمين",
+              "why": "هتطرد ملايين المستخدمين الأبرياء كل مرة يتغير دور موظف!"
+            },
+            {
+              "t": "تخزين كلمة المرور جوه الـ JWT",
+              "why": "كارثة أمنية؛ الـ JWT مش مشفّر (Base64URL بس) وممنوع يشيل أسرار."
+            },
+            {
+              "t": "الاعتماد على الفرونت إند لإخفاء زر لوحة الأدمن",
+              "why": "إخفاء الزر في الواجهة مش حماية؛ المهاجم بيكلم الـ API مباشرة."
+            }
           ],
           "answer": 0
+        },
+        {
+          "id": "b6-4",
+          "type": "match",
+          "prompt": "اختبار النهائي: اربط كل ثغرة صلاحيات بالإجراء الحاسم اللي بيقفلها.",
+          "coach": "BOLA = ownership query، Stale JWT = tokenVersion، Guessing = 404، Forgetfulness = Default Deny.",
+          "pairs": [
+            [
+              "ثغرة IDOR / BOLA",
+              "فلترة ownerId: req.user.id في الاستعلام"
+            ],
+            [
+              "بقاء صلاحية الأدمن في JWT مسروق/مفصول",
+              "فحص tokenVersion في Redis"
+            ],
+            [
+              "معرفة المهاجم بوجود ملف سري من رد 403",
+              "إرجاع 404 Not Found (Anti-Enumeration)"
+            ],
+            [
+              "نسيان المطور حماية مسار جديد",
+              "تطبيق Default Deny كقاعدة عامة"
+            ]
+          ]
         }
       ]
     }
   ],
   "recall": [
-    { "q": "إيه الفرق بين 401 Unauthorized و 403 Forbidden؟", "a": "401 معناها الهوية غير مثبتة (محتاج تسجّل دخول)، أما 403 معناها هويتك معروفة لكن مش مسموحلك بالعملية." },
-    { "q": "ليه بنفضّل التحقق بالـ Permissions (زي posts:delete) بدل تكرار if (role === 'admin')؟", "a": "عشان نقدر نضيف أو نعدّل الأدوار في مصفوفة مركزية واحدة من غير ما نعدّل عشرات المسارات." },
-    { "q": "ما هي ثغرة BOLA / IDOR وإزاي بنقفلها؟", "a": "وصول مستخدم لمورد مستخدم تاني بتغيير الـ ID في الرابط؛ وبنقفلها بفحص الملكية (resource.ownerId === req.user.id)." },
-    { "q": "ليه ممنوع نعتمد على req.body.userId في فحص الملكية؟", "a": "لأن المهاجم يتحكم في req.body؛ لازم نعتمد على req.user.id المستخرج من التوكن الموقّع على السيرفر." },
-    { "q": "إيه الفرق بين RBAC و ABAC؟", "a": "RBAC بيعتمد على الدور/الصلاحية فقط، أما ABAC فبيضيف شروط سياقية على خصائص المورد والمستخدم (زي حالة المقال أو القسم)." },
-    { "q": "ليه أحياناً نرجّع 404 بدل 403 لمورد خاص غير مملوك للمستخدم؟", "a": "عشان نمنع المهاجم من معرفة هل المورد موجود أصلاً ولا لأ (Anti-Enumeration)." },
-    { "q": "إيه ترتيب الميدلويرز الصح على مسار محمي بصلاحية؟", "a": "requireAuth أولاً (لإثبات الهوية وملء req.user) وبعدين requirePerm أو requireRole ثم فحص الملكية." }
+    {
+      "q": "إيه الفرق بين 401 Unauthorized و 403 Forbidden؟",
+      "a": "401 معناها الهوية غير مثبتة (محتاج تسجّل دخول)، أما 403 معناها هويتك معروفة لكن مش مسموحلك بالعملية."
+    },
+    {
+      "q": "ليه بنفضّل التحقق بالـ Permissions (زي posts:delete) بدل تكرار if (role === 'admin')؟",
+      "a": "عشان نقدر نضيف أو نعدّل الأدوار في مصفوفة مركزية واحدة من غير ما نعدّل عشرات المسارات."
+    },
+    {
+      "q": "ما هي ثغرة BOLA / IDOR وإزاي بنقفلها؟",
+      "a": "وصول مستخدم لمورد مستخدم تاني بتغيير الـ ID في الرابط؛ وبنقفلها بفحص الملكية (resource.ownerId === req.user.id)."
+    },
+    {
+      "q": "ليه ممنوع نعتمد على req.body.userId في فحص الملكية؟",
+      "a": "لأن المهاجم يتحكم في req.body؛ لازم نعتمد على req.user.id المستخرج من التوكن الموقّع على السيرفر."
+    },
+    {
+      "q": "إيه الفرق بين RBAC و ABAC؟",
+      "a": "RBAC بيعتمد على الدور/الصلاحية فقط، أما ABAC فبيضيف شروط سياقية على خصائص المورد والمستخدم (زي حالة المقال أو القسم)."
+    },
+    {
+      "q": "ليه أحياناً نرجّع 404 بدل 403 لمورد خاص غير مملوك للمستخدم؟",
+      "a": "عشان نمنع المهاجم من معرفة هل المورد موجود أصلاً ولا لأ (Anti-Enumeration)."
+    },
+    {
+      "q": "إيه ترتيب الميدلويرز الصح على مسار محمي بصلاحية؟",
+      "a": "requireAuth أولاً (لإثبات الهوية وملء req.user) وبعدين requirePerm أو requireRole ثم فحص الملكية."
+    },
+    {
+      "q": "ليه يفضّل نمرّر ownerId: req.user.id جوه استعلام الداتابيز نفسه؟",
+      "a": "لأنه يمنع IDOR/BOLA من المنبع بدون جلب بيانات تخص مستخدمين تانيين لذاكرة Express أصلاً."
+    }
   ]
 }

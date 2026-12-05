@@ -236,7 +236,185 @@
           ],
           "console": [
             "النتيجة: 8"
-          ]
+          ],
+          "scene": {
+            "title": "تكدّس الإطارات في الـ Call Stack (LIFO)",
+            "nodes": [
+              {
+                "id": "global",
+                "icon": "worker",
+                "label": "Global Context",
+                "sub": "main()"
+              },
+              {
+                "id": "calc",
+                "icon": "api",
+                "label": "calculate()",
+                "sub": "Stack Frame #2"
+              },
+              {
+                "id": "mult",
+                "icon": "server",
+                "label": "multiply(4, 2)",
+                "sub": "Stack Frame #3"
+              },
+              {
+                "id": "console",
+                "icon": "browser",
+                "label": "Console Output",
+                "sub": "النتيجة: 8"
+              }
+            ],
+            "links": [
+              {
+                "from": "global",
+                "to": "calc",
+                "label": "Push"
+              },
+              {
+                "from": "calc",
+                "to": "mult",
+                "label": "Push"
+              },
+              {
+                "from": "mult",
+                "to": "calc",
+                "label": "Pop (8)"
+              },
+              {
+                "from": "calc",
+                "to": "console",
+                "label": "log(8)"
+              }
+            ],
+            "steps": [
+              {
+                "title": "دفع calculate() لقمة الـ Call Stack",
+                "say": "أول ما الكود ينادي <bdi>calculate()</bdi> في السطر 10، محرك <bdi>V8</bdi> بيعملها <bdi>Execution Context</bdi> ويحطها فوق الـ <bdi>Global</bdi>.",
+                "from": "global",
+                "to": "calc",
+                "tone": "amber",
+                "packet": "Push calculate()",
+                "codeLine": 10,
+                "facts": [
+                  [
+                    "STACK DEPTH",
+                    "2"
+                  ],
+                  [
+                    "TOP",
+                    "calculate()"
+                  ]
+                ]
+              },
+              {
+                "title": "استدعاء multiply(4, 2) فوقها",
+                "say": "جوا <bdi>calculate()</bdi> بننادي <bdi>multiply(4, 2)</bdi>، فتتقفل <bdi>calculate()</bdi> مؤقتاً وتتحط <bdi>multiply</bdi> على قمة المكدس.",
+                "from": "calc",
+                "to": "mult",
+                "tone": "accent",
+                "packet": "Push multiply(4,2)",
+                "codeLine": 6,
+                "facts": [
+                  [
+                    "STACK DEPTH",
+                    "3"
+                  ],
+                  [
+                    "TOP",
+                    "multiply()"
+                  ]
+                ],
+                "inspect": {
+                  "summary": "V8 Call Stack Snapshot (LIFO)",
+                  "segments": [
+                    {
+                      "name": "Global Frame",
+                      "bytes": 30,
+                      "tone": "accent"
+                    },
+                    {
+                      "name": "calculate() Frame",
+                      "bytes": 40,
+                      "tone": "amber"
+                    },
+                    {
+                      "name": "multiply(4,2) [TOP]",
+                      "bytes": 50,
+                      "tone": "ok"
+                    }
+                  ],
+                  "layers": [
+                    {
+                      "name": "TOP OF STACK",
+                      "tone": "ok",
+                      "fields": [
+                        [
+                          "Function",
+                          "multiply(a=4, b=2)"
+                        ],
+                        [
+                          "Return Addr",
+                          "calculate() line 6"
+                        ]
+                      ]
+                    },
+                    {
+                      "name": "SUSPENDED",
+                      "tone": "amber",
+                      "fields": [
+                        [
+                          "calculate()",
+                          "Waiting for result"
+                        ],
+                        [
+                          "Global",
+                          "Line 10"
+                        ]
+                      ]
+                    }
+                  ],
+                  "raw": "Call Stack (Top -> Bottom):\n  1. multiply (line 2)\n  2. calculate (line 6)\n  3. (anonymous) (line 10)",
+                  "note": "الـ Call Stack شغال بنظام LIFO: آخر دالة دخلت (multiply) هي أول دالة بتخلص وتطلع!"
+                }
+              },
+              {
+                "title": "رجوع القيمة 8 وخروج multiply (Pop)",
+                "say": "<bdi>return a * b</bdi> بترجّع <bdi>8</bdi>، وإطار <bdi>multiply</bdi> بيتمسح فوراً من قمة المكدس (<bdi>Pop</bdi>) وترجع السيطرة لـ <bdi>calculate()</bdi>.",
+                "from": "mult",
+                "to": "calc",
+                "tone": "ok",
+                "packet": "Pop -> 8",
+                "codeLine": 2,
+                "facts": [
+                  [
+                    "RETURN",
+                    "8"
+                  ],
+                  [
+                    "STACK DEPTH",
+                    "2"
+                  ]
+                ]
+              },
+              {
+                "title": "طباعة النتيجة وتفريغ المكدس",
+                "say": "<bdi>calculate()</bdi> بتطبع <bdi>النتيجة: 8</bdi> في الكونسول وبعدين بتتعملها <bdi>Pop</bdi> هي كمان ويرجع المكدس فاضي.",
+                "from": "calc",
+                "to": "console",
+                "tone": "ok",
+                "packet": "log(8)",
+                "codeLine": 7,
+                "focus": "all",
+                "facts": [
+                  [
+                    "OUTPUT",
+                    "النتيجة: 8"
+                  ]
+                ]
+              }
+            ]
+          }
         },
         {
           "tab": "كارثة الـ Stack Overflow",
@@ -312,6 +490,71 @@
             "n - 1"
           ],
           "why": "ممتاز! return بتخرج من الإطار وتعمله Pop عند الصفر، و n - 1 بتضمن إننا بنقرّب من شرط التوقّف."
+        },
+        {
+          "id": "l1-trace-stack",
+          "type": "trace",
+          "prompt": "دالة calculate() نادت multiply(4, 2) والمكدس فيه Global تحت و calculate في النص و multiply فوق. لما multiply تنفذ return 8، السيطرة هترجع لأنهي Node؟ اضغط على الـ Node الصح!",
+          "from": "mult",
+          "answer": "calc",
+          "packet": "return 8 (Pop)",
+          "tone": "ok",
+          "history": [
+            {
+              "from": "global",
+              "to": "calc",
+              "packet": "calculate()",
+              "tone": "amber"
+            },
+            {
+              "from": "calc",
+              "to": "mult",
+              "packet": "multiply(4,2)",
+              "tone": "accent"
+            }
+          ],
+          "nodes": [
+            {
+              "id": "global",
+              "icon": "worker",
+              "label": "Global Context",
+              "why": "لأ، Global مستني calculate() تخلص الأول؛ مفيش قفز مباشر."
+            },
+            {
+              "id": "calc",
+              "icon": "api",
+              "label": "calculate()",
+              "why": "عاش! الـ Call Stack شغال بنظام LIFO، فبعد Pop لـ multiply السيطرة بترجع لـ calculate() اللي ندتها."
+            },
+            {
+              "id": "mult",
+              "icon": "server",
+              "label": "multiply(4, 2)",
+              "why": "دي الدالة اللي خلصت للتو واتعملها Pop خلاص."
+            },
+            {
+              "id": "heap",
+              "icon": "cache",
+              "label": "Memory Heap",
+              "why": "لأ، الـ Heap لتخزين الكائنات مش لتتبع رجوع الدوال."
+            }
+          ],
+          "links": [
+            {
+              "from": "global",
+              "to": "calc"
+            },
+            {
+              "from": "calc",
+              "to": "mult"
+            },
+            {
+              "from": "calc",
+              "to": "heap"
+            }
+          ],
+          "hint": "الدالة بترجع دايماً للدالة اللي ندتها مباشرة تحتها في الـ Call Stack.",
+          "why": "في نظام LIFO، لما الدالة اللي على القمة تخلص (return)، إطارها بيتشال والسيطرة بترجع للإطار اللي تحتها مباشرة."
         }
       ]
     },
@@ -475,7 +718,190 @@
             "1",
             "2",
             "undefined"
-          ]
+          ],
+          "scene": {
+            "title": "حقيبة الـ Closure: إزاي count بتفضل عايشة؟",
+            "nodes": [
+              {
+                "id": "stack",
+                "icon": "worker",
+                "label": "Call Stack",
+                "sub": "createCounter()"
+              },
+              {
+                "id": "heap",
+                "icon": "cache",
+                "label": "Heap Backpack",
+                "sub": "[[Scopes]]: count=0"
+              },
+              {
+                "id": "c1",
+                "icon": "api",
+                "label": "c1.increment()",
+                "sub": "++count"
+              },
+              {
+                "id": "priv",
+                "icon": "shield",
+                "label": "Private Guard",
+                "sub": "c1.count -> undefined"
+              }
+            ],
+            "links": [
+              {
+                "from": "stack",
+                "to": "heap",
+                "label": "Capture count"
+              },
+              {
+                "from": "c1",
+                "to": "heap",
+                "label": "Read/Write"
+              },
+              {
+                "from": "priv",
+                "to": "c1",
+                "label": "Encapsulated"
+              }
+            ],
+            "steps": [
+              {
+                "title": "تشغيل createCounter() وحجز count",
+                "say": "لما ننادي <bdi>createCounter()</bdi> في السطر 8، بتتحجز <bdi>let count = 0</bdi> وبترجع كائن جواه دالة <bdi>increment</bdi>.",
+                "from": "stack",
+                "to": "heap",
+                "tone": "amber",
+                "packet": "let count = 0",
+                "codeLine": [
+                  1,
+                  3
+                ],
+                "facts": [
+                  [
+                    "VAR",
+                    "count = 0"
+                  ],
+                  [
+                    "CAPTURED",
+                    "true"
+                  ]
+                ]
+              },
+              {
+                "title": "خروج createCounter() وبقاء الشنطة في الـ Heap",
+                "say": "رغم إن <bdi>createCounter()</bdi> خلصت وخرجت من الـ <bdi>Call Stack</bdi>، الـ <bdi>Closure</bdi> ربطت <bdi>count</bdi> في الـ <bdi>Heap</bdi> عشان <bdi>increment</bdi> محتاجاها!",
+                "from": "heap",
+                "to": "heap",
+                "tone": "violet",
+                "packet": "Retain [[Scopes]]",
+                "codeLine": 8,
+                "facts": [
+                  [
+                    "LIFETIME",
+                    "Heap Retained"
+                  ],
+                  [
+                    "GC",
+                    "Protected"
+                  ]
+                ],
+                "inspect": {
+                  "summary": "Closure Lexical Environment in Heap",
+                  "segments": [
+                    {
+                      "name": "Call Stack (Popped)",
+                      "bytes": 20,
+                      "tone": "amber"
+                    },
+                    {
+                      "name": "Heap Closure Scope",
+                      "bytes": 64,
+                      "tone": "violet"
+                    },
+                    {
+                      "name": "c1 Methods",
+                      "bytes": 48,
+                      "tone": "ok"
+                    }
+                  ],
+                  "layers": [
+                    {
+                      "name": "[[SCOPES]] BACKPACK",
+                      "tone": "violet",
+                      "fields": [
+                        [
+                          "count",
+                          "0 -> 1 -> 2 (live reference)"
+                        ],
+                        [
+                          "Outer Fn",
+                          "createCounter (finished)"
+                        ]
+                      ]
+                    },
+                    {
+                      "name": "ENCAPSULATION",
+                      "tone": "ok",
+                      "fields": [
+                        [
+                          "c1.increment()",
+                          "Accesses count via [[Scopes]]"
+                        ],
+                        [
+                          "c1.count",
+                          "undefined (private!)"
+                        ]
+                      ]
+                    }
+                  ],
+                  "raw": "c1.increment() // -> 1\nc1.increment() // -> 2\nc1.count       // -> undefined",
+                  "note": "الـ Closure مش بياخد صورة ثابتة من المتغير — بياخد مرجع حي (Live Reference) يخليه يتحدث مع كل نداء."
+                }
+              },
+              {
+                "title": "نداء c1.increment() وتحديث count جوا الشنطة",
+                "say": "كل نداء لـ <bdi>c1.increment()</bdi> بيدور في شنطة الـ <bdi>Closure</bdi>، يلاقي <bdi>count</bdi>، ويزوّدها من 0 لـ 1 ثم لـ 2!",
+                "from": "c1",
+                "to": "heap",
+                "tone": "ok",
+                "packet": "++count -> 2",
+                "codeLine": [
+                  9,
+                  10
+                ],
+                "facts": [
+                  [
+                    "CALL #1",
+                    "1"
+                  ],
+                  [
+                    "CALL #2",
+                    "2"
+                  ]
+                ]
+              },
+              {
+                "title": "حماية المتغير من الوصول المباشر",
+                "say": "لو حد حاول يكتب <bdi>c1.count</bdi> من بره، هيطلعله <bdi>undefined</bdi> لأن <bdi>count</bdi> محمية جوا الـ <bdi>Closure</bdi>.",
+                "from": "priv",
+                "to": "c1",
+                "tone": "accent",
+                "packet": "undefined",
+                "codeLine": 11,
+                "focus": "all",
+                "facts": [
+                  [
+                    "c1.count",
+                    "undefined"
+                  ],
+                  [
+                    "PRIVACY",
+                    "Enforced"
+                  ]
+                ]
+              }
+            ]
+          }
         },
         {
           "tab": "تشريح createWallet الاحترافية",
@@ -835,6 +1261,10 @@
     {
       "q": "إزاي الـ Closures ممكن تسبب Memory Leak؟",
       "a": "لأنها بتمنع الـ Garbage Collector من مسح المتغيرات في الـ Heap طالما في مرجع أو Listener منسي لسه ماسكها."
+    },
+    {
+      "q": "إيه الفرق بين Call Stack و Memory Heap في محرك V8؟",
+      "a": "الـ Call Stack بينظم تنفيذ الدوال بترتيب LIFO ويحفظ المتغيرات البسيطة وإطارات التنفيذ، بينما الـ Heap مساحة كبيرة لتخزين الكائنات والـ Closures طويلة العمر."
     }
   ]
 }

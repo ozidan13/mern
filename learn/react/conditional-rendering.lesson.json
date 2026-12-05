@@ -53,7 +53,187 @@
             "Buggy render output: 0  // 😱 ظهر رقم صفر للمستخدم!",
             "Safe render output 1: false  // ✅ لا يُرسم في الـ DOM",
             "Safe render output 2: false  // ✅ لا يُرسم في الـ DOM"
-          ]
+          ],
+          "scene": {
+            "title": "تقييم 0 && في JSX مقابل Boolean",
+            "nodes": [
+              {
+                "id": "expr",
+                "icon": "worker",
+                "label": "JS Expression",
+                "sub": "count && <Badge>"
+              },
+              {
+                "id": "eval",
+                "icon": "api",
+                "label": "Short-Circuit",
+                "sub": "count === 0"
+              },
+              {
+                "id": "reconcile",
+                "icon": "cache",
+                "label": "React JSX",
+                "sub": "isRenderable?"
+              },
+              {
+                "id": "dom",
+                "icon": "dom",
+                "label": "Real DOM",
+                "sub": "TextNode \"0\""
+              }
+            ],
+            "links": [
+              {
+                "from": "expr",
+                "to": "eval",
+                "label": "evaluate"
+              },
+              {
+                "from": "eval",
+                "to": "reconcile",
+                "label": "returns 0"
+              },
+              {
+                "from": "reconcile",
+                "to": "dom",
+                "label": "renders \"0\""
+              }
+            ],
+            "steps": [
+              {
+                "title": "تقييم التعبير الشرطي",
+                "say": "محرك <bdi>JS</bdi> بيبدأ يقيم <bdi>count && &lt;Badge /&gt;</bdi> وقيمة <bdi>count</bdi> دلوقتي هي <bdi>0</bdi>.",
+                "from": "expr",
+                "to": "eval",
+                "tone": "amber",
+                "packet": "count = 0",
+                "codeLine": 3,
+                "facts": [
+                  [
+                    "LEFT",
+                    "0 (falsy)"
+                  ],
+                  [
+                    "OP",
+                    "&&"
+                  ]
+                ]
+              },
+              {
+                "title": "توقف الـ Short-Circuit عند الصفر",
+                "say": "معامل <bdi>&&</bdi> بيرجع أول قيمة <bdi>Falsy</bdi> يقابلها، واللي هي الرقم <bdi>0</bdi> نفسه مش <bdi>false</bdi>!",
+                "from": "eval",
+                "to": "reconcile",
+                "tone": "bad",
+                "packet": "return 0",
+                "codeLine": 4,
+                "facts": [
+                  [
+                    "RETURNED",
+                    "0 (number)"
+                  ],
+                  [
+                    "EXPECTED",
+                    "false / null"
+                  ]
+                ],
+                "inspect": {
+                  "summary": "JSX Falsy Value Handling Table",
+                  "segments": [
+                    {
+                      "name": "boolean/null",
+                      "bytes": 16,
+                      "tone": "ok"
+                    },
+                    {
+                      "name": "number 0",
+                      "bytes": 24,
+                      "tone": "bad"
+                    },
+                    {
+                      "name": "DOM TextNode",
+                      "bytes": 18,
+                      "tone": "amber"
+                    }
+                  ],
+                  "layers": [
+                    {
+                      "name": "IGNORED BY REACT",
+                      "tone": "ok",
+                      "fields": [
+                        [
+                          "false",
+                          "ignored"
+                        ],
+                        [
+                          "null / undefined",
+                          "ignored"
+                        ],
+                        [
+                          "\"\"",
+                          "ignored"
+                        ]
+                      ]
+                    },
+                    {
+                      "name": "RENDERED AS TEXT",
+                      "tone": "bad",
+                      "fields": [
+                        [
+                          "0",
+                          "renders \"0\" on screen!"
+                        ],
+                        [
+                          "NaN",
+                          "renders \"NaN\""
+                        ]
+                      ]
+                    }
+                  ],
+                  "raw": "count && <Badge /> // count=0 -> 0 -> TextNode(\"0\")\ncount > 0 && <Badge /> // count=0 -> false -> nothing",
+                  "note": "دايماً حوّل الشرط الرقمي لـ Boolean صريح زي count > 0 أو Boolean(count) عشان الصفر ميتطبعش في الشاشة."
+                }
+              },
+              {
+                "title": "ريآكت تعتبر 0 رقم صالح للعرض",
+                "say": "ريآكت بتتجاهل <bdi>false</bdi> و <bdi>null</bdi> بس بتعتبر الرقم <bdi>0</bdi> نص عادي لازم يتعرض!",
+                "from": "reconcile",
+                "to": "dom",
+                "tone": "bad",
+                "packet": "TextNode(\"0\")",
+                "codeLine": 5,
+                "facts": [
+                  [
+                    "DOM",
+                    "\"0\""
+                  ],
+                  [
+                    "BUG",
+                    "Phantom Zero"
+                  ]
+                ]
+              },
+              {
+                "title": "الحل الآمن: مقارنة صريحة count > 0",
+                "say": "لو كتبنا <bdi>count &gt; 0</bdi>، النتيجة بتبقى <bdi>false</bdi> وريآكت بتتجاهلها تماماً.",
+                "from": "eval",
+                "to": "dom",
+                "tone": "ok",
+                "packet": "count > 0 -> false",
+                "codeLine": 8,
+                "facts": [
+                  [
+                    "RESULT",
+                    "false"
+                  ],
+                  [
+                    "DOM",
+                    "Clean (Empty)"
+                  ]
+                ]
+              }
+            ]
+          }
         },
         {
           "tab": "إيه اللي ريآكت بتتجاهله؟",
@@ -63,12 +243,32 @@
             "ريآكت بتتجاهل 4 قيم بالظبط: <bdi>null</bdi> و <bdi>undefined</bdi> و <bdi>true</bdi> و <bdi>false</bdi>. أما الرقم <bdi>0</bdi> أو <bdi>NaN</bdi> فبيترسموا كنص عادي!"
           ],
           "table": {
-            "headers": ["القيمة في JSX", "بتترسم؟", "النتيجة في المتصفح"],
+            "headers": [
+              "القيمة في JSX",
+              "بتترسم؟",
+              "النتيجة في المتصفح"
+            ],
             "rows": [
-              ["<code>null / undefined</code>", "لأ ❌", "فاضي تماماً (الأفضل للإخفاء)"],
-              ["<code>true / false</code>", "لأ ❌", "فاضي تماماً (آمن مع <bdi>&&</bdi>)"],
-              ["<code>0</code> أو <code>NaN</code>", "آه ⚠️", "بيظهر نص <code>0</code> أو <code>NaN</code>"],
-              ["<code>\"\"</code> (نص فاضي)", "لأ (فارغ)", "نص فاضي بس يفضل البوليان الصريح"]
+              [
+                "<code>null / undefined</code>",
+                "لأ ❌",
+                "فاضي تماماً (الأفضل للإخفاء)"
+              ],
+              [
+                "<code>true / false</code>",
+                "لأ ❌",
+                "فاضي تماماً (آمن مع <bdi>&&</bdi>)"
+              ],
+              [
+                "<code>0</code> أو <code>NaN</code>",
+                "آه ⚠️",
+                "بيظهر نص <code>0</code> أو <code>NaN</code>"
+              ],
+              [
+                "<code>\"\"</code> (نص فاضي)",
+                "لأ (فارغ)",
+                "نص فاضي بس يفضل البوليان الصريح"
+              ]
             ]
           },
           "tip": "لو عندك مسار بديل أو عايز تكون أوضح 100%، استخدم <bdi>unread > 0 ? &lt;Badge /&gt; : null</bdi> عشان نيتك تبقى واضحة لأي مطور يقرأ الكود.",
@@ -136,8 +336,18 @@
           "coach": "استخدم مقارنة صريحة قبل && وارجع القيمة اللي ريآكت بتتجاهلها.",
           "hint": "المقارنة > 0 قبل &&، وفي الفرع الفاضي للـ Ternary بنرجع null.",
           "code": "function Summary({ items, discount }) {\n  return (\n    <div>\n      {items.length [[0]] && <PayBtn />}\n      {[[1]](discount) ? <Badge val={discount} /> : [[2]]}\n    </div>\n  );\n}",
-          "tokens": ["> 0", "Boolean", "null", "=== 0", "0"],
-          "answer": ["> 0", "Boolean", "null"],
+          "tokens": [
+            "> 0",
+            "Boolean",
+            "null",
+            "=== 0",
+            "0"
+          ],
+          "answer": [
+            "> 0",
+            "Boolean",
+            "null"
+          ],
           "why": "مقارنة items.length > 0 وتحويل Boolean(discount) بيمنعوا طباعة الصفر، و null بيخفي الفرع التاني بنظافة."
         }
       ]
@@ -375,8 +585,18 @@
           "coach": "استخدم الـ Object Indexing مع عامل الـ Nullish Coalescing.",
           "hint": "مفتاح الحالة بين أقواس مربعة [status] وبعده ?? للبديل.",
           "code": "const VIEWS = {\n  idle: <Idle />,\n  loading: <Spinner />,\n  error: <ErrorBox />\n};\n\nfunction Panel({ status }) {\n  return VIEWS[[[0]]] [[1]] VIEWS.[[2]];\n}",
-          "tokens": ["status", "??", "idle", "&&", "loading"],
-          "answer": ["status", "??", "idle"],
+          "tokens": [
+            "status",
+            "??",
+            "idle",
+            "&&",
+            "loading"
+          ],
+          "answer": [
+            "status",
+            "??",
+            "idle"
+          ],
           "why": "VIEWS[status] ?? VIEWS.idle بيجيب الواجهة المطلوبة في خطوة واحدة O(1) وبيرجع idle كبديل آمن."
         },
         {
@@ -387,9 +607,18 @@
           "coach": "فكّر في عدد الحالات وهل الشرط في بداية المكون ولا جوا جزء صغير.",
           "hint": "حالتين قصار = Ternary، حالات خطأ وتحميل في الأول = Early Return، 3+ حالات = Lookup Map.",
           "buckets": [
-            { "id": "guard", "label": "Early Return" },
-            { "id": "map", "label": "Lookup Map" },
-            { "id": "ternary", "label": "Ternary / &&" }
+            {
+              "id": "guard",
+              "label": "Early Return"
+            },
+            {
+              "id": "map",
+              "label": "Lookup Map"
+            },
+            {
+              "id": "ternary",
+              "label": "Ternary / &&"
+            }
           ],
           "items": [
             {
@@ -436,11 +665,27 @@
             "أما مع <strong><bdi>CSS display: none</bdi></strong>، المكون بيفضل عايش ومركّب في الـ <bdi>DOM</bdi>، وبيحتفظ بكل الـ <bdi>State</bdi> ومدخلات المستخدم، بس بيبقى مخفي بصرياً."
           ],
           "table": {
-            "headers": ["المقارنة", "العرض الشرطي (&&)", "CSS (display: none)"],
+            "headers": [
+              "المقارنة",
+              "العرض الشرطي (&&)",
+              "CSS (display: none)"
+            ],
             "rows": [
-              ["وجوده في الـ <bdi>DOM</bdi>", "بيتمسح تماماً (<bdi>Unmount</bdi>)", "بيفضل موجود في الـ <bdi>DOM</bdi>"],
-              ["الـ <bdi>State</bdi> والـ <bdi>Inputs</bdi>", "بتتمسح وتتصفّر من الصفر", "بتفضل محفوظة زي ما هي"],
-              ["الاستخدام الأنسب", "Modals أو مكونات تقيلة عايز تصفرها", "Tabs فيها فورم المستخدم بيكتب فيه"]
+              [
+                "وجوده في الـ <bdi>DOM</bdi>",
+                "بيتمسح تماماً (<bdi>Unmount</bdi>)",
+                "بيفضل موجود في الـ <bdi>DOM</bdi>"
+              ],
+              [
+                "الـ <bdi>State</bdi> والـ <bdi>Inputs</bdi>",
+                "بتتمسح وتتصفّر من الصفر",
+                "بتفضل محفوظة زي ما هي"
+              ],
+              [
+                "الاستخدام الأنسب",
+                "Modals أو مكونات تقيلة عايز تصفرها",
+                "Tabs فيها فورم المستخدم بيكتب فيه"
+              ]
             ]
           },
           "filename": "hide-vs-unmount.jsx",
@@ -454,7 +699,182 @@
               "title": "إلغاء تركيب (Unmount)",
               "say": "لما المستخدم يسيب preview، المكون بيتشال من الذاكرة وبيبدأ فريش لما يرجعله."
             }
-          ]
+          ],
+          "scene": {
+            "title": "Unmount الشرطي مقابل إخفاء CSS على الـ Fiber",
+            "nodes": [
+              {
+                "id": "toggle",
+                "icon": "browser",
+                "label": "Toggle UI",
+                "sub": "show = false"
+              },
+              {
+                "id": "fiber",
+                "icon": "worker",
+                "label": "Fiber Tree",
+                "sub": "Reconciler"
+              },
+              {
+                "id": "state",
+                "icon": "cache",
+                "label": "Hook State",
+                "sub": "memoizedState"
+              },
+              {
+                "id": "dom",
+                "icon": "dom",
+                "label": "DOM Node",
+                "sub": "Screen"
+              }
+            ],
+            "links": [
+              {
+                "from": "toggle",
+                "to": "fiber",
+                "label": "re-render"
+              },
+              {
+                "from": "fiber",
+                "to": "state",
+                "label": "destroy / keep"
+              },
+              {
+                "from": "fiber",
+                "to": "dom",
+                "label": "remove / hide"
+              }
+            ],
+            "steps": [
+              {
+                "title": "تغيير شرط العرض إلى false",
+                "say": "المستخدم قفل التبويب، فالمتغير <bdi>isOpen</bdi> بقى <bdi>false</bdi>.",
+                "from": "toggle",
+                "to": "fiber",
+                "tone": "amber",
+                "packet": "isOpen = false",
+                "codeLine": 2,
+                "facts": [
+                  [
+                    "CONDITION",
+                    "isOpen && <Form />"
+                  ]
+                ]
+              },
+              {
+                "title": "حذف عقدة الـ Fiber في العرض الشرطي",
+                "say": "في العرض الشرطي، ريآكت بتلاقي إن المكون اختفى من الشجرة فتعمل له <bdi>Unmount</bdi> فوراً.",
+                "from": "fiber",
+                "to": "state",
+                "tone": "bad",
+                "packet": "Unmount Fiber",
+                "codeLine": 5,
+                "facts": [
+                  [
+                    "ACTION",
+                    "Destroy Hooks"
+                  ],
+                  [
+                    "STATE",
+                    "Wiped!"
+                  ]
+                ],
+                "inspect": {
+                  "summary": "Unmount vs CSS display:none Lifecycle",
+                  "segments": [
+                    {
+                      "name": "Conditional &&",
+                      "bytes": 36,
+                      "tone": "bad"
+                    },
+                    {
+                      "name": "CSS hidden",
+                      "bytes": 36,
+                      "tone": "ok"
+                    }
+                  ],
+                  "layers": [
+                    {
+                      "name": "CONDITIONAL (isOpen && <Comp/>)",
+                      "tone": "bad",
+                      "fields": [
+                        [
+                          "Fiber Node",
+                          "Deleted"
+                        ],
+                        [
+                          "useState",
+                          "Reset on reopen"
+                        ],
+                        [
+                          "useEffect",
+                          "Cleanup runs"
+                        ]
+                      ]
+                    },
+                    {
+                      "name": "CSS (hidden / display:none)",
+                      "tone": "ok",
+                      "fields": [
+                        [
+                          "Fiber Node",
+                          "Preserved"
+                        ],
+                        [
+                          "useState",
+                          "Kept in memory"
+                        ],
+                        [
+                          "DOM",
+                          "Stays in document"
+                        ]
+                      ]
+                    }
+                  ],
+                  "raw": "// Conditional: Unmount -> State lost\n{isOpen && <DraftForm />}\n// CSS: Mounted -> State kept\n<div hidden={!isOpen}><DraftForm /></div>",
+                  "note": "لو عندك فورم المستخدم كتب فيه كلام ومش عايزه يضيع لما يقفل التبويب، استخدم CSS hidden أو ارفع الـ State للأب."
+                }
+              },
+              {
+                "title": "إزالة العنصر من الـ DOM",
+                "say": "بعد مسح الـ <bdi>Fiber</bdi>، ريآكت بتشيل عنصر الـ <bdi>DOM</bdi> نهائياً وتنفذ دوال الـ <bdi>Cleanup</bdi>.",
+                "from": "fiber",
+                "to": "dom",
+                "tone": "violet",
+                "packet": "node.remove()",
+                "codeLine": 7,
+                "facts": [
+                  [
+                    "DOM",
+                    "Removed"
+                  ],
+                  [
+                    "MEMORY",
+                    "Freed"
+                  ]
+                ]
+              },
+              {
+                "title": "الحفاظ على الحالة بـ hidden",
+                "say": "أما لو استخدمنا <bdi>hidden</bdi>، الـ <bdi>Fiber</bdi> بيفضل موجود في الذاكرة والبيانات متضيعش.",
+                "from": "fiber",
+                "to": "state",
+                "tone": "ok",
+                "packet": "Keep Fiber Alive",
+                "codeLine": 11,
+                "facts": [
+                  [
+                    "STATE",
+                    "Preserved"
+                  ],
+                  [
+                    "COST",
+                    "DOM stays mounted"
+                  ]
+                ]
+              }
+            ]
+          }
         },
         {
           "tab": "العرض الشرطي ومؤشر CLS",
@@ -491,10 +911,22 @@
           "coach": "فرّق كويس بين Unmount و display: none وتأثير الـ CLS.",
           "hint": "display: none بيحافظ على الـ State، والـ Skeleton بيمنع قفزات الـ CLS.",
           "pairs": [
-            ["condition && <Comp />", "يعمل Unmount ويمسح الـ State"],
-            ["display: none", "يخفي بصرياً ويحافظ على الـ State"],
-            ["Skeleton بنفس الأبعاد", "يمنع قفزات الصفحة (CLS)"],
-            ["return null", "يخفي المكون بدون رسم أي عقدة DOM"]
+            [
+              "condition && <Comp />",
+              "يعمل Unmount ويمسح الـ State"
+            ],
+            [
+              "display: none",
+              "يخفي بصرياً ويحافظ على الـ State"
+            ],
+            [
+              "Skeleton بنفس الأبعاد",
+              "يمنع قفزات الصفحة (CLS)"
+            ],
+            [
+              "return null",
+              "يخفي المكون بدون رسم أي عقدة DOM"
+            ]
           ]
         },
         {
@@ -555,13 +987,37 @@
             "الجدول ده هو الخريطة الذهبية اللي هتمشي عليها في أي مشروع ريآكت حقيقي:"
           ],
           "table": {
-            "headers": ["السيناريو", "النمط المثالي", "مثال سريع"],
+            "headers": [
+              "السيناريو",
+              "النمط المثالي",
+              "مثال سريع"
+            ],
             "rows": [
-              ["حالة واحدة (يظهر أو لأ)", "<bdi>Boolean && UI</bdi>", "<code>count &gt; 0 &amp;&amp; &lt;Badge /&gt;</code>"],
-              ["حالتين متبادلتين", "<bdi>Ternary ? :</bdi>", "<code>isPro ? &lt;Pro /&gt; : &lt;Free /&gt;</code>"],
-              ["حالات خطأ/تحميل في الأول", "<bdi>Early Return</bdi>", "<code>if (err) return &lt;Err /&gt;;</code>"],
-              ["3 حالات أو أكتر", "<bdi>Lookup Map</bdi>", "<code>VIEWS[status] ?? VIEWS.idle</code>"],
-              ["إخفاء مع حفظ الـ State", "<bdi>CSS display</bdi>", "<code>display: open ? 'block' : 'none'</code>"]
+              [
+                "حالة واحدة (يظهر أو لأ)",
+                "<bdi>Boolean && UI</bdi>",
+                "<code>count &gt; 0 &amp;&amp; &lt;Badge /&gt;</code>"
+              ],
+              [
+                "حالتين متبادلتين",
+                "<bdi>Ternary ? :</bdi>",
+                "<code>isPro ? &lt;Pro /&gt; : &lt;Free /&gt;</code>"
+              ],
+              [
+                "حالات خطأ/تحميل في الأول",
+                "<bdi>Early Return</bdi>",
+                "<code>if (err) return &lt;Err /&gt;;</code>"
+              ],
+              [
+                "3 حالات أو أكتر",
+                "<bdi>Lookup Map</bdi>",
+                "<code>VIEWS[status] ?? VIEWS.idle</code>"
+              ],
+              [
+                "إخفاء مع حفظ الـ State",
+                "<bdi>CSS display</bdi>",
+                "<code>display: open ? 'block' : 'none'</code>"
+              ]
             ]
           },
           "filename": "patterns-cheatsheet.jsx",
@@ -602,15 +1058,41 @@
           "coach": "افتكر قاعدة الأربعة اللي ريآكت بتتجاهلهم مقابل الأرقام.",
           "hint": "null, undefined, true, false بيتجاهلوا؛ أما 0 و NaN فبيترسموا!",
           "buckets": [
-            { "id": "ignored", "label": "تتجاهله ريآكت (لا يُرسم)" },
-            { "id": "rendered", "label": "ترسمه ريآكت على الشاشة" }
+            {
+              "id": "ignored",
+              "label": "تتجاهله ريآكت (لا يُرسم)"
+            },
+            {
+              "id": "rendered",
+              "label": "ترسمه ريآكت على الشاشة"
+            }
           ],
           "items": [
-            { "t": "null", "b": "ignored", "why": "null لا يرسم أي شيء وهو الخيار القياسي للإخفاء." },
-            { "t": "false", "b": "ignored", "why": "القيم البوليان true و false بتتجاهلها ريآكت تماماً." },
-            { "t": "0 (الرقم صفر)", "b": "rendered", "why": "0 رقم صالح للرسم في JSX، وده سبب فخ 0 && <UI />!" },
-            { "t": "undefined", "b": "ignored", "why": "undefined بيتجاهل تماماً وما بيطبعش أي نص." },
-            { "t": "NaN", "b": "rendered", "why": "NaN نوعه number في جافاسكريبت، فبتطبعه ريآكت كنص NaN!" }
+            {
+              "t": "null",
+              "b": "ignored",
+              "why": "null لا يرسم أي شيء وهو الخيار القياسي للإخفاء."
+            },
+            {
+              "t": "false",
+              "b": "ignored",
+              "why": "القيم البوليان true و false بتتجاهلها ريآكت تماماً."
+            },
+            {
+              "t": "0 (الرقم صفر)",
+              "b": "rendered",
+              "why": "0 رقم صالح للرسم في JSX، وده سبب فخ 0 && <UI />!"
+            },
+            {
+              "t": "undefined",
+              "b": "ignored",
+              "why": "undefined بيتجاهل تماماً وما بيطبعش أي نص."
+            },
+            {
+              "t": "NaN",
+              "b": "rendered",
+              "why": "NaN نوعه number في جافاسكريبت، فبتطبعه ريآكت كنص NaN!"
+            }
           ]
         },
         {
@@ -652,11 +1134,82 @@
           "coach": "امشي ورا جافاسكريبت وريآكت خطوة بخطوة.",
           "hint": "شوف إيه القيمة اللي بترجع من التعبير وهل ريآكت بترسمها ولا لأ.",
           "pairs": [
-            ["{0 && <Card />}", "يطبع الرقم 0 على الشاشة"],
-            ["{Boolean(0) && <Card />}", "لا يرسم أي شيء (false)"],
-            ["if (err) return <Err />;", "يوقف المكون ويعرض الخطأ بدري"],
-            ["VIEWS[status] ?? VIEWS.idle", "يعرض الواجهة بـ O(1) مع بديل"]
+            [
+              "{0 && <Card />}",
+              "يطبع الرقم 0 على الشاشة"
+            ],
+            [
+              "{Boolean(0) && <Card />}",
+              "لا يرسم أي شيء (false)"
+            ],
+            [
+              "if (err) return <Err />;",
+              "يوقف المكون ويعرض الخطأ بدري"
+            ],
+            [
+              "VIEWS[status] ?? VIEWS.idle",
+              "يعرض الواجهة بـ O(1) مع بديل"
+            ]
           ]
+        },
+        {
+          "id": "cr-trace",
+          "type": "trace",
+          "prompt": "في JSX كتبنا {items.length && <List />} وقيمة items.length دلوقتي 0 — الـ 0 ده هيروح فين في النهاية؟ اضغط على الـ Node الصح!",
+          "from": "eval",
+          "answer": "dom",
+          "packet": "TextNode(\"0\")",
+          "tone": "bad",
+          "history": [
+            {
+              "from": "jsx",
+              "to": "eval",
+              "packet": "0 && <List />",
+              "tone": "amber"
+            }
+          ],
+          "nodes": [
+            {
+              "id": "jsx",
+              "icon": "worker",
+              "label": "JSX Compiler",
+              "why": "حول التعبير لـ JavaScript عادي."
+            },
+            {
+              "id": "eval",
+              "icon": "api",
+              "label": "JS Evaluator",
+              "why": "رجّع القيمة 0 نفسها — مين هيستلمها ويعرضها؟"
+            },
+            {
+              "id": "trash",
+              "icon": "shield",
+              "label": "Ignore Filter",
+              "why": "لأ! الفلتر ده بيتجاهل false و null و undefined بس، مش الصفر!"
+            },
+            {
+              "id": "dom",
+              "icon": "dom",
+              "label": "Real DOM",
+              "why": "صح للأسف! ريآكت بتطبع الرقم 0 كنص ظاهر في الـ DOM، وعشان كده نكتب items.length > 0."
+            }
+          ],
+          "links": [
+            {
+              "from": "jsx",
+              "to": "eval"
+            },
+            {
+              "from": "eval",
+              "to": "trash"
+            },
+            {
+              "from": "eval",
+              "to": "dom"
+            }
+          ],
+          "hint": "ريآكت بتعتبر الأرقام (حتى 0) نصوص صالحة للعرض!",
+          "why": "تجنب دايماً وضع رقم على يسار && في JSX؛ حوله الأول لـ Boolean باستخدام > 0."
         }
       ]
     },
@@ -828,6 +1381,10 @@
     {
       "q": "إزاي تمنع قفزات الصفحة (CLS) مع العرض الشرطي وقت التحميل؟",
       "a": "استخدم Skeleton Loaders بنفس أبعاد المكون النهائي أو ثبّت min-height للحاوية مسبقاً."
+    },
+    {
+      "q": "إيه الفرق بين إخفاء مكون بالعرض الشرطي (Conditional Rendering) وإخفاءه بـ CSS display: none؟",
+      "a": "العرض الشرطي بيعمل Unmount كامل للمكون ويمسح الـ State بتاعته من الذاكرة، أما CSS display: none فبيسيبه حي في الـ Fiber Tree ومحتفظ بكل بياناته."
     }
   ]
 }

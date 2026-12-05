@@ -68,11 +68,31 @@
             "text": "داتابيز CRUD التقليدية زي ورقة مكتوب فيها «رصيدك دلوقتي 550 جنيه» وكل ما تصرف بتمسح الرقم وتكتب غيره. أما Event Sourcing فزي كشف الحساب البنكي: إيداع 500، إيداع 200، سحب 150 — ومنهم تعرف رصيدك دلوقتي وكمان رصيدك يوم 15 يناير الساعة 3 العصر!"
           },
           "table": {
-            "headers": ["النمط", "محتوى الحدث", "مصدر الحقيقة", "أفضل استخدام"],
+            "headers": [
+              "النمط",
+              "محتوى الحدث",
+              "مصدر الحقيقة",
+              "أفضل استخدام"
+            ],
             "rows": [
-              ["<bdi><code>Event Notification</code></bdi>", "معرّف فقط (<bdi><code>orderId</code></bdi>)", "داتابيز الخدمة الأصلية", "إرسال إيميل أو إشعار بسيط"],
-              ["<bdi><code>ECST</code></bdi>", "البيانات الكاملة للتغيير", "داتابيز المصدر + نسخ محلية", "تقليل الاعتمادية والـ Latency بين الخدمات"],
-              ["<bdi><code>Event Sourcing</code></bdi>", "حقائق تاريخية مرتبة", "الـ <bdi><code>Event Store</code></bdi> نفسه", "البنوك، المحافظ، التدقيق المالي، الـ Audit"]
+              [
+                "<bdi><code>Event Notification</code></bdi>",
+                "معرّف فقط (<bdi><code>orderId</code></bdi>)",
+                "داتابيز الخدمة الأصلية",
+                "إرسال إيميل أو إشعار بسيط"
+              ],
+              [
+                "<bdi><code>ECST</code></bdi>",
+                "البيانات الكاملة للتغيير",
+                "داتابيز المصدر + نسخ محلية",
+                "تقليل الاعتمادية والـ Latency بين الخدمات"
+              ],
+              [
+                "<bdi><code>Event Sourcing</code></bdi>",
+                "حقائق تاريخية مرتبة",
+                "الـ <bdi><code>Event Store</code></bdi> نفسه",
+                "البنوك، المحافظ، التدقيق المالي، الـ Audit"
+              ]
             ]
           },
           "filename": "eda-patterns.js",
@@ -131,7 +151,150 @@
           "console": [
             "Email: ord_7",
             "Points: 300"
-          ]
+          ],
+          "scene": {
+            "title": "نمط Pub/Sub Event Broker وفك الارتباط بين المنتِج والمستهلكين",
+            "nodes": [
+              {
+                "id": "orders",
+                "icon": "server",
+                "label": "Orders Service",
+                "sub": "Publishes OrderPaid"
+              },
+              {
+                "id": "broker",
+                "icon": "queue",
+                "label": "Kafka / Event Bus",
+                "sub": "Topic: orders.paid"
+              },
+              {
+                "id": "mail",
+                "icon": "cloud",
+                "label": "Email Consumer",
+                "sub": "Group: notifications"
+              },
+              {
+                "id": "inv",
+                "icon": "db",
+                "label": "Analytics CQRS",
+                "sub": "Updates Read Model"
+              }
+            ],
+            "links": [
+              {
+                "from": "orders",
+                "to": "broker",
+                "label": "Publish Once"
+              },
+              {
+                "from": "broker",
+                "to": "mail",
+                "label": "Fanout #1"
+              },
+              {
+                "from": "broker",
+                "to": "inv",
+                "label": "Fanout #2"
+              }
+            ],
+            "steps": [
+              {
+                "title": "نشر الحدث مرة واحدة بدون معرفة المستمعين",
+                "say": "خدمة الطلبات بتعلن حقيقة حصلت (<bdi>OrderPaid</bdi>) على الـ <bdi>Broker</bdi> وما بتستناش لا الإيميل ولا التحليلات!",
+                "from": "orders",
+                "to": "broker",
+                "tone": "accent",
+                "packet": "Event: OrderPaid",
+                "facts": [
+                  [
+                    "COUPLING",
+                    "Zero Downstream"
+                  ],
+                  [
+                    "STYLE",
+                    "Fact Past Tense"
+                  ]
+                ],
+                "codeLine": 2
+              },
+              {
+                "title": "توزيع الحدث لمجموعة الإشعارات المستقلة",
+                "say": "مستهلك الإيميلات يلتقط الحدث ويبعت الفاتورة؛ ولو خدمة الإيميل واقعة، رسالتها تستنى في الـ Topic من غير ما تعطل الطلبات!",
+                "from": "broker",
+                "to": "mail",
+                "tone": "ok",
+                "packet": "Send Receipt Email",
+                "facts": [
+                  [
+                    "CONSUMER GROUP",
+                    "notifications"
+                  ]
+                ],
+                "codeLine": 7
+              },
+              {
+                "title": "تحديث نموذج القراءة CQRS بالتوازي",
+                "say": "في نفس الوقت، مستهلك <bdi>CQRS</bdi> يبني إسقاط سريع (<bdi>Projection</bdi>) في جدول تقارير المبيعات.",
+                "from": "broker",
+                "to": "inv",
+                "tone": "violet",
+                "packet": "Update Read Projection",
+                "inspect": {
+                  "summary": "Event-Driven Fanout + Partition Ordering",
+                  "segments": [
+                    {
+                      "name": "Event Envelope (v2)",
+                      "bytes": 44,
+                      "tone": "accent"
+                    },
+                    {
+                      "name": "Independent Consumer Groups",
+                      "bytes": 68,
+                      "tone": "ok"
+                    }
+                  ],
+                  "layers": [
+                    {
+                      "name": "GUARANTEES",
+                      "tone": "ok",
+                      "fields": [
+                        [
+                          "partitionKey",
+                          "orderId (Preserves Order)"
+                        ],
+                        [
+                          "delivery",
+                          "At-Least-Once + Idempotency Key"
+                        ]
+                      ]
+                    }
+                  ],
+                  "raw": "Topic: orders.paid | Key: \"ord_42\" -> Partition 3 -> Consumer Groups: [mail, analytics]",
+                  "note": "استخدام مفتاح التجزئة (Partition Key) زي orderId بيضمن ترتيب أحداث نفس الطلب داخل Kafka."
+                },
+                "facts": [
+                  [
+                    "CQRS MODEL",
+                    "Eventual Sync"
+                  ]
+                ]
+              },
+              {
+                "title": "قابلية إضافة خدمات جديدة بدون تعديل Orders",
+                "say": "لو بكره ضفنا خدمة نقاط الولاء (<bdi>Loyalty</bdi>)، هتشترك في الـ Topic بس من غير لمس كود <bdi>Orders</bdi>!",
+                "from": "mail",
+                "to": "inv",
+                "tone": "amber",
+                "packet": "Plug-in Consumers",
+                "facts": [
+                  [
+                    "EXTENSIBLE",
+                    "Zero Producer Edits"
+                  ]
+                ]
+              }
+            ]
+          }
         }
       ],
       "stages": [
@@ -163,9 +326,18 @@
           "coach": "اسأل نفسك: هل محتاجين سجل تاريخي كامل، ولا نسخة بيانات سريعة، ولا مجرد إشعار خفيف؟",
           "layout": "columns",
           "buckets": [
-            { "id": "notif", "label": "Event Notification" },
-            { "id": "ecst", "label": "ECST" },
-            { "id": "es", "label": "Event Sourcing" }
+            {
+              "id": "notif",
+              "label": "Event Notification"
+            },
+            {
+              "id": "ecst",
+              "label": "ECST"
+            },
+            {
+              "id": "es",
+              "label": "Event Sourcing"
+            }
           ],
           "items": [
             {
@@ -243,7 +415,7 @@
             "text": "في Git، لو عملت Commit غلط على الـ main مبتروحش تمسح التاريخ؛ بتعمل git revert (حدث تعويضي جديد) وتقدر في أي وقت تعمل checkout لأي لحظة في الماضي وتشوف المشروع كان شكله إيه."
           },
           "filename": "event-store-replay.js",
-          "code": "function replayState(events, untilTime = Infinity) {\n  let state = { status: 'NEW', balance: 0, version: 0 };\n  for (const ev of events) {\n    if (ev.ts > untilTime) [[0|break]];\n    if (ev.type === 'ACCOUNT_OPENED') {\n      state.status = 'ACTIVE'; state.balance = ev.amount;\n    } else if (ev.type === 'FUNDS_DEPOSITED') state.balance += ev.amount;\n    else if (ev.type === 'FUNDS_WITHDRAWN') state.balance -= ev.amount;\n    [[1|state.version = ev.version]];\n  }\n  return state;\n}\nconst log = [\n  { version: 1, ts: 10, type: 'ACCOUNT_OPENED', amount: 500 },\n  { version: 2, ts: 20, type: 'FUNDS_DEPOSITED', amount: 200 },\n  { version: 3, ts: 30, type: 'FUNDS_WITHDRAWN', amount: 150 }\n];\nconsole.log('At t=20:', replayState(log, 20).balance);\nconsole.log('Now:', replayState(log).balance);",
+          "code": "function replayState(events, untilTime = Infinity) {\n  let state = { status: 'NEW', balance: 0, version: 0 };\n  for (const ev of events) {\n    if (ev.ts > untilTime) [[0|break]];\n    if (ev.type === 'ACCOUNT_OPENED') {\n      state.status = 'ACTIVE'; state.balance = ev.amount;\n    } else if (ev.type === 'FUNDS_DEPOSITED') {\n      state.balance += ev.amount;\n    }\n    else if (ev.type === 'FUNDS_WITHDRAWN') {\n      state.balance -= ev.amount;\n    }\n    [[1|state.version = ev.version]];\n  }\n  return state;\n}\nconst log = [\n  { version: 1, ts: 10, type: 'ACCOUNT_OPENED', amount: 500 },\n  { version: 2, ts: 20, type: 'FUNDS_DEPOSITED', amount: 200 },\n  { version: 3, ts: 30, type: 'FUNDS_WITHDRAWN', amount: 150 }\n];\nconsole.log('At t=20:', replayState(log, 20).balance);\nconsole.log('Now:', replayState(log).balance);",
           "spots": [
             {
               "title": "Time-Travel Query",
@@ -326,8 +498,18 @@
           "prompt": "كمّل دالة الحفظ في الـ Event Store عشان تطبق Optimistic Concurrency وتحمي من الكتابة المتزامنة.",
           "coach": "قارن النسخة الحالية بالنسخة المتوقعة، وارفض لو مختلفين، وزوّد النسخة بـ 1 عند الحفظ.",
           "code": "function appendEvent(stream, expectedVer, ev) {\n  if (stream.length [[0]] expectedVer) {\n    throw new Error([[1]]);\n  }\n  stream.push({ ...ev, version: stream.length + [[2]] });\n}",
-          "tokens": ["!==", "===", "'ConcurrencyConflict'", "1", "0"],
-          "answer": ["!==", "'ConcurrencyConflict'", "1"],
+          "tokens": [
+            "!==",
+            "===",
+            "'ConcurrencyConflict'",
+            "1",
+            "0"
+          ],
+          "answer": [
+            "!==",
+            "'ConcurrencyConflict'",
+            "1"
+          ],
           "hint": "الخطأ بيحصل لما طول السجل لا يساوي expectedVer.",
           "why": "مقارنة stream.length !== expectedVer بتكشف أي كتابة متزامنة سبقتنا، والحدث الجديد بياخد النسخة التالية (+ 1)."
         },
@@ -366,14 +548,29 @@
             "text": "المطبخ (Write Model) متقسم مخازن وتلاجات وخامات عشان الطبخ يطلع مظبوط ومنظم. أما البوفيه المفتوح (Read Projection) فالأكل محطوط جاهز ومغروف عشان الزبون ياخد طبقه في ثانية من غير ما يستنى الطبخ."
           },
           "table": {
-            "headers": ["الجانب", "المسؤولية", "شكل البيانات", "الداتابيز المناسبة"],
+            "headers": [
+              "الجانب",
+              "المسؤولية",
+              "شكل البيانات",
+              "الداتابيز المناسبة"
+            ],
             "rows": [
-              ["<bdi><code>Command (Write)</code></bdi>", "التحقق من القواعد وتنفيذ التغيير", "Event Stream أو Normalized", "EventStoreDB / PostgreSQL"],
-              ["<bdi><code>Query (Read)</code></bdi>", "عرض وتصفية وبحث سريع فقط", "Denormalized Views جاهزة", "Elasticsearch / Redis / MongoDB"]
+              [
+                "<bdi><code>Command (Write)</code></bdi>",
+                "التحقق من القواعد وتنفيذ التغيير",
+                "Event Stream أو Normalized",
+                "EventStoreDB / PostgreSQL"
+              ],
+              [
+                "<bdi><code>Query (Read)</code></bdi>",
+                "عرض وتصفية وبحث سريع فقط",
+                "Denormalized Views جاهزة",
+                "Elasticsearch / Redis / MongoDB"
+              ]
             ]
           },
           "filename": "cqrs-projection.js",
-          "code": "// Read Projection (محسّن للعرض الفوري)\nconst orderViews = new Map();\n\nfunction [[0|projectOrderEvent]](event) {\n  if (event.type === 'OrderPlaced') {\n    orderViews.set(event.orderId, {\n      id: event.orderId, status: 'PENDING', total: event.total\n    });\n  } else if (event.type === 'OrderShipped') {\n    const view = orderViews.get(event.orderId);\n    if (view) view.status = 'SHIPPED';\n  }\n}\n\nprojectOrderEvent({ type: 'OrderPlaced', orderId: 'o1', total: 400 });\nprojectOrderEvent({ type: 'OrderShipped', orderId: 'o1' });\nconsole.log([[1|orderViews.get('o1')]]);",
+          "code": "// Read Projection (محسّن للعرض الفوري)\nconst orderViews = new Map();\n\nfunction [[0|projectOrderEvent]](event) {\n  if (event.type === 'OrderPlaced') {\n    orderViews.set(event.orderId, {\n      id: event.orderId, status: 'PENDING', total: event.total\n    });\n  } else if (event.type === 'OrderShipped') {\n    const view = orderViews.get(event.orderId);\n    if (view) view.status = 'SHIPPED';\n  }\n}\n\nprojectOrderEvent({\n  type: 'OrderPlaced', orderId: 'o1', total: 400\n});\nprojectOrderEvent({ type: 'OrderShipped', orderId: 'o1' });\nconsole.log([[1|orderViews.get('o1')]]);",
           "spots": [
             {
               "title": "دالة الـ Projector",
@@ -423,10 +620,22 @@
           "prompt": "وصّل كل مصطلح في CQRS بدوره الحقيقي في المنظومة.",
           "coach": "افتكر مين المسؤول عن الكتابة ومين بيبني جداول القراءة ومين بيحمي من التكرار.",
           "pairs": [
-            ["Command Handler", "يتحقق من قواعد الأعمال ويحفظ الحدث في Write Store"],
-            ["Read Projection", "جدول قراءة جاهز ومفكك مخصص للاستعلام السريع"],
-            ["Eventual Consistency", "تأخر بسيط بالملي ثانية بين الكتابة وتحديث نموذج القراءة"],
-            ["Idempotent Projector", "يعالج الحدث المكرر بأمان بدون ما يضاعف الأرقام"]
+            [
+              "Command Handler",
+              "يتحقق من قواعد الأعمال ويحفظ الحدث في Write Store"
+            ],
+            [
+              "Read Projection",
+              "جدول قراءة جاهز ومفكك مخصص للاستعلام السريع"
+            ],
+            [
+              "Eventual Consistency",
+              "تأخر بسيط بالملي ثانية بين الكتابة وتحديث نموذج القراءة"
+            ],
+            [
+              "Idempotent Projector",
+              "يعالج الحدث المكرر بأمان بدون ما يضاعف الأرقام"
+            ]
           ]
         },
         {
@@ -448,7 +657,10 @@
           "prompt": "عدّل دالة الـ Projector عشان تبقى Idempotent: تجاهل الحدث لو ev.version أصغر من أو يساوي view.lastVer، وحدّث view.lastVer.",
           "coach": "ضيف شرط if في أول الدالة يرجع فوراً للنسخ المكررة، وما تنساش تحديث lastVer بعد التعديل.",
           "start": "function project(view, ev) {\n  view.count += 1;\n}",
-          "chips": ["if (ev.version <= view.lastVer) return;", "view.lastVer = ev.version;"],
+          "chips": [
+            "if (ev.version <= view.lastVer) return;",
+            "view.lastVer = ev.version;"
+          ],
           "checks": [
             {
               "regex": "if\\s*\\(\\s*ev\\.version\\s*<=\\s*view\\.lastVer\\s*\\)\\s*return",
@@ -484,11 +696,27 @@
             "text": "الـ Topic هو البنك كله، والـ Partitions هي الشبابيك (شباك 0، 1، 2). لو عميل عنده 3 معاملات لازم يتعملوا بالترتيب (إيداع ثم تحويل ثم إغلاق)، بنبعته دايماً لنفس الشباك عن طريق رقم حسابه (Partition Key) عشان يفضلوا ورا بعض بالترتيب."
           },
           "table": {
-            "headers": ["المكوّن", "الوظيفة الأساسية", "ملاحظة إنتاجية"],
+            "headers": [
+              "المكوّن",
+              "الوظيفة الأساسية",
+              "ملاحظة إنتاجية"
+            ],
             "rows": [
-              ["<bdi><code>Topic</code></bdi>", "قناة منطقية لنوع أحداث معين", "زي <bdi><code>payments</code></bdi> أو <bdi><code>orders</code></bdi>"],
-              ["<bdi><code>Partition</code></bdi>", "ملف Log مرتب غير قابل للتعديل", "يحدد أقصى عدد Consumers متوازيين في المجموعة"],
-              ["<bdi><code>Partition Key</code></bdi>", "تحديد الـ Partition المستهدف بالـ Hash", "يضمن ترتيب أحداث نفس الـ Entity"]
+              [
+                "<bdi><code>Topic</code></bdi>",
+                "قناة منطقية لنوع أحداث معين",
+                "زي <bdi><code>payments</code></bdi> أو <bdi><code>orders</code></bdi>"
+              ],
+              [
+                "<bdi><code>Partition</code></bdi>",
+                "ملف Log مرتب غير قابل للتعديل",
+                "يحدد أقصى عدد Consumers متوازيين في المجموعة"
+              ],
+              [
+                "<bdi><code>Partition Key</code></bdi>",
+                "تحديد الـ Partition المستهدف بالـ Hash",
+                "يضمن ترتيب أحداث نفس الـ Entity"
+              ]
             ]
           },
           "filename": "kafka-producer.js",
@@ -602,8 +830,16 @@
           "prompt": "كمّل كود إرسال حدث لـ Kafka مع ضمان ترتيب أحداث العميل وحفظ الـ Offset يدوياً بعد نجاح المعالجة.",
           "coach": "اختار المفتاح اللي يحفظ ترتيب أحداث نفس المستخدم والخطوة اللي تثبّت الـ Offset.",
           "code": "await producer.send({\n  topic: 'user-events',\n  messages: [{ [[0]]: user.id, value: payload }]\n});\n// Inside consumer:\nawait processEvent(msg);\nawait consumer.[[1]]([{ topic, partition, offset: nextOff }]);",
-          "tokens": ["key", "partition", "commitOffsets", "deleteMessage"],
-          "answer": ["key", "commitOffsets"],
+          "tokens": [
+            "key",
+            "partition",
+            "commitOffsets",
+            "deleteMessage"
+          ],
+          "answer": [
+            "key",
+            "commitOffsets"
+          ],
           "hint": "بنستخدم key عشان التوجيه لـ Partition ثابت، و commitOffsets عشان نحفظ مكان القراءة.",
           "why": "تمرير key: user.id بيضمن ترتيب أحداث المستخدم، و commitOffsets بعد processEvent بيضمن إن مفيش رسالة تضيع."
         }
@@ -625,11 +861,27 @@
             "وفي الـ Event Sourcing تحديداً، الأحداث القديمة اللي اتسجلت السنة اللي فاتت (v1) لسه موجودة في الـ Event Store وممنوع نعدلها. الحل هو <bdi><code>Event Upcasting</code></bdi>: دالة محوّلة بتشتغل وقت القراءة تحوّل v1 لشكل v2 في الذاكرة قبل ما الـ Aggregate أو الـ Projector يشوفها."
           ],
           "table": {
-            "headers": ["نوع التوافق", "المعنى", "مثال مسموح"],
+            "headers": [
+              "نوع التوافق",
+              "المعنى",
+              "مثال مسموح"
+            ],
             "rows": [
-              ["<bdi><code>Backward</code></bdi>", "المستهلك الجديد يقرأ بيانات قديمة", "إضافة حقل اختياري بقيمة <bdi><code>default</code></bdi>"],
-              ["<bdi><code>Forward</code></bdi>", "المستهلك القديم يقرأ بيانات جديدة", "إضافة حقل جديد المستهلك القديم يتجاهله"],
-              ["<bdi><code>Full</code></bdi>", "التوافق في الاتجاهين معاً", "تغييرات آمنة تماماً للـ Rolling Deployments"]
+              [
+                "<bdi><code>Backward</code></bdi>",
+                "المستهلك الجديد يقرأ بيانات قديمة",
+                "إضافة حقل اختياري بقيمة <bdi><code>default</code></bdi>"
+              ],
+              [
+                "<bdi><code>Forward</code></bdi>",
+                "المستهلك القديم يقرأ بيانات جديدة",
+                "إضافة حقل جديد المستهلك القديم يتجاهله"
+              ],
+              [
+                "<bdi><code>Full</code></bdi>",
+                "التوافق في الاتجاهين معاً",
+                "تغييرات آمنة تماماً للـ Rolling Deployments"
+              ]
             ]
           },
           "tip": "استخدم Avro أو Protobuf مع Schema Registry في الأنظمة عالية الضغط لأن حجمها الثنائي (Binary) أصغر بكتير من JSON وأسرع في الـ Parsing.",
@@ -677,7 +929,149 @@
           ],
           "console": [
             "Atomic Outbox ready for Debezium CDC"
-          ]
+          ],
+          "scene": {
+            "title": "Transactional Outbox + CDC لحل معضلة Dual-Write",
+            "nodes": [
+              {
+                "id": "svc",
+                "icon": "server",
+                "label": "Order Service",
+                "sub": "Single DB ACID TX"
+              },
+              {
+                "id": "db",
+                "icon": "db",
+                "label": "Orders DB + Outbox",
+                "sub": "INSERT Order + Outbox"
+              },
+              {
+                "id": "relay",
+                "icon": "worker",
+                "label": "Debezium CDC Relay",
+                "sub": "Tails WAL Log"
+              },
+              {
+                "id": "kafka",
+                "icon": "queue",
+                "label": "Kafka Event Bus",
+                "sub": "Guaranteed Publish"
+              }
+            ],
+            "links": [
+              {
+                "from": "svc",
+                "to": "db",
+                "label": "1 ACID TX"
+              },
+              {
+                "from": "db",
+                "to": "relay",
+                "label": "WAL Stream"
+              },
+              {
+                "from": "relay",
+                "to": "kafka",
+                "label": "Publish Outbox"
+              }
+            ],
+            "steps": [
+              {
+                "title": "حفظ الطلب + الحدث في جدول Outbox بنفس المعاملة",
+                "say": "بدل Dual-Write (حفظ في الداتابيز ثم بعت لـ Kafka اللي ممكن يقع بينهم!)، بنكتب الصف والـ <bdi>Outbox Row</bdi> في معاملة <bdi>ACID</bdi> واحدة!",
+                "from": "svc",
+                "to": "db",
+                "tone": "ok",
+                "packet": "TX: Order + Outbox",
+                "codeLine": 4,
+                "facts": [
+                  [
+                    "ATOMIC",
+                    "Same DB Transaction"
+                  ],
+                  [
+                    "DUAL WRITE?",
+                    "Eliminated"
+                  ]
+                ]
+              },
+              {
+                "title": "قراءة Debezium CDC لسجل تغييرات WAL",
+                "say": "مُرحّل <bdi>CDC</bdi> يقرأ السجل المتدفق (<bdi>WAL</bdi>) لحظياً من غير ما يعمل ضغط استعلامات Polling.",
+                "from": "db",
+                "to": "relay",
+                "tone": "amber",
+                "packet": "WAL Outbox Row",
+                "facts": [
+                  [
+                    "MECHANISM",
+                    "Postgres WAL CDC"
+                  ]
+                ]
+              },
+              {
+                "title": "ضمان النشر إلى Kafka At-Least-Once",
+                "say": "ولو Kafka فصل 10 دقايق، الـ Relay يعيد المحاولة لما يرجع ولا يفقد حدث واحد للأبد!",
+                "from": "relay",
+                "to": "kafka",
+                "tone": "accent",
+                "packet": "Publish OrderCreated",
+                "inspect": {
+                  "summary": "Transactional Outbox Pattern Guaranteeing Zero Lost Events",
+                  "segments": [
+                    {
+                      "name": "ACID DB Write (Order + Outbox)",
+                      "bytes": 60,
+                      "tone": "ok"
+                    },
+                    {
+                      "name": "CDC Relay -> Kafka Publish",
+                      "bytes": 48,
+                      "tone": "accent"
+                    }
+                  ],
+                  "layers": [
+                    {
+                      "name": "DUAL-WRITE FIX",
+                      "tone": "ok",
+                      "fields": [
+                        [
+                          "before",
+                          "DB commit OK + Kafka fails = Lost Event"
+                        ],
+                        [
+                          "withOutbox",
+                          "DB TX guarantees Outbox row -> CDC delivers reliably"
+                        ]
+                      ]
+                    }
+                  ],
+                  "raw": "BEGIN;\nINSERT INTO orders ...;\nINSERT INTO outbox(event_id, type, payload) ...;\nCOMMIT;",
+                  "note": "المستهلكون برضه لازم يتحققوا من event_id (Idempotency) لأن Outbox CDC يضمن التوصيل At-Least-Once."
+                },
+                "facts": [
+                  [
+                    "LOST EVENTS",
+                    "0"
+                  ]
+                ]
+              },
+              {
+                "title": "تأكيد التسليم وتنظيف الأوتبوكس",
+                "say": "بمجرد تأكيد الـ Broker، يتسجل التقدم بسلام.",
+                "from": "kafka",
+                "to": "svc",
+                "tone": "violet",
+                "packet": "Broker ACK",
+                "facts": [
+                  [
+                    "DELIVERY",
+                    "Guaranteed"
+                  ]
+                ]
+              }
+            ]
+          }
         }
       ],
       "stages": [
@@ -712,7 +1106,9 @@
           "prompt": "صلّح دالة createOrder عشان تطبق Transactional Outbox: اكتب الحدث جوا tx.outbox.insert داخل الـ transaction وشيل kafka.send المباشر.",
           "coach": "انقل الحدث لجدول tx.outbox جوا المعاملة وامسح سطر kafka.send اللي برا.",
           "start": "async function createOrder(db, kafka, order) {\n  await db.transaction(async (tx) => {\n    await tx.orders.insert(order);\n  });\n  await kafka.send('orders', order);\n}",
-          "chips": ["await tx.outbox.insert({ type: 'OrderPlaced', payload: order });"],
+          "chips": [
+            "await tx.outbox.insert({ type: 'OrderPlaced', payload: order });"
+          ],
           "checks": [
             {
               "regex": "tx\\.outbox\\.insert",
@@ -724,6 +1120,65 @@
             }
           ],
           "solution": "async function createOrder(db, kafka, order) {\n  await db.transaction(async (tx) => {\n    await tx.orders.insert(order);\n    await tx.outbox.insert({ type: 'OrderPlaced', payload: order });\n  });\n}"
+        },
+        {
+          "id": "s5-4",
+          "type": "trace",
+          "prompt": "عشان تتجنب كارثة Dual-Write بعد حفظ الطلب، معاملة SQL حفظت الطلب وصف في جدول Outbox. مين اللي بينقل صف الأوتبوكس بأمان لـ Kafka من غير Polling متعب؟",
+          "from": "db",
+          "answer": "relay",
+          "packet": "WAL Change Stream",
+          "tone": "amber",
+          "history": [
+            {
+              "from": "svc",
+              "to": "db",
+              "packet": "TX: Order + Outbox",
+              "tone": "ok"
+            }
+          ],
+          "nodes": [
+            {
+              "id": "svc",
+              "icon": "server",
+              "label": "Order Service",
+              "why": "الخدمة خلّصت دورها وقفلت معاملة الـ ACID!"
+            },
+            {
+              "id": "db",
+              "icon": "db",
+              "label": "DB + Outbox Table",
+              "why": "الصف اتحفظ في الـ WAL — ابعته لناقل CDC عشان يوصّل لـ Kafka!"
+            },
+            {
+              "id": "relay",
+              "icon": "worker",
+              "label": "CDC Relay (Debezium)",
+              "why": "صح 100%! مُرحّل الـ CDC يقرأ الـ WAL ويبعت الحدث بأمان إلى Kafka حتى لو حصل انقطاع مؤقت."
+            },
+            {
+              "id": "kafka",
+              "icon": "queue",
+              "label": "Kafka Event Bus",
+              "why": "Kafka بتستلم الحدث من الـ CDC Relay اللي بيتابع أمان النقل."
+            }
+          ],
+          "links": [
+            {
+              "from": "svc",
+              "to": "db"
+            },
+            {
+              "from": "db",
+              "to": "relay"
+            },
+            {
+              "from": "relay",
+              "to": "kafka"
+            }
+          ],
+          "hint": "أي عنصر بيقرأ WAL بتاع الداتابيز ويدفعه إلى Kafka في نمط Transactional Outbox؟",
+          "why": "Transactional Outbox + CDC Relay يحقق اتساقاً موثوقاً بين قاعدة البيانات وناقل الأحداث."
         }
       ]
     },
@@ -766,9 +1221,18 @@
           "coach": "اربط كل وجع في الأنظمة الموزعة بالدواء الصح بتاعه.",
           "layout": "columns",
           "buckets": [
-            { "id": "perf", "label": "Snapshots & CQRS" },
-            { "id": "rel", "label": "Outbox & Idempotency" },
-            { "id": "evo", "label": "Schema Registry & Upcasting" }
+            {
+              "id": "perf",
+              "label": "Snapshots & CQRS"
+            },
+            {
+              "id": "rel",
+              "label": "Outbox & Idempotency"
+            },
+            {
+              "id": "evo",
+              "label": "Schema Registry & Upcasting"
+            }
           ],
           "items": [
             {
@@ -819,10 +1283,22 @@
           "prompt": "وصّل كل مكوّن في Apache Kafka والـ EDA بالخاصية اللي بتميزه.",
           "coach": "راجع الفروق بين Debezium و WAL و Offset و Compensating Event.",
           "pairs": [
-            ["Debezium CDC", "يقرأ التغييرات من PostgreSQL WAL ويبثها لـ Kafka"],
-            ["Kafka Offset", "رقم متسلسل يحدد مكان قراءة الـ Consumer داخل الـ Partition"],
-            ["Compensating Event", "حدث جديد يلغي أثر حدث سابق بدون تعديل التاريخ"],
-            ["Backward Compatibility", "قدرة الكود الجديد على قراءة الأحداث المسجلة بالـ Schema القديمة"]
+            [
+              "Debezium CDC",
+              "يقرأ التغييرات من PostgreSQL WAL ويبثها لـ Kafka"
+            ],
+            [
+              "Kafka Offset",
+              "رقم متسلسل يحدد مكان قراءة الـ Consumer داخل الـ Partition"
+            ],
+            [
+              "Compensating Event",
+              "حدث جديد يلغي أثر حدث سابق بدون تعديل التاريخ"
+            ],
+            [
+              "Backward Compatibility",
+              "قدرة الكود الجديد على قراءة الأحداث المسجلة بالـ Schema القديمة"
+            ]
           ]
         },
         {
@@ -831,7 +1307,10 @@
           "prompt": "اكتب دالة Upcaster لترقية حدث TransferCreated من v1 لـ v2: لو schemaVersion === 1 رجّع نفس الحدث مع schemaVersion: 2 وحقل fee: 0.",
           "coach": "تأكد إنك بترجع كائن جديد فيه schemaVersion: 2 و fee: 0 بدون تعديل الكائن القديم مباشرة.",
           "start": "function upcastTransfer(ev) {\n  return ev;\n}",
-          "chips": ["if (ev.schemaVersion === 1)", "return { ...ev, schemaVersion: 2, fee: 0 };"],
+          "chips": [
+            "if (ev.schemaVersion === 1)",
+            "return { ...ev, schemaVersion: 2, fee: 0 };"
+          ],
           "checks": [
             {
               "regex": "schemaVersion\\s*===\\s*1",

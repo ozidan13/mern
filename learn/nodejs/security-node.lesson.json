@@ -90,7 +90,126 @@
           ],
           "console": [
             "Password verified safely in constant time: true"
-          ]
+          ],
+          "scene": {
+            "title": "التحقق الآمن من كلمة المرور بـ scrypt و timingSafeEqual",
+            "nodes": [
+              {
+                "id": "login",
+                "icon": "client",
+                "label": "Login Input",
+                "sub": "password + stored"
+              },
+              {
+                "id": "scrypt",
+                "icon": "worker",
+                "label": "scryptAsync()",
+                "sub": "salt + 64 bytes"
+              },
+              {
+                "id": "cmp",
+                "icon": "shield",
+                "label": "timingSafeEqual",
+                "sub": "Constant Time"
+              },
+              {
+                "id": "auth",
+                "icon": "api",
+                "label": "Auth Result",
+                "sub": "true / false"
+              }
+            ],
+            "steps": [
+              {
+                "title": "استخراج الـ Salt والـ Hash المخزنين",
+                "say": "بنفصل <bdi>salt</bdi> و <bdi>keyHex</bdi> من النص المخزن في الداتابيز.",
+                "from": "login",
+                "to": "scrypt",
+                "tone": "accent",
+                "packet": "split(\":\")",
+                "codeLine": 6
+              },
+              {
+                "title": "اشتقاق المفتاح بنفس الـ Salt بـ scrypt",
+                "say": "دالة <bdi>scryptAsync</bdi> بطيئة عمداً وبتستهلك ذاكرة عشان تمنع هجمات كسر الباسورد بـ GPU.",
+                "from": "scrypt",
+                "to": "cmp",
+                "tone": "violet",
+                "packet": "derived (64B)",
+                "codeLine": 7
+              },
+              {
+                "title": "المقارنة في زمن ثابت لمنع Timing Attacks",
+                "say": "دالة <bdi>crypto.timingSafeEqual()</bdi> بتقارن كل البايتات في نفس الزمن مهما كان أول فرق فين.",
+                "from": "cmp",
+                "to": "auth",
+                "tone": "ok",
+                "packet": "Constant-Time Cmp",
+                "codeLine": 9,
+                "inspect": {
+                  "summary": "Timing-Safe Password Verification",
+                  "segments": [
+                    {
+                      "name": "16B Salt",
+                      "bytes": 16,
+                      "tone": "accent"
+                    },
+                    {
+                      "name": "scrypt Key",
+                      "bytes": 64,
+                      "tone": "violet"
+                    },
+                    {
+                      "name": "timingSafeEqual",
+                      "bytes": 64,
+                      "tone": "ok"
+                    }
+                  ],
+                  "layers": [
+                    {
+                      "name": "KDF",
+                      "tone": "violet",
+                      "fields": [
+                        [
+                          "algo",
+                          "scrypt (memory-hard)"
+                        ],
+                        [
+                          "why_not_sha256",
+                          "SHA-256 is too fast on GPUs"
+                        ]
+                      ]
+                    },
+                    {
+                      "name": "TIMING_SAFE",
+                      "tone": "ok",
+                      "fields": [
+                        [
+                          "never_use",
+                          "=== on secret hashes"
+                        ],
+                        [
+                          "use",
+                          "crypto.timingSafeEqual(bufA, bufB)"
+                        ]
+                      ]
+                    }
+                  ],
+                  "raw": "const derived = await scryptAsync(input, salt, 64);\nreturn crypto.timingSafeEqual(derived, saved);",
+                  "note": "المقارنة العادية === بتقف عند أول حرف مختلف، وده بيكشف للمخترق طول الجزء الصح!"
+                }
+              },
+              {
+                "title": "إرجاع نتيجة المصادقة",
+                "say": "بيرجع <bdi>true</bdi> فقط لو التطابق كامل وآمن.",
+                "from": "auth",
+                "to": "login",
+                "tone": "ok",
+                "packet": "Verified",
+                "focus": "all"
+              }
+            ]
+          }
         }
       ],
       "stages": [
@@ -221,7 +340,7 @@
           "prompt": "افحص دالة التشفير AES-256-GCM واضغط على كل جزء عشان تفهم دور الـ IV والـ Cipher والـ Auth Tag.",
           "coach": "دوس على الـ 3 نقاط المضيئة جوه الدالة.",
           "hint": "بص على randomBytes(12) و createCipheriv و getAuthTag.",
-          "code": "export function encryptData(text, key) {\n  const iv = [[0|crypto.randomBytes(12)]];\n  const cipher = [[1|crypto.createCipheriv(\"aes-256-gcm\", key, iv)]];\n  let enc = cipher.update(text, \"utf8\", \"hex\") + cipher.final(\"hex\");\n  const tag = [[2|cipher.getAuthTag().toString(\"hex\")]];\n  return { iv: iv.toString(\"hex\"), enc, tag };\n}",
+          "code": "export function encryptData(text, key) {\n  const iv = [[0|crypto.randomBytes(12)]];\n  const cipher = [[1|crypto.createCipheriv(\n    \"aes-256-gcm\", key, iv\n  )]];\n  let enc = cipher.update(text, \"utf8\", \"hex\");\n  enc += cipher.final(\"hex\");\n  const tag = [[2|cipher.getAuthTag().toString(\"hex\")]];\n  return { iv: iv.toString(\"hex\"), enc, tag };\n}",
           "spots": [
             {
               "title": "متجه التهيئة IV (12 بايت)",
@@ -522,7 +641,125 @@
           ],
           "console": [
             "POST /api/login (6th try) -> 429 Too Many Requests"
-          ]
+          ],
+          "scene": {
+            "title": "صد هجمات التخمين والمدخلات الخبيثة بالطبقات الدفاعية",
+            "nodes": [
+              {
+                "id": "attacker",
+                "icon": "client",
+                "label": "Brute Force IP",
+                "sub": "100 req/min"
+              },
+              {
+                "id": "rl",
+                "icon": "shield",
+                "label": "loginLimiter",
+                "sub": "Max 5 / 15min"
+              },
+              {
+                "id": "zod",
+                "icon": "router",
+                "label": "Zod Schema",
+                "sub": "Sanitize Body"
+              },
+              {
+                "id": "ctrl",
+                "icon": "api",
+                "label": "loginHandler",
+                "sub": "Safe Logic"
+              }
+            ],
+            "steps": [
+              {
+                "title": "استقبال محاولات دخول متكررة",
+                "say": "مهاجم بيبعت عشرات الطلبات في الدقيقة على <bdi>/api/login</bdi>.",
+                "from": "attacker",
+                "to": "rl",
+                "tone": "bad",
+                "packet": "POST /api/login",
+                "codeLine": 10
+              },
+              {
+                "title": "حظر الطلبات الزائدة بـ Rate Limiter",
+                "say": "بعد 5 محاولات في 15 دقيقة، <bdi>loginLimiter</bdi> بيرد فوراً بـ <bdi>429 Too Many Requests</bdi>.",
+                "from": "rl",
+                "to": "zod",
+                "tone": "amber",
+                "packet": "Pass (<= 5 reqs)",
+                "codeLine": [
+                  3,
+                  8
+                ],
+                "inspect": {
+                  "summary": "Defense-in-Depth API Request Pipeline",
+                  "segments": [
+                    {
+                      "name": "Rate Limit",
+                      "bytes": 24,
+                      "tone": "amber"
+                    },
+                    {
+                      "name": "Zod Validation",
+                      "bytes": 36,
+                      "tone": "violet"
+                    },
+                    {
+                      "name": "Handler",
+                      "bytes": 32,
+                      "tone": "ok"
+                    }
+                  ],
+                  "layers": [
+                    {
+                      "name": "RATE_LIMIT",
+                      "tone": "amber",
+                      "fields": [
+                        [
+                          "windowMs",
+                          "15 * 60 * 1000"
+                        ],
+                        [
+                          "limit",
+                          "5 attempts per IP"
+                        ]
+                      ]
+                    },
+                    {
+                      "name": "SANITIZATION",
+                      "tone": "violet",
+                      "fields": [
+                        [
+                          "zod",
+                          "Blocks NoSQL { $ne: null } injection objects"
+                        ]
+                      ]
+                    }
+                  ],
+                  "raw": "app.post(\"/api/login\", loginLimiter, loginHandler);",
+                  "note": "الـ Rate Limiter بيحميك من الـ Brute Force، والـ Zod Schema بتحميك من الـ Injection!"
+                }
+              },
+              {
+                "title": "تنقية البيانات بـ Zod",
+                "say": "طبقة <bdi>Zod</bdi> بتتأكد إن <bdi>email</bdi> و <bdi>password</bdi> نصوص سليمة مش كائنات حقن.",
+                "from": "zod",
+                "to": "ctrl",
+                "tone": "ok",
+                "packet": "Clean Input",
+                "codeLine": 10
+              },
+              {
+                "title": "تنفيذ تسجيل الدخول بأمان",
+                "say": "البيانات بتوصل نظيفة تماماً لـ <bdi>loginHandler</bdi>.",
+                "from": "ctrl",
+                "to": "attacker",
+                "tone": "ok",
+                "packet": "200 / 429",
+                "focus": "all"
+              }
+            ]
+          }
         }
       ],
       "stages": [
@@ -737,6 +974,57 @@
             "strict"
           ],
           "why": "ممتاز! الثلاثي الذهبي (HttpOnly + Secure + SameSite=Strict) بيقفل أغلب ثغرات سرقة الجلسات والـ CSRF."
+        },
+        {
+          "id": "s-trace-timing",
+          "type": "trace",
+          "prompt": "بتفحص توقيع Webhook جاي من Stripe. حسبت expected HMAC وعايز تقارنه مع التوقيع المستلم بدون ما تتسرب أي معلومة عبر زمن المقارنة. أي دالة لازم تمرر لها التوقيعين؟ اضغط عليها!",
+          "from": "hmac",
+          "answer": "safe",
+          "packet": "compare(received, expected)",
+          "tone": "ok",
+          "nodes": [
+            {
+              "id": "hmac",
+              "icon": "api",
+              "label": "HMAC Digest",
+              "why": "التوقيعين جاهزين في Buffer، فاضل المقارنة الآمنة."
+            },
+            {
+              "id": "eq",
+              "icon": "client",
+              "label": "=== Operator",
+              "why": "خطر! المقارنة بـ === بتقف عند أول بايت غلط وبتفتح ثغرة Timing Attack."
+            },
+            {
+              "id": "safe",
+              "icon": "shield",
+              "label": "crypto.timingSafeEqual()",
+              "why": "عاش! بتقارن كل البايتات في زمن ثابت تماماً مهما كان مكان الاختلاف."
+            },
+            {
+              "id": "sha",
+              "icon": "cache",
+              "label": "createHash(\"md5\")",
+              "why": "MD5 مكسور ومش دالة مقارنة أصلاً."
+            }
+          ],
+          "links": [
+            {
+              "from": "hmac",
+              "to": "eq"
+            },
+            {
+              "from": "hmac",
+              "to": "safe"
+            },
+            {
+              "from": "hmac",
+              "to": "sha"
+            }
+          ],
+          "hint": "دالة مدمجة في node:crypto بتقارن Buffers في زمن ثابت.",
+          "why": "دائماً قارن التوقيعات والـ Hashes باستخدام crypto.timingSafeEqual() لمنع Timing Attacks."
         }
       ]
     },
@@ -903,6 +1191,10 @@
     {
       "q": "إزاي تعمل Key Rotation لمفاتيح التشفير بدون فقدان البيانات القديمة؟",
       "a": "بمعمارية Envelope Encryption: تخزين keyVersion مع كل سجل مشفر وربط الـ DEK بـ Master Key في KMS، فتقرأ القديم بـ v1 وتعيد تشفيره تدريجياً بـ v2."
+    },
+    {
+      "q": "إيه وظيفة الترويسات httpOnly و secure و sameSite: \"strict\" في الـ Cookie؟",
+      "a": "httpOnly بتمنع JavaScript (XSS) من قراءة الكوكي، secure بتجبر إرسالها عبر HTTPS فقط، و sameSite: \"strict\" بتمنع إرسالها من مواقع خارجية لحماية التطبيق من CSRF."
     }
   ]
 }

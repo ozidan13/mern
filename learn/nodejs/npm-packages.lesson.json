@@ -216,6 +216,57 @@
               "why": "الترقيعات الأمنية المتوافقة مع القديم بتدخل تحت PATCH."
             }
           ]
+        },
+        {
+          "id": "s-trace-npm-ci",
+          "type": "trace",
+          "prompt": "في بيئة CI/CD أو Docker، أمر npm ci بيعتمد على أي ملف كـ المصدر الوحيد للحقيقة لتثبيت الإصدارات الدقيقة بدون تعديل؟ اضغط عليه!",
+          "from": "ci",
+          "answer": "lock",
+          "packet": "npm ci --omit=dev",
+          "tone": "amber",
+          "nodes": [
+            {
+              "id": "ci",
+              "icon": "worker",
+              "label": "Docker / CI",
+              "why": "ده اللي بيشغّل الأمر ومحتاج يقرأ الشجرة المثبّتة."
+            },
+            {
+              "id": "pkg",
+              "icon": "client",
+              "label": "package.json",
+              "why": "package.json فيه نطاقات (^ و ~)، مش الإصدارات الدقيقة."
+            },
+            {
+              "id": "lock",
+              "icon": "cache",
+              "label": "package-lock.json",
+              "why": "صح! npm ci بيقرأ الإصدارات والـ sha512 من package-lock.json مباشرة ومبيعدّلوش أبداً."
+            },
+            {
+              "id": "reg",
+              "icon": "cloud",
+              "label": "npm Registry",
+              "why": "الـ Registry هو المخزن اللي بننزّل منه، مش ملف تحديد الإصدارات."
+            }
+          ],
+          "links": [
+            {
+              "from": "ci",
+              "to": "pkg"
+            },
+            {
+              "from": "ci",
+              "to": "lock"
+            },
+            {
+              "from": "ci",
+              "to": "reg"
+            }
+          ],
+          "hint": "الملف اللي بيثبّت الشجرة الكاملة وبصمات sha512.",
+          "why": "أمر npm ci مصمم للـ CI/CD عشان يقرأ package-lock.json حرفياً ويفشل لو مش متطابق مع package.json."
         }
       ]
     },
@@ -252,7 +303,132 @@
           ],
           "console": [
             "Lockfile verified: 100% integrity match"
-          ]
+          ],
+          "scene": {
+            "title": "تثبيت الحزم والتحقق الأمني عبر package-lock.json",
+            "nodes": [
+              {
+                "id": "dev",
+                "icon": "client",
+                "label": "package.json",
+                "sub": "^4.17.0"
+              },
+              {
+                "id": "lock",
+                "icon": "cache",
+                "label": "package-lock.json",
+                "sub": "Exact Tree"
+              },
+              {
+                "id": "reg",
+                "icon": "cloud",
+                "label": "npm Registry",
+                "sub": "Tarball (.tgz)"
+              },
+              {
+                "id": "nm",
+                "icon": "server",
+                "label": "node_modules/",
+                "sub": "sha512 Verified"
+              }
+            ],
+            "steps": [
+              {
+                "title": "تثبيت الإصدار الدقيق في Lockfile",
+                "say": "بدل ما نسيب النطاق <bdi>^4.17.0</bdi> عايم، ملف <bdi>package-lock.json</bdi> بيثبّت رقم <bdi>4.17.21</bdi>.",
+                "from": "dev",
+                "to": "lock",
+                "tone": "accent",
+                "packet": "Pin 4.17.21",
+                "codeLine": [
+                  3,
+                  4
+                ]
+              },
+              {
+                "title": "تنزيل الحزمة وفحص بصمة sha512",
+                "say": "أداة <bdi>npm</bdi> بتنزّل الحزمة من الـ <bdi>Registry</bdi> وتطابقها مع <bdi>integrity</bdi> hash.",
+                "from": "lock",
+                "to": "reg",
+                "tone": "amber",
+                "packet": "GET lodash.tgz",
+                "codeLine": [
+                  5,
+                  6
+                ],
+                "inspect": {
+                  "summary": "Lockfile Integrity Verification",
+                  "segments": [
+                    {
+                      "name": "Exact Version",
+                      "bytes": 16,
+                      "tone": "accent"
+                    },
+                    {
+                      "name": "Resolved URL",
+                      "bytes": 48,
+                      "tone": "amber"
+                    },
+                    {
+                      "name": "SHA-512 Hash",
+                      "bytes": 64,
+                      "tone": "ok"
+                    }
+                  ],
+                  "layers": [
+                    {
+                      "name": "LOCKFILE",
+                      "tone": "accent",
+                      "fields": [
+                        [
+                          "version",
+                          "4.17.21"
+                        ],
+                        [
+                          "resolved",
+                          "https://registry.npmjs.org/..."
+                        ]
+                      ]
+                    },
+                    {
+                      "name": "INTEGRITY",
+                      "tone": "ok",
+                      "fields": [
+                        [
+                          "algorithm",
+                          "sha512"
+                        ],
+                        [
+                          "digest",
+                          "v2kDEe57lecTulaDI..."
+                        ]
+                      ]
+                    }
+                  ],
+                  "raw": "\"version\": \"4.17.21\",\n\"integrity\": \"sha512-v2kDEe57lecTulaDI...\"",
+                  "note": "لو حد عدّل بايت واحد في الحزمة على السيرفر، فحص sha512 هيرفضها فوراً!"
+                }
+              },
+              {
+                "title": "فك الضغط داخل node_modules",
+                "say": "بعد نجاح الفحص، بتتفك الحزمة جوا <bdi>node_modules/lodash</bdi> بأمان.",
+                "from": "reg",
+                "to": "nm",
+                "tone": "violet",
+                "packet": "Verified Extract",
+                "codeLine": 6
+              },
+              {
+                "title": "بيئة متطابقة لكل الفريق",
+                "say": "كده كل مطور وسيرفر <bdi>CI</bdi> هيحصل على نفس الشجرة بالظبط.",
+                "from": "nm",
+                "to": "dev",
+                "tone": "ok",
+                "packet": "100% Reproducible",
+                "focus": "all"
+              }
+            ]
+          }
         },
         {
           "tab": "npm install vs npm ci",
@@ -300,7 +476,127 @@
           ],
           "console": [
             "added 142 packages, and audited 143 packages in 2s"
-          ]
+          ],
+          "scene": {
+            "title": "بناء Docker نظيف وحتمي بأمر npm ci",
+            "nodes": [
+              {
+                "id": "ci",
+                "icon": "worker",
+                "label": "Docker / CI",
+                "sub": "node:24-alpine"
+              },
+              {
+                "id": "pkg",
+                "icon": "client",
+                "label": "package.json",
+                "sub": "Manifest"
+              },
+              {
+                "id": "lock",
+                "icon": "cache",
+                "label": "package-lock.json",
+                "sub": "Source of Truth"
+              },
+              {
+                "id": "nm",
+                "icon": "server",
+                "label": "node_modules/",
+                "sub": "Prod Only"
+              }
+            ],
+            "steps": [
+              {
+                "title": "نسخ ملفات التعريف أولاً",
+                "say": "في <bdi>Dockerfile</bdi> بننسخ <bdi>package.json</bdi> و <bdi>package-lock.json</bdi> الأول للاستفادة من كاش Docker.",
+                "from": "ci",
+                "to": "pkg",
+                "tone": "accent",
+                "packet": "COPY manifests",
+                "codeLine": 3
+              },
+              {
+                "title": "تشغيل npm ci --omit=dev",
+                "say": "أمر <bdi>npm ci</bdi> بيقرأ من <bdi>package-lock.json</bdi> فقط وبيرفض لو فيه أي تعارض.",
+                "from": "ci",
+                "to": "lock",
+                "tone": "amber",
+                "packet": "npm ci --omit=dev",
+                "codeLine": 4,
+                "inspect": {
+                  "summary": "npm ci Clean Deterministic Build",
+                  "segments": [
+                    {
+                      "name": "Wipe node_modules",
+                      "bytes": 20,
+                      "tone": "bad"
+                    },
+                    {
+                      "name": "Verify Lock Sync",
+                      "bytes": 32,
+                      "tone": "amber"
+                    },
+                    {
+                      "name": "Prod Install",
+                      "bytes": 64,
+                      "tone": "ok"
+                    }
+                  ],
+                  "layers": [
+                    {
+                      "name": "DOCKER_STEP",
+                      "tone": "amber",
+                      "fields": [
+                        [
+                          "cmd",
+                          "npm ci --omit=dev"
+                        ],
+                        [
+                          "mutates_lock",
+                          "never"
+                        ]
+                      ]
+                    },
+                    {
+                      "name": "SECURITY",
+                      "tone": "ok",
+                      "fields": [
+                        [
+                          "devDependencies",
+                          "excluded"
+                        ],
+                        [
+                          "image_size",
+                          "minimal"
+                        ]
+                      ]
+                    }
+                  ],
+                  "raw": "COPY package.json package-lock.json ./\nRUN npm ci --omit=dev",
+                  "note": "استخدام --omit=dev بيشيل أدوات التطوير زي eslint من صورة الإنتاج لتقليل الحجم والثغرات."
+                }
+              },
+              {
+                "title": "تثبيت اعتماديات الإنتاج فقط",
+                "say": "بيتم بناء <bdi>node_modules</bdi> نضيف خالي من <bdi>devDependencies</bdi>.",
+                "from": "lock",
+                "to": "nm",
+                "tone": "ok",
+                "packet": "Prod Deps",
+                "codeLine": 4
+              },
+              {
+                "title": "تشغيل السيرفر",
+                "say": "أخيراً <bdi>Docker</bdi> يشغّل <bdi>node server.js</bdi> في بيئة آمنة وخفيفة.",
+                "from": "ci",
+                "to": "nm",
+                "tone": "ok",
+                "packet": "node server.js",
+                "codeLine": 6,
+                "focus": "all"
+              }
+            ]
+          }
         }
       ],
       "stages": [
@@ -975,6 +1271,10 @@
     {
       "q": "إزاي تحمي شركتك من هجوم Dependency Confusion في NPM؟",
       "a": "باستخدام Scoped Packages زي @company/pkg وتوجيهها في .npmrc للـ Private Registry، مع فحص npm audit والـ integrity hashes."
+    },
+    {
+      "q": "إيه الفرق بين dependencies و devDependencies في الإنتاج؟",
+      "a": "حزم dependencies ضرورية لتشغيل التطبيق في الإنتاج (زي express)، أما devDependencies فللتطوير والاختبار فقط وممكن استبعادها بأمر npm ci --omit=dev."
     }
   ]
 }

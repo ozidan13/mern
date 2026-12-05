@@ -58,12 +58,32 @@
             "ثانياً استخدم خوارزمية <bdi><code>scram-sha-256</code></bdi> دايماً وأوعى تستخدم <bdi><code>trust</code></bdi> (بيدخل أي حد بدون باسورد!) أو <bdi><code>md5</code></bdi> (قديمة وضعيفة ضد الـ Replay و الـ Brute Force)."
           ],
           "table": {
-            "headers": ["الطريقة في pg_hba.conf", "الأمان", "الحكم في الإنتاج"],
+            "headers": [
+              "الطريقة في pg_hba.conf",
+              "الأمان",
+              "الحكم في الإنتاج"
+            ],
             "rows": [
-              ["<code>scram-sha-256</code>", "عالي جداً (Challenge-Response)", "المعيار الإلزامي في الإنتاج"],
-              ["<code>cert</code>", "شهادات عميل TLS (mTLS)", "ممتاز للخدمات الحساسة والـ Replication"],
-              ["<code>md5</code>", "تشفير قديم ومكسور", "ممنوع — رقّي لـ <code>scram-sha-256</code>"],
-              ["<code>trust</code>", "بدون كلمة سر نهائياً!", "كارثة أمنية — ممنوع تماماً"]
+              [
+                "<code>scram-sha-256</code>",
+                "عالي جداً (Challenge-Response)",
+                "المعيار الإلزامي في الإنتاج"
+              ],
+              [
+                "<code>cert</code>",
+                "شهادات عميل TLS (mTLS)",
+                "ممتاز للخدمات الحساسة والـ Replication"
+              ],
+              [
+                "<code>md5</code>",
+                "تشفير قديم ومكسور",
+                "ممنوع — رقّي لـ <code>scram-sha-256</code>"
+              ],
+              [
+                "<code>trust</code>",
+                "بدون كلمة سر نهائياً!",
+                "كارثة أمنية — ممنوع تماماً"
+              ]
             ]
           },
           "filename": "pg_hba.conf",
@@ -172,7 +192,7 @@
             "text": "لو التطبيق شغال بنفس اليوزر اللي أنشأ الجدول (Table Owner)، أمر <bdi><code>ENABLE ROW LEVEL SECURITY</code></bdi> لوحده مش هيتطبق عليه إلا لو زوّدت <bdi><code>FORCE ROW LEVEL SECURITY</code></bdi> أو فصلت يوزر التطبيق عن الـ Owner!"
           },
           "filename": "rls_setup.sql",
-          "code": "-- 1. تفعيل وإجبار RLS حتى على مالك الجدول\nALTER TABLE invoices [[0|ENABLE ROW LEVEL SECURITY]];\nALTER TABLE invoices [[1|FORCE ROW LEVEL SECURITY]];\n\n-- 2. سياسة العزل باستخدام متغير الجلسة\nCREATE POLICY tenant_isolation ON invoices\n  FOR ALL TO app_user\n  [[2|USING (tenant_id = current_setting('app.tenant_id', true)::uuid)]]\n  [[3|WITH CHECK (tenant_id = current_setting('app.tenant_id', true)::uuid)]];",
+          "code": "-- 1. تفعيل وإجبار RLS حتى على مالك الجدول\nALTER TABLE invoices [[0|ENABLE ROW LEVEL SECURITY]];\nALTER TABLE invoices [[1|FORCE ROW LEVEL SECURITY]];\n\n-- 2. سياسة العزل باستخدام متغير الجلسة\nCREATE POLICY tenant_isolation ON invoices\n  FOR ALL TO app_user\n  [[2|USING (tenant_id = current_setting('app.tenant_id', true)::uuid)]]\n  WITH CHECK (\n    [[3|tenant_id = current_setting('app.tenant_id', true)::uuid]]\n  );",
           "spots": [
             {
               "title": "ENABLE ROW LEVEL SECURITY",
@@ -201,7 +221,7 @@
             "أخيراً من ناحية الأداء: سياسة RLS بتتحول داخلياً لشرط <bdi><code>WHERE</code></bdi> إضافي على كل استعلام! عشان كده <strong>لازم</strong> يكون عندك Index على <bdi><code>(tenant_id, ...)</code></bdi> وإلا كل استعلام محمي بـ RLS هيتحول لـ <bdi><code>Seq Scan</code></bdi> بطيء."
           ],
           "filename": "rls_runtime.sql",
-          "code": "-- فهرس مركب أساسي لتسريع كل استعلامات RLS\nCREATE INDEX idx_invoices_tenant ON invoices ([[0|tenant_id]], created_at DESC);\n\n-- في كود التطبيق (آمن مع PgBouncer Transaction Mode):\nBEGIN;\nSELECT [[1|set_config('app.tenant_id', '550e8400-e29b-41d4-a716-446655440000', true)]];\n[[2|SELECT id, total FROM invoices;]] -- يرجع فواتير هذا العميل فقط!\nCOMMIT;",
+          "code": "-- فهرس مركب أساسي لتسريع كل استعلامات RLS\nCREATE INDEX idx_invoices_tenant\n  ON invoices ([[0|tenant_id]], created_at DESC);\n\n-- في كود التطبيق (آمن مع PgBouncer Transaction Mode):\nBEGIN;\nSELECT [[1|set_config('app.tenant_id',]]\n  '550e8400-e29b-41d4-a716-446655440000', true);\n[[2|SELECT id, total FROM invoices;]] -- فواتير العميل ده فقط!\nCOMMIT;",
           "spots": [
             {
               "title": "فهرس tenant_id أول عمود",
@@ -216,7 +236,171 @@
               "say": "حتى لو المطور نسي WHERE tenant_id، محرك PostgreSQL هيطبق السياسة أوتوماتيك!"
             }
           ],
-          "tip": "تقدر تتأكد إن سياسة RLS بتستخدم الفهرس عن طريق تشغيل <bdi><code>EXPLAIN ANALYZE</code></bdi> بعد التحويل لدور التطبيق بـ <bdi><code>SET ROLE app_user;</code></bdi>."
+          "tip": "تقدر تتأكد إن سياسة RLS بتستخدم الفهرس عن طريق تشغيل <bdi><code>EXPLAIN ANALYZE</code></bdi> بعد التحويل لدور التطبيق بـ <bdi><code>SET ROLE app_user;</code></bdi>.",
+          "scene": {
+            "title": "رحلة عزل الـ Multi-Tenant: PgBouncer ← SET LOCAL ← RLS",
+            "nodes": [
+              {
+                "id": "api",
+                "icon": "api",
+                "label": "Node.js API",
+                "sub": "Tenant A Request"
+              },
+              {
+                "id": "router",
+                "icon": "router",
+                "label": "PgBouncer",
+                "sub": "Transaction Pool"
+              },
+              {
+                "id": "shield",
+                "icon": "shield",
+                "label": "RLS Guard",
+                "sub": "USING + CHECK"
+              },
+              {
+                "id": "cache",
+                "icon": "cache",
+                "label": "Composite Index",
+                "sub": "(tenant_id, ...)"
+              },
+              {
+                "id": "db",
+                "icon": "db",
+                "label": "Invoices Table",
+                "sub": "Isolated Rows"
+              }
+            ],
+            "links": [
+              {
+                "from": "api",
+                "to": "router",
+                "label": "BEGIN"
+              },
+              {
+                "from": "router",
+                "to": "shield",
+                "label": "set_config"
+              },
+              {
+                "from": "shield",
+                "to": "cache",
+                "label": "tenant_id ="
+              },
+              {
+                "from": "cache",
+                "to": "db",
+                "label": "Fetch"
+              }
+            ],
+            "steps": [
+              {
+                "title": "فتح معاملة وإرسال هوية العميل",
+                "say": "تطبيق الـ <bdi><code>Node.js</code></bdi> بيفتح <bdi><code>BEGIN</code></bdi> عبر <bdi><code>PgBouncer</code></bdi> ويمرّر رقم الـ <bdi><code>tenant_id</code></bdi>.",
+                "from": "api",
+                "to": "router",
+                "tone": "amber",
+                "packet": "BEGIN + tenant_id",
+                "badge": {
+                  "node": "router",
+                  "text": "Tx Pool"
+                },
+                "codeLine": 6
+              },
+              {
+                "title": "ضبط المتغير المحلي وتطبيق سياسة RLS",
+                "say": "دالة <bdi><code>set_config(..., true)</code></bdi> بتضبط السياق للمعاملة الحالية بس، وسياسة الـ <bdi><code>RLS</code></bdi> تحقن فلتر العزل تلقائياً.",
+                "from": "router",
+                "to": "shield",
+                "tone": "accent",
+                "packet": "app.tenant_id (local)",
+                "badge": {
+                  "node": "shield",
+                  "text": "Fail-Closed"
+                },
+                "codeLine": [
+                  7,
+                  8
+                ],
+                "inspect": {
+                  "summary": "Transaction-Local GUC + RLS Filter Injection",
+                  "segments": [
+                    {
+                      "name": "set_config (is_local=true)",
+                      "bytes": 42,
+                      "tone": "accent"
+                    },
+                    {
+                      "name": "RLS Policy Predicate",
+                      "bytes": 54,
+                      "tone": "ok"
+                    }
+                  ],
+                  "layers": [
+                    {
+                      "name": "GUC SESSION CONTEXT",
+                      "tone": "accent",
+                      "fields": [
+                        [
+                          "setting",
+                          "app.tenant_id"
+                        ],
+                        [
+                          "is_local",
+                          "true (cleared on COMMIT)"
+                        ]
+                      ]
+                    },
+                    {
+                      "name": "PLANNER REWRITE",
+                      "tone": "ok",
+                      "fields": [
+                        [
+                          "injected_filter",
+                          "tenant_id = current_setting('app.tenant_id', true)::uuid"
+                        ]
+                      ]
+                    }
+                  ],
+                  "raw": "SELECT set_config('app.tenant_id', '550e8400-...', true);\nSELECT id, total FROM invoices;",
+                  "note": "استخدام <bdi><code>true</code></bdi> في <bdi><code>set_config</code></bdi> بيمنع تسرب بيانات عميل لعميل تاني جوا <bdi><code>PgBouncer</code></bdi>."
+                }
+              },
+              {
+                "title": "تسريع الفلترة بالفهرس المركب",
+                "say": "بفضل الفهرس <bdi><code>(tenant_id, created_at DESC)</code></bdi>، استعلام الـ <bdi><code>RLS</code></bdi> بيضرب الفهرس فوراً بدل مسح الجدول كله.",
+                "from": "shield",
+                "to": "cache",
+                "tone": "ok",
+                "packet": "Index Cond: tenant_id",
+                "badge": {
+                  "node": "cache",
+                  "text": "Index Scan"
+                },
+                "codeLine": [
+                  2,
+                  3
+                ]
+              },
+              {
+                "title": "إرجاع صفوف العميل ومسح السياق عند COMMIT",
+                "say": "بترجع فواتير العميل ده بس، ومع <bdi><code>COMMIT</code></bdi> المتغير يتمسح أوتوماتيك قبل ما الاتصال يرجع للـ Pool.",
+                "from": "cache",
+                "to": "db",
+                "tone": "ok",
+                "packet": "Tenant A Rows Only",
+                "badge": {
+                  "node": "db",
+                  "text": "COMMIT Clean"
+                },
+                "codeLine": [
+                  9,
+                  10
+                ],
+                "focus": "all"
+              }
+            ]
+          }
         }
       ],
       "stages": [
@@ -225,7 +409,7 @@
           "type": "explore",
           "prompt": "افحص سياسة عزل العملاء (RLS) دي واضغط على الـ 3 نقاط المتعلمة عشان تفرّق بين USING و WITH CHECK و current_setting.",
           "coach": "فهم الفرق بين USING و WITH CHECK هو أهم سؤال إنترفيو في PostgreSQL RLS.",
-          "code": "CREATE POLICY p_tenant ON orders\n  FOR ALL TO app_user\n  [[0|USING (tenant_id = current_setting('app.tenant_id', true)::uuid)]]\n  [[1|WITH CHECK (tenant_id = current_setting('app.tenant_id', true)::uuid)]];\n-- [[2|ALTER TABLE orders FORCE ROW LEVEL SECURITY;]]",
+          "code": "CREATE POLICY p_tenant ON orders\n  FOR ALL TO app_user\n  [[0|USING (tenant_id = current_setting('app.tenant_id', true)::uuid)]]\n  WITH CHECK (\n    [[1|tenant_id = current_setting('app.tenant_id', true)::uuid]]\n  );\n-- [[2|ALTER TABLE orders FORCE ROW LEVEL SECURITY;]]",
           "spots": [
             {
               "title": "USING",
@@ -333,12 +517,32 @@
             "النسخ الفيزيائي هو <strong>الحجر الأساس</strong> لأي نظام إنتاج كبير: استعادته أسرع بكتير لأن الفهارس جاهزة ومش بتتبني من الصفر، وهو الطريقة الوحيدة اللي بتدعم <bdi><code>Point-in-Time Recovery (PITR)</code></bdi> وبناء <bdi><code>Streaming Read Replicas</code></bdi>. عيبه الوحيد: لازم نفس الـ Major Version ونفس معمارية الـ CPU."
           ],
           "table": {
-            "headers": ["المقارنة", "Logical (pg_dump)", "Physical (pg_basebackup)"],
+            "headers": [
+              "المقارنة",
+              "Logical (pg_dump)",
+              "Physical (pg_basebackup)"
+            ],
             "rows": [
-              ["المستوى", "قاعدة بيانات أو جدول واحد", "الكلستر كله (ملفات القرص)"],
-              ["دعم PITR (الرجوع بالثانية)", "لأ (لحظة الـ Dump فقط)", "نعم! مع WAL Archiving"],
-              ["الترقية بين Major Versions", "نعم (مثلاً PG 15 ← PG 18)", "لأ (نفس الـ Major Version)"],
-              ["سرعة استعادة 500GB", "بطيئة (يعيد بناء الـ Indexes)", "سريعة جداً (فك ملفات جاهزة)"]
+              [
+                "المستوى",
+                "قاعدة بيانات أو جدول واحد",
+                "الكلستر كله (ملفات القرص)"
+              ],
+              [
+                "دعم PITR (الرجوع بالثانية)",
+                "لأ (لحظة الـ Dump فقط)",
+                "نعم! مع WAL Archiving"
+              ],
+              [
+                "الترقية بين Major Versions",
+                "نعم (مثلاً PG 15 ← PG 18)",
+                "لأ (نفس الـ Major Version)"
+              ],
+              [
+                "سرعة استعادة 500GB",
+                "بطيئة (يعيد بناء الـ Indexes)",
+                "سريعة جداً (فك ملفات جاهزة)"
+              ]
             ]
           },
           "filename": "physical_backup.sh",
@@ -368,8 +572,14 @@
           "coach": "اسأل نفسك: هل محتاج استعادة جدول/ترقية إصدار ولا كلستر ضخم و PITR؟",
           "layout": "columns",
           "buckets": [
-            { "id": "logical", "label": "Logical (pg_dump / pg_restore)" },
-            { "id": "physical", "label": "Physical (pg_basebackup)" }
+            {
+              "id": "logical",
+              "label": "Logical (pg_dump / pg_restore)"
+            },
+            {
+              "id": "physical",
+              "label": "Physical (pg_basebackup)"
+            }
           ],
           "items": [
             {
@@ -511,7 +721,171 @@
               "say": "promote معناها بمجرد الوصول للهدف افتح الداتابيز للقراءة والكتابة (أو pause للفحص أولاً)."
             }
           ],
-          "tip": "في الحوادث الحقيقية، كتير من مهندسي الـ SRE بيستخدموا <bdi><code>recovery_target_action = 'pause'</code></bdi> الأول عشان يفحصوا البيانات بـ <bdi><code>SELECT</code></bdi> ويتأكدوا إن الجدول رجع سليم قبل ما يعملوا <bdi><code>SELECT pg_wal_replay_resume();</code></bdi>."
+          "tip": "في الحوادث الحقيقية، كتير من مهندسي الـ SRE بيستخدموا <bdi><code>recovery_target_action = 'pause'</code></bdi> الأول عشان يفحصوا البيانات بـ <bdi><code>SELECT</code></bdi> ويتأكدوا إن الجدول رجع سليم قبل ما يعملوا <bdi><code>SELECT pg_wal_replay_resume();</code></bdi>.",
+          "scene": {
+            "title": "آلة الزمن PITR: Base Backup + WAL Replay لحد قبل الكارثة",
+            "nodes": [
+              {
+                "id": "cloud",
+                "icon": "cloud",
+                "label": "S3 / pgBackRest",
+                "sub": "Base + WAL Archive"
+              },
+              {
+                "id": "db",
+                "icon": "db",
+                "label": "New PGDATA",
+                "sub": "recovery.signal"
+              },
+              {
+                "id": "worker",
+                "icon": "worker",
+                "label": "WAL Replay",
+                "sub": "restore_command"
+              },
+              {
+                "id": "shield",
+                "icon": "shield",
+                "label": "Target Guard",
+                "sub": "14:23:05+00"
+              },
+              {
+                "id": "client",
+                "icon": "client",
+                "label": "SRE Check",
+                "sub": "Verified DB"
+              }
+            ],
+            "links": [
+              {
+                "from": "cloud",
+                "to": "db",
+                "label": "Base Backup"
+              },
+              {
+                "from": "cloud",
+                "to": "worker",
+                "label": "WAL Stream"
+              },
+              {
+                "from": "worker",
+                "to": "shield",
+                "label": "LSN Time"
+              },
+              {
+                "from": "shield",
+                "to": "client",
+                "label": "Promote"
+              }
+            ],
+            "steps": [
+              {
+                "title": "استعادة آخر Base Backup ووضع recovery.signal",
+                "say": "بنجيب سيرفر جديد ونفك فيه آخر نسخة فيزيائية من <bdi><code>S3</code></bdi> ونحط ملف <bdi><code>recovery.signal</code></bdi> الفاضي.",
+                "from": "cloud",
+                "to": "db",
+                "tone": "accent",
+                "packet": "Base Backup + Signal",
+                "badge": {
+                  "node": "db",
+                  "text": "Recovery Mode"
+                },
+                "codeLine": 2
+              },
+              {
+                "title": "سحب ملفات الـ WAL المؤرشفة بالترتيب",
+                "say": "أمر <bdi><code>restore_command</code></bdi> بيسحب مقاطع الـ <bdi><code>WAL</code></bdi> المتسلسلة ويعيد تشغيلها لقطة بلقطة.",
+                "from": "cloud",
+                "to": "worker",
+                "tone": "amber",
+                "packet": "archive-get WAL",
+                "badge": {
+                  "node": "worker",
+                  "text": "Replaying"
+                },
+                "codeLine": 5
+              },
+              {
+                "title": "التوقف قبل الحذف الكارثي بـ 5 ثواني",
+                "say": "بمجرد الوصول للوقت المحدد <bdi><code>14:23:05+00</code></bdi>، المحرك بيوقف إعادة التشغيل قبل جملة <bdi><code>DELETE</code></bdi> الكارثية!",
+                "from": "worker",
+                "to": "shield",
+                "tone": "ok",
+                "packet": "Stop @ 14:23:05",
+                "badge": {
+                  "node": "shield",
+                  "text": "Zero Loss"
+                },
+                "codeLine": 6,
+                "inspect": {
+                  "summary": "PITR Timeline Cutoff Before Accidental DELETE",
+                  "segments": [
+                    {
+                      "name": "Base Backup (02:00)",
+                      "bytes": 120,
+                      "tone": "accent"
+                    },
+                    {
+                      "name": "WAL Replay (02:00..14:23:05)",
+                      "bytes": 80,
+                      "tone": "ok"
+                    },
+                    {
+                      "name": "Skipped DELETE (14:23:10)",
+                      "bytes": 20,
+                      "tone": "bad"
+                    }
+                  ],
+                  "layers": [
+                    {
+                      "name": "RECOVERY TARGET",
+                      "tone": "ok",
+                      "fields": [
+                        [
+                          "recovery_target_time",
+                          "2026-05-01 14:23:05+00"
+                        ],
+                        [
+                          "action",
+                          "promote"
+                        ]
+                      ]
+                    },
+                    {
+                      "name": "SKIPPED DISASTER",
+                      "tone": "bad",
+                      "fields": [
+                        [
+                          "event_time",
+                          "14:23:10+00"
+                        ],
+                        [
+                          "statement",
+                          "DELETE FROM orders; (not replayed)"
+                        ]
+                      ]
+                    }
+                  ],
+                  "raw": "restore_command = 'pgbackrest --stanza=prod archive-get %f %p'\nrecovery_target_time = '2026-05-01 14:23:05+00'\nrecovery_target_action = 'promote'",
+                  "note": "ممكن تخلي <bdi><code>recovery_target_action = 'pause'</code></bdi> لو عايز تفحص البيانات بـ <bdi><code>SELECT</code></bdi> قبل فتح الكتابة."
+                }
+              },
+              {
+                "title": "ترقية السيرفر للعمل في الإنتاج",
+                "say": "الأمر <bdi><code>promote</code></bdi> بيقفل وضع الاستعادة ويفتح الداتابيز للعمل بكل طلبات العملاء سليمة.",
+                "from": "shield",
+                "to": "client",
+                "tone": "ok",
+                "packet": "DB Promoted",
+                "badge": {
+                  "node": "client",
+                  "text": "Online"
+                },
+                "codeLine": 7,
+                "focus": "all"
+              }
+            ]
+          }
         }
       ],
       "stages": [
@@ -565,6 +939,65 @@
               "why": "حفظ أرشيف الـ WAL جوا نفس مجلد PGDATA وعلى نفس القرص كارثة! لو القرص وقع أو السيرفر اتحذف هتفقد النسخة والأرشيف معاً؛ لازم مخزن خارجي زي S3."
             }
           ]
+        },
+        {
+          "id": "s4-4",
+          "type": "trace",
+          "prompt": "فكّينا الـ Base Backup في New PGDATA وحطينا ملف recovery.signal عشان ننقذ جدول orders قبل حذف الساعة 14:23:10. محرك WAL Replay هيسحب ملفات الـ WAL المؤرشفة منين؟",
+          "from": "worker",
+          "answer": "cloud",
+          "packet": "restore_command",
+          "tone": "amber",
+          "history": [
+            {
+              "from": "cloud",
+              "to": "db",
+              "packet": "Base Backup + recovery.signal",
+              "tone": "accent"
+            }
+          ],
+          "nodes": [
+            {
+              "id": "cloud",
+              "icon": "cloud",
+              "label": "S3 / pgBackRest",
+              "why": "صح! restore_command بيسحب مقاطع الـ WAL المتسلسلة من المخزن الخارجي عشان يعيد تشغيل التغييرات."
+            },
+            {
+              "id": "db",
+              "icon": "db",
+              "label": "New PGDATA",
+              "why": "ده المجلد الجديد اللي بنعيد بناء الداتابيز جواه؛ مش معاه ملفات الـ WAL اللي حصلت بعد الـ Base Backup."
+            },
+            {
+              "id": "worker",
+              "icon": "worker",
+              "label": "WAL Replay",
+              "why": "عملية الـ Replay واقفة هنا ومحتاجة تجيب مقاطع الـ WAL من مصدر الأرشفة."
+            },
+            {
+              "id": "shield",
+              "icon": "shield",
+              "label": "Target Guard",
+              "why": "ده اللي بيراقب توقيت التوقف بعد ما نسحب الـ WAL ونعيد تشغيله."
+            }
+          ],
+          "links": [
+            {
+              "from": "cloud",
+              "to": "db"
+            },
+            {
+              "from": "worker",
+              "to": "cloud"
+            },
+            {
+              "from": "worker",
+              "to": "shield"
+            }
+          ],
+          "hint": "الـ archive_command كانت بترفع مقاطع الـ WAL فين قبل الحادثة؟",
+          "why": "في الـ PITR، أمر restore_command بيسحب الـ WAL من نفس مخزن الأرشفة الخارجي (S3 / pgBackRest) لحد recovery_target_time."
         }
       ]
     },
@@ -584,11 +1017,31 @@
             "<bdi><code>RTO</code></bdi> بيجاوب على سؤال: <strong>أقصى وقت مسموح فيه إن الخدمة تفضل واقعة لحد ما نرجع شغالين؟</strong> الـ RTO بيتأثر بحجم الداتابيز، سرعة تنزيل الـ Base Backup، وعدد ملفات WAL اللي محتاجة إعادة تشغيل (Replay). عشان تقلل الـ RTO، خد Base Backup متكرر (مثلاً يومياً أو Incremental بـ <bdi><code>pgBackRest</code></bdi>) أو جهّز <bdi><code>Hot Standby Replica</code></bdi> للتحويل في ثواني."
           ],
           "table": {
-            "headers": ["الاستراتيجية", "الـ RPO المتوقع", "الـ RTO المتوقع", "التكلفة والتعقيد"],
+            "headers": [
+              "الاستراتيجية",
+              "الـ RPO المتوقع",
+              "الـ RTO المتوقع",
+              "التكلفة والتعقيد"
+            ],
             "rows": [
-              ["<code>pg_dump</code> يومي فقط", "لحد 24 ساعة", "ساعات (إعادة بناء فهارس)", "منخفضة (للمشاريع الصغيرة)"],
-              ["<code>pg_basebackup</code> + WAL (<code>archive_timeout=60</code>)", "≤ 1 دقيقة", "15–45 دقيقة", "متوسطة (المعيار القياسي)"],
-              ["Streaming Replica + WAL Archiving", "ثواني (أو 0 بـ Sync)", "< 1 دقيقة (Failover)", "عالية (أنظمة مالية/حرجة)"]
+              [
+                "<code>pg_dump</code> يومي فقط",
+                "لحد 24 ساعة",
+                "ساعات (إعادة بناء فهارس)",
+                "منخفضة (للمشاريع الصغيرة)"
+              ],
+              [
+                "<code>pg_basebackup</code> + WAL (<code>archive_timeout=60</code>)",
+                "≤ 1 دقيقة",
+                "15–45 دقيقة",
+                "متوسطة (المعيار القياسي)"
+              ],
+              [
+                "Streaming Replica + WAL Archiving",
+                "ثواني (أو 0 بـ Sync)",
+                "< 1 دقيقة (Failover)",
+                "عالية (أنظمة مالية/حرجة)"
+              ]
             ]
           },
           "filename": "dr_tuning.conf",
@@ -648,10 +1101,22 @@
           "prompt": "وصّل كل مصطلح في خطة التعافي من الكوارث (DR) بالتعريف الدقيق بتاعه:",
           "coach": "فرّق كويس بين الوقت المسموح لفقد البيانات والوقت المسموح لتوقف الخدمة.",
           "pairs": [
-            ["RPO", "أقصى فترة بيانات مسموح بفقدانها عند وقوع كارثة"],
-            ["RTO", "أقصى وقت مسموح فيه بتوقف الخدمة لحد ما ترجع شغالة"],
-            ["archive_timeout", "يجبر رفع مقطع الـ WAL للأرشيف كل فترة محددة لتقليل الـ RPO"],
-            ["S3 Object Lock", "يمنع حذف أو تعديل النسخ الاحتياطية لحمايتها من هجمات الفدية"]
+            [
+              "RPO",
+              "أقصى فترة بيانات مسموح بفقدانها عند وقوع كارثة"
+            ],
+            [
+              "RTO",
+              "أقصى وقت مسموح فيه بتوقف الخدمة لحد ما ترجع شغالة"
+            ],
+            [
+              "archive_timeout",
+              "يجبر رفع مقطع الـ WAL للأرشيف كل فترة محددة لتقليل الـ RPO"
+            ],
+            [
+              "S3 Object Lock",
+              "يمنع حذف أو تعديل النسخ الاحتياطية لحمايتها من هجمات الفدية"
+            ]
           ]
         },
         {

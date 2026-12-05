@@ -257,7 +257,7 @@
             "لو الهيدر ناقص أو التوكن منتهي أو مزوّر، لازم ترجّع <bdi>401 Unauthorized</bdi> مع <bdi>return</bdi> عشان الطلب يقف وما يكملش للـ Controller!"
           ],
           "filename": "verify-auth.js",
-          "code": "import jwt from \"jsonwebtoken\";\n\nexport const verifyAuth = (req, res, next) => {\n  const [[0|authHeader]] = req.headers.authorization;\n  if (!authHeader?.startsWith(\"Bearer \")) {\n    return res.status(401).json({ error: \"Missing token\" });\n  }\n  const token = authHeader.split(\" \").at(1);\n  try {\n    const decoded = [[1|jwt.verify]](token, process.env.JWT_ACCESS_SECRET);\n    [[2|req.user]] = decoded;\n    next();\n  } catch {\n    return res.status(401).json({ error: \"Invalid or expired\" });\n  }\n};",
+          "code": "import jwt from \"jsonwebtoken\";\n\nexport const verifyAuth = (req, res, next) => {\n  const [[0|authHeader]] = req.headers.authorization;\n  if (!authHeader?.startsWith(\"Bearer \")) {\n    return res.status(401).json({ error: \"Missing token\" });\n  }\n  const token = authHeader.split(\" \").at(1);\n  try {\n    const secret = process.env.JWT_ACCESS_SECRET;\n    const decoded = [[1|jwt.verify]](token, secret);\n    [[2|req.user]] = decoded;\n    next();\n  } catch {\n    return res.status(401).json({ error: \"Invalid or expired\" });\n  }\n};",
           "spots": [
             {
               "title": "قراءة Authorization Header",
@@ -275,7 +275,147 @@
           "console": [
             "GET /api/me (valid Bearer) => 200 { user: 'u_42' }",
             "GET /api/me (no header)    => 401 { error: 'Missing token' }"
-          ]
+          ],
+          "scene": {
+            "title": "رحلة التحقق من التوكن في وسيط verifyAuth",
+            "nodes": [
+              {
+                "id": "client",
+                "icon": "browser",
+                "label": "Client",
+                "sub": "Authorization: Bearer"
+              },
+              {
+                "id": "mw",
+                "icon": "shield",
+                "label": "verifyAuth()",
+                "sub": "jwt.verify()"
+              },
+              {
+                "id": "err401",
+                "icon": "api",
+                "label": "401 Unauthorized",
+                "sub": "Missing / Invalid"
+              },
+              {
+                "id": "route",
+                "icon": "server",
+                "label": "Protected Route",
+                "sub": "req.user"
+              }
+            ],
+            "links": [
+              {
+                "from": "client",
+                "to": "mw",
+                "label": "Bearer JWT"
+              },
+              {
+                "from": "mw",
+                "to": "err401",
+                "label": "Invalid"
+              },
+              {
+                "from": "mw",
+                "to": "route",
+                "label": "next()"
+              }
+            ],
+            "steps": [
+              {
+                "title": "استخراج Header التوثيق",
+                "say": "الوسيط بيقرأ <bdi>req.headers.authorization</bdi> ويتأكد إنه بيبدأ بكلمة <bdi>Bearer </bdi>.",
+                "from": "client",
+                "to": "mw",
+                "tone": "amber",
+                "packet": "Bearer eyJhbG...",
+                "codeLine": [
+                  4,
+                  5
+                ],
+                "lock": true
+              },
+              {
+                "title": "رفض الطلبات بدون توكن (401)",
+                "say": "لو الهيدر مش موجود أو صيغته غلط، بنرجع <bdi>401 Unauthorized</bdi> فوراً.",
+                "from": "mw",
+                "to": "err401",
+                "tone": "bad",
+                "packet": "401 Missing Token",
+                "codeLine": 6
+              },
+              {
+                "title": "فحص التوقيع وحقن req.user",
+                "say": "<bdi>jwt.verify()</bdi> بتتأكد من التوقيع ومدة الصلاحية، وبعدين بنحط البيانات في <bdi>req.user</bdi>.",
+                "from": "mw",
+                "to": "mw",
+                "tone": "ok",
+                "packet": "req.user = decoded",
+                "codeLine": [
+                  10,
+                  11
+                ],
+                "inspect": {
+                  "summary": "JWT Signature & Expiry Verification",
+                  "segments": [
+                    {
+                      "name": "Header (alg)",
+                      "bytes": 24,
+                      "tone": "accent"
+                    },
+                    {
+                      "name": "Payload (sub, exp)",
+                      "bytes": 56,
+                      "tone": "amber"
+                    },
+                    {
+                      "name": "HMAC Signature",
+                      "bytes": 43,
+                      "tone": "ok"
+                    }
+                  ],
+                  "layers": [
+                    {
+                      "name": "VERIFY",
+                      "tone": "ok",
+                      "fields": [
+                        [
+                          "Secret",
+                          "JWT_ACCESS_SECRET"
+                        ],
+                        [
+                          "Valid",
+                          "true"
+                        ]
+                      ]
+                    },
+                    {
+                      "name": "INJECT",
+                      "tone": "accent",
+                      "fields": [
+                        [
+                          "req.user",
+                          "{ sub: \"u_42\", role: \"user\" }"
+                        ]
+                      ]
+                    }
+                  ],
+                  "raw": "const decoded = jwt.verify(token, secret);\nreq.user = decoded;\nnext();",
+                  "note": "إياك تستخدم jwt.decode() في التحقق لأنها مش بتفحص التوقيع أصلاً!"
+                }
+              },
+              {
+                "title": "تمرير الطلب للمسار المحمي",
+                "say": "الوسيط بينادي <bdi>next()</bdi> والمسار المحمي بيستقبل الطلب ومعاه هوية المستخدم.",
+                "from": "mw",
+                "to": "route",
+                "tone": "ok",
+                "packet": "next() -> Protected",
+                "codeLine": 12,
+                "focus": "all"
+              }
+            ]
+          }
         }
       ],
       "stages": [
@@ -524,7 +664,154 @@
           "console": [
             "Refresh #1 (jti_1) => OK, issued jti_2 (jti_1 marked used)",
             "Replay jti_1       => 403 BREACH! Family revoked"
-          ]
+          ],
+          "scene": {
+            "title": "تدوير Refresh Token وكشف سرقة الجلسات (Reuse Detection)",
+            "nodes": [
+              {
+                "id": "client",
+                "icon": "browser",
+                "label": "Client / Attacker",
+                "sub": "Cookie: refreshToken"
+              },
+              {
+                "id": "api",
+                "icon": "api",
+                "label": "/api/auth/refresh",
+                "sub": "jwt.verify()"
+              },
+              {
+                "id": "store",
+                "icon": "db",
+                "label": "TokenStore",
+                "sub": "jti & familyId"
+              },
+              {
+                "id": "revoke",
+                "icon": "shield",
+                "label": "Revoke Family",
+                "sub": "403 Reuse Detected!"
+              }
+            ],
+            "links": [
+              {
+                "from": "client",
+                "to": "api",
+                "label": "refreshToken"
+              },
+              {
+                "from": "api",
+                "to": "store",
+                "label": "Find jti"
+              },
+              {
+                "from": "store",
+                "to": "revoke",
+                "label": "used === true"
+              },
+              {
+                "from": "store",
+                "to": "client",
+                "label": "New Pair"
+              }
+            ],
+            "steps": [
+              {
+                "title": "إرسال طلب تجديد التوكن",
+                "say": "العميل (أو المهاجم) بيبعت <bdi>refreshToken</bdi> من الـ <bdi>HttpOnly Cookie</bdi> على <bdi>/api/auth/refresh</bdi>.",
+                "from": "client",
+                "to": "api",
+                "tone": "amber",
+                "packet": "POST /auth/refresh",
+                "codeLine": [
+                  2,
+                  3
+                ],
+                "lock": true
+              },
+              {
+                "title": "فحص سجل التوكن في TokenStore",
+                "say": "السيرفر بيدوّر على <bdi>data.jti</bdi> في الداتابيز عشان يعرف هل التوكن ده اتستخدم قبل كده ولا لأ.",
+                "from": "api",
+                "to": "store",
+                "tone": "violet",
+                "packet": "TokenStore.find(jti)",
+                "codeLine": 4
+              },
+              {
+                "title": "كشف إعادة الاستخدام وتدمير العائلة",
+                "say": "لو <bdi>record.used === true</bdi>، ده معناه إن التوكن اتسرق! بندمّر كل جلسات العائلة فوراً بـ <bdi>403</bdi>.",
+                "from": "store",
+                "to": "revoke",
+                "tone": "bad",
+                "packet": "revokeFamily() -> 403",
+                "codeLine": [
+                  6,
+                  9
+                ],
+                "inspect": {
+                  "summary": "Refresh Token Reuse Detection",
+                  "segments": [
+                    {
+                      "name": "jti Lookup",
+                      "bytes": 36,
+                      "tone": "amber"
+                    },
+                    {
+                      "name": "Family Revocation",
+                      "bytes": 48,
+                      "tone": "bad"
+                    }
+                  ],
+                  "layers": [
+                    {
+                      "name": "DETECTED",
+                      "tone": "bad",
+                      "fields": [
+                        [
+                          "record.used",
+                          "true"
+                        ],
+                        [
+                          "Action",
+                          "revokeFamily(familyId)"
+                        ]
+                      ]
+                    },
+                    {
+                      "name": "RESPONSE",
+                      "tone": "bad",
+                      "fields": [
+                        [
+                          "Status",
+                          "403 Forbidden"
+                        ],
+                        [
+                          "Error",
+                          "Token reuse detected"
+                        ]
+                      ]
+                    }
+                  ],
+                  "raw": "if (!record || record.used) {\n  await TokenStore.revokeFamily(data.familyId);\n  return res.status(403).json({ error: \"Token reuse detected\" });\n}",
+                  "note": "تدوير التوكن (Rotation) مع كشف إعادة الاستخدام بيقفل ثغرة سرقة الـ Refresh Token فوراً."
+                }
+              },
+              {
+                "title": "الحالة السليمة: إصدار زوج جديد",
+                "say": "لو التوكن جديد، بنعلّم عليه إنه اتستخدم ونرجع <bdi>Access + Refresh</bdi> جداد.",
+                "from": "store",
+                "to": "client",
+                "tone": "ok",
+                "packet": "200 New Token Pair",
+                "codeLine": [
+                  12,
+                  14
+                ],
+                "focus": "all"
+              }
+            ]
+          }
         },
         {
           "tab": "سيناريو السرقة خطوة بخطوة",
@@ -748,6 +1035,71 @@
           ],
           "solution": "export const verifyAuth = async (req, res, next) => {\n  const decoded = jwt.verify(token, SECRET);\n  const revoked = await redis.get(`bl:${decoded.jti}`);\n  if (revoked) return res.status(401).json({ error: \"Revoked\" });\n  req.user = decoded;\n  next();\n};",
           "why": "كده أي توكن اتعمل له Logout بيتوقف في أقل من 1ms حتى لو لسه فاضل في عمره دقايق."
+        },
+        {
+          "id": "s-trace-auth",
+          "type": "trace",
+          "prompt": "مهاجم حاول يستخدم Refresh Token قديم ومستخدم قبل كده (record.used === true) على /api/auth/refresh — النظام هيبعت التنفيذ فين فوراً لحماية حساب الضحية؟ اضغط على الـ Node الصح!",
+          "from": "store",
+          "answer": "revoke",
+          "packet": "revokeFamily(familyId)",
+          "tone": "bad",
+          "history": [
+            {
+              "from": "client",
+              "to": "api",
+              "packet": "Old Refresh Token",
+              "tone": "amber"
+            },
+            {
+              "from": "api",
+              "to": "store",
+              "packet": "find(jti) -> used:true",
+              "tone": "violet"
+            }
+          ],
+          "nodes": [
+            {
+              "id": "client",
+              "icon": "browser",
+              "label": "Attacker",
+              "why": "المهاجم لسه مستني توكن جديد؛ لازم نمنعه."
+            },
+            {
+              "id": "api",
+              "icon": "api",
+              "label": "/auth/refresh",
+              "why": "الـ Endpoint سأل TokenStore ولقى التوكن مستخدم قبل كده."
+            },
+            {
+              "id": "store",
+              "icon": "db",
+              "label": "TokenStore",
+              "why": "لقينا إن record.used === true — إيه الإجراء الأمني الفوري؟"
+            },
+            {
+              "id": "revoke",
+              "icon": "shield",
+              "label": "Revoke Family (403)",
+              "why": "عاش! لازم ندمر كل توكنات العائلة دي فوراً ونرجع 403 عشان نطرد المهاجم والضحية يسجل دخول من جديد."
+            }
+          ],
+          "links": [
+            {
+              "from": "client",
+              "to": "api"
+            },
+            {
+              "from": "api",
+              "to": "store"
+            },
+            {
+              "from": "store",
+              "to": "revoke"
+            }
+          ],
+          "hint": "إعادة استخدام Refresh Token معناها سرقة — لازم نوقف كل الجلسات المرتبطة بنفس العائلة.",
+          "why": "عند اكتشاف record.used === true، بنستدعي TokenStore.revokeFamily(familyId) لإلغاء السلسلة كلها فوراً."
         }
       ]
     },
@@ -877,6 +1229,10 @@
     {
       "q": "إزاي بنلغي Access Token فوراً قبل ما الـ 15 دقيقة تخلص؟",
       "a": "بنخزّن معرّفه jti في Redis Blacklist مع TTL بيساوي (exp - now)، فالفحص بياخد أقل من 1ms ويتمسح لوحده."
+    },
+    {
+      "q": "إيه الفرق بين jwt.verify() و jwt.decode()؟",
+      "a": "jwt.decode() بتفك الـ Base64 بس من غير فحص التوقيع، أما jwt.verify() بتفحص التوقيع السري ومدة الصلاحية (exp) وترفض أي تزوير."
     }
   ]
 }

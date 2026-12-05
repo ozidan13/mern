@@ -214,7 +214,178 @@
           "console": [
             "Initial: 0",
             "After increment: 1"
-          ]
+          ],
+          "scene": {
+            "title": "الربط الحي (Live Binding) في ESM مقابل النسخ في CommonJS",
+            "nodes": [
+              {
+                "id": "math",
+                "icon": "server",
+                "label": "mathUtils.mjs",
+                "sub": "export let counter = 0"
+              },
+              {
+                "id": "live",
+                "icon": "shield",
+                "label": "Live Binding",
+                "sub": "Read-Only Pointer"
+              },
+              {
+                "id": "app",
+                "icon": "browser",
+                "label": "app.mjs",
+                "sub": "import { counter }"
+              },
+              {
+                "id": "inc",
+                "icon": "worker",
+                "label": "increment()",
+                "sub": "counter++ -> 1"
+              }
+            ],
+            "links": [
+              {
+                "from": "math",
+                "to": "live",
+                "label": "Expose ref"
+              },
+              {
+                "from": "live",
+                "to": "app",
+                "label": "Read-Only View"
+              },
+              {
+                "from": "app",
+                "to": "inc",
+                "label": "Call increment()"
+              },
+              {
+                "from": "inc",
+                "to": "math",
+                "label": "Mutates counter"
+              }
+            ],
+            "steps": [
+              {
+                "title": "تصدير counter = 0 وربطها حياً بـ app.mjs",
+                "say": "في <bdi>ESM</bdi>، <bdi>import { counter }</bdi> مش بتنسخ الرقم <bdi>0</bdi>؛ هي بتعمل رابط حي (<bdi>Live Binding</bdi>) على المتغير الأصلي في <bdi>mathUtils.mjs</bdi>.",
+                "from": "math",
+                "to": "live",
+                "tone": "accent",
+                "packet": "Bind counter -> 0",
+                "codeLine": [
+                  2,
+                  6
+                ],
+                "facts": [
+                  [
+                    "INITIAL",
+                    "0"
+                  ],
+                  [
+                    "TYPE",
+                    "Live Binding"
+                  ]
+                ]
+              },
+              {
+                "title": "طباعة القيمة الأولية في app.mjs",
+                "say": "في السطر 7، <bdi>console.log(\"Initial:\", counter)</bdi> بتقرأ من الرابط الحي وتطبع <bdi>0</bdi>.",
+                "from": "live",
+                "to": "app",
+                "tone": "amber",
+                "packet": "Initial: 0",
+                "codeLine": 7,
+                "facts": [
+                  [
+                    "VALUE",
+                    "0"
+                  ]
+                ]
+              },
+              {
+                "title": "نداء increment() بيعدّل counter جوا mathUtils.mjs",
+                "say": "لما <bdi>app.mjs</bdi> تنادي <bdi>increment()</bdi>، الدالة بتزود <bdi>counter</bdi> من 0 لـ 1 جوا الموديول الأصلي <bdi>mathUtils</bdi>.",
+                "from": "app",
+                "to": "inc",
+                "tone": "violet",
+                "packet": "counter++ (0 -> 1)",
+                "codeLine": [
+                  3,
+                  8
+                ],
+                "facts": [
+                  [
+                    "MUTATED IN",
+                    "mathUtils.mjs"
+                  ],
+                  [
+                    "NEW VAL",
+                    "1"
+                  ]
+                ],
+                "inspect": {
+                  "summary": "ESM Live Binding vs CommonJS Copy",
+                  "segments": [
+                    {
+                      "name": "CommonJS (Copy = 0)",
+                      "bytes": 40,
+                      "tone": "bad"
+                    },
+                    {
+                      "name": "ESM (Live Binding = 1)",
+                      "bytes": 60,
+                      "tone": "ok"
+                    }
+                  ],
+                  "layers": [
+                    {
+                      "name": "ESM LIVE BINDING",
+                      "tone": "ok",
+                      "fields": [
+                        [
+                          "app.mjs counter",
+                          "Always reflects live value (1)!"
+                        ],
+                        [
+                          "app.mjs counter = 5",
+                          "TypeError (importer cannot reassign)"
+                        ]
+                      ]
+                    },
+                    {
+                      "name": "COMMONJS COPY",
+                      "tone": "bad",
+                      "fields": [
+                        [
+                          "const { counter } = require(...)",
+                          "Copies 0 once; stays 0 after increment()!"
+                        ]
+                      ]
+                    }
+                  ],
+                  "raw": "Initial: 0\nAfter increment: 1  // ESM live binding updated!",
+                  "note": "الرابط الحي في ESM للقراءة فقط للمستورد (Read-Only): الموديول المصدر بس هو اللي يقدر يغيّر القيمة."
+                }
+              },
+              {
+                "title": "app.mjs بتشوف التحديث فوراً: After increment: 1",
+                "say": "في السطر 9، <bdi>counter</bdi> في <bdi>app.mjs</bdi> بتطبع <bdi>1</bdi> فوراً لأنها بتقرأ من نفس الذاكرة الحية!",
+                "from": "math",
+                "to": "app",
+                "tone": "ok",
+                "packet": "After increment: 1",
+                "codeLine": 9,
+                "focus": "all",
+                "facts": [
+                  [
+                    "OUTPUT",
+                    "1"
+                  ]
+                ]
+              }
+            ]
+          }
         },
         {
           "tab": "الاعتماديات الدائرية",
@@ -296,6 +467,69 @@
               "why": "الـ Live Binding في ESM للقراءة فقط (Read-Only) من برا الملف! لو عايز تعدّله، عدّله عن طريق دالة مصدّرة زي increment()."
             }
           ]
+        },
+        {
+          "id": "l1-trace-live",
+          "type": "trace",
+          "prompt": "في ESM، ملف app.mjs عمل import { counter, increment } من mathUtils.mjs ونادى increment(). لما increment() تنفذ counter++، القيمة الجديدة بتتعدل وتتقري منين عشان app.mjs تشوف 1؟ اضغط على الـ Node الصح!",
+          "from": "inc",
+          "answer": "math",
+          "packet": "counter++ -> 1",
+          "tone": "ok",
+          "history": [
+            {
+              "from": "app",
+              "to": "inc",
+              "packet": "increment()",
+              "tone": "amber"
+            }
+          ],
+          "nodes": [
+            {
+              "id": "app",
+              "icon": "browser",
+              "label": "app.mjs (Importer)",
+              "why": "app.mjs عندها رابط للقراءة فقط ومبتخزنش نسخة مستقلة."
+            },
+            {
+              "id": "inc",
+              "icon": "worker",
+              "label": "increment()",
+              "why": "الدالة بتشتغل جوا سياق الموديول الأصلي عشان تعدّل counter."
+            },
+            {
+              "id": "math",
+              "icon": "server",
+              "label": "mathUtils.mjs (Source)",
+              "why": "عاش! المتغير counter عايش في mathUtils.mjs، و app.mjs مربوطة بيه بـ Live Binding فبتشوف 1 فوراً."
+            },
+            {
+              "id": "cjs",
+              "icon": "cache",
+              "label": "Static Copy (0)",
+              "why": "لأ، النسخ الثابتة دي في CommonJS مش في ES Modules."
+            }
+          ],
+          "links": [
+            {
+              "from": "app",
+              "to": "inc"
+            },
+            {
+              "from": "inc",
+              "to": "math"
+            },
+            {
+              "from": "math",
+              "to": "app"
+            },
+            {
+              "from": "app",
+              "to": "cjs"
+            }
+          ],
+          "hint": "في ESM المستورد بيشوف نفس المتغير الحي في الموديول المصدر.",
+          "why": "ES Modules بتستخدم Live Bindings: التعديل بيحصل في الموديول المصدر وبيسمّع فوراً عند كل المستوردين."
         }
       ]
     },
@@ -336,7 +570,177 @@
           "console": [
             "Loading PDF engine...",
             "PDF generated successfully!"
-          ]
+          ],
+          "scene": {
+            "title": "التحميل الكسول Dynamic import() وتقسيم الحزم",
+            "nodes": [
+              {
+                "id": "btn",
+                "icon": "browser",
+                "label": "#exportBtn Click",
+                "sub": "User Action"
+              },
+              {
+                "id": "imp",
+                "icon": "router",
+                "label": "import(\"./pdfEngine\")",
+                "sub": "Async Network Fetch"
+              },
+              {
+                "id": "cdn",
+                "icon": "cloud",
+                "label": "pdfEngine.mjs Chunk",
+                "sub": "Loaded On-Demand"
+              },
+              {
+                "id": "pdf",
+                "icon": "worker",
+                "label": "generatePdf()",
+                "sub": "Execute Module"
+              }
+            ],
+            "links": [
+              {
+                "from": "btn",
+                "to": "imp",
+                "label": "On Click"
+              },
+              {
+                "from": "imp",
+                "to": "cdn",
+                "label": "HTTP GET chunk"
+              },
+              {
+                "from": "cdn",
+                "to": "pdf",
+                "label": "Promise<Module>"
+              }
+            ],
+            "steps": [
+              {
+                "title": "الصفحة بتفتح خفيفة من غير كود الـ PDF",
+                "say": "في البداية، ملف <bdi>pdfEngine.mjs</bdi> الضخم مش بيتحمل خالص؛ المتصفح بس رابط زرار <bdi>#exportBtn</bdi>.",
+                "from": "btn",
+                "to": "btn",
+                "tone": "accent",
+                "packet": "Initial Bundle Light",
+                "codeLine": [
+                  1,
+                  3
+                ],
+                "facts": [
+                  [
+                    "INITIAL LOAD",
+                    "Fast"
+                  ],
+                  [
+                    "PDF CHUNK",
+                    "Not loaded"
+                  ]
+                ]
+              },
+              {
+                "title": "المستخدم يدوس Export -> إطلاق Dynamic import()",
+                "say": "لما المستخدم يضغط على الزرار، بتشتغل دالة <bdi>async</bdi> وتنادي <bdi>await import(\"./pdfEngine.mjs\")</bdi>.",
+                "from": "btn",
+                "to": "imp",
+                "tone": "amber",
+                "packet": "import(\"./pdfEngine\")",
+                "codeLine": [
+                  4,
+                  5
+                ],
+                "facts": [
+                  [
+                    "TRIGGER",
+                    "Click Event"
+                  ],
+                  [
+                    "RETURNS",
+                    "Promise"
+                  ]
+                ]
+              },
+              {
+                "title": "سحب الـ Chunk من الشبكة عند الطلب بس",
+                "say": "المتصفح بيبعت طلب شبكة يجيب <bdi>pdfEngine.mjs</bdi> كـ <bdi>Chunk</bdi> منفصل ويفك <bdi>{ generatePdf }</bdi>.",
+                "from": "imp",
+                "to": "cdn",
+                "tone": "violet",
+                "packet": "200 OK pdfEngine.mjs",
+                "codeLine": 5,
+                "facts": [
+                  [
+                    "NETWORK",
+                    "On-Demand"
+                  ],
+                  [
+                    "EXPORT",
+                    "generatePdf"
+                  ]
+                ],
+                "inspect": {
+                  "summary": "Static import vs Dynamic import() Bundle",
+                  "segments": [
+                    {
+                      "name": "Main App Chunk",
+                      "bytes": 35,
+                      "tone": "ok"
+                    },
+                    {
+                      "name": "pdfEngine.mjs (Lazy)",
+                      "bytes": 65,
+                      "tone": "violet"
+                    }
+                  ],
+                  "layers": [
+                    {
+                      "name": "STATIC IMPORT",
+                      "tone": "bad",
+                      "fields": [
+                        [
+                          "Behavior",
+                          "Downloaded upfront for 100% of users even if never clicked"
+                        ]
+                      ]
+                    },
+                    {
+                      "name": "DYNAMIC IMPORT()",
+                      "tone": "ok",
+                      "fields": [
+                        [
+                          "Behavior",
+                          "Code-split into separate chunk; fetched only on click"
+                        ],
+                        [
+                          "Syntax",
+                          "const mod = await import(path)"
+                        ]
+                      ]
+                    }
+                  ],
+                  "raw": "const { generatePdf } = await import(\"./pdfEngine.mjs\");\ngeneratePdf();",
+                  "note": "على عكس static import، تقدر تكتب dynamic import() جوا if أو event listener وكمان بمسار متغير."
+                }
+              },
+              {
+                "title": "تشغيل generatePdf() وتصدير الملف",
+                "say": "أول ما الـ Promise تخلص، بننادي <bdi>generatePdf()</bdi> فوراً.",
+                "from": "cdn",
+                "to": "pdf",
+                "tone": "ok",
+                "packet": "generatePdf()",
+                "codeLine": 6,
+                "focus": "all",
+                "facts": [
+                  [
+                    "STATUS",
+                    "PDF Generated"
+                  ]
+                ]
+              }
+            ]
+          }
         },
         {
           "tab": "Code Splitting",
@@ -867,6 +1271,10 @@
     {
       "q": "ليه استيراد import _ from \"lodash\" بيضر أداء الويب؟",
       "a": "لأن lodash العادية CommonJS فبتضيف أكتر من 70KB للـ Initial Bundle؛ الأفضل استيراد الدالة الدقيقة من lodash-es."
+    },
+    {
+      "q": "إمتى نفضل dynamic import() على static import في تطبيقات الويب؟",
+      "a": "لما يكون عندنا مكتبة كبيرة أو ميزة مش كل المستخدمين بيفتحوها (زي تصدير PDF أو لوحة Admin)، عشان نعمل Code Splitting ونخفف التحميل الأولي للصفحة."
     }
   ]
 }
